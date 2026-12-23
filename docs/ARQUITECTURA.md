@@ -172,3 +172,7 @@ El ID del modelo es configurable en la app (por defecto `gemini-3-pro-image-prev
 - Cámara en el núcleo: **OpenCV** (x derecha, y abajo, z delante). ARKit → OpenCV: `T · diag(1,−1,−1,1)` (`Pose.arkitToOpenCV`).
 - Matrices 4×4 column-major (igual que `simd` y `glam`).
 - Intrínsecos de ARKit son para `capturedImage`; se reescalan a la resolución de profundidad.
+
+## Análisis de proyectos de referencia
+
+Ver [docs/analisis/00_SINTESIS.md](analisis/00_SINTESIS.md): resumen de ~60 repositorios y diseño del sistema propio (EscDepth, Brush+, secciones/jornadas, GCP).
