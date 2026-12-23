@@ -40,6 +40,29 @@ impl HashGrid {
         (p * inv).floor().as_ivec3()
     }
 
+    /// Vecino más cercano dentro de `radius` (búsqueda acotada: no recorre anillos lejanos).
+    pub fn nearest_within(&self, points: &[Vec3], q: Vec3, radius: f32) -> Option<(u32, f32)> {
+        let c = Self::key(q, self.inv_cell);
+        let r = (radius * self.inv_cell).ceil() as i32;
+        let r2 = radius * radius;
+        let mut best: Option<(u32, f32)> = None;
+        for dz in -r..=r {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if let Some(ids) = self.cells.get(&(c + IVec3::new(dx, dy, dz))) {
+                        for &i in ids {
+                            let d2 = points[i as usize].distance_squared(q);
+                            if d2 <= r2 && best.is_none_or(|b| d2 < b.1) {
+                                best = Some((i, d2));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
     /// k vecinos más cercanos de `q` (excluye índice `skip` si se da). Devuelve (índice, distancia²) ordenados.
     pub fn knn(&self, points: &[Vec3], q: Vec3, k: usize, skip: Option<u32>, out: &mut Vec<(u32, f32)>) {
         out.clear();

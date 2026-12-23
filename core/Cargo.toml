@@ -8,6 +8,17 @@ glam = "0.34.4"
 rayon = "1.12.0"
 rustc-hash = "2.1.5"
 
+# Fase 2: entrenamiento de Gaussian Splatting con Brush (Rust + wgpu → Metal en iOS).
+# Fijado a un commit concreto: Brush sigue la rama main de burn, que cambia a menudo.
+brush-process = { git = "https://github.com/ArthurBrussee/brush", rev = "f0c682ccd370c4d1b7fa6ef60c02531587de82d2", optional = true }
+tokio = { version = "1", default-features = false, features = ["rt"], optional = true }
+tokio-stream = { version = "0.1", optional = true }
+log = { version = "0.4.35", optional = true }
+
+[features]
+default = []
+splat = ["dep:brush-process", "dep:tokio", "dep:tokio-stream", "dep:log"]
+
 [lib]
 crate-type = ["staticlib", "rlib"]
 
@@ -16,3 +27,9 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+[patch."https://github.com/ArthurBrussee/brush"]
+rrfd = { path = "vendor/rrfd" }
+
+[dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }

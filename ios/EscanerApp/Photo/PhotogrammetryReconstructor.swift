@@ -15,12 +15,14 @@ enum PhotogrammetryReconstructor {
         }
     }
 
-    static func reconstruct(images: URL, output: URL, progress: @escaping (Double) -> Void) async throws -> URL {
+    static func reconstruct(images: URL, output: URL, checkpoint: URL? = nil,
+                            progress: @escaping (Double) -> Void) async throws -> URL {
         guard PhotogrammetrySession.isSupported else { throw Failure.unsupported }
         var config = PhotogrammetrySession.Configuration()
         config.sampleOrdering = .sequential       // fotos de vídeo / escaneo continuo
         config.featureSensitivity = .high          // más puntos en superficies con poca textura
-        config.isObjectMaskingEnabled = false
+        config.isObjectMaskingEnabled = checkpoint != nil  // Object Capture guarda máscaras útiles
+        if let checkpoint { config.checkpointDirectory = checkpoint }  // reutiliza cálculos de la captura
         let session = try PhotogrammetrySession(input: images, configuration: config)
         let modelURL = output.appending(path: "modelo.usdz")
         try session.process(requests: [.modelFile(url: modelURL, detail: .reduced)])

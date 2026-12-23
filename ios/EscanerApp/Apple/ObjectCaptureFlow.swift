@@ -1,0 +1,105 @@
+import RealityKit
+import SwiftUI
+
+/// Captura guiada de Apple (RealityKit Object Capture, iOS 17+, iPhone/iPad con LiDAR).
+/// `ObjectCaptureSession` detecta el objeto, guía las pasadas alrededor y guarda fotos HEIC con
+/// profundidad LiDAR, gravedad y máscaras; luego `PhotogrammetrySession` reconstruye en el dispositivo.
+@MainActor
+struct ObjectCaptureFlowView: View {
+    @State private var session: ObjectCaptureSession?
+    @State private var folder = ScanStorage.newScanFolder(prefix: "objectcapture")
+    @State private var reconstructing = false
+    @State private var progress = 0.0
+    @State private var result: URL?
+    @State private var errorText: String?
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if let session, !reconstructing, result == nil {
+                ObjectCaptureView(session: session).ignoresSafeArea()
+                controls(session)
+            } else if reconstructing {
+                VStack(spacing: 12) {
+                    ProgressView(value: progress)
+                    Text("Reconstruyendo en el iPhone… \(Int(progress * 100)) %")
+                }.padding()
+            } else if let result {
+                VStack(spacing: 16) {
+                    Label("Modelo listo", systemImage: "checkmark.circle.fill").font(.title2)
+                    ShareLink("Compartir USDZ (AR Quick Look)", item: result)
+                }.padding()
+            }
+            if let errorText { Text(errorText).foregroundStyle(.red).padding().background(.thinMaterial) }
+        }
+        .navigationTitle("Captura guiada (Apple)")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { start() }
+        .onDisappear { session?.cancel() }
+    }
+
+    @ViewBuilder
+    private func controls(_ s: ObjectCaptureSession) -> some View {
+        VStack(spacing: 8) {
+            Text(hint(for: s)).padding(8).background(.thinMaterial, in: Capsule())
+            HStack(spacing: 16) {
+                switch s.state {
+                case .ready:
+                    Button("Detectar objeto") { _ = s.startDetecting() }.buttonStyle(.borderedProminent)
+                case .detecting:
+                    Button("Empezar captura") { s.startCapturing() }.buttonStyle(.borderedProminent)
+                case .capturing:
+                    if s.userCompletedScanPass {
+                        Button("Otra pasada (más alta/baja)") { s.beginNewScanPass() }.buttonStyle(.bordered)
+                        Button("Terminar") { s.finish() }.buttonStyle(.borderedProminent)
+                    } else {
+                        Text("\(s.numberOfShotsTaken) fotos").monospacedDigit()
+                    }
+                case .completed:
+                    ProgressView().task { await reconstruct() }
+                case .failed(let e):
+                    Text("Error: \(e.localizedDescription)")
+                default:
+                    ProgressView()
+                }
+            }
+        }
+        .padding(.bottom, 30)
+    }
+
+    private func hint(for s: ObjectCaptureSession) -> String {
+        switch s.state {
+        case .ready: "Apunta al objeto, sobre una superficie despejada"
+        case .detecting: "Ajusta la caja al objeto"
+        case .capturing: s.userCompletedScanPass ? "Pasada completa" : "Rodea el objeto despacio"
+        case .finishing: "Guardando…"
+        default: ""
+        }
+    }
+
+    private func start() {
+        guard ObjectCaptureSession.isSupported else {
+            errorText = "Object Capture requiere un iPhone/iPad con LiDAR e iOS 17."
+            return
+        }
+        let s = ObjectCaptureSession()
+        var config = ObjectCaptureSession.Configuration()
+        config.checkpointDirectory = folder.appending(path: "checkpoint", directoryHint: .isDirectory)
+        config.isOverCaptureEnabled = true   // fotos extra que mejoran la reconstrucción
+        s.start(imagesDirectory: folder.appending(path: "images", directoryHint: .isDirectory), configuration: config)
+        session = s
+    }
+
+    private func reconstruct() async {
+        reconstructing = true
+        defer { reconstructing = false }
+        do {
+            result = try await PhotogrammetryReconstructor.reconstruct(
+                images: folder.appending(path: "images"), output: folder,
+                checkpoint: folder.appending(path: "checkpoint")) { p in
+                Task { @MainActor in progress = p }
+            }
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+}

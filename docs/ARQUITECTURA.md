@@ -1,7 +1,7 @@
 # ESCANER-3D — Arquitectura
 
 Objetivo: escaneo 3D de **alta precisión**, procesado **en el iPhone** (A17 Pro / A18 Pro / A20 Pro),
-con cuatro modos: LiDAR, fotos/vídeo, LiDAR + fotos, y generación asistida por IA (Gemini).
+con seis modos: LiDAR, LiDAR + fotos, captura guiada de Apple, habitación (RoomPlan), fotos/vídeo y generación asistida por IA (Gemini).
 
 ```
 ┌────────────────────────── App iOS (Swift / SwiftUI) ──────────────────────────┐
@@ -68,7 +68,80 @@ Con LiDAR real el límite lo pone el ruido del sensor (~5–10 mm); el detalle f
 | [isl-org/Open3D](https://github.com/isl-org/Open3D), voxblox, nvblox | TSDF escalable | MIT / BSD / Apache | Diseño del TSDF implementado |
 | Apple Object Capture (RealityKit) | Fotogrametría en el dispositivo | SDK de Apple | Línea base del modo fotos (ya integrada) |
 
-## 4. Modo IA (Gemini / Nano Banana)
+## 4. Fase 2 — Gaussian Splatting en el iPhone (Brush)
+
+```
+Escaneo híbrido ─► <escaneo>/dataset/images/*.jpg      fotogramas nítidos (filtro de velocidad angular)
+                   <escaneo>/dataset/sparse/0/*.txt    poses ARKit en COLMAP (sin SfM)
+                   <escaneo>/dataset/init.ply          gaussianas iniciales desde la nube LiDAR (8 mm)
+                   <escaneo>/puntos.ply                nube LiDAR filtrada
+        │
+        ▼  esc_splat_train  (core/src/splat.rs → brush-process → Burn/CubeCL → wgpu → Metal)
+   splat_entrenamiento/splat_<iter>.ply
+        │
+        ▼  esc_splat_prune  (core/src/splat_ply.rs): poda guiada por LiDAR
+   <escaneo>/splat.ply  ──►  visor Metal (EWA splatting, orden en Rust con radix sort)
+```
+
+**Por qué Brush:** es el único entrenador 3DGS maduro escrito en Rust y sin CUDA: Burn + CubeCL
+generan los kernels y wgpu los ejecuta sobre Metal. Licencia Apache-2.0. Lee COLMAP y prioriza
+`init.ply` como semilla, así que encaja directamente con nuestro dataset.
+
+**Integración:**
+- Dependencia git fijada al commit `f0c682cc` (Brush sigue `main` de burn; el `Cargo.lock` se
+  partió del de Brush para heredar versiones compatibles). Requiere Rust ≥ 1.98.
+- Feature `splat` del crate `core`: una sola librería estática para iOS (dos librerías Rust
+  enlazadas a la vez duplican símbolos de `std`).
+- `core/vendor/rrfd`: sustituto del crate de diálogos de archivo de Brush, cuyo `rfd` no compila
+  para iOS. No se usan diálogos: Swift pasa la ruta del dataset.
+- API C propia (no la de `brush-c`): preajustes de calidad, progreso (paso, nº de gaussianas,
+  tiempo) limitado a ~10 Hz, cancelación y errores como texto.
+
+**Preajustes** (`TrainOptions::preset`): vista previa 3k pasos / 960 px / 300k gaussianas / SH 1;
+estándar 7k / 1280 px / 800k / SH 2; alta 15k / 1600 px / 1,5M / SH 3; máxima 30k / 1920 px / 3M / SH 3.
+La densificación se detiene a mitad del entrenamiento, como en el 3DGS original.
+
+**Poda guiada por LiDAR:** Brush no tiene supervisión de profundidad, así que pueden aparecer
+"floaters" (gaussianas flotando en el aire). Tras entrenar se eliminan las que quedan a más de
+3 cm de la superficie LiDAR dentro de su caja envolvente, las casi transparentes y las gigantes.
+Lo que queda fuera de la caja (fondo lejano que el LiDAR no alcanza) se conserva por defecto.
+
+**Verificado** en Linux con Vulkan por software (lavapipe) mediante `tests/splat_pipeline.rs`:
+escaneo sintético → TSDF → `init.ply` (6.304 gaussianas) → dataset COLMAP (36 vistas) →
+Brush 300 pasos (38 s en CPU con lavapipe, sin GPU) → 7.842 gaussianas → poda → centros a
+0,55 mm de media de la superficie real.
+Para iOS, `cargo check --target aarch64-apple-ios --features splat` compila sin errores;
+el rendimiento real en GPU de iPhone queda por medir en el dispositivo.
+
+**Pendiente (fase 2b):** pérdida de profundidad LiDAR dentro de Brush (requiere renderizar
+profundidad en su rasterizador y su backward), regularización de normales tipo 2DGS/PGSR,
+y extracción de malla desde el splat (TSDF de profundidades renderizadas, reutilizando `tsdf.rs`).
+
+## 5. Frameworks de Apple para LiDAR y 3D
+
+| Framework (iOS mín.) | API | Uso en ESCANER-3D |
+|---|---|---|
+| ARKit (14) | `frameSemantics .sceneDepth / .smoothedSceneDepth`, `confidenceMap` | Entrada del TSDF en Rust (profundidad 256×192 + confianza por píxel) |
+| ARKit (13.4) | `sceneReconstruction .meshWithClassification`, `ARMeshAnchor` | Vista previa de cobertura y exportación `malla_arkit_clasificada.obj` con grupos por clase (suelo, pared, techo, mesa, asiento, ventana, puerta) |
+| ARKit 6 (16) | `configurableCaptureDeviceForPrimaryCamera` | `CameraLock`: tras 1,5 s de ajuste automático se bloquean foco, exposición y balance de blancos: color consistente para splats y texturas |
+| ARKit 6 (16) | `recommendedVideoFormatForHighResolutionFrameCapturing`, `captureHighResolutionFrame` | Modo híbrido: los fotogramas clave se toman a resolución completa del sensor con su pose e intrínsecos |
+| ARKit (16) | `videoHDRAllowed = false` | El HDR cambia el tono entre fotos |
+| RealityKit Object Capture (17) | `ObjectCaptureSession` + `ObjectCaptureView` | Modo "Captura guiada": guía de pasadas de Apple, fotos HEIC con profundidad, gravedad y máscaras |
+| RealityKit (17 en iOS) | `PhotogrammetrySession` | Reconstrucción local a USDZ (modos fotos/vídeo y captura guiada, reutilizando el checkpoint de la captura) |
+| RoomPlan (16) | `RoomCaptureView`, `CapturedRoom.export` | Modo "Habitación": paredes, puertas, ventanas y muebles paramétricos con medidas, USDZ + JSON |
+| Vision (17) | `VNGenerateForegroundInstanceMaskRequest` | Máscaras del objeto en `dataset/masks/` (Neural Engine); Brush ignora el fondo al entrenar |
+| SceneKit / Model I/O | `SCNScene.write(to: .usdz)` | Exportar nuestra malla TSDF a USDZ para AR Quick Look |
+| Metal / MetalKit | compute + render | Nitidez de fotogramas, retroproyección de profundidad, visor de Gaussian Splats; Brush entrena sobre Metal vía wgpu |
+
+**Evaluados y no usados (por ahora):**
+- `AVCaptureDevice.builtInLiDARDepthCamera` (AVFoundation, iOS 15.4): da profundidad LiDAR sincronizada
+  con fotos de alta resolución, pero **sin pose 6DoF**; ARKit da ambas cosas, que es lo que necesitan
+  el TSDF y el Gaussian Splatting. Útil en el futuro para fotos sueltas con profundidad.
+- Object Capture "area mode" (escenas grandes, iOS 18): conviene probarlo frente a nuestro modo híbrido
+  en terrenos y fachadas; hay que confirmar la API exacta en la documentación de Apple antes de integrarlo.
+- Core ML: lo usaríamos para un modelo feed-forward destilado (fase 5); Apple no publica uno de reconstrucción.
+
+## 6. Modo IA (Gemini / Nano Banana)
 
 1. El usuario hace una foto ("un carrito").
 2. `MultiViewGenerator` pide a Gemini 16 vistas (8 azimuts × 2 elevaciones) con un prompt que fija
@@ -84,15 +157,17 @@ Con LiDAR real el límite lo pone el ruido del sensor (~5–10 mm); el detalle f
 El ID del modelo es configurable en la app (por defecto `gemini-3-pro-image-preview`); cuando
 "Nano Banana 3" tenga su ID público se cambia en Ajustes sin recompilar. La API key se guarda en el Llavero.
 
-## 5. Hoja de ruta
+## 7. Hoja de ruta
 
 - [x] Fase 1: núcleo Rust (TSDF, Surface Nets, filtros, exportaciones) con tests; app iOS con los 4 modos; Gemini; dataset COLMAP con poses ARKit.
-- [ ] Fase 2: **Gaussian Splatting en el dispositivo** integrando Brush (Rust/wgpu→Metal) como crate: dataset híbrido + init LiDAR + pérdida de profundidad LiDAR + regularización de normales (2DGS/PGSR) → extracción de malla por TSDF de las profundidades renderizadas (reutiliza `tsdf.rs`).
+- [x] Fase 2: **Gaussian Splatting en el dispositivo** con Brush: dataset híbrido + init LiDAR, entrenamiento con progreso/cancelación, poda guiada por LiDAR, visor Metal.
+- [x] Frameworks de Apple: bloqueo de cámara, fotos de alta resolución, malla clasificada, Object Capture guiado, RoomPlan, máscaras de Vision, USDZ.
+- [ ] Fase 2b: pérdida de profundidad LiDAR en Brush, regularización de normales (2DGS/PGSR), malla desde el splat.
 - [ ] Fase 3: refinamiento de poses (ICP punto-a-plano frame-a-modelo sobre el TSDF + bundle adjustment fotométrico) para reducir la deriva de ARKit en escaneos grandes/terrenos.
 - [ ] Fase 4: integración TSDF en GPU (Metal compute) para vóxeles de 2 mm en tiempo real; texturizado UV desde los fotogramas clave; exportación USDZ/GLB.
 - [ ] Fase 5: backend opcional en servidor (WorldMirror 3) y destilación de un modelo feed-forward pequeño a Core ML para correr en el Neural Engine.
 
-## 6. Convenciones
+## 8. Convenciones
 
 - Cámara en el núcleo: **OpenCV** (x derecha, y abajo, z delante). ARKit → OpenCV: `T · diag(1,−1,−1,1)` (`Pose.arkitToOpenCV`).
 - Matrices 4×4 column-major (igual que `simd` y `glam`).

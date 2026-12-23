@@ -1,0 +1,12 @@
+# Sustituto de `rrfd` de Brush (Apache-2.0, https://github.com/ArthurBrussee/brush).
+# El original depende de `rfd` (diálogos de archivo de escritorio), que no compila para iOS.
+# ESCANER-3D siempre pasa a Brush una ruta (DataSource::Path), así que los diálogos no se usan.
+[package]
+name = "rrfd"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+thiserror = "2.0"
+tokio = { version = "1", default-features = false, features = ["io-util"] }

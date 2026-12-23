@@ -33,8 +33,8 @@ final class KeyframeRecorder {
         try? FileManager.default.createDirectory(at: imagesFolder, withIntermediateDirectories: true)
     }
 
-    /// Devuelve true si el frame se guardó como fotograma clave.
-    func consider(_ frame: ARFrame) -> Bool {
+    /// Decide si este frame merece un fotograma clave (movimiento suficiente y sin desenfoque).
+    func shouldCapture(_ frame: ARFrame) -> Bool {
         guard keyframes.count < maxKeyframes else { return false }
         let pose = frame.camera.transform
         defer { prevFrame = (pose, frame.timestamp) }
@@ -50,7 +50,13 @@ final class KeyframeRecorder {
             if dt < minTranslation && angle < minRotation { return false }
         }
         lastPose = pose
+        return true
+    }
 
+    /// Guarda el frame (normal o de alta resolución) con su pose e intrínsecos.
+    func add(_ frame: ARFrame) {
+        guard keyframes.count < maxKeyframes else { return }
+        let pose = frame.camera.transform
         let name = String(format: "%05d.jpg", keyframes.count)
         let res = frame.camera.imageResolution
         let k = frame.camera.intrinsics
@@ -67,11 +73,10 @@ final class KeyframeRecorder {
                     options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92])
             }
         }
-        return true
     }
 
-    /// Escribe el dataset COLMAP (sparse/0). `initialPoints` = PLY de la nube LiDAR (se copia como semilla).
-    func finish(initialPoints: URL?) throws {
+    /// Escribe el dataset COLMAP (sparse/0). La semilla LiDAR va aparte como `init.ply`.
+    func finish() throws {
         writeQueue.sync {}
         guard !keyframes.isEmpty else { return }
         let sparse = folder.appending(path: "sparse/0", directoryHint: .isDirectory)
@@ -94,10 +99,7 @@ final class KeyframeRecorder {
         }
         try cameras.write(to: sparse.appending(path: "cameras.txt"), atomically: true, encoding: .utf8)
         try images.write(to: sparse.appending(path: "images.txt"), atomically: true, encoding: .utf8)
-        try "# vacío: usar points3D.ply (nube LiDAR) como inicialización\n"
-            .write(to: sparse.appending(path: "points3D.txt"), atomically: true, encoding: .utf8)
-        if let initialPoints, FileManager.default.fileExists(atPath: initialPoints.path) {
-            try? FileManager.default.copyItem(at: initialPoints, to: sparse.appending(path: "points3D.ply"))
-        }
+        // Vacío: la inicialización viene de init.ply (nube LiDAR), no de puntos SfM.
+        try "".write(to: sparse.appending(path: "points3D.txt"), atomically: true, encoding: .utf8)
     }
 }

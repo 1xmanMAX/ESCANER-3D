@@ -8,8 +8,8 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim >/dev/null
 
 # A20 Pro / A18 / A17: armv8.6+ con NEON; el target por defecto de iOS ya habilita NEON.
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
-cargo build --release --target aarch64-apple-ios
-cargo build --release --target aarch64-apple-ios-sim
+cargo build --release --features splat --target aarch64-apple-ios
+cargo build --release --features splat --target aarch64-apple-ios-sim
 
 OUT=../ios/Frameworks/EscanerCore.xcframework
 rm -rf "$OUT"

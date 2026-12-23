@@ -24,6 +24,10 @@ targets:
       - sdk: Metal.framework
       - sdk: SceneKit.framework
       - sdk: AVFoundation.framework
+      - sdk: QuartzCore.framework
+      - sdk: RoomPlan.framework
+      - sdk: Vision.framework
+      - sdk: MetalKit.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.escaner3d.app

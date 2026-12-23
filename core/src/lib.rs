@@ -16,5 +16,8 @@ pub mod linalg;
 pub mod mesh;
 pub mod pointcloud;
 pub mod spatial;
+#[cfg(feature = "splat")]
+pub mod splat;
+pub mod splat_ply;
 pub mod surface_nets;
 pub mod tsdf;

@@ -1,4 +1,6 @@
 import ARKit
+import RealityKit
+import RoomPlan
 import SwiftUI
 
 struct ContentView: View {
@@ -41,6 +43,8 @@ struct ContentView: View {
                 switch mode {
                 case .lidar: LiDARScanView(recordKeyframes: false)
                 case .hybrid: LiDARScanView(recordKeyframes: true)
+                case .guided: ObjectCaptureFlowView()
+                case .room: RoomScanView()
                 case .photo: PhotoScanView()
                 case .ai: AIGenerateView()
                 }
@@ -53,6 +57,8 @@ extension ScanMode {
     var isAvailable: Bool {
         switch self {
         case .lidar, .hybrid: ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
+        case .guided: ObjectCaptureSession.isSupported
+        case .room: RoomCaptureSession.isSupported
         case .photo, .ai: true
         }
     }

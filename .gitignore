@@ -1,4 +1,5 @@
 core/target/
+core/target-ios/
 ios/Frameworks/
 ios/*.xcodeproj/
 *.xcuserstate

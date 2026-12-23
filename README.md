@@ -2,8 +2,9 @@
 
 App de iPhone para escaneo 3D de alta precisión, con procesamiento local en Rust + Metal.
 
-**Modos:** LiDAR (fusión TSDF en tiempo real) · Fotos/Vídeo (fotogrametría en el dispositivo) ·
-LiDAR + Fotos (geometría métrica + fotogramas con pose para Gaussian Splatting) · IA (una foto →
+**Modos:** LiDAR (fusión TSDF en tiempo real) · Captura guiada (Object Capture de Apple) ·
+Habitación (RoomPlan) · Fotos/Vídeo (fotogrametría en el dispositivo) ·
+LiDAR + Fotos (geometría métrica + fotogramas con pose → Gaussian Splatting entrenado en el iPhone con Brush) · IA (una foto →
 vistas desde varios ángulos con Gemini → reconstrucción).
 
 Arquitectura, referencias de GitHub estudiadas y hoja de ruta: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
@@ -37,3 +38,11 @@ key de Gemini en *Ajustes de IA* dentro de la app.
 ```bash
 cd core && cargo test --release -- --nocapture
 ```
+
+Pipeline completo de Gaussian Splatting con Brush (necesita GPU o Vulkan por software, p. ej. `mesa-vulkan-drivers`):
+
+```bash
+cd core && cargo test --release --features splat --test splat_pipeline -- --nocapture
+```
+
+Requiere Rust 1.98 o superior (lo exige Brush).

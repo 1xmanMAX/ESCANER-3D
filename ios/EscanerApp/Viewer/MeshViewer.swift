@@ -54,8 +54,17 @@ struct MeshResultView: View {
                         if (try? result.mesh.export(to: url, format: f)) != nil { exported = [url] }
                     }
                 }
+                Button("Exportar USDZ (AR Quick Look)") {
+                    let url = result.folder.appending(path: "malla.usdz")
+                    let scene = SCNScene()
+                    scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(result.mesh)))
+                    if scene.write(to: url, options: nil, delegate: nil, progressHandler: nil) { exported = [url] }
+                }
                 if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent)", item: url) }
                 ShareLink("Compartir carpeta del escaneo", item: result.folder)
+                if ScanFolder(url: result.folder).hasDataset {
+                    NavigationLink("Entrenar Gaussian Splat (fotos + LiDAR)") { SplatTrainView(scanFolder: result.folder) }
+                }
             }
             .frame(maxHeight: 320)
         }
@@ -63,11 +72,31 @@ struct MeshResultView: View {
     }
 }
 
+/// Qué contiene la carpeta de un escaneo.
+struct ScanFolder {
+    let url: URL
+    private func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: url.appending(path: p).path) }
+    var hasDataset: Bool { exists("dataset/sparse/0/images.txt") }
+    var splat: URL? { exists("splat.ply") ? url.appending(path: "splat.ply") : nil }
+    var usdz: URL? { exists("modelo.usdz") ? url.appending(path: "modelo.usdz") : nil }
+}
+
 struct ScanLibraryView: View {
     @State private var scans = ScanStorage.allScans()
     var body: some View {
         List(scans, id: \.self) { url in
-            ShareLink(item: url) { Label(url.lastPathComponent, systemImage: "cube") }
+            let f = ScanFolder(url: url)
+            Section(url.lastPathComponent) {
+                if let splat = f.splat {
+                    NavigationLink("Ver Gaussian Splat") { SplatViewerScreen(url: splat) }
+                }
+                if f.hasDataset {
+                    NavigationLink(f.splat == nil ? "Entrenar Gaussian Splat" : "Reentrenar Gaussian Splat") {
+                        SplatTrainView(scanFolder: url)
+                    }
+                }
+                ShareLink(item: url) { Label("Compartir carpeta", systemImage: "square.and.arrow.up") }
+            }
         }
         .overlay { if scans.isEmpty { ContentUnavailableView("Sin escaneos", systemImage: "cube.transparent") } }
         .navigationTitle("Escaneos")

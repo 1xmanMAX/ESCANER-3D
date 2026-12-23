@@ -220,9 +220,230 @@ pub unsafe extern "C" fn esc_mesh_export(m: *const EscMesh, path: *const c_char,
         1 => m.mesh.write_obj(path),
         2 | 3 => {
             let pc = PointCloud::from_mesh(&m.mesh).remove_statistical_outliers(16, 2.0);
-            if format == 2 { pc.write_ply(path) } else { pc.write_gaussian_init_ply(path, 0.1) }
+            if format == 2 {
+                pc.write_ply(path)
+            } else {
+                // Brush densifica por su cuenta: basta una semilla de ~8 mm.
+                pc.voxel_downsample(0.008).write_gaussian_init_ply(path, 0.1)
+            }
         }
         _ => return -1,
     };
     if r.is_ok() { 0 } else { -1 }
+}
+
+// ───────────────────────────── Gaussian Splatting ─────────────────────────────
+
+use crate::splat_ply::{PlyVertices, PruneOptions, PruneStats, RenderSplats, prune_with_surface};
+
+/// Poda "floaters" del PLY de splats `input` usando la nube/malla LiDAR `surface`
+/// (cualquier PLY con x/y/z). Escribe `output`. Devuelve 0 si OK, -1 en error.
+///
+/// # Safety
+/// Rutas UTF-8 terminadas en NUL; `stats` puede ser NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_splat_prune(
+    input: *const c_char,
+    surface: *const c_char,
+    output: *const c_char,
+    options: PruneOptions,
+    stats: *mut PruneStats,
+) -> i32 {
+    let (Some(i), Some(s), Some(o)) = (unsafe { path_of(input) }, unsafe { path_of(surface) }, unsafe { path_of(output) }) else {
+        return -1;
+    };
+    let run = || -> std::io::Result<PruneStats> {
+        let splats = PlyVertices::read(i)?;
+        let surf = PlyVertices::read(s)?.positions()?;
+        let (keep, st) = prune_with_surface(&splats, &surf, options)?;
+        splats.select(&keep).write(o)?;
+        Ok(st)
+    };
+    match run() {
+        Ok(st) => {
+            if let Some(out) = unsafe { stats.as_mut() } {
+                *out = st;
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+/// Escena de splats lista para el visor Metal.
+pub struct EscSplatScene {
+    splats: RenderSplats,
+    order: Vec<u32>,
+}
+
+/// # Safety
+/// `path` UTF-8 terminada en NUL. Liberar con `esc_splat_scene_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_splat_scene_load(path: *const c_char) -> *mut EscSplatScene {
+    let Some(p) = (unsafe { path_of(path) }) else { return ptr::null_mut() };
+    match PlyVertices::read(p).and_then(|v| RenderSplats::from_ply(&v)) {
+        Ok(splats) => {
+            let order = (0..splats.positions.len() as u32).collect();
+            Box::into_raw(Box::new(EscSplatScene { splats, order }))
+        }
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// `s` de `esc_splat_scene_load`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_splat_scene_free(s: *mut EscSplatScene) {
+    if !s.is_null() {
+        drop(unsafe { Box::from_raw(s) });
+    }
+}
+
+/// # Safety
+/// `s` válido.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_splat_scene_count(s: *const EscSplatScene) -> u64 {
+    unsafe { s.as_ref() }.map_or(0, |s| s.splats.positions.len() as u64)
+}
+
+/// Punteros a los datos (válidos hasta `esc_splat_scene_free`): posiciones (3 f32),
+/// colores RGBA (4 f32), covarianzas (6 f32).
+///
+/// # Safety
+/// `s` válido.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_splat_scene_data(
+    s: *const EscSplatScene,
+    positions: *mut *const f32,
+    colors: *mut *const f32,
+    covariances: *mut *const f32,
+) {
+    let Some(s) = (unsafe { s.as_ref() }) else { return };
+    unsafe {
+        if !positions.is_null() {
+            *positions = s.splats.positions.as_ptr() as *const f32;
+        }
+        if !colors.is_null() {
+            *colors = s.splats.colors.as_ptr() as *const f32;
+        }
+        if !covariances.is_null() {
+            *covariances = s.splats.covariances.as_ptr() as *const f32;
+        }
+    }
+}
+
+/// Reordena de atrás hacia delante para la cámara dada y devuelve los índices (count elementos).
+///
+/// # Safety
+/// `s` válido; `eye` y `forward` apuntan a 3 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_splat_scene_sort(s: *mut EscSplatScene, eye: *const f32, forward: *const f32) -> *const u32 {
+    let (Some(s), false, false) = (unsafe { s.as_mut() }, eye.is_null(), forward.is_null()) else { return ptr::null() };
+    let e = unsafe { glam::Vec3::from_slice(slice::from_raw_parts(eye, 3)) };
+    let f = unsafe { glam::Vec3::from_slice(slice::from_raw_parts(forward, 3)) };
+    s.splats.sort_back_to_front(e, f, &mut s.order);
+    s.order.as_ptr()
+}
+
+#[cfg(feature = "splat")]
+mod train_ffi {
+    use super::*;
+    use crate::splat::{SplatProgress, TrainOptions, train};
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+
+    #[repr(C)]
+    pub struct EscSplatTrainOptions {
+        /// 0 vista previa, 1 estándar, 2 alta, 3 máxima. Los campos != 0 de abajo lo sobrescriben.
+        pub preset: u32,
+        pub total_steps: u32,
+        pub max_resolution: u32,
+        pub max_splats: u32,
+        /// u32::MAX = usar el del preajuste.
+        pub sh_degree: u32,
+        pub export_every: u32,
+        pub export_dir: *const c_char,
+    }
+
+    pub type EscSplatProgressFn = extern "C" fn(progress: SplatProgress, user_data: *mut c_void);
+
+    /// Entrena un Gaussian Splat (bloquea: llamar desde un hilo en segundo plano).
+    /// Escribe la ruta del PLY resultante en `out_path` (`out_len` bytes, con NUL).
+    /// Devuelve 0 OK, 1 cancelado, -1 error (mensaje en `out_path`).
+    ///
+    /// # Safety
+    /// Cadenas UTF-8 con NUL; `out_path` con capacidad `out_len`; `user_data` válido durante la llamada.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn esc_splat_train(
+        dataset: *const c_char,
+        options: *const EscSplatTrainOptions,
+        progress: Option<EscSplatProgressFn>,
+        user_data: *mut c_void,
+        out_path: *mut c_char,
+        out_len: usize,
+    ) -> i32 {
+        let write_out = |s: &str| {
+            if !out_path.is_null() && out_len > 0 {
+                let b = s.as_bytes();
+                let n = b.len().min(out_len - 1);
+                unsafe {
+                    ptr::copy_nonoverlapping(b.as_ptr(), out_path as *mut u8, n);
+                    *out_path.add(n) = 0;
+                }
+            }
+        };
+        let (Some(ds), Some(o)) = (unsafe { path_of(dataset) }, unsafe { options.as_ref() }) else {
+            write_out("argumentos inválidos");
+            return -1;
+        };
+        let Some(export_dir) = (unsafe { path_of(o.export_dir) }) else {
+            write_out("export_dir inválido");
+            return -1;
+        };
+        let mut opts = TrainOptions::preset(o.preset, export_dir.into());
+        if o.total_steps != 0 {
+            opts.total_steps = o.total_steps;
+        }
+        if o.max_resolution != 0 {
+            opts.max_resolution = o.max_resolution;
+        }
+        if o.max_splats != 0 {
+            opts.max_splats = o.max_splats;
+        }
+        if o.sh_degree != u32::MAX {
+            opts.sh_degree = o.sh_degree;
+        }
+        opts.export_every = o.export_every;
+        CANCEL.store(false, Ordering::Relaxed);
+        // Un pánico no debe cruzar la frontera C.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            train(std::path::Path::new(ds), &opts, &CANCEL, |p| {
+                if let Some(cb) = progress {
+                    cb(p, user_data);
+                }
+            })
+        }));
+        match result {
+            Ok(Ok(path)) => {
+                write_out(&path.to_string_lossy());
+                0
+            }
+            Ok(Err(e)) => {
+                write_out(&e);
+                if CANCEL.load(Ordering::Relaxed) { 1 } else { -1 }
+            }
+            Err(_) => {
+                write_out("pánico interno en el entrenamiento");
+                -1
+            }
+        }
+    }
+
+    /// Pide cancelar el entrenamiento en curso (se detiene en el siguiente paso).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn esc_splat_cancel() {
+        CANCEL.store(true, Ordering::Relaxed);
+    }
 }

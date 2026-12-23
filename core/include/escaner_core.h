@@ -2,6 +2,7 @@
 #ifndef ESCANER_CORE_H
 #define ESCANER_CORE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -61,6 +62,58 @@ const float *esc_mesh_normals(const EscMesh *m);     // 3 floats por vértice
 const uint8_t *esc_mesh_colors(const EscMesh *m);    // RGB por vértice
 const uint32_t *esc_mesh_indices(const EscMesh *m);  // 3 por triángulo
 int32_t esc_mesh_export(const EscMesh *m, const char *path, uint32_t format);
+
+// ───────────── Gaussian Splatting ─────────────
+
+typedef struct EscSplatScene EscSplatScene;
+
+typedef struct {
+    float max_distance;    // m: distancia máxima a la superficie LiDAR
+    float min_opacity;     // 0..1
+    float bounds_margin;   // m
+    uint8_t crop_outside;  // 1 = eliminar lo que queda fuera de la caja del LiDAR
+    float max_scale;       // m: eje mayor máximo
+} EscPruneOptions;
+
+typedef struct {
+    uint64_t total, kept, removed_far, removed_transparent, removed_outside, removed_huge;
+} EscPruneStats;
+
+// Poda de "floaters" guiada por la nube LiDAR. 0 = OK.
+int32_t esc_splat_prune(const char *input_ply, const char *surface_ply, const char *output_ply,
+                        EscPruneOptions options, EscPruneStats *stats);
+
+// Visor: carga un PLY 3DGS y ordena de atrás hacia delante.
+EscSplatScene *esc_splat_scene_load(const char *path);
+void esc_splat_scene_free(EscSplatScene *s);
+uint64_t esc_splat_scene_count(const EscSplatScene *s);
+void esc_splat_scene_data(const EscSplatScene *s, const float **positions /*3*/, const float **colors /*RGBA*/,
+                          const float **covariances /*6*/);
+const uint32_t *esc_splat_scene_sort(EscSplatScene *s, const float eye[3], const float forward[3]);
+
+// Entrenamiento con Brush (compilado con la feature `splat`).
+typedef struct {
+    uint32_t stage;   // 0 inicio, 1 cargado, 2 entrenando, 3 densificando, 4 evaluando, 5 terminado
+    uint32_t iter, total, num_splats;
+    float psnr, ssim, elapsed_s;
+} EscSplatProgress;
+
+typedef struct {
+    uint32_t preset;          // 0 vista previa, 1 estándar, 2 alta, 3 máxima
+    uint32_t total_steps;     // 0 = del preajuste
+    uint32_t max_resolution;  // 0 = del preajuste
+    uint32_t max_splats;      // 0 = del preajuste
+    uint32_t sh_degree;       // UINT32_MAX = del preajuste
+    uint32_t export_every;    // 0 = solo al final
+    const char *export_dir;
+} EscSplatTrainOptions;
+
+typedef void (*EscSplatProgressFn)(EscSplatProgress progress, void *user_data);
+
+// Bloqueante. 0 OK (ruta del PLY en out_path), 1 cancelado, -1 error (mensaje en out_path).
+int32_t esc_splat_train(const char *dataset_dir, const EscSplatTrainOptions *options,
+                        EscSplatProgressFn progress, void *user_data, char *out_path, size_t out_len);
+void esc_splat_cancel(void);
 
 #ifdef __cplusplus
 }

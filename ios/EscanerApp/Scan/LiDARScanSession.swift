@@ -23,7 +23,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     init(voxelSize: Float, recordKeyframes: Bool) {
         folder = ScanStorage.newScanFolder(prefix: recordKeyframes ? "hibrido" : "lidar")
         scanner = RustScanner(voxelSize: voxelSize)
-        if recordKeyframes { recorder = KeyframeRecorder(folder: folder) }
+        if recordKeyframes { recorder = KeyframeRecorder(folder: folder.appending(path: "dataset", directoryHint: .isDirectory)) }
         super.init()
         arSession.delegate = self
     }
@@ -32,13 +32,24 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         let config = ARWorldTrackingConfiguration()
         config.frameSemantics = [.smoothedSceneDepth, .sceneDepth]
         // Formato de vídeo de mayor resolución disponible (mejor color/fotogramas clave).
-        if let best = ARWorldTrackingConfiguration.supportedVideoFormats.max(by: {
+        // Con fotos: formato recomendado para capturar fotogramas a resolución completa del sensor
+        // (ARKit 6). Solo LiDAR: el formato de mayor resolución para el color de la malla.
+        if recorder != nil, let hr = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
+            config.videoFormat = hr
+        } else if let best = ARWorldTrackingConfiguration.supportedVideoFormats.max(by: {
             $0.imageResolution.width < $1.imageResolution.width
         }) { config.videoFormat = best }
-        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
-            config.sceneReconstruction = .mesh // solo para la vista previa de ARKit
+        config.videoHDRAllowed = false // HDR cambia el tono entre fotos: malo para splats
+        // Malla de Apple con clasificación (suelo, pared, mesa…): vista previa y exportación adicional.
+        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
+            config.sceneReconstruction = .meshWithClassification
+        } else if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
+            config.sceneReconstruction = .mesh
         }
-        arSession.run(config, options: [.resetTracking, .removeExistingAnchors])
+        config.environmentTexturing = .none
+        let firstRun = !isScanning && framesIntegrated == 0
+        arSession.run(config, options: firstRun ? [.resetTracking, .removeExistingAnchors] : [])
+        if firstRun { CameraLock.unlock(); CameraLock.lockAfterAutoAdjust() }
         isScanning = true
     }
 
@@ -59,7 +70,15 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         queue.async { [weak self] in
             guard let self, let scanner = self.scanner else { return }
             scanner.integrate(frame)
-            let added = self.recorder?.consider(frame) ?? false
+            var added = false
+            if let rec = self.recorder, rec.shouldCapture(frame) {
+                if self.highResAvailable {
+                    DispatchQueue.main.async { self.captureHighRes(fallback: frame) }
+                } else {
+                    rec.add(frame)
+                    added = true
+                }
+            }
             let blocks = scanner.blockCount
             let mem = Double(scanner.memoryBytes) / 1_048_576
             DispatchQueue.main.async {
@@ -68,6 +87,28 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 self.memoryMB = mem
                 if added { self.keyframeCount += 1 }
                 self.busy = false
+            }
+        }
+    }
+
+    private var highResAvailable: Bool {
+        recorder != nil && ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing != nil
+    }
+    private var highResPending = false
+
+    /// Foto a resolución completa del sensor con su propia pose e intrínsecos (ARKit 6). Hilo principal.
+    private func captureHighRes(fallback: ARFrame) {
+        guard !highResPending else { return }
+        highResPending = true
+        arSession.captureHighResolutionFrame { [weak self] hr, _ in
+            guard let self else { return }
+            let frame = hr ?? fallback
+            self.queue.async {
+                self.recorder?.add(frame)
+                DispatchQueue.main.async {
+                    self.keyframeCount += 1
+                    self.highResPending = false
+                }
             }
         }
     }
@@ -86,16 +127,24 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     /// Extrae la malla final, la guarda en la carpeta del escaneo y la devuelve.
     func finish(smoothIterations: UInt32 = 3) async -> (ScanMesh?, URL) {
+        let appleMesh = arSession.currentFrame?.anchors.compactMap { $0 as? ARMeshAnchor } ?? []
         stop()
+        CameraLock.unlock()
+        if !appleMesh.isEmpty {
+            try? AppleMeshExporter.export(anchors: appleMesh, to: folder.appending(path: "malla_arkit_clasificada.obj"))
+        }
         return await withCheckedContinuation { cont in
             queue.async { [self] in
                 let mesh = scanner?.extractMesh(minWeight: 0.5, smoothIterations: smoothIterations)
                 if let mesh {
                     try? mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
-                    try? mesh.export(to: folder.appending(path: "gaussianas_init.ply"), format: .gaussianPLY)
                     try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)
+                    // Semilla de Gaussian Splatting: Brush usa `init.ply` del dataset si existe.
+                    if let recorder {
+                        try? mesh.export(to: recorder.folder.appending(path: "init.ply"), format: .gaussianPLY)
+                    }
                 }
-                try? recorder?.finish(initialPoints: folder.appending(path: "puntos.ply"))
+                try? recorder?.finish()
                 cont.resume(returning: (mesh, folder))
             }
         }
