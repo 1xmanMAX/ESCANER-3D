@@ -201,3 +201,24 @@ Ver [docs/analisis/00_SINTESIS.md](analisis/00_SINTESIS.md): resumen de ~60 repo
 - `TsdfVolume::save/load` (`esc_scanner_save/load`): cada sección se guarda en disco y se recarga
   exactamente igual (test de ida y vuelta).
 - Pendiente: registro global sin pose inicial (FPFH), grafo de poses con GCP, exportación por teselas.
+
+## Proyectos: secciones y jornadas (app)
+
+Flujo (`ios/EscanerApp/Project/`):
+1. **Proyecto** (`Documents/Proyectos/<nombre>/proyecto.json`): resolución y si se guardan fotos.
+2. **Jornada**: una sesión ARKit. Al terminarla se guarda su `ARWorldMap`. La siguiente jornada lo
+   carga como `initialWorldMap`; hasta que ARKit se relocaliza no se fusiona nada. Si no lo consigue
+   (tras 20 s se ofrece "Continuar sin relocalizar"), la jornada queda con marco propio y fuera del
+   conjunto, a la espera del registro global.
+3. **Sección**: "Nueva sección" cierra la actual (malla, nube, `tsdf.bin`, fotos) sin parar ARKit y
+   abre otra con el TSDF vacío: la memoria queda acotada por sección. Conviene empezarla mirando
+   parte de la anterior para que haya solape.
+4. **Alineación** (`SectionAligner`, en segundo plano): ICP contra las secciones anteriores cuya caja
+   envolvente solapa (solo esas se cargan). Se acepta si solape ≥ 20 %, error ≤ 3 vóxeles, geometría
+   no degenerada y corrección ≤ 50 cm / 10°; si no, se conserva la pose de ARKit y se explica el motivo.
+   Esto también cierra bucles entre jornadas relocalizadas.
+5. **Conjunto**: "Ver y exportar el proyecto completo" une todas las secciones con sus
+   transformaciones; desde ahí se georreferencia con GCP y se exporta LAS/PLY/OBJ/USDZ.
+
+Pendiente: grafo de poses global (hoy cada sección se alinea una vez, contra las anteriores),
+registro global para jornadas sin relocalizar, entrenamiento de splats por sección.

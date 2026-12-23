@@ -740,3 +740,66 @@ pub unsafe extern "C" fn esc_icp_align(
     }
     0
 }
+
+/// Une varias mallas aplicando a cada una su transformación (column-major, 16 floats; NULL =
+/// identidad para todas). Devuelve una malla nueva (liberar con `esc_mesh_free`).
+///
+/// # Safety
+/// `meshes` válido para `count` punteros no nulos; `transforms` NULL o `count`×16 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_merge(meshes: *const *const EscMesh, transforms: *const f32, count: u32) -> *mut EscMesh {
+    if meshes.is_null() {
+        return ptr::null_mut();
+    }
+    let list = unsafe { slice::from_raw_parts(meshes, count as usize) };
+    let mut out = Mesh::default();
+    for (i, &m) in list.iter().enumerate() {
+        if m.is_null() {
+            return ptr::null_mut();
+        }
+        let src = unsafe { &(*m).mesh };
+        let t = if transforms.is_null() {
+            Mat4::IDENTITY
+        } else {
+            Mat4::from_cols_slice(unsafe { slice::from_raw_parts(transforms.add(i * 16), 16) })
+        };
+        let base = out.positions.len() as u32;
+        out.positions.extend(src.positions.iter().map(|p| t.transform_point3(glam::Vec3::from(*p)).to_array()));
+        out.normals.extend(src.normals.iter().map(|n| t.transform_vector3(glam::Vec3::from(*n)).normalize_or_zero().to_array()));
+        out.colors.extend_from_slice(&src.colors);
+        out.indices.extend(src.indices.iter().map(|i| i + base));
+    }
+    Box::into_raw(Box::new(EscMesh { mesh: out }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_applies_transforms_and_offsets_indices() {
+        let tri = Mesh {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            colors: vec![[10, 20, 30]; 3],
+            indices: vec![0, 1, 2],
+        };
+        let a = Box::into_raw(Box::new(EscMesh { mesh: tri.clone() }));
+        let b = Box::into_raw(Box::new(EscMesh { mesh: tri }));
+        let t = [Mat4::IDENTITY, Mat4::from_rotation_translation(glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), glam::Vec3::new(5.0, 0.0, 0.0))];
+        let flat: Vec<f32> = t.iter().flat_map(|m| m.to_cols_array()).collect();
+        let list = [a as *const EscMesh, b as *const EscMesh];
+        let m = unsafe { esc_mesh_merge(list.as_ptr(), flat.as_ptr(), 2) };
+        let merged = unsafe { &(*m).mesh };
+        assert_eq!(merged.positions.len(), 6);
+        assert_eq!(merged.indices, vec![0, 1, 2, 3, 4, 5]);
+        let p = merged.positions[4]; // (1,0,0) girado 90° + (5,0,0) = (5,1,0)
+        assert!((p[0] - 5.0).abs() < 1e-6 && (p[1] - 1.0).abs() < 1e-6);
+        assert!((merged.normals[4][2] - 1.0).abs() < 1e-6);
+        unsafe {
+            esc_mesh_free(a);
+            esc_mesh_free(b);
+            esc_mesh_free(m);
+        }
+    }
+}

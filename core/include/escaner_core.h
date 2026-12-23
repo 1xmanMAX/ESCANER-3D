@@ -84,7 +84,11 @@ typedef struct {
     uint32_t iterations;
 } EscIcpResult;
 
+// Une mallas con su transformación (column-major, 16 floats cada una; NULL = identidad).
+EscMesh *esc_mesh_merge(const EscMesh *const *meshes, const float *transforms, uint32_t count);
+
 // Nubes xyz contiguas. initial column-major o NULL. 0 ok, -1 sin convergencia.
+// El objetivo se recorta a la zona de la fuente: se puede pasar todo lo escaneado antes.
 int32_t esc_icp_align(const float *source, uint64_t source_count, const float *target, uint64_t target_count,
                       const float *initial, EscIcpOptions options, EscIcpResult *out);
 

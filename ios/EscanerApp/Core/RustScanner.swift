@@ -20,7 +20,22 @@ final class RustScanner {
         self.voxelSize = voxelSize
     }
 
+    private init(handle: OpaquePointer, voxelSize: Float) {
+        self.handle = handle
+        self.voxelSize = voxelSize
+    }
+
     deinit { esc_scanner_free(handle) }
+
+    /// Guarda el TSDF (persistencia de secciones).
+    func save(to url: URL) throws {
+        if url.path.withCString({ esc_scanner_save(handle, $0) }) != 0 { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    static func load(_ url: URL, voxelSize: Float) -> RustScanner? {
+        guard let h = url.path.withCString({ esc_scanner_load($0) }) else { return nil }
+        return RustScanner(handle: h, voxelSize: voxelSize)
+    }
 
     func reset() { esc_scanner_reset(handle) }
     var blockCount: UInt64 { esc_scanner_block_count(handle) }
@@ -105,7 +120,7 @@ final class RustScanner {
 /// Malla devuelta por Rust. Los buffers viven mientras viva el objeto.
 final class ScanMesh {
     let handle: OpaquePointer
-    fileprivate init(handle: OpaquePointer) { self.handle = handle }
+    init(handle: OpaquePointer) { self.handle = handle }
     deinit { esc_mesh_free(handle) }
 
     var vertexCount: Int { Int(esc_mesh_vertex_count(handle)) }
@@ -126,6 +141,29 @@ final class ScanMesh {
             case .gaussianPLY: "Gaussian Splat inicial (3DGS PLY)"
             }
         }
+    }
+
+    /// Caja envolvente tras aplicar `t` (para saber qué secciones pueden solapar).
+    func bounds(_ t: simd_float4x4 = matrix_identity_float4x4) -> (SIMD3<Float>, SIMD3<Float>) {
+        var lo = SIMD3<Float>(repeating: .infinity), hi = SIMD3<Float>(repeating: -.infinity)
+        let p = positions
+        for i in 0..<vertexCount {
+            let q = t * SIMD4<Float>(p[3 * i], p[3 * i + 1], p[3 * i + 2], 1)
+            lo = simd_min(lo, SIMD3(q.x, q.y, q.z))
+            hi = simd_max(hi, SIMD3(q.x, q.y, q.z))
+        }
+        return (lo, hi)
+    }
+
+    /// Une mallas aplicando a cada una su transformación.
+    static func merge(_ parts: [(ScanMesh, simd_float4x4)]) -> ScanMesh? {
+        guard !parts.isEmpty else { return nil }
+        let handles: [OpaquePointer?] = parts.map { $0.0.handle }
+        var flat: [Float] = []
+        for (_, t) in parts { withUnsafeBytes(of: t) { flat += $0.bindMemory(to: Float.self) } } // column-major
+        let merged: OpaquePointer? = handles.withUnsafeBufferPointer { esc_mesh_merge($0.baseAddress, flat, UInt32(parts.count)) }
+        guard let merged else { return nil }
+        return ScanMesh(handle: merged)
     }
 
     func export(to url: URL, format: Format) throws {
@@ -151,5 +189,32 @@ extension simd_float3x3 {
     /// Intrínsecos de ARKit (columna 2 = cx, cy) reescalados.
     func scaled(sx: Float, sy: Float) -> EscIntrinsics {
         EscIntrinsics(fx: columns.0.x * sx, fy: columns.1.y * sy, cx: columns.2.x * sx, cy: columns.2.y * sy)
+    }
+}
+
+
+/// ICP robusto del núcleo Rust (T · source ≈ target).
+struct ICPResult {
+    let transform: simd_float4x4
+    let fitness: Float
+    let rmse: Float
+    let degenerate: Bool
+    let information: [Double]   // 6x6 fila a fila, para el futuro grafo de poses
+
+    static func align(source: ScanMesh, target: ScanMesh, initial: simd_float4x4, voxel: Float) -> ICPResult? {
+        let opts = EscIcpOptions(voxel_size: max(voxel, 0.01), initial_max_distance: 0.3, max_iterations: 30, levels: 3)
+        var out = EscIcpResult()
+        var ini = initial
+        let rc = withUnsafePointer(to: &ini) { ip in
+            ip.withMemoryRebound(to: Float.self, capacity: 16) { ini16 in
+                esc_icp_align(source.positions.baseAddress, UInt64(source.vertexCount),
+                              target.positions.baseAddress, UInt64(target.vertexCount), ini16, opts, &out)
+            }
+        }
+        guard rc == 0 else { return nil }
+        var t = matrix_identity_float4x4
+        withUnsafeMutableBytes(of: &t) { dst in withUnsafeBytes(of: out.transform) { dst.copyMemory(from: $0) } }
+        let info = withUnsafeBytes(of: out.information) { Array($0.bindMemory(to: Double.self)) }
+        return ICPResult(transform: t, fitness: out.fitness, rmse: out.rmse, degenerate: out.degenerate != 0, information: info)
     }
 }

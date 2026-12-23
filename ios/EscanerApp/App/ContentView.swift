@@ -29,6 +29,20 @@ struct ContentView: View {
                     }
                 }
                 Section {
+                    NavigationLink {
+                        ProjectListView()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Proyectos por secciones y jornadas").font(.headline)
+                                Text("Habitaciones, plantas, edificios: secciones alineadas por ICP, varias jornadas en el mismo sistema de coordenadas y puntos de control.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: "building.2") }
+                    }
+                    .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
+                }
+                Section {
                     Picker("Resolución de vóxel", selection: $settings.quality) {
                         ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
                     }

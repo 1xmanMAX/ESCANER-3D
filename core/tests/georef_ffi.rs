@@ -30,3 +30,4 @@ fn ffi_roundtrip_matches_rust() {
         assert!((out[k] - want[k]).abs() < 1e-6, "{out:?} vs {want:?}");
     }
 }
+

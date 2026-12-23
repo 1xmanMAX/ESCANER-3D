@@ -13,6 +13,12 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     private(set) var memoryMB: Double = 0
     private(set) var trackingMessage = ""
     private(set) var keyframeCount = 0
+    /// Estado del mapa de ARKit (para saber si merece la pena guardar el ARWorldMap).
+    private(set) var mappingStatus: ARFrame.WorldMappingStatus = .notAvailable
+    /// Con mapa de una jornada anterior: true cuando ARKit ya se ha relocalizado en él.
+    private(set) var relocalized: Bool
+    /// Se abandonó la relocalización: esta jornada tiene su propio marco de coordenadas.
+    private(set) var startedWithoutMap = false
 
     private let queue = DispatchQueue(label: "escaner.fusion", qos: .userInitiated)
     private var busy = false
@@ -21,13 +27,22 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     /// PromptDA en el Neural Engine (nil si el modelo no está en el bundle o está desactivado).
     private let enhancer: DepthEnhancer? = ScanSettings.shared.aiDepth ? DepthEnhancer() : nil
     var usesAIDepth: Bool { enhancer != nil }
-    let folder: URL
+    private(set) var folder: URL
+    let recordKeyframes: Bool
+    let voxelSize: Float
+    private var worldMap: ARWorldMap?
 
-    init(voxelSize: Float, recordKeyframes: Bool) {
-        folder = ScanStorage.newScanFolder(prefix: recordKeyframes ? "hibrido" : "lidar")
+    /// `folder` nil = escaneo suelto en Documents/Scans. `worldMap`: mapa de una jornada anterior
+    /// para continuar en el mismo sistema de coordenadas.
+    init(voxelSize: Float, recordKeyframes: Bool, folder: URL? = nil, worldMap: ARWorldMap? = nil) {
+        self.folder = folder ?? ScanStorage.newScanFolder(prefix: recordKeyframes ? "hibrido" : "lidar")
+        self.recordKeyframes = recordKeyframes
+        self.voxelSize = voxelSize
+        self.worldMap = worldMap
+        relocalized = worldMap == nil
         scanner = RustScanner(voxelSize: voxelSize)
-        if recordKeyframes { recorder = KeyframeRecorder(folder: folder.appending(path: "dataset", directoryHint: .isDirectory)) }
         super.init()
+        if recordKeyframes { recorder = KeyframeRecorder(folder: self.folder.appending(path: "dataset", directoryHint: .isDirectory)) }
         arSession.delegate = self
     }
 
@@ -51,6 +66,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         }
         config.environmentTexturing = .none
         let firstRun = !isScanning && framesIntegrated == 0
+        if firstRun, let worldMap { config.initialWorldMap = worldMap }
         arSession.run(config, options: firstRun ? [.resetTracking, .removeExistingAnchors] : [])
         if firstRun { CameraLock.unlock(); CameraLock.lockAfterAutoAdjust() }
         isScanning = true
@@ -65,8 +81,18 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         arSession.pause()
     }
 
+    /// La relocalización no llega: seguir con un marco propio (habrá que alinear la jornada después).
+    func abandonRelocalization() {
+        worldMap = nil
+        relocalized = true
+        startedWithoutMap = true
+        isScanning = false
+        start()
+    }
+
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        guard isScanning else { return }
+        if frame.worldMappingStatus != mappingStatus { mappingStatus = frame.worldMappingStatus }
+        guard isScanning, relocalized else { return }
         if case .normal = frame.camera.trackingState {} else { return } // poses poco fiables: no fusionar
         if busy { framesDropped += 1; return }
         busy = true
@@ -121,6 +147,12 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     }
 
     func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+        // Con initialWorldMap, ARKit queda en .limited(.relocalizing) hasta reconocer el lugar.
+        if case .normal = camera.trackingState, !relocalized { relocalized = true }
+        if !relocalized {
+            trackingMessage = "Relocalizando en el mapa de la jornada anterior: apunta a una zona ya escaneada"
+            return
+        }
         trackingMessage = switch camera.trackingState {
         case .normal: ""
         case .notAvailable: "Seguimiento no disponible"
@@ -130,6 +162,62 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         case .limited(.relocalizing): "Relocalizando…"
         case .limited: "Seguimiento limitado"
         }
+    }
+
+    /// Cierra la sección actual (malla, nube, TSDF y fotos en su carpeta) y, si se da `next`,
+    /// empieza otra sin parar ARKit: mismo sistema de coordenadas, TSDF vacío.
+    func closeSection(next: URL?) async -> ScanMesh? {
+        let wasScanning = isScanning
+        isScanning = false
+        let mesh: ScanMesh? = await withCheckedContinuation { cont in
+            queue.async { [self] in
+                let mesh = saveCurrent()
+                if let next {
+                    scanner?.reset()
+                    recorder = recordKeyframes ? KeyframeRecorder(folder: next.appending(path: "dataset", directoryHint: .isDirectory)) : nil
+                    DispatchQueue.main.sync {
+                        folder = next
+                        framesIntegrated = 0
+                        keyframeCount = 0
+                    }
+                }
+                cont.resume(returning: mesh)
+            }
+        }
+        if next != nil, wasScanning { isScanning = true }
+        return mesh
+    }
+
+    /// Guarda el ARWorldMap (para relocalizar la siguiente jornada). Hilo principal.
+    func saveWorldMap(to url: URL) async -> Bool {
+        await withCheckedContinuation { cont in
+            arSession.getCurrentWorldMap { map, _ in
+                guard let map, let data = try? NSKeyedArchiver.archivedData(withRootObject: map, requiringSecureCoding: true)
+                else { return cont.resume(returning: false) }
+                cont.resume(returning: (try? data.write(to: url, options: .atomic)) != nil)
+            }
+        }
+    }
+
+    static func loadWorldMap(_ url: URL) -> ARWorldMap? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: data)
+    }
+
+    /// En la cola de fusión: guarda malla, nube, TSDF y dataset de la sección actual.
+    private func saveCurrent(smoothIterations: UInt32 = 3) -> ScanMesh? {
+        let mesh = scanner?.extractMesh(minWeight: 0.5, smoothIterations: smoothIterations)
+        if let mesh {
+            try? mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
+            try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)
+            // Semilla de Gaussian Splatting: Brush usa `init.ply` del dataset si existe.
+            if let recorder {
+                try? mesh.export(to: recorder.folder.appending(path: "init.ply"), format: .gaussianPLY)
+            }
+        }
+        try? scanner?.save(to: folder.appending(path: "tsdf.bin"))
+        try? recorder?.finish()
+        return mesh
     }
 
     /// Extrae la malla final, la guarda en la carpeta del escaneo y la devuelve.
@@ -142,16 +230,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         }
         return await withCheckedContinuation { cont in
             queue.async { [self] in
-                let mesh = scanner?.extractMesh(minWeight: 0.5, smoothIterations: smoothIterations)
-                if let mesh {
-                    try? mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
-                    try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)
-                    // Semilla de Gaussian Splatting: Brush usa `init.ply` del dataset si existe.
-                    if let recorder {
-                        try? mesh.export(to: recorder.folder.appending(path: "init.ply"), format: .gaussianPLY)
-                    }
-                }
-                try? recorder?.finish()
+                let mesh = saveCurrent(smoothIterations: smoothIterations)
                 cont.resume(returning: (mesh, folder))
             }
         }

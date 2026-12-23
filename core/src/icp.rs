@@ -209,6 +209,21 @@ pub fn align(source: &[Vec3], target: &[Vec3], initial: Mat4, o: &IcpOptions) ->
         return None;
     }
     let levels = o.levels.clamp(1, 3);
+    // Recorte del objetivo a la zona de la fuente (con margen): en un edificio el objetivo es
+    // todo lo escaneado antes y solo importa lo que puede solapar.
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for p in source {
+        let q = initial.transform_point3(*p);
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    let margin = Vec3::splat(o.initial_max_distance + 3.0 * o.voxel_size * 4.0);
+    let (lo, hi) = (lo - margin, hi + margin);
+    let cropped: Vec<Vec3> = target.iter().copied().filter(|p| p.cmpge(lo).all() && p.cmple(hi).all()).collect();
+    if cropped.len() < 10 {
+        return None;
+    }
+    let target = &cropped[..];
     let mut t = initial.as_dmat4();
     let mut iterations = 0;
     let mut last = None;
