@@ -268,3 +268,89 @@ impl TsdfVolume {
         Some((self.blocks[i].tsdf[li], self.blocks[i].weight[li]))
     }
 }
+
+// ───────────────────────────── Persistencia (secciones en disco) ─────────────────────────────
+
+const MAGIC: &[u8; 8] = b"ESCTSDF1";
+
+impl TsdfVolume {
+    /// Guarda el volumen (bloques con peso > 0) en formato binario little-endian.
+    /// Cabecera: magic, 5×f32 de parámetros, u64 frames, u32 bloques; luego por bloque
+    /// 3×i32 coordenada + tsdf, peso, color (3 canales) y peso de color, cada uno 512×f32.
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut w = std::io::BufWriter::new(std::fs::File::create(path)?);
+        let p = &self.params;
+        w.write_all(MAGIC)?;
+        for v in [p.voxel_size, p.truncation, p.min_depth, p.max_depth, p.max_weight] {
+            w.write_all(&v.to_le_bytes())?;
+        }
+        w.write_all(&self.frames_integrated.to_le_bytes())?;
+        let used: Vec<usize> = (0..self.blocks.len()).filter(|&i| self.blocks[i].weight.iter().any(|&x| x > 0.0)).collect();
+        w.write_all(&(used.len() as u32).to_le_bytes())?;
+        let mut buf = Vec::with_capacity(std::mem::size_of::<Block>() + 12);
+        for i in used {
+            buf.clear();
+            let (b, c) = (&self.blocks[i], self.coords[i]);
+            for v in c.to_array() {
+                buf.extend_from_slice(&v.to_le_bytes());
+            }
+            for arr in [&b.tsdf, &b.weight, &b.color_weight] {
+                arr.iter().for_each(|v| buf.extend_from_slice(&v.to_le_bytes()));
+            }
+            b.color.iter().flatten().for_each(|v| buf.extend_from_slice(&v.to_le_bytes()));
+            w.write_all(&buf)?;
+        }
+        w.flush()
+    }
+
+    pub fn load(path: &std::path::Path) -> std::io::Result<Self> {
+        use std::io::{Error, ErrorKind, Read};
+        let mut r = std::io::BufReader::new(std::fs::File::open(path)?);
+        let mut magic = [0u8; 8];
+        r.read_exact(&mut magic)?;
+        if &magic != MAGIC {
+            return Err(Error::new(ErrorKind::InvalidData, "no es un TSDF de ESCANER-3D"));
+        }
+        let mut f4 = [0u8; 4];
+        let mut rf = |r: &mut std::io::BufReader<std::fs::File>| -> std::io::Result<f32> {
+            r.read_exact(&mut f4)?;
+            Ok(f32::from_le_bytes(f4))
+        };
+        let params = TsdfParams {
+            voxel_size: rf(&mut r)?,
+            truncation: rf(&mut r)?,
+            min_depth: rf(&mut r)?,
+            max_depth: rf(&mut r)?,
+            max_weight: rf(&mut r)?,
+        };
+        let mut u8b = [0u8; 8];
+        r.read_exact(&mut u8b)?;
+        let frames = u64::from_le_bytes(u8b);
+        let mut u4 = [0u8; 4];
+        r.read_exact(&mut u4)?;
+        let n = u32::from_le_bytes(u4) as usize;
+        let mut vol = TsdfVolume::new(params);
+        vol.frames_integrated = frames;
+        let per_block = 12 + 4 * BLOCK_VOXELS * 6;
+        let mut buf = vec![0u8; per_block];
+        for _ in 0..n {
+            r.read_exact(&mut buf)?;
+            let f = |k: usize| f32::from_le_bytes(buf[k..k + 4].try_into().unwrap());
+            let i = |k: usize| i32::from_le_bytes(buf[k..k + 4].try_into().unwrap());
+            let coord = IVec3::new(i(0), i(4), i(8));
+            let idx = vol.get_or_alloc(coord);
+            let b = &mut vol.blocks[idx];
+            let base = 12;
+            for v in 0..BLOCK_VOXELS {
+                b.tsdf[v] = f(base + 4 * v);
+                b.weight[v] = f(base + 4 * (BLOCK_VOXELS + v));
+                b.color_weight[v] = f(base + 4 * (2 * BLOCK_VOXELS + v));
+                for k in 0..3 {
+                    b.color[v][k] = f(base + 4 * (3 * BLOCK_VOXELS + 3 * v + k));
+                }
+            }
+        }
+        Ok(vol)
+    }
+}

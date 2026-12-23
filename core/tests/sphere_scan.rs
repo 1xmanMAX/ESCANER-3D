@@ -54,6 +54,19 @@ fn color_not_biased_by_colorless_frames() {
     assert!(mean_r > 240.0, "color oscurecido: rojo medio {mean_r}");
 }
 
+#[test]
+fn tsdf_save_load_roundtrip() {
+    let vol = scan(0.01);
+    let path = std::env::temp_dir().join("escaner_seccion.tsdf");
+    vol.save(&path).unwrap();
+    let back = TsdfVolume::load(&path).unwrap();
+    let (a, b) = (extract_mesh(&vol, 0.05), extract_mesh(&back, 0.05));
+    assert_eq!(a.positions, b.positions);
+    assert_eq!(a.colors, b.colors);
+    assert_eq!(back.frames_integrated, vol.frames_integrated);
+    let _ = std::fs::remove_file(path);
+}
+
 fn scan(voxel: f32) -> TsdfVolume {
     let k = Intrinsics { fx: 212.0, fy: 212.0, cx: 128.0, cy: 96.0 };
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: voxel, truncation: 4.0 * voxel, ..Default::default() });

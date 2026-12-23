@@ -189,3 +189,15 @@ Ver [docs/analisis/00_SINTESIS.md](analisis/00_SINTESIS.md): resumen de ~60 repo
   "nombre,E,N,H", elegir modelo y EPSG, ver residuos y exportar LAS + informe CSV. Se guarda en `georef.json`.
 - Pendiente: marcadores AprilTag con refinado subpíxel, GCP dentro del grafo de poses (deriva no rígida),
   conversión geodésica propia (ENU ↔ UTM) para proyectos sin coordenadas proyectadas.
+
+## Alineación de secciones (ICP) y persistencia
+
+- `core/src/icp.rs`: ICP punto-a-plano multirresolución (4×, 2×, 1× vóxel) con núcleo Geman-McClure,
+  matriz de información 6×6 para el grafo de poses y detección de degeneración (pasillos).
+  Converge desde 6° y 22 cm de error inicial con 0,05° / 2 mm de error final (test).
+  Lección aprendida en las pruebas: la escala del núcleo robusto no puede salir solo de la
+  mediana de residuos, o descarta como atípicos los pocos elementos que fijan la dirección de
+  deslizamiento (suelo y paredes encajan enseguida y dominan la mediana).
+- `TsdfVolume::save/load` (`esc_scanner_save/load`): cada sección se guarda en disco y se recarga
+  exactamente igual (test de ida y vuelta).
+- Pendiente: registro global sin pose inicial (FPFH), grafo de poses con GCP, exportación por teselas.

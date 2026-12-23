@@ -650,3 +650,93 @@ pub unsafe extern "C" fn esc_mesh_export_las(
         Err(_) => -1,
     }
 }
+
+// ───────────────────────────── Secciones: persistencia e ICP ─────────────────────────────
+
+use crate::icp::{IcpOptions, align};
+
+/// Guarda el TSDF de la sección. 0 ok, -1 error.
+///
+/// # Safety
+/// `s` y `path` válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_scanner_save(s: *const EscScanner, path: *const c_char) -> i32 {
+    if s.is_null() || path.is_null() {
+        return -1;
+    }
+    let Ok(p) = (unsafe { CStr::from_ptr(path) }).to_str() else { return -1 };
+    match unsafe { &(*s).volume }.save(std::path::Path::new(p)) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
+}
+
+/// Carga un TSDF guardado. NULL si falla. Liberar con `esc_scanner_free`.
+///
+/// # Safety
+/// `path` válido.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_scanner_load(path: *const c_char) -> *mut EscScanner {
+    if path.is_null() {
+        return ptr::null_mut();
+    }
+    let Ok(p) = (unsafe { CStr::from_ptr(path) }).to_str() else { return ptr::null_mut() };
+    match TsdfVolume::load(std::path::Path::new(p)) {
+        Ok(volume) => Box::into_raw(Box::new(EscScanner { volume })),
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+#[repr(C)]
+pub struct EscIcpResult {
+    /// Column-major (como simd_float4x4): T · source ≈ target.
+    pub transform: [f32; 16],
+    pub fitness: f32,
+    pub rmse: f32,
+    /// 6×6 fila a fila (ωx ωy ωz tx ty tz).
+    pub information: [f64; 36],
+    pub conditioning: [f32; 2],
+    pub degenerate: u8,
+    pub iterations: u32,
+}
+
+/// Alinea dos nubes (xyz f32 contiguos). `initial` column-major o NULL (identidad).
+/// 0 ok, -1 sin convergencia / pocos puntos.
+///
+/// # Safety
+/// Punteros válidos para los tamaños indicados.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_icp_align(
+    source: *const f32, source_count: u64, target: *const f32, target_count: u64,
+    initial: *const f32, options: IcpOptions, out: *mut EscIcpResult,
+) -> i32 {
+    if source.is_null() || target.is_null() || out.is_null() {
+        return -1;
+    }
+    let to_vec = |p: *const f32, n: u64| -> Vec<glam::Vec3> {
+        unsafe { slice::from_raw_parts(p, n as usize * 3) }.chunks_exact(3).map(glam::Vec3::from_slice).collect()
+    };
+    let (src, tgt) = (to_vec(source, source_count), to_vec(target, target_count));
+    let init = if initial.is_null() {
+        Mat4::IDENTITY
+    } else {
+        Mat4::from_cols_slice(unsafe { slice::from_raw_parts(initial, 16) })
+    };
+    let Some(r) = align(&src, &tgt, init, &options) else { return -1 };
+    let mut info = [0.0; 36];
+    for i in 0..6 {
+        info[i * 6..i * 6 + 6].copy_from_slice(&r.information[i]);
+    }
+    unsafe {
+        *out = EscIcpResult {
+            transform: r.transform.to_cols_array(),
+            fitness: r.fitness,
+            rmse: r.rmse,
+            information: info,
+            conditioning: r.conditioning,
+            degenerate: r.degenerate as u8,
+            iterations: r.iterations,
+        };
+    }
+    0
+}

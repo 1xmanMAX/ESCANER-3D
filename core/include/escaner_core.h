@@ -63,6 +63,31 @@ const uint8_t *esc_mesh_colors(const EscMesh *m);    // RGB por vértice
 const uint32_t *esc_mesh_indices(const EscMesh *m);  // 3 por triángulo
 int32_t esc_mesh_export(const EscMesh *m, const char *path, uint32_t format);
 
+// ───────────── Secciones: persistencia del TSDF y alineación ICP ─────────────
+int32_t esc_scanner_save(const EscScanner *s, const char *path);  // 0 ok
+EscScanner *esc_scanner_load(const char *path);                    // NULL si falla
+
+typedef struct {
+    float voxel_size;            // nivel fino (m); los gruesos usan 2x y 4x. Típico 0.01
+    float initial_max_distance;  // radio de correspondencia inicial (m). Típico 0.3
+    uint32_t max_iterations;     // por nivel. Típico 30
+    uint32_t levels;             // 1..3
+} EscIcpOptions;
+
+typedef struct {
+    float transform[16];      // column-major: T · source ≈ target
+    float fitness;            // fracción de source con correspondencia (≈ solape)
+    float rmse;               // m, punto-a-plano
+    double information[36];   // 6x6 fila a fila (wx wy wz tx ty tz), para el grafo de poses
+    float conditioning[2];    // λmin/λmax traslación, rotación (≈0 = dirección no observable)
+    uint8_t degenerate;       // pasillo, pared plana...: no fiarse de alguna dirección
+    uint32_t iterations;
+} EscIcpResult;
+
+// Nubes xyz contiguas. initial column-major o NULL. 0 ok, -1 sin convergencia.
+int32_t esc_icp_align(const float *source, uint64_t source_count, const float *target, uint64_t target_count,
+                      const float *initial, EscIcpOptions options, EscIcpResult *out);
+
 // ───────────── Georreferenciación con puntos de control (GCP) y LAS ─────────────
 // Marco local = mundo ARKit (m). Se pasa a ENU provisional (E=x, N=-z, U=y) y se estima
 // survey = s·R·enu(local) + t, todo en double (las coordenadas UTM no caben en float).
