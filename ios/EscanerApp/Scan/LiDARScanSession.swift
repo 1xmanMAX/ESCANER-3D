@@ -18,6 +18,9 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     private var busy = false
     private var scanner: RustScanner?
     private var recorder: KeyframeRecorder?
+    /// PromptDA en el Neural Engine (nil si el modelo no está en el bundle o está desactivado).
+    private let enhancer: DepthEnhancer? = ScanSettings.shared.aiDepth ? DepthEnhancer() : nil
+    var usesAIDepth: Bool { enhancer != nil }
     let folder: URL
 
     init(voxelSize: Float, recordKeyframes: Bool) {
@@ -69,7 +72,11 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         busy = true
         queue.async { [weak self] in
             guard let self, let scanner = self.scanner else { return }
-            scanner.integrate(frame)
+            if let enhancer = self.enhancer, let hd = enhancer.enhance(frame) {
+                scanner.integrate(frame, enhanced: hd)
+            } else {
+                scanner.integrate(frame)
+            }
             var added = false
             if let rec = self.recorder, rec.shouldCapture(frame) {
                 if self.highResAvailable {

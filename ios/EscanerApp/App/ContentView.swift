@@ -28,10 +28,13 @@ struct ContentView: View {
                         Text("Este dispositivo no tiene LiDAR: solo están disponibles los modos de fotos e IA.")
                     }
                 }
-                Section("Calidad") {
+                Section {
                     Picker("Resolución de vóxel", selection: $settings.quality) {
                         ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
                     }
+                    Toggle("Profundidad IA (PromptDA, Neural Engine)", isOn: $settings.aiDepth)
+                } header: { Text("Calidad") } footer: {
+                    Text("PromptDA combina la foto con el LiDAR y da profundidad métrica a 1008×756 (el LiDAR solo da 256×192): bordes y detalles finos mucho más precisos, a menor frecuencia de fusión.")
                 }
                 Section {
                     NavigationLink("Ajustes de IA (Gemini)") { AISettingsView() }
@@ -92,7 +95,11 @@ final class ScanSettings {
     var quality: ScanQuality {
         didSet { UserDefaults.standard.set(quality.rawValue, forKey: "quality") }
     }
+    var aiDepth: Bool {
+        didSet { UserDefaults.standard.set(aiDepth, forKey: "aiDepth") }
+    }
     private init() {
+        aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true
         quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard
     }
 }

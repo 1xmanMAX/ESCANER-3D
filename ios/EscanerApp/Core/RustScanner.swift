@@ -27,6 +27,38 @@ final class RustScanner {
     var memoryBytes: UInt64 { esc_scanner_memory_bytes(handle) }
 
     /// Integra un ARFrame con profundidad LiDAR. Devuelve bloques actualizados.
+    /// Integra una profundidad ya mejorada (PromptDA, 1008x756) con el color del frame.
+    @discardableResult
+    func integrate(_ frame: ARFrame, enhanced: DepthEnhancer.Output) -> Int64 {
+        let image = frame.capturedImage
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        let iw = CVPixelBufferGetWidth(image), ih = CVPixelBufferGetHeight(image)
+        return enhanced.depth.withUnsafeBufferPointer { buf in
+            var f = EscDepthFrame()
+            f.depth = buf.baseAddress
+            f.width = UInt32(enhanced.width)
+            f.height = UInt32(enhanced.height)
+            f.depth_stride = UInt32(enhanced.width * 4)
+            f.intrinsics = frame.camera.intrinsics.scaled(sx: Float(enhanced.width) / Float(iw),
+                                                         sy: Float(enhanced.height) / Float(ih))
+            Pose.setCamToWorld(&f, Pose.arkitToOpenCV(frame.camera.transform))
+            setColor(&f, image)
+            return esc_scanner_integrate(handle, &f)
+        }
+    }
+
+    private func setColor(_ f: inout EscDepthFrame, _ image: CVPixelBuffer) {
+        guard CVPixelBufferGetPlaneCount(image) >= 2 else { return }
+        f.color.format = UInt32(ESC_COLOR_YCBCR420)
+        f.color.width = UInt32(CVPixelBufferGetWidth(image))
+        f.color.height = UInt32(CVPixelBufferGetHeight(image))
+        f.color.plane0 = CVPixelBufferGetBaseAddressOfPlane(image, 0).map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) }
+        f.color.plane0_stride = UInt32(CVPixelBufferGetBytesPerRowOfPlane(image, 0))
+        f.color.plane1 = CVPixelBufferGetBaseAddressOfPlane(image, 1).map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) }
+        f.color.plane1_stride = UInt32(CVPixelBufferGetBytesPerRowOfPlane(image, 1))
+    }
+
     @discardableResult
     func integrate(_ frame: ARFrame, minConfidence: ARConfidenceLevel = .medium) -> Int64 {
         guard let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth else { return 0 }
@@ -60,15 +92,7 @@ final class RustScanner {
         f.intrinsics = k
         Pose.setCamToWorld(&f, Pose.arkitToOpenCV(frame.camera.transform))
 
-        if CVPixelBufferGetPlaneCount(image) >= 2 {
-            f.color.format = UInt32(ESC_COLOR_YCBCR420)
-            f.color.width = UInt32(iw)
-            f.color.height = UInt32(ih)
-            f.color.plane0 = CVPixelBufferGetBaseAddressOfPlane(image, 0).map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) }
-            f.color.plane0_stride = UInt32(CVPixelBufferGetBytesPerRowOfPlane(image, 0))
-            f.color.plane1 = CVPixelBufferGetBaseAddressOfPlane(image, 1).map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) }
-            f.color.plane1_stride = UInt32(CVPixelBufferGetBytesPerRowOfPlane(image, 1))
-        }
+        setColor(&f, image)
         return esc_scanner_integrate(handle, &f)
     }
 

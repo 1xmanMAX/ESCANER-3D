@@ -447,3 +447,42 @@ mod train_ffi {
         CANCEL.store(true, Ordering::Relaxed);
     }
 }
+
+// ───────────────────────────── Prompt LiDAR para PromptDA ─────────────────────────────
+
+/// Rellena huecos del mapa LiDAR (in situ) y escribe la versión normalizada [0,1] en `out_normalized`
+/// (w*h floats, sin padding). `depth_stride`/`conf_stride` en bytes; `confidence` puede ser NULL.
+/// Devuelve 0 y el rango en `out_min`/`out_max`; -1 si no hay píxeles válidos.
+///
+/// # Safety
+/// Punteros válidos para las dimensiones indicadas.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_prompt_prepare(
+    depth: *const f32, width: u32, height: u32, depth_stride: u32,
+    confidence: *const u8, conf_stride: u32, min_confidence: u8,
+    out_normalized: *mut f32, out_min: *mut f32, out_max: *mut f32,
+) -> i32 {
+    if depth.is_null() || out_normalized.is_null() || out_min.is_null() || out_max.is_null() || width == 0 || height == 0 {
+        return -1;
+    }
+    let (w, h) = (width as usize, height as usize);
+    let ds = depth_stride as usize / 4;
+    let mut d = vec![0f32; w * h];
+    let mut c = (!confidence.is_null()).then(|| vec![0u8; w * h]);
+    for y in 0..h {
+        let row = unsafe { slice::from_raw_parts(depth.add(y * ds), w) };
+        d[y * w..(y + 1) * w].copy_from_slice(row);
+        if let Some(c) = c.as_mut() {
+            let crow = unsafe { slice::from_raw_parts(confidence.add(y * conf_stride as usize), w) };
+            c[y * w..(y + 1) * w].copy_from_slice(crow);
+        }
+    }
+    let Some((lo, hi)) = crate::depth_prep::fill_and_range(&mut d, w, h, c.as_deref(), min_confidence) else { return -1 };
+    let out = unsafe { slice::from_raw_parts_mut(out_normalized, w * h) };
+    crate::depth_prep::normalize(&d, lo, hi, out);
+    unsafe {
+        *out_min = lo;
+        *out_max = hi;
+    }
+    0
+}

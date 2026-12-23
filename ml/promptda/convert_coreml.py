@@ -64,6 +64,33 @@ class PromptDACoreML(nn.Module):
         return self.m.depth_head(feats, self.ph, self.pw, prompt01)  # [0,1] (sigmoide)
 
 
+def fill_holes(depth: torch.Tensor) -> torch.Tensor:
+    """Rellena píxeles inválidos (<= 0) con el valor válido más cercano (como hará la app en Rust)."""
+    from scipy import ndimage
+
+    d = depth[0, 0].numpy()
+    invalid = d <= 0
+    if not invalid.any():
+        return depth
+    idx = ndimage.distance_transform_edt(invalid, return_distances=False, return_indices=True)
+    return torch.from_numpy(d[tuple(idx)].copy())[None, None]
+
+
+def simulate_fp16(module: nn.Module):
+    """Aproxima el Neural Engine: pesos redondeados a fp16 y activaciones redondeadas tras cada capa."""
+    import copy
+
+    m = copy.deepcopy(module)
+    with torch.no_grad():
+        for p in m.parameters():
+            p.copy_(p.half().float())
+        for b in m.buffers():
+            b.copy_(b.half().float())
+    hooks = [mod.register_forward_hook(lambda _m, _i, o: o.half().float() if torch.is_tensor(o) else o)
+             for mod in m.modules() if len(list(mod.children())) == 0]
+    return m, hooks
+
+
 def normalize_prompt(depth: torch.Tensor, valid_only: bool = True):
     """min/max del prompt. valid_only=True ignora píxeles <= 0 (mejora respecto al original)."""
     flat = depth.reshape(-1)
@@ -99,17 +126,14 @@ def verify(m, wrapped, image, prompt):
               f"(original {t_ref:.1f}s en CPU)")
         assert diff.max() < 1e-4, "el modelo adaptado no coincide con el original"
 
-        half = PromptDACoreML.__new__(PromptDACoreML)  # copia en fp16 para estimar el error del Neural Engine
-        nn.Module.__init__(half)
-        import copy
-        half = copy.deepcopy(wrapped).half()
-        try:
-            o16 = half(image.half(), p01.half()).float() * (hi - lo) + lo
-            e16 = (o16 - ours).abs()
-            rel = (e16 / ours.clamp_min(1e-3)).mean()
-            print(f"[verificación] fp16 vs fp32: max {e16.max()*1000:.2f} mm, error relativo medio {rel*100:.3f} %")
-        except RuntimeError as ex:  # algunas operaciones fp16 no existen en CPU
-            print(f"[verificación] fp16 no evaluable en CPU: {ex}")
+        half, hooks = simulate_fp16(wrapped)
+        o16 = half(image, p01) * (hi - lo) + lo
+        for h in hooks:
+            h.remove()
+        e16 = (o16 - ours).abs()
+        rel = (e16 / ours.clamp_min(1e-3)).mean()
+        print(f"[verificación] fp16 simulado vs fp32: medio {e16.mean()*1000:.2f} mm, p99 "
+              f"{e16.flatten().quantile(0.99)*1000:.2f} mm, error relativo medio {rel*100:.3f} %")
 
         # Mejora: robustez frente a píxeles LiDAR inválidos (ceros).
         holes = prompt.clone()
@@ -118,9 +142,13 @@ def verify(m, wrapped, image, prompt):
         hp_ours, lo_n, hi_n = normalize_prompt(holes, valid_only=True)
         d_orig = wrapped(image, hp_orig) * (hi_o - lo_o) + lo_o
         d_ours = wrapped(image, hp_ours) * (hi_n - lo_n) + lo_n
+        hp_fill, lo_f, hi_f = normalize_prompt(fill_holes(holes), valid_only=True)
+        d_fill = wrapped(image, hp_fill) * (hi_f - lo_f) + lo_f
         e_o = (d_orig - ref).abs().mean() * 1000
         e_n = (d_ours - ref).abs().mean() * 1000
-        print(f"[mejora] con 1 % de píxeles LiDAR inválidos: error medio original {e_o:.1f} mm → corregido {e_n:.1f} mm")
+        e_f = (d_fill - ref).abs().mean() * 1000
+        print(f"[mejora] con 1 % de píxeles LiDAR inválidos, error medio frente a la entrada limpia: "
+              f"original {e_o:.1f} mm → min/max válido {e_n:.1f} mm → + relleno de huecos {e_f:.1f} mm")
     return ref
 
 
@@ -129,10 +157,12 @@ def convert(wrapped, h, w, out: Path, name: str):
 
     ex_img = torch.rand(1, 3, h, w)
     ex_prm = torch.rand(1, 1, *PROMPT_HW)
+    # torch.export fija las formas (estáticas): con jit.trace los tamaños se vuelven operaciones
+    # dinámicas aten::Int que coremltools no resuelve.
     with torch.no_grad():
-        traced = torch.jit.trace(wrapped, (ex_img, ex_prm), check_trace=False)
+        program = torch.export.export(wrapped, (ex_img, ex_prm)).run_decompositions({})
     ml = ct.convert(
-        traced,
+        program,
         convert_to="mlprogram",
         inputs=[
             ct.ImageType(name="image", shape=(1, 3, h, w), scale=1 / 255.0, color_layout=ct.colorlayout.RGB),
@@ -163,6 +193,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--name", default="PromptDA-Small")
     ap.add_argument("--skip-verify", action="store_true")
+    ap.add_argument("--skip-convert", action="store_true")
     a = ap.parse_args()
 
     torch.manual_seed(0)
@@ -174,7 +205,8 @@ def main():
     wrapped = PromptDACoreML(m, a.height, a.width).eval()
     if not a.skip_verify:
         verify(original, wrapped, image, prompt)
-    convert(wrapped, a.height, a.width, a.out, a.name)
+    if not a.skip_convert:
+        convert(wrapped, a.height, a.width, a.out, a.name)
 
 
 if __name__ == "__main__":

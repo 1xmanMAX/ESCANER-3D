@@ -63,6 +63,12 @@ const uint8_t *esc_mesh_colors(const EscMesh *m);    // RGB por vértice
 const uint32_t *esc_mesh_indices(const EscMesh *m);  // 3 por triángulo
 int32_t esc_mesh_export(const EscMesh *m, const char *path, uint32_t format);
 
+// ───────────── Prompt LiDAR para PromptDA ─────────────
+// Rellena huecos (vecino válido más cercano) y normaliza a [0,1] con min/max de píxeles válidos.
+int32_t esc_prompt_prepare(const float *depth, uint32_t width, uint32_t height, uint32_t depth_stride,
+                           const uint8_t *confidence, uint32_t conf_stride, uint8_t min_confidence,
+                           float *out_normalized, float *out_min, float *out_max);
+
 // ───────────── Gaussian Splatting ─────────────
 
 typedef struct EscSplatScene EscSplatScene;

@@ -11,6 +11,7 @@
 //! Las poses de ARKit (y arriba, z hacia atrás) se convierten en Swift.
 
 pub mod camera;
+pub mod depth_prep;
 pub mod ffi;
 pub mod linalg;
 pub mod mesh;

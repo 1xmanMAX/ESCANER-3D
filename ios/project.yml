@@ -16,6 +16,9 @@ targets:
     platform: iOS
     sources:
       - path: EscanerApp
+      # Modelos Core ML generados con ml/build_models.sh (no se versionan: ~50 MB cada uno).
+      - path: Models
+        optional: true
     dependencies:
       - framework: Frameworks/EscanerCore.xcframework
         embed: false

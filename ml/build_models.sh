@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Descarga PromptDA-Small (Apache-2.0) y lo convierte a Core ML en ios/Models/.
+# Funciona en macOS o Linux (la conversión no necesita Xcode). Requiere Python 3.10+.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="${WORK:-$ROOT/ml/.work}"
+mkdir -p "$WORK" "$ROOT/ios/Models"
+
+[ -d "$WORK/venv" ] || python3 -m venv "$WORK/venv"
+. "$WORK/venv/bin/activate"
+pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==2.7.0"
+pip install -q coremltools numpy scipy imageio opencv-python-headless huggingface_hub
+
+[ -d "$WORK/PromptDA" ] || git clone --depth 1 https://github.com/DepthAnything/PromptDA "$WORK/PromptDA"
+CKPT="$WORK/prompt-depth-anything-vits.ckpt"
+[ -f "$CKPT" ] || curl -L -o "$CKPT" https://huggingface.co/depth-anything/prompt-depth-anything-vits/resolve/main/model.ckpt
+
+python "$ROOT/ml/promptda/convert_coreml.py" --promptda-repo "$WORK/PromptDA" --ckpt "$CKPT" \
+  --height 756 --width 1008 --out "$ROOT/ios/Models/PromptDA_S_756x1008.mlpackage"

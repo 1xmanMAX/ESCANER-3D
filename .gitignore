@@ -6,3 +6,4 @@ ios/*.xcodeproj/
 DerivedData/
 .DS_Store
 Secrets.xcconfig
+ios/Models/
