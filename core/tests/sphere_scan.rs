@@ -35,6 +35,25 @@ fn render(cam: Mat4, k: Intrinsics) -> Vec<f32> {
     d
 }
 
+#[test]
+fn color_not_biased_by_colorless_frames() {
+    let k = Intrinsics { fx: 212.0, fy: 212.0, cx: 128.0, cy: 96.0 };
+    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.01, truncation: 0.04, ..Default::default() });
+    let cam = look_at_cv(Vec3::new(0.0, 0.0, 1.0), Vec3::ZERO);
+    let depth = render(cam, k);
+    let red: Vec<u8> = (0..W * H).flat_map(|_| [0u8, 0, 255, 255]).collect();
+    for color in [false, true] {
+        vol.integrate(&DepthFrame {
+            depth: &depth, width: W, height: H, stride: W, confidence: None, min_confidence: 0,
+            intrinsics: k, cam_to_world: cam,
+            color: color.then_some(ColorImage::Bgra8 { data: &red, stride: W * 4, width: W, height: H }),
+        });
+    }
+    let mesh = extract_mesh(&vol, 0.05);
+    let mean_r = mesh.colors.iter().map(|c| c[0] as f32).sum::<f32>() / mesh.vertex_count() as f32;
+    assert!(mean_r > 240.0, "color oscurecido: rojo medio {mean_r}");
+}
+
 fn scan(voxel: f32) -> TsdfVolume {
     let k = Intrinsics { fx: 212.0, fy: 212.0, cx: 128.0, cy: 96.0 };
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: voxel, truncation: 4.0 * voxel, ..Default::default() });

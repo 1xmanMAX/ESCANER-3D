@@ -19,6 +19,9 @@ pub struct Block {
     pub weight: [f32; BLOCK_VOXELS],
     /// Color RGB acumulado (media ponderada), [0,255].
     pub color: [[f32; 3]; BLOCK_VOXELS],
+    /// Peso propio del color: solo cuenta observaciones que aportaron color (si se usara el peso
+    /// del TSDF, las observaciones sin color arrastrarían la media hacia el negro).
+    pub color_weight: [f32; BLOCK_VOXELS],
 }
 
 impl Block {
@@ -27,6 +30,7 @@ impl Block {
             tsdf: [1.0; BLOCK_VOXELS],
             weight: [0.0; BLOCK_VOXELS],
             color: [[0.0; 3]; BLOCK_VOXELS],
+            color_weight: [0.0; BLOCK_VOXELS],
         })
     }
 }
@@ -230,9 +234,16 @@ impl TsdfVolume {
                                     let nu = uf / f.width as f32;
                                     let nv = vf / f.height as f32;
                                     if let Some(rgb) = img.sample_normalized(nu, nv) {
-                                        let c = &mut blk.color[li];
-                                        for k in 0..3 {
-                                            c[k] = (c[k] * w0 + rgb[k] * wi) / wn;
+                                        // Más peso al color cerca de la superficie (menos mezcla con el fondo).
+                                        let wc = wi * (1.0 - t.abs());
+                                        let cw0 = blk.color_weight[li];
+                                        let cwn = cw0 + wc;
+                                        if cwn > 0.0 {
+                                            let c = &mut blk.color[li];
+                                            for k in 0..3 {
+                                                c[k] = (c[k] * cw0 + rgb[k] * wc) / cwn;
+                                            }
+                                            blk.color_weight[li] = cwn.min(p.max_weight);
                                         }
                                     }
                                 }
