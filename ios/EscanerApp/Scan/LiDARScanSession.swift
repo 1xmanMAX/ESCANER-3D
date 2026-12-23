@@ -1,0 +1,103 @@
+import ARKit
+import Foundation
+
+/// Sesión ARKit que alimenta el núcleo Rust con cada frame de profundidad LiDAR.
+/// Los frames se procesan en una cola serie; si va ocupada se descartan (nunca se acumulan ARFrames).
+@Observable
+final class LiDARScanSession: NSObject, ARSessionDelegate {
+    let arSession = ARSession()
+    private(set) var isScanning = false
+    private(set) var framesIntegrated = 0
+    private(set) var framesDropped = 0
+    private(set) var blockCount: UInt64 = 0
+    private(set) var memoryMB: Double = 0
+    private(set) var trackingMessage = ""
+    private(set) var keyframeCount = 0
+
+    private let queue = DispatchQueue(label: "escaner.fusion", qos: .userInitiated)
+    private var busy = false
+    private var scanner: RustScanner?
+    private var recorder: KeyframeRecorder?
+    let folder: URL
+
+    init(voxelSize: Float, recordKeyframes: Bool) {
+        folder = ScanStorage.newScanFolder(prefix: recordKeyframes ? "hibrido" : "lidar")
+        scanner = RustScanner(voxelSize: voxelSize)
+        if recordKeyframes { recorder = KeyframeRecorder(folder: folder) }
+        super.init()
+        arSession.delegate = self
+    }
+
+    func start() {
+        let config = ARWorldTrackingConfiguration()
+        config.frameSemantics = [.smoothedSceneDepth, .sceneDepth]
+        // Formato de vídeo de mayor resolución disponible (mejor color/fotogramas clave).
+        if let best = ARWorldTrackingConfiguration.supportedVideoFormats.max(by: {
+            $0.imageResolution.width < $1.imageResolution.width
+        }) { config.videoFormat = best }
+        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
+            config.sceneReconstruction = .mesh // solo para la vista previa de ARKit
+        }
+        arSession.run(config, options: [.resetTracking, .removeExistingAnchors])
+        isScanning = true
+    }
+
+    func pause() {
+        isScanning = false
+    }
+
+    func stop() {
+        isScanning = false
+        arSession.pause()
+    }
+
+    func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        guard isScanning else { return }
+        if case .normal = frame.camera.trackingState {} else { return } // poses poco fiables: no fusionar
+        if busy { framesDropped += 1; return }
+        busy = true
+        queue.async { [weak self] in
+            guard let self, let scanner = self.scanner else { return }
+            scanner.integrate(frame)
+            let added = self.recorder?.consider(frame) ?? false
+            let blocks = scanner.blockCount
+            let mem = Double(scanner.memoryBytes) / 1_048_576
+            DispatchQueue.main.async {
+                self.framesIntegrated += 1
+                self.blockCount = blocks
+                self.memoryMB = mem
+                if added { self.keyframeCount += 1 }
+                self.busy = false
+            }
+        }
+    }
+
+    func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+        trackingMessage = switch camera.trackingState {
+        case .normal: ""
+        case .notAvailable: "Seguimiento no disponible"
+        case .limited(.excessiveMotion): "Muévete más despacio"
+        case .limited(.insufficientFeatures): "Poca textura: apunta a zonas con detalle"
+        case .limited(.initializing): "Inicializando…"
+        case .limited(.relocalizing): "Relocalizando…"
+        case .limited: "Seguimiento limitado"
+        }
+    }
+
+    /// Extrae la malla final, la guarda en la carpeta del escaneo y la devuelve.
+    func finish(smoothIterations: UInt32 = 3) async -> (ScanMesh?, URL) {
+        stop()
+        return await withCheckedContinuation { cont in
+            queue.async { [self] in
+                let mesh = scanner?.extractMesh(minWeight: 0.5, smoothIterations: smoothIterations)
+                if let mesh {
+                    try? mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
+                    try? mesh.export(to: folder.appending(path: "gaussianas_init.ply"), format: .gaussianPLY)
+                    try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)
+                }
+                try? recorder?.finish(initialPoints: folder.appending(path: "puntos.ply"))
+                cont.resume(returning: (mesh, folder))
+            }
+        }
+    }
+}

@@ -1,0 +1,131 @@
+import ARKit
+import EscanerCore
+import simd
+
+/// Envoltorio Swift del núcleo Rust (fusión TSDF + malla). Úsalo desde una única cola serie.
+final class RustScanner {
+    private let handle: OpaquePointer
+    let voxelSize: Float
+
+    init?(voxelSize: Float, maxDepth: Float = 4.0) {
+        let params = EscTsdfParams(
+            voxel_size: voxelSize,
+            truncation: max(4 * voxelSize, 0.015), // ruido LiDAR ~1 cm: no truncar por debajo
+            min_depth: 0.15,
+            max_depth: maxDepth,
+            max_weight: 128
+        )
+        guard let h = esc_scanner_new(params) else { return nil }
+        handle = h
+        self.voxelSize = voxelSize
+    }
+
+    deinit { esc_scanner_free(handle) }
+
+    func reset() { esc_scanner_reset(handle) }
+    var blockCount: UInt64 { esc_scanner_block_count(handle) }
+    var memoryBytes: UInt64 { esc_scanner_memory_bytes(handle) }
+
+    /// Integra un ARFrame con profundidad LiDAR. Devuelve bloques actualizados.
+    @discardableResult
+    func integrate(_ frame: ARFrame, minConfidence: ARConfidenceLevel = .medium) -> Int64 {
+        guard let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth else { return 0 }
+        let depth = depthData.depthMap
+        let image = frame.capturedImage
+        let conf = depthData.confidenceMap
+
+        CVPixelBufferLockBaseAddress(depth, .readOnly)
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        if let conf { CVPixelBufferLockBaseAddress(conf, .readOnly) }
+        defer {
+            CVPixelBufferUnlockBaseAddress(depth, .readOnly)
+            CVPixelBufferUnlockBaseAddress(image, .readOnly)
+            if let conf { CVPixelBufferUnlockBaseAddress(conf, .readOnly) }
+        }
+
+        let dw = CVPixelBufferGetWidth(depth), dh = CVPixelBufferGetHeight(depth)
+        let iw = CVPixelBufferGetWidth(image), ih = CVPixelBufferGetHeight(image)
+        let k = frame.camera.intrinsics.scaled(sx: Float(dw) / Float(iw), sy: Float(dh) / Float(ih))
+
+        var f = EscDepthFrame()
+        f.depth = CVPixelBufferGetBaseAddress(depth).map { UnsafePointer($0.assumingMemoryBound(to: Float.self)) }
+        f.width = UInt32(dw)
+        f.height = UInt32(dh)
+        f.depth_stride = UInt32(CVPixelBufferGetBytesPerRow(depth))
+        if let conf {
+            f.confidence = CVPixelBufferGetBaseAddress(conf).map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) }
+            f.confidence_stride = UInt32(CVPixelBufferGetBytesPerRow(conf))
+        }
+        f.min_confidence = UInt8(minConfidence.rawValue)
+        f.intrinsics = k
+        Pose.setCamToWorld(&f, Pose.arkitToOpenCV(frame.camera.transform))
+
+        if CVPixelBufferGetPlaneCount(image) >= 2 {
+            f.color.format = UInt32(ESC_COLOR_YCBCR420)
+            f.color.width = UInt32(iw)
+            f.color.height = UInt32(ih)
+            f.color.plane0 = CVPixelBufferGetBaseAddressOfPlane(image, 0).map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) }
+            f.color.plane0_stride = UInt32(CVPixelBufferGetBytesPerRowOfPlane(image, 0))
+            f.color.plane1 = CVPixelBufferGetBaseAddressOfPlane(image, 1).map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) }
+            f.color.plane1_stride = UInt32(CVPixelBufferGetBytesPerRowOfPlane(image, 1))
+        }
+        return esc_scanner_integrate(handle, &f)
+    }
+
+    func extractMesh(minWeight: Float = 0.5, smoothIterations: UInt32 = 3) -> ScanMesh? {
+        guard let m = esc_scanner_extract_mesh(handle, minWeight, smoothIterations) else { return nil }
+        return ScanMesh(handle: m)
+    }
+}
+
+/// Malla devuelta por Rust. Los buffers viven mientras viva el objeto.
+final class ScanMesh {
+    fileprivate let handle: OpaquePointer
+    fileprivate init(handle: OpaquePointer) { self.handle = handle }
+    deinit { esc_mesh_free(handle) }
+
+    var vertexCount: Int { Int(esc_mesh_vertex_count(handle)) }
+    var triangleCount: Int { Int(esc_mesh_triangle_count(handle)) }
+    var positions: UnsafeBufferPointer<Float> { .init(start: esc_mesh_positions(handle), count: vertexCount * 3) }
+    var normals: UnsafeBufferPointer<Float> { .init(start: esc_mesh_normals(handle), count: vertexCount * 3) }
+    var colors: UnsafeBufferPointer<UInt8> { .init(start: esc_mesh_colors(handle), count: vertexCount * 3) }
+    var indices: UnsafeBufferPointer<UInt32> { .init(start: esc_mesh_indices(handle), count: triangleCount * 3) }
+
+    enum Format: UInt32 {
+        case meshPLY = 0, meshOBJ = 1, pointsPLY = 2, gaussianPLY = 3
+        var ext: String { self == .meshOBJ ? "obj" : "ply" }
+        var label: String {
+            switch self {
+            case .meshPLY: "Malla PLY"
+            case .meshOBJ: "Malla OBJ"
+            case .pointsPLY: "Nube de puntos PLY"
+            case .gaussianPLY: "Gaussian Splat inicial (3DGS PLY)"
+            }
+        }
+    }
+
+    func export(to url: URL, format: Format) throws {
+        let r = url.path.withCString { esc_mesh_export(handle, $0, format.rawValue) }
+        if r != 0 { throw CocoaError(.fileWriteUnknown) }
+    }
+}
+
+enum Pose {
+    /// ARKit: cámara con y arriba y z hacia atrás. OpenCV: y abajo, z hacia delante.
+    static func arkitToOpenCV(_ t: simd_float4x4) -> simd_float4x4 {
+        t * simd_float4x4(diagonal: SIMD4<Float>(1, -1, -1, 1))
+    }
+
+    static func setCamToWorld(_ f: inout EscDepthFrame, _ m: simd_float4x4) {
+        withUnsafeMutableBytes(of: &f.cam_to_world) { dst in
+            withUnsafeBytes(of: m) { src in dst.copyMemory(from: src) } // simd es column-major
+        }
+    }
+}
+
+extension simd_float3x3 {
+    /// Intrínsecos de ARKit (columna 2 = cx, cy) reescalados.
+    func scaled(sx: Float, sy: Float) -> EscIntrinsics {
+        EscIntrinsics(fx: columns.0.x * sx, fy: columns.1.y * sy, cx: columns.2.x * sx, cy: columns.2.y * sy)
+    }
+}

@@ -1,0 +1,76 @@
+import SceneKit
+import SwiftUI
+
+/// Visor 3D de la malla de Rust con SceneKit (Metal por debajo).
+struct MeshViewer: UIViewRepresentable {
+    let mesh: ScanMesh
+
+    func makeUIView(context: Context) -> SCNView {
+        let view = SCNView()
+        view.scene = SCNScene()
+        view.allowsCameraControl = true
+        view.autoenablesDefaultLighting = true
+        view.backgroundColor = .systemBackground
+        view.antialiasingMode = .multisampling4X
+        let node = SCNNode(geometry: Self.geometry(mesh))
+        view.scene?.rootNode.addChildNode(node)
+        return view
+    }
+
+    func updateUIView(_ uiView: SCNView, context: Context) {}
+
+    static func geometry(_ m: ScanMesh) -> SCNGeometry {
+        let n = m.vertexCount
+        let pos = SCNGeometrySource(data: Data(buffer: m.positions), semantic: .vertex, vectorCount: n,
+            usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
+        let nrm = SCNGeometrySource(data: Data(buffer: m.normals), semantic: .normal, vectorCount: n,
+            usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
+        let col = SCNGeometrySource(data: Data(buffer: m.colors), semantic: .color, vectorCount: n,
+            usesFloatComponents: false, componentsPerVector: 3, bytesPerComponent: 1, dataOffset: 0, dataStride: 3)
+        let el = SCNGeometryElement(data: Data(buffer: m.indices), primitiveType: .triangles,
+            primitiveCount: m.triangleCount, bytesPerIndex: 4)
+        let g = SCNGeometry(sources: [pos, nrm, col], elements: [el])
+        let mat = SCNMaterial()
+        mat.lightingModel = .physicallyBased
+        mat.roughness.contents = 0.8
+        mat.isDoubleSided = true
+        g.materials = [mat]
+        return g
+    }
+}
+
+struct MeshResultView: View {
+    let result: ScanResult
+    @State private var exported: [URL] = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            MeshViewer(mesh: result.mesh)
+            List {
+                Text("\(result.mesh.vertexCount) vértices · \(result.mesh.triangleCount) triángulos")
+                ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in
+                    Button("Exportar \(f.label)") {
+                        let url = result.folder.appending(path: "export_\(f.rawValue).\(f.ext)")
+                        if (try? result.mesh.export(to: url, format: f)) != nil { exported = [url] }
+                    }
+                }
+                if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent)", item: url) }
+                ShareLink("Compartir carpeta del escaneo", item: result.folder)
+            }
+            .frame(maxHeight: 320)
+        }
+        .navigationTitle("Resultado")
+    }
+}
+
+struct ScanLibraryView: View {
+    @State private var scans = ScanStorage.allScans()
+    var body: some View {
+        List(scans, id: \.self) { url in
+            ShareLink(item: url) { Label(url.lastPathComponent, systemImage: "cube") }
+        }
+        .overlay { if scans.isEmpty { ContentUnavailableView("Sin escaneos", systemImage: "cube.transparent") } }
+        .navigationTitle("Escaneos")
+        .refreshable { scans = ScanStorage.allScans() }
+    }
+}

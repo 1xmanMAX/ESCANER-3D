@@ -1,0 +1,4 @@
+module EscanerCore {
+    header "escaner_core.h"
+    export *
+}

@@ -1,0 +1,92 @@
+import ARKit
+import SwiftUI
+
+struct ContentView: View {
+    @State private var settings = ScanSettings.shared
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(ScanMode.allCases) { mode in
+                        NavigationLink(value: mode) {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(mode.title).font(.headline)
+                                    Text(mode.subtitle).font(.caption).foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: mode.symbol)
+                            }
+                        }
+                        .disabled(!mode.isAvailable)
+                    }
+                } footer: {
+                    if !ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+                        Text("Este dispositivo no tiene LiDAR: solo están disponibles los modos de fotos e IA.")
+                    }
+                }
+                Section("Calidad") {
+                    Picker("Resolución de vóxel", selection: $settings.quality) {
+                        ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
+                    }
+                }
+                Section {
+                    NavigationLink("Ajustes de IA (Gemini)") { AISettingsView() }
+                    NavigationLink("Escaneos guardados") { ScanLibraryView() }
+                }
+            }
+            .navigationTitle("Escáner 3D")
+            .navigationDestination(for: ScanMode.self) { mode in
+                switch mode {
+                case .lidar: LiDARScanView(recordKeyframes: false)
+                case .hybrid: LiDARScanView(recordKeyframes: true)
+                case .photo: PhotoScanView()
+                case .ai: AIGenerateView()
+                }
+            }
+        }
+    }
+}
+
+extension ScanMode {
+    var isAvailable: Bool {
+        switch self {
+        case .lidar, .hybrid: ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
+        case .photo, .ai: true
+        }
+    }
+}
+
+enum ScanQuality: String, CaseIterable, Identifiable {
+    case draft, standard, high, ultra
+    var id: String { rawValue }
+    /// Lado del vóxel en metros.
+    var voxelSize: Float {
+        switch self {
+        case .draft: 0.02
+        case .standard: 0.01
+        case .high: 0.005
+        case .ultra: 0.0025
+        }
+    }
+    var label: String {
+        switch self {
+        case .draft: "Borrador (2 cm) — espacios grandes"
+        case .standard: "Estándar (1 cm)"
+        case .high: "Alta (5 mm) — objetos"
+        case .ultra: "Ultra (2,5 mm) — objetos pequeños, más memoria"
+        }
+    }
+}
+
+@Observable
+final class ScanSettings {
+    static let shared = ScanSettings()
+    var quality: ScanQuality {
+        didSet { UserDefaults.standard.set(quality.rawValue, forKey: "quality") }
+    }
+    private init() {
+        quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard
+    }
+}

@@ -1,0 +1,20 @@
+//! Núcleo de reconstrucción 3D de ESCANER-3D.
+//!
+//! - [`tsdf`]: fusión volumétrica TSDF dispersa (bloques 8³) de mapas de profundidad LiDAR.
+//! - [`surface_nets`]: extracción de malla desde el TSDF (Surface Nets, paralelo).
+//! - [`mesh`]: malla, suavizado Taubin, normales y exportación PLY/OBJ.
+//! - [`pointcloud`]: nube de puntos, voxelizado, filtro estadístico, normales PCA,
+//!   exportación PLY e inicialización de Gaussian Splatting (formato 3DGS).
+//! - [`ffi`]: API C para Swift/iOS.
+//!
+//! Convención de cámara: OpenCV (x derecha, y abajo, z hacia delante).
+//! Las poses de ARKit (y arriba, z hacia atrás) se convierten en Swift.
+
+pub mod camera;
+pub mod ffi;
+pub mod linalg;
+pub mod mesh;
+pub mod pointcloud;
+pub mod spatial;
+pub mod surface_nets;
+pub mod tsdf;

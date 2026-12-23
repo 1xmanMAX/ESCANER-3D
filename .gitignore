@@ -1,0 +1,7 @@
+core/target/
+ios/Frameworks/
+ios/*.xcodeproj/
+*.xcuserstate
+DerivedData/
+.DS_Store
+Secrets.xcconfig
