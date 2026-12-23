@@ -12,6 +12,8 @@
 
 pub mod camera;
 pub mod depth_prep;
+pub mod georef;
+pub mod las;
 pub mod ffi;
 pub mod linalg;
 pub mod mesh;

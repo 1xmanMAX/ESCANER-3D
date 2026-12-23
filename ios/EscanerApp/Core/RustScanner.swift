@@ -104,7 +104,7 @@ final class RustScanner {
 
 /// Malla devuelta por Rust. Los buffers viven mientras viva el objeto.
 final class ScanMesh {
-    fileprivate let handle: OpaquePointer
+    let handle: OpaquePointer
     fileprivate init(handle: OpaquePointer) { self.handle = handle }
     deinit { esc_mesh_free(handle) }
 

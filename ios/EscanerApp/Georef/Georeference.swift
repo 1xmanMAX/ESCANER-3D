@@ -1,0 +1,154 @@
+import EscanerCore
+import Foundation
+import simd
+
+/// Punto de control (GCP) o de comprobación: posición marcada en el escaneo + coordenadas conocidas.
+struct ControlPoint: Codable, Identifiable, Hashable {
+    enum Role: UInt32, Codable, CaseIterable {
+        case control = 0, check = 1, disabled = 2
+        var label: String { ["Control", "Comprobación", "Desactivado"][Int(rawValue)] }
+    }
+    var id = UUID()
+    var name: String
+    var role: Role = .control
+    /// Mundo ARKit (m); nil hasta marcarlo en la malla.
+    var local: SIMD3<Double>?
+    var east: Double?, north: Double?, height: Double?
+
+    var survey: SIMD3<Double>? {
+        guard let east, let north, let height else { return nil }
+        return SIMD3(east, north, height)
+    }
+}
+
+enum GeoModel: UInt32, CaseIterable, Identifiable, Codable {
+    case yaw4 = 0, yawScale5 = 1, rigid6 = 2, similarity7 = 3, auto = 4
+    var id: UInt32 { rawValue }
+    var label: String {
+        switch self {
+        case .yaw4: "4 parámetros (rumbo + traslación)"
+        case .yawScale5: "5 parámetros (+ escala)"
+        case .rigid6: "6 parámetros (rígida 3D)"
+        case .similarity7: "7 parámetros (Helmert)"
+        case .auto: "Automático"
+        }
+    }
+}
+
+struct Accuracy {
+    var count = 0
+    var e = 0.0, n = 0.0, u = 0.0, h = 0.0, d3 = 0.0, max = 0.0
+    init(_ s: EscAccuracyStats) {
+        count = Int(s.count); e = s.rmse_e; n = s.rmse_n; u = s.rmse_u; h = s.rmse_h; d3 = s.rmse_3d; max = s.max_3d
+    }
+}
+
+struct GeorefResult {
+    var transform: EscGeoTransform
+    var control: Accuracy, controlLOO: Accuracy, check: Accuracy
+    /// Por id de punto usado.
+    var residuals: [UUID: (residual: SIMD3<Double>, loo: SIMD3<Double>?, suspect: Bool)]
+
+    var modelLabel: String { GeoModel(rawValue: transform.model)?.label ?? "?" }
+    var scalePPM: Double { (transform.scale - 1) * 1e6 }
+
+    func apply(_ local: SIMD3<Double>) -> SIMD3<Double> {
+        var t = transform
+        var l = [local.x, local.y, local.z], o = [0.0, 0.0, 0.0]
+        esc_georef_apply(&t, &l, &o)
+        return SIMD3(o[0], o[1], o[2])
+    }
+}
+
+enum GeorefError: LocalizedError {
+    case notEnough, degenerate, invalid
+    var errorDescription: String? {
+        switch self {
+        case .notEnough: "Faltan puntos de control con posición y coordenadas (mínimo 2; 3 para 6/7 parámetros)."
+        case .degenerate: "Los puntos de control están alineados: repártelos por la escena."
+        case .invalid: "Datos no válidos."
+        }
+    }
+}
+
+enum Georeferencer {
+    static func solve(_ points: [ControlPoint], model: GeoModel) throws -> GeorefResult {
+        let usable = points.filter { $0.local != nil && $0.survey != nil }
+        let gcps = usable.map { p in
+            EscGcp(local: (p.local!.x, p.local!.y, p.local!.z), survey: (p.survey!.x, p.survey!.y, p.survey!.z),
+                   role: p.role.rawValue)
+        }
+        var report = EscGeorefReport()
+        var res = [EscGcpResidual](repeating: EscGcpResidual(), count: gcps.count)
+        let rc = esc_georef_solve(gcps, UInt32(gcps.count), model.rawValue, &report, &res)
+        switch rc {
+        case 0: break
+        case -1: throw GeorefError.notEnough
+        case -2: throw GeorefError.degenerate
+        default: throw GeorefError.invalid
+        }
+        var map: [UUID: (SIMD3<Double>, SIMD3<Double>?, Bool)] = [:]
+        for (p, r) in zip(usable, res) {
+            let loo = SIMD3(r.leave_one_out.0, r.leave_one_out.1, r.leave_one_out.2)
+            map[p.id] = (SIMD3(r.residual.0, r.residual.1, r.residual.2), loo.x.isNaN ? nil : loo, r.suspect != 0)
+        }
+        return GeorefResult(transform: report.transform, control: Accuracy(report.control),
+                            controlLOO: Accuracy(report.control_loo), check: Accuracy(report.check), residuals: map)
+    }
+
+    /// Importa "nombre,E,N,H" (separador coma, punto y coma o tabulador; ignora cabeceras).
+    static func parseCoordinates(_ text: String) -> [(String, Double, Double, Double)] {
+        text.split(whereSeparator: \.isNewline).compactMap { line in
+            let f = line.split(whereSeparator: { ",;\t ".contains($0) }).map(String.init)
+            guard f.count >= 4, let e = Double(f[1]), let n = Double(f[2]), let h = Double(f[3]) else { return nil }
+            return (f[0], e, n, h)
+        }
+    }
+
+    static func reportCSV(_ points: [ControlPoint], _ r: GeorefResult) -> String {
+        func f(_ v: Double) -> String { String(format: "%.4f", v) }
+        var s = "# modelo,\(r.modelLabel)\n# escala_ppm,\(String(format: "%.1f", r.scalePPM))\n"
+        s += "nombre,rol,E,N,H,dE,dN,dU,d3D,loo_dE,loo_dN,loo_dU,sospechoso\n"
+        for p in points {
+            guard let sv = p.survey, let res = r.residuals[p.id] else { continue }
+            let d = res.residual
+            let loo = res.loo.map { "\(f($0.x)),\(f($0.y)),\(f($0.z))" } ?? ",,"
+            s += "\(p.name.replacingOccurrences(of: ",", with: " ")),\(p.role.label),\(f(sv.x)),\(f(sv.y)),\(f(sv.z)),"
+            s += "\(f(d.x)),\(f(d.y)),\(f(d.z)),\(f(simd_length(d))),\(loo),\(res.suspect ? 1 : 0)\n"
+        }
+        for (name, a) in [("control", r.control), ("control_validacion_cruzada", r.controlLOO), ("comprobacion", r.check)] {
+            s += "# rmse_\(name),n=\(a.count),E=\(f(a.e)),N=\(f(a.n)),U=\(f(a.u)),H=\(f(a.h)),3D=\(f(a.d3)),max=\(f(a.max))\n"
+        }
+        return s
+    }
+}
+
+/// Persistencia en la carpeta del escaneo.
+struct GeorefStore: Codable {
+    var points: [ControlPoint] = []
+    var model: GeoModel = .auto
+    var epsgHorizontal: Int = 0
+    var epsgVertical: Int = 0
+
+    static func url(_ folder: URL) -> URL { folder.appending(path: "georef.json") }
+    static func load(_ folder: URL) -> GeorefStore {
+        (try? JSONDecoder().decode(GeorefStore.self, from: Data(contentsOf: url(folder)))) ?? GeorefStore()
+    }
+    func save(_ folder: URL) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? enc.encode(self).write(to: Self.url(folder), options: .atomic)
+    }
+}
+
+extension ScanMesh {
+    func exportLAS(to url: URL, transform: EscGeoTransform?, epsgHorizontal: Int, epsgVertical: Int, scale: Double = 0.001) throws {
+        let rc: Int32 = url.path.withCString { path in
+            if var t = transform {
+                return esc_mesh_export_las(handle, path, &t, scale, UInt16(epsgHorizontal), UInt16(epsgVertical))
+            }
+            return esc_mesh_export_las(handle, path, nil, scale, UInt16(epsgHorizontal), UInt16(epsgVertical))
+        }
+        if rc != 0 { throw CocoaError(.fileWriteUnknown) }
+    }
+}

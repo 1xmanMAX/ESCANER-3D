@@ -176,3 +176,16 @@ El ID del modelo es configurable en la app (por defecto `gemini-3-pro-image-prev
 ## Análisis de proyectos de referencia
 
 Ver [docs/analisis/00_SINTESIS.md](analisis/00_SINTESIS.md): resumen de ~60 repositorios y diseño del sistema propio (EscDepth, Brush+, secciones/jornadas, GCP).
+
+## Georreferenciación con puntos de control (GCP)
+
+- Rust `core/src/georef.rs` (f64 en CPU): marco ARKit → ENU provisional (E=x, N=−z, U=y) →
+  `survey = s·R·enu + t`. Modelos 4 (rumbo + traslación, usa la gravedad de ARKit), 5 (+ escala, absorbe
+  el factor de escala UTM), 6 (rígida) y 7 (Helmert, método de Horn). Automático: 4 con 2 controles, 5 con ≥ 3.
+- Informe con tres precisiones: ajuste de controles (optimista), **validación cruzada dejando uno
+  fuera** y **puntos de comprobación** (la precisión real). Detección de GCP erróneos.
+- `core/src/las.rs`: LAS 1.2 XYZ+RGB, escala 1 mm, offset entero, CRS por EPSG (validado con laspy/pyproj).
+- App: `Georef/GeoreferenceView.swift`: tocar la malla para situar cada punto, teclear o importar
+  "nombre,E,N,H", elegir modelo y EPSG, ver residuos y exportar LAS + informe CSV. Se guarda en `georef.json`.
+- Pendiente: marcadores AprilTag con refinado subpíxel, GCP dentro del grafo de poses (deriva no rígida),
+  conversión geodésica propia (ENU ↔ UTM) para proyectos sin coordenadas proyectadas.

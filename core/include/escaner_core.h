@@ -63,6 +63,49 @@ const uint8_t *esc_mesh_colors(const EscMesh *m);    // RGB por vértice
 const uint32_t *esc_mesh_indices(const EscMesh *m);  // 3 por triángulo
 int32_t esc_mesh_export(const EscMesh *m, const char *path, uint32_t format);
 
+// ───────────── Georreferenciación con puntos de control (GCP) y LAS ─────────────
+// Marco local = mundo ARKit (m). Se pasa a ENU provisional (E=x, N=-z, U=y) y se estima
+// survey = s·R·enu(local) + t, todo en double (las coordenadas UTM no caben en float).
+typedef struct {
+    double local[3];   // posición medida en el escaneo (mundo ARKit)
+    double survey[3];  // E, N, H conocidas en el CRS del proyecto
+    uint32_t role;     // 0 control, 1 comprobación, 2 desactivado
+} EscGcp;
+
+typedef struct {
+    uint32_t model;    // 0 Yaw4, 1 YawScale5, 2 Rigid6, 3 Similarity7
+    double scale;
+    double rotation[9]; // fila a fila
+    double translation[3];
+} EscGeoTransform;
+
+typedef struct {
+    double residual[3];       // survey - predicho (E, N, U)
+    double leave_one_out[3];  // NaN si no aplica
+    uint8_t suspect;
+} EscGcpResidual;
+
+typedef struct {
+    uint32_t count;
+    double rmse_e, rmse_n, rmse_u, rmse_h, rmse_3d, max_3d;
+} EscAccuracyStats;
+
+typedef struct {
+    EscGeoTransform transform;
+    EscAccuracyStats control;      // residuos de ajuste (optimista)
+    EscAccuracyStats control_loo;  // validación cruzada dejando uno fuera
+    EscAccuracyStats check;        // puntos de comprobación: precisión real
+} EscGeorefReport;
+
+// model: 0..3 o 4 = automático (Yaw4 con 2 controles, YawScale5 con >= 3).
+// Devuelve 0 ok, -1 pocos controles, -2 degenerado (colineales), -3 argumentos inválidos.
+int32_t esc_georef_solve(const EscGcp *gcps, uint32_t count, uint32_t model,
+                         EscGeorefReport *out, EscGcpResidual *out_residuals /* NULL o count */);
+void esc_georef_apply(const EscGeoTransform *t, const double local[3], double out[3]);
+// LAS 1.2 XYZ+RGB; transform NULL = local. scale 0 = 1 mm. EPSG 0 = sin CRS.
+int32_t esc_mesh_export_las(const EscMesh *m, const char *path, const EscGeoTransform *transform,
+                            double scale, uint16_t epsg_horizontal, uint16_t epsg_vertical);
+
 // ───────────── Prompt LiDAR para PromptDA ─────────────
 // Rellena huecos (vecino válido más cercano) y normaliza a [0,1] con min/max de píxeles válidos.
 int32_t esc_prompt_prepare(const float *depth, uint32_t width, uint32_t height, uint32_t depth_stride,

@@ -486,3 +486,167 @@ pub unsafe extern "C" fn esc_prompt_prepare(
     }
     0
 }
+
+// ───────────────────────────── Georreferenciación (GCP) y LAS ─────────────────────────────
+
+use crate::georef::{AccuracyStats, GcpRole, GeoTransform, GeorefError, Model};
+use glam::{DMat3, DVec3};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EscGcp {
+    /// Posición en el escaneo (mundo ARKit, m).
+    pub local: [f64; 3],
+    /// Coordenadas conocidas E, N, H en el CRS del proyecto.
+    pub survey: [f64; 3],
+    /// 0 control, 1 comprobación, 2 desactivado.
+    pub role: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EscGeoTransform {
+    /// Modelo efectivamente usado (0 Yaw4, 1 YawScale5, 2 Rigid6, 3 Similarity7).
+    pub model: u32,
+    pub scale: f64,
+    /// Fila a fila; se aplica sobre ENU provisional (E=x, N=−z, U=y del mundo ARKit).
+    pub rotation: [f64; 9],
+    pub translation: [f64; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EscGcpResidual {
+    pub residual: [f64; 3],
+    /// NaN si no aplica.
+    pub leave_one_out: [f64; 3],
+    pub suspect: u8,
+}
+
+#[repr(C)]
+pub struct EscGeorefReport {
+    pub transform: EscGeoTransform,
+    pub control: AccuracyStats,
+    pub control_loo: AccuracyStats,
+    pub check: AccuracyStats,
+}
+
+impl From<&EscGeoTransform> for GeoTransform {
+    fn from(t: &EscGeoTransform) -> Self {
+        let model = match t.model {
+            0 => Model::Yaw4,
+            1 => Model::YawScale5,
+            2 => Model::Rigid6,
+            _ => Model::Similarity7,
+        };
+        GeoTransform {
+            model,
+            scale: t.scale,
+            rotation: DMat3::from_cols_array(&t.rotation).transpose(),
+            translation: DVec3::from_array(t.translation),
+        }
+    }
+}
+
+/// Resuelve la transformación local → CRS. `model`: 0..3 como `EscGeoTransform.model`, 4 = automático.
+/// `out_residuals` (puede ser NULL) recibe `count` entradas. Devuelve 0 ok, -1 pocos controles,
+/// -2 geometría degenerada (colineales), -3 argumentos inválidos.
+///
+/// # Safety
+/// `gcps` válido para `count` elementos; `out_residuals` NULL o válido para `count`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_georef_solve(
+    gcps: *const EscGcp, count: u32, model: u32, out: *mut EscGeorefReport, out_residuals: *mut EscGcpResidual,
+) -> i32 {
+    if gcps.is_null() || out.is_null() || model > 4 {
+        return -3;
+    }
+    let input = unsafe { slice::from_raw_parts(gcps, count as usize) };
+    let list: Vec<crate::georef::Gcp> = input
+        .iter()
+        .enumerate()
+        .map(|(i, g)| crate::georef::Gcp {
+            name: format!("{i}"),
+            role: match g.role {
+                0 => GcpRole::Control,
+                1 => GcpRole::Check,
+                _ => GcpRole::Disabled,
+            },
+            local: DVec3::from_array(g.local),
+            survey: DVec3::from_array(g.survey),
+        })
+        .collect();
+    let model = [Model::Yaw4, Model::YawScale5, Model::Rigid6, Model::Similarity7, Model::Auto][model as usize];
+    let report = match crate::georef::solve(&list, model) {
+        Ok(r) => r,
+        Err(GeorefError::NotEnoughControl { .. }) => return -1,
+        Err(GeorefError::Degenerate) => return -2,
+    };
+    let t = &report.transform;
+    unsafe {
+        *out = EscGeorefReport {
+            transform: EscGeoTransform {
+                model: t.model as u32,
+                scale: t.scale,
+                rotation: t.rotation.transpose().to_cols_array(),
+                translation: t.translation.to_array(),
+            },
+            control: report.control,
+            control_loo: report.control_loo,
+            check: report.check,
+        };
+        if !out_residuals.is_null() {
+            let dst = slice::from_raw_parts_mut(out_residuals, count as usize);
+            for (d, r) in dst.iter_mut().zip(&report.residuals) {
+                *d = EscGcpResidual {
+                    residual: r.residual.to_array(),
+                    leave_one_out: r.leave_one_out.map_or([f64::NAN; 3], |v| v.to_array()),
+                    suspect: r.suspect as u8,
+                };
+            }
+        }
+    }
+    0
+}
+
+/// Aplica la transformación a un punto local (mundo ARKit) → CRS.
+///
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_georef_apply(t: *const EscGeoTransform, local: *const f64, out: *mut f64) {
+    if t.is_null() || local.is_null() || out.is_null() {
+        return;
+    }
+    let tr = GeoTransform::from(unsafe { &*t });
+    let p = tr.apply(DVec3::from_slice(unsafe { slice::from_raw_parts(local, 3) }));
+    unsafe { slice::from_raw_parts_mut(out, 3).copy_from_slice(&p.to_array()) };
+}
+
+/// Exporta los vértices de la malla a LAS 1.2 (XYZ+RGB). `transform` NULL = coordenadas locales
+/// (ENU provisional). `scale` 0 = 1 mm. EPSG 0 = sin CRS. Devuelve 0 ok, -1 error.
+///
+/// # Safety
+/// `m` y `path` válidos; `transform` NULL o válido.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_export_las(
+    m: *const EscMesh, path: *const c_char, transform: *const EscGeoTransform, scale: f64,
+    epsg_horizontal: u16, epsg_vertical: u16,
+) -> i32 {
+    if m.is_null() || path.is_null() {
+        return -1;
+    }
+    let mesh = unsafe { &(*m).mesh };
+    let Ok(path) = (unsafe { CStr::from_ptr(path) }).to_str() else { return -1 };
+    let tr = if transform.is_null() { GeoTransform::identity() } else { GeoTransform::from(unsafe { &*transform }) };
+    let pts: Vec<[f64; 3]> = mesh
+        .positions
+        .iter()
+        .map(|p| tr.apply(DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64)).to_array())
+        .collect();
+    let opts = crate::las::LasOptions { scale, epsg_horizontal, epsg_vertical };
+    match crate::las::write_las(std::path::Path::new(path), &pts, Some(&mesh.colors), &opts) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
+}

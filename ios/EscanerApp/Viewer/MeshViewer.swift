@@ -60,6 +60,13 @@ struct MeshResultView: View {
                     scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(result.mesh)))
                     if scene.write(to: url, options: nil, delegate: nil, progressHandler: nil) { exported = [url] }
                 }
+                Button("Exportar nube LAS (coordenadas locales)") {
+                    let url = result.folder.appending(path: "nube_local.las")
+                    if (try? result.mesh.exportLAS(to: url, transform: nil, epsgHorizontal: 0, epsgVertical: 0)) != nil { exported = [url] }
+                }
+                NavigationLink("Georreferenciar con puntos de control") {
+                    GeoreferenceView(mesh: result.mesh, folder: result.folder)
+                }
                 if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent)", item: url) }
                 ShareLink("Compartir carpeta del escaneo", item: result.folder)
                 if ScanFolder(url: result.folder).hasDataset {
