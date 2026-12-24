@@ -192,6 +192,20 @@ final class ScanMesh {
         return esc_mesh_remove_loose(handle, fraction, &n).map { (ScanMesh(handle: $0), Int(n)) }
     }
 
+    /// Altura del suelo o de la base: la más repetida en la mitad baja de la malla, no el punto más bajo,
+    /// que suele ser ruido.
+    var baseHeight: Float {
+        let (lo, hi) = bounds(), p = positions, bin: Float = 0.01
+        guard vertexCount > 0 else { return 0 }
+        var sum = [Float](repeating: 0, count: Int(max(hi.y - lo.y, 0) / 2 / bin) + 1), n = [Int](repeating: 0, count: sum.count)
+        for i in 0..<vertexCount {
+            let y = p[i * 3 + 1], k = Int((y - lo.y) / bin)
+            if k < n.count { n[k] += 1; sum[k] += y }
+        }
+        let k = n.indices.max { n[$0] < n[$1] }!
+        return n[k] > 0 ? sum[k] / Float(n[k]) : lo.y
+    }
+
     /// Volumen entre la malla y el plano horizontal a la altura `base`.
     func volume(base: Float) -> EscVolume {
         var v = EscVolume()

@@ -177,9 +177,13 @@ struct GeoreferenceView: View {
             Picker("Modelo", selection: $store.model) {
                 ForEach(GeoModel.allCases) { Text($0.label).tag($0) }
             }
-            HStack {
-                TextField("EPSG horizontal (p. ej. 25830)", value: $store.epsgHorizontal, format: .number.grouping(.never))
-                TextField("EPSG vertical", value: $store.epsgVertical, format: .number.grouping(.never))
+            Group {
+                LabeledContent("EPSG horizontal (p. ej. 25830)") {
+                    TextField("0", value: $store.epsgHorizontal, format: .number.grouping(.never)).multilineTextAlignment(.trailing)
+                }
+                LabeledContent("EPSG vertical (0 = ninguno)") {
+                    TextField("0", value: $store.epsgVertical, format: .number.grouping(.never)).multilineTextAlignment(.trailing)
+                }
             }
             .keyboardType(.numberPad)
             Button("Calcular", action: changed)

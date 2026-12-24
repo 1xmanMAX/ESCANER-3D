@@ -25,8 +25,14 @@ struct MeshViewer: UIViewRepresentable {
             usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
         let nrm = SCNGeometrySource(data: Data(buffer: m.normals), semantic: .normal, vectorCount: n,
             usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
-        let col = SCNGeometrySource(data: Data(buffer: m.colors), semantic: .color, vectorCount: n,
-            usesFloatComponents: false, componentsPerVector: 3, bytesPerComponent: 1, dataOffset: 0, dataStride: 3)
+        // SceneKit no normaliza los colores de 8 bits (salen saturados) y los espera en espacio lineal.
+        let linear = (0..<256).map { v -> Float in
+            let c = Float(v) / 255
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let rgb = m.colors.map { linear[Int($0)] }
+        let col = SCNGeometrySource(data: rgb.withUnsafeBufferPointer { Data(buffer: $0) }, semantic: .color, vectorCount: n,
+            usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
         let el = SCNGeometryElement(data: Data(buffer: m.indices), primitiveType: .triangles,
             primitiveCount: m.triangleCount, bytesPerIndex: 4)
         let g = SCNGeometry(sources: [pos, nrm, col], elements: [el])

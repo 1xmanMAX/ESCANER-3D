@@ -56,7 +56,7 @@ struct MeshToolsView: View {
         }
         .navigationTitle("Medir y recortar")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { refreshBounds(); base = bounds.lo.y; updateVolume() }
+        .onAppear { refreshBounds(); base = mesh.baseHeight; updateVolume() }
         .onChange(of: tool) { note = ""; if tool == .volume { updateVolume() } }
         .onChange(of: yaw) { refreshBounds() }
     }
