@@ -11,8 +11,8 @@ from model import fill_holes
 from promptda.promptda import PromptDA
 h, w = 756, 1008
 b = ProceduralRooms(3, h, w, seed=5, train=False)[0]
-img = b["image"][None]; lid = fill_holes(b["lidar"][None], b["lidar"][None] > 0)
-prm = (lid - lid.min()) / (lid.max() - lid.min())
+img = b["image"][None].contiguous().clone(); lid = fill_holes(b["lidar"][None], b["lidar"][None] > 0)
+prm = ((lid - lid.min()) / (lid.max() - lid.min())).contiguous().clone()
 
 class Parts(PromptDACoreML):
     def forward(self, image, prompt):

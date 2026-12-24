@@ -12,6 +12,14 @@ xcrun simctl boot "$DEV" 2>/dev/null; xcrun simctl bootstatus "$DEV" -b >/dev/nu
 xcrun simctl install "$DEV" "$APP"
 xcrun simctl privacy "$DEV" grant camera "$ID" 2>/dev/null
 fallos=0
+# Si no arranca ni la primera, explicar por qué y parar.
+if ! xcrun simctl launch "$DEV" "$ID" -demo inicio; then
+  plutil -p "$APP/Info.plist"; ls -la "$APP"; file "$APP"/Escaner3D*; codesign -dv "$APP" 2>&1 | head -8
+  xcrun simctl spawn "$DEV" log show --last 3m --style compact --predicate 'eventMessage CONTAINS[c] "escaner3d"' \
+    | grep -iE "denied|deny|fail|error|invalid|unable|crash|dyld|exit|reason" | cut -c1-400 | tail -40
+  cp ~/Library/Logs/DiagnosticReports/Escaner3D*.ips "$OUT"/ 2>/dev/null
+  exit 1
+fi
 for s in inicio resultado distancia area volumen recortar georef proyectos proyecto conjunto splat entrenar escaneos ajustes_ia comprobar foto ia; do
   xcrun simctl launch --terminate-running-process --stdout="$OUT/$s.log" --stderr="$OUT/$s.err" "$DEV" "$ID" -demo "$s" >/dev/null || echo "no arranca: $s"
   sleep "${ESPERA:-9}"
