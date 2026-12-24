@@ -1,5 +1,21 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 · EscDepth sobreajusta: puede aprender (tarea 2)
+
+4 habitaciones, 1.200 pasos, lote 2, 252×336, ritmos 2e-5 (ViT) / 2e-4 (decoder) / 1e-3 (capas nuevas), 40 min en CPU:
+
+| Paso | Error medio | Mediana | p95 | Bordes |
+|---|---|---|---|---|
+| LiDAR ampliado | 22,5 mm | 12,4 | 63,2 | 134,5 |
+| 0 | 18,0 mm | 9,0 | 52,5 | 125,4 |
+| 200 | 13,6 mm | 4,9 | 44,1 | 115,7 |
+| 400 | 7,9 mm | 2,9 | 23,6 | 58,1 |
+| 800 | 4,6 mm | 1,8 | 14,5 | 26,6 |
+| 1.200 | 3,7 mm | 1,4 | 12,3 | 21,0 |
+
+Es memorización de 4 escenas sintéticas: prueba que modelo, pérdida y datos funcionan, no la precisión que tendrá.
+En marcha: la malla desde splats frente a la del TSDF; después, entrenamiento con habitaciones siempre nuevas.
+
 ## 2026-12-24 · EscDepth: por qué no aprendía y exportación a Core ML (tarea 2, en curso)
 
 Prueba: entrenar y evaluar con las mismas 4 habitaciones (`train.py --sobreajustar 4`), 300 pasos, 252×336, lote 2.
