@@ -7,7 +7,8 @@ kernel void laplacian_variance(texture2d<float, access::read> luma [[texture(0)]
                                device atomic_float *sums [[buffer(0)]],  // [Σ|L|, ΣL²]
                                uint2 gid [[thread_position_in_grid]],
                                uint tid [[thread_index_in_threadgroup]],
-                               uint tcount [[threads_per_threadgroup]]) {
+                               uint2 tsize [[threads_per_threadgroup]]) {
+    uint tcount = tsize.x * tsize.y;
     threadgroup float2 partial[256];
     float2 v = float2(0);
     uint w = luma.get_width(), h = luma.get_height();

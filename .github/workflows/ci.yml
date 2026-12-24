@@ -46,4 +46,4 @@ jobs:
           set -o pipefail
           xcodebuild -project Escaner3D.xcodeproj -scheme Escaner3D -configuration Debug \
             -destination 'generic/platform=iOS' -derivedDataPath DerivedData \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee xcodebuild.log | grep -E "error:|warning: .*(EscanerApp|unre)|BUILD|Undefined|ld:" | sort -u
+            CODE_SIGNING_ALLOWED=NO -IDEBuildingContinueBuildingAfterErrors=YES build 2>&1 | tee xcodebuild.log | grep -E "error:|warning: .*(EscanerApp|unre)|BUILD|Undefined|ld:" | sort -u
