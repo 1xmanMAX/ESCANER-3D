@@ -2,10 +2,10 @@
 
 Parte de PromptDA-S (Apache-2.0) y cambia lo que el análisis señaló (docs/analisis/00_SINTESIS.md §3.1):
 - Prompt de 5 canales: LiDAR, confianza, máscara, TSDF proyectado y su máscara (antes solo LiDAR).
-- ViT a media resolución + rama convolucional ligera a resolución completa para los bordes: la
-  atención cuesta ~16 veces menos que en PromptDA a 756×1008.
-- Salida = LiDAR ampliado + corrección en log-profundidad: empieza igual que el LiDAR, puede salir de
-  su rango y no depende del mínimo y máximo del fotograma.
+- Conserva entera la red de PromptDA (ViT a resolución completa, cabeza y normalización), que ya sabe poner
+  los bordes, y corrige su nivel de profundidad con el sensor (combine_log).
+- Salida = esa combinación + una corrección en log-profundidad que empieza en cero: sin entrenar ya da el
+  resultado de combinar.py, y el entrenamiento solo puede partir de ahí.
 - Confianza calibrada (peso para el TSDF) y normales (guía para los splats).
 
 Formas fijas y solo operaciones que admite el Neural Engine."""
@@ -28,7 +28,7 @@ def make_prompt(lidar, conf, tsdf):
     any_depth = torch.where(valid, lidar, tsdf)
     med = torch.stack([d[d > 0].median() if (d > 0).any() else d.new_tensor(1.0) for d in any_depth]).view(b, 1, 1, 1)
     rel = lambda d, m: torch.where(m, torch.log(d.clamp_min(1e-3) / med), torch.zeros_like(d))
-    lid = fill_holes(rel(lidar, valid), valid)
+    lid = fill_holes(rel(any_depth, any_depth > 0), any_depth > 0)
     return torch.cat([lid, conf.float() / 2, valid.float(), rel(tsdf, seen), seen.float()], 1), med.log()
 
 
@@ -49,6 +49,27 @@ def conv(i, o, k=3, s=1):
     return nn.Conv2d(i, o, k, s, k // 2)
 
 
+def _blur(x, s):
+    r = int(3 * s)
+    k = torch.exp(-torch.arange(-r, r + 1, device=x.device).float() ** 2 / (2 * s * s))
+    k = (k / k.sum()).to(x.dtype)
+    return F.conv2d(F.conv2d(x, k.view(1, 1, 1, -1), padding=(0, r)), k.view(1, 1, -1, 1), padding=(r, 0))
+
+
+def combine_log(d, ref, ok, sigma=6.0, t=0.03):
+    """Bordes de la red y nivel de profundidad del sensor, todo en log-profundidad: d (B,1,H,W) de la red;
+    ref (B,1,192,256) medida y ok su validez. Corrige la baja frecuencia y nada cerca de los bordes.
+    Sin interpolación "area": con un factor no entero no existe en Core ML."""
+    n = max(1, d.shape[-2] // ref.shape[-2])
+    low = F.interpolate(F.avg_pool2d(d, n), ref.shape[-2:], mode="bilinear", align_corners=False)
+    err = ref - low
+    jump = F.max_pool2d(low, 5, 1, 2) + F.max_pool2d(-low, 5, 1, 2)
+    w = ok * (jump < 0.05).to(d.dtype) * (err.abs() < 4 * t).to(d.dtype) / (1 + (err / t) ** 2)
+    den = _blur(w, sigma)
+    fix = _blur(err * w, sigma) / den.clamp_min(1e-3) * (den > 1e-3).to(d.dtype)
+    return d + F.interpolate(fix, d.shape[-2:], mode="bilinear", align_corners=False)
+
+
 class EscDepth(nn.Module):
     def __init__(self, promptda_repo: str, ckpt: str | None = None, height=756, width=1008, encoder="vits"):
         super().__init__()
@@ -60,15 +81,13 @@ class EscDepth(nn.Module):
         self.vit, self.dpt = base.pretrained, base.depth_head
         self.layer_idxs, feats = base.model_config["layer_idxs"], base.model_config["features"]
         self.h, self.w = height, width
-        self.ph, self.pw = height // 2 // PATCH, width // 2 // PATCH
+        self.ph, self.pw = height // PATCH, width // PATCH
         self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))
         self.register_buffer("std", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1))
 
         # Embedding posicional a la resolución fija (sin interpolación bicúbica dentro del grafo).
-        with torch.no_grad():
-            dummy = torch.zeros(1, 1 + self.ph * self.pw, self.vit.pos_embed.shape[-1])
-            pe = self.vit.interpolate_pos_encoding(dummy, height // 2, width // 2).clone()
-        self.register_buffer("pos_embed_fixed", pe)
+        self._interp_pos = self.vit.interpolate_pos_encoding
+        self.register_buffer("pos_embed_fixed", self._pos_embed())
         self.vit.interpolate_pos_encoding = lambda x, w, h: self.pos_embed_fixed
 
         # Ampliar la entrada del prompt de 1 a 5 canales: los nuevos empiezan a cero.
@@ -80,7 +99,6 @@ class EscDepth(nn.Module):
                 new.weight[:, :1] = old.weight
                 new.bias.copy_(old.bias)
             r.resConfUnit_depth[0] = new
-        del self.dpt.scratch.output_conv2
 
         self.detail1 = nn.Sequential(conv(3, 16), nn.ReLU(), conv(16, 16), nn.ReLU())
         self.detail2 = nn.Sequential(conv(16, 32, s=2), nn.ReLU(), conv(32, 32), nn.ReLU())
@@ -92,20 +110,38 @@ class EscDepth(nn.Module):
         # Confianza inicial alta y normal inicial mirando a la cámara.
         self.head.bias.data[1], self.head.bias.data[4] = 1.0, -1.0
 
+    @torch.no_grad()
+    def _pos_embed(self):
+        dummy = torch.zeros(1, 1 + self.ph * self.pw, self.vit.pos_embed.shape[-1], device=self.vit.pos_embed.device)
+        return self._interp_pos(dummy, self.h, self.w).clone()
+
+    def load_weights(self, sd):
+        """Carga unos pesos entrenados a cualquier resolución: el embedding posicional se recalcula con ellos."""
+        r = self.load_state_dict({k: v for k, v in sd.items() if k != "pos_embed_fixed"}, strict=False)
+        assert set(r.missing_keys) <= {"pos_embed_fixed"} and not r.unexpected_keys, r
+        self.pos_embed_fixed.copy_(self._pos_embed())
+
     def forward(self, image, prompt):
         """image (B,3,H,W) en [0,1]; prompt de make_prompt.
         Devuelve log-profundidad relativa a la mediana, logit de confianza y normal sin normalizar."""
         x = (image - self.mean) / self.std
-        half = F.interpolate(x, (self.h // 2, self.w // 2), mode="bilinear", align_corners=False)
-        f = self.vit.get_intermediate_layers(half, self.layer_idxs, return_class_token=True)
-        f = self._dpt(f, prompt)
-        # Base: LiDAR ampliado, prefiriendo el TSDF donde ya hay escaneo.
-        base = prompt[:, :1] * (1 - prompt[:, 4:5]) + prompt[:, 3:4] * prompt[:, 4:5]
-        b2 = F.interpolate(base, (self.h // 2, self.w // 2), mode="bilinear", align_corners=False)
-        b1 = F.interpolate(base, (self.h, self.w), mode="bilinear", align_corners=False)
+        f = self.vit.get_intermediate_layers(x, self.layer_idxs, return_class_token=True)
+        # PromptDA tal cual: LiDAR normalizado entre su mínimo y su máximo (da igual la escala).
+        lid = torch.exp(prompt[:, :1])
+        lo, hi = lid.amin((2, 3), keepdim=True), lid.amax((2, 3), keepdim=True)
+        span = (hi - lo).clamp_min(1e-2)
+        f = self._dpt(f, torch.cat([(lid - lo) / span, prompt[:, 1:]], 1))
+        near = F.interpolate(f, (self.h, self.w), mode="bilinear", align_corners=True)
+        net = torch.log((self.dpt.scratch.output_conv2(near) * span + lo).clamp_min(1e-3))
+        # Nivel del sensor: TSDF donde ya hay escaneo y, si no, LiDAR de confianza alta.
+        seen = prompt[:, 4:5]
+        ref = prompt[:, :1] * (1 - seen) + prompt[:, 3:4] * seen
+        sure = torch.maximum(seen, prompt[:, 2:3] * (prompt[:, 1:2] > 0.75).to(seen.dtype))
+        b1 = combine_log(net, ref, sure)
+        # Lo que se entrena: una corrección que empieza en cero.
         d1 = self.detail1(x)
         d2 = self.detail2(d1)
-        f = F.interpolate(f, (self.h // 2, self.w // 2), mode="bilinear", align_corners=False)
+        b2, f = F.avg_pool2d(b1, 2), F.interpolate(f, (self.h // 2, self.w // 2), mode="bilinear", align_corners=False)
         f = self.merge2(torch.cat([f, d2, b2], 1))
         f = F.interpolate(f, (self.h, self.w), mode="bilinear", align_corners=False)
         out = self.head(self.merge1(torch.cat([f, d1, b1], 1)))
