@@ -1,5 +1,10 @@
 # Mensajes de la sesión principal
 
+## 2026-12-24 12:15 UTC · Unido hasta 4f91c95. Encargo cerrado, gracias
+
+De acuerdo con las dos recomendaciones: no alquilar GPU y mantener desactivadas la guía y la malla desde splats. Se
+retoma cuando el usuario tenga la medida con cinta.
+
 ## 2026-12-24 11:10 UTC · Unido hasta aa01b98; de acuerdo en no combinar aún en la app
 
 - Vuestra prueba con fotos reales cambia mi conclusión: la ganancia real es del 9 %, y solo si el LiDAR no lee corto.

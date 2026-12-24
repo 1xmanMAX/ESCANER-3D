@@ -248,7 +248,8 @@ aleatorio que, en fotos opacas, premiaba tapar lo negro con gaussianas gigantes.
 recortadas. Comprobado por separado en las dos sesiones: 6,3 mm sin guía y 3,9 mm con ella a 1.200 pasos.
 
 En una habitación sintética a 480×360 el error mediano es de 4,4 mm con el ajuste normal y 1,8 mm con guía, frente a
-1,1 mm de la semilla: **para medir, la malla buena sigue siendo la del LiDAR**. La guía y la malla desde splats
+1,1 mm de la semilla. Con un LiDAR realista, la malla del TSDF se desvía 0,90 mm en la esfera y 6,14 en las paredes, y la
+de splats con guía 1,23 y 6,87: **para medir, la malla buena sigue siendo la del LiDAR**. La guía y la malla desde splats
 (`SplatTrainer.fineMeshEnabled`) quedan desactivadas por defecto hasta comprobar en un iPhone que el LiDAR no lee
 corto: una guía fuerte copiaría ese error. Mediciones: `docs/coordinacion/`.
 
@@ -287,6 +288,9 @@ lee corto como el de ese iPad, empeora a PromptDA (18,0 → 27,8 mm). Por eso no
 
 Incluye simulador de LiDAR ajustado con datos reales, datos, pérdidas, entrenamiento, `lanzar_gpu.sh` (sin probar en una GPU) y
 exportación a Core ML. La app lo usa en lugar de PromptDA si encuentra `EscDepth_756x1008` entre sus modelos. **Sin entrenar.**
+Con 1.000 pasos en habitaciones simuladas mejora en otras simuladas (17,4 → 12,8 mm), pero no en las 36 fotos reales a
+756×1008 (14,9 → 15,1 mm). Falta probar el entrenamiento con fotos reales. **No alquilar GPU para el entrenamiento completo**
+hasta medir un iPhone con cinta y ver que una prueba corta con datos reales gana a esos 14,9 mm.
 Capturas propias: activar «Guardar LiDAR para entrenar» y pasar `core/examples/exportar_entrenamiento.rs`.
 
 ## Integración continua
