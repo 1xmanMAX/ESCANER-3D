@@ -51,14 +51,15 @@ def escdepth_loss(out, log_med, gt, k, lidar, conf, real=False, weights=None):
     15 % peor y no se exige el borde fino de los sintéticos)."""
     # El error típico es del 0,5 %: con peso 1 la profundidad era 10 veces menos que la confianza. "edge" es
     # cuánto más pesa un píxel de borde (son ~2 % de la imagen); solo con etiquetas sintéticas, exactas ahí.
-    w = {"depth": 10.0, "grad": 10.0, "normal": 0.2, "normal_head": 0.1, "conf": 0.1, "prompt": 0.1, "edge": 10.0} | (weights or {})
+    w = {"depth": 10.0, "grad": 10.0, "normal": 0.2, "normal_head": 0.1, "conf": 0.1, "prompt": 0.1, "edge": 10.0, "trim": 0.15} | (weights or {})
     pred, conf_logit, normal = out
     mask = gt > 0
     target = torch.log(gt.clamp_min(1e-3)) - log_med
     err = (pred - target).abs()
     focus = err if real else err * (1 + w.pop("edge") * depth_edges(gt))
     w.pop("edge", None)
-    parts = {"depth": trimmed_l1(focus, mask, 0.15 if real else 0.0), "grad": gradient_loss(pred, target, mask)}
+    trim = w.pop("trim")
+    parts = {"depth": trimmed_l1(focus, mask, trim if real else 0.0), "grad": gradient_loss(pred, target, mask)}
     gt_n, ok = normals_from_depth(gt, k)
     pr_n, _ = normals_from_depth(torch.exp((pred + log_med).clamp(-5, 5)), k)
     m = ok & mask
