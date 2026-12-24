@@ -3,7 +3,7 @@
 #   ./capturas.sh <Escaner3D.app> <carpeta de salida>
 set -uo pipefail
 APP="$1"; OUT="$2"; ID=com.escaner3d.app
-mkdir -p "$OUT"
+mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"  # simctl exige rutas absolutas para los registros
 # El simulador no abre apps que exigen ARKit: quitar el requisito solo en esta copia y volver a firmarla.
 /usr/libexec/PlistBuddy -c "Delete :UIRequiredDeviceCapabilities" "$APP/Info.plist" 2>/dev/null
 codesign --force --sign - --deep "$APP" 2>/dev/null
