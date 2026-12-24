@@ -9,7 +9,7 @@ También simula la segunda entrada propia de EscDepth: la profundidad del TSDF y
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import ndimage
+from scipy import ndimage, special
 
 LIDAR_H, LIDAR_W = 192, 256
 
@@ -19,8 +19,11 @@ class LidarParams:
     stride: int = 7            # separación de los puntos medidos, en píxeles LiDAR
     knn: int = 4               # anclas que participan en cada píxel
     color_sigma: float = 0.12  # cuanto menor, más se pega al color
-    noise_a: float = 0.003     # σ = a + b·d² (m)
-    noise_b: float = 0.0015
+    noise_a: float = 0.001     # ruido de cada punto: σ = a + b·d² (m)
+    noise_b: float = 0.0005
+    offset: float = 0.0        # error constante de todo el fotograma (m)
+    warp: float = 0.005        # error suave por zonas, relativo a la distancia
+    warp_size: float = 14.0    # tamaño de esas zonas (σ en píxeles LiDAR)
     max_range: float = 5.0
 
     @staticmethod
@@ -29,8 +32,11 @@ class LidarParams:
         return LidarParams(
             stride=int(rng.integers(5, 10)),
             color_sigma=float(rng.uniform(0.06, 0.25)),
-            noise_a=float(rng.uniform(0.001, 0.006)),
-            noise_b=float(rng.uniform(0.0005, 0.003)),
+            noise_a=float(rng.uniform(0.0003, 0.002)),
+            noise_b=float(rng.uniform(0.0002, 0.001)),
+            offset=float(rng.normal(0, 0.0085)),
+            warp=float(rng.uniform(0.002, 0.008)),
+            warp_size=float(rng.uniform(6, 25)),
         )
 
 
@@ -85,15 +91,30 @@ def simulate_lidar(depth, rgb, rng, p: LidarParams | None = None):
     ws, vs = np.take_along_axis(ws, order, 0), np.take_along_axis(vs, order, 0)
     total = ws.sum(0)
     out = (ws * vs).sum(0) / np.maximum(total, 1e-9)
-    out *= 1 + rng.normal(0, 0.002)  # escala del sensor
+    # ARKit entrega superficies lisas: se quita el escalonado del relleno salvo en los bordes.
+    jump = lambda d: (ndimage.maximum_filter(d, 5) - ndimage.minimum_filter(d, 5)) / np.maximum(d, 0.1)
+    known = total > 0.01
+    smooth = ndimage.gaussian_filter(out * known, 1.5) / np.maximum(ndimage.gaussian_filter(known.astype(float), 1.5), 1e-3)
+    out = np.where(known & (jump(np.where(known, out, 0)) < 0.1), smooth, out)
+    # En ARKitScenes el error dominante no es ruido fino sino un campo suave (validar_lidar.py).
+    field = ndimage.gaussian_filter(rng.normal(size=(h, w)), p.warp_size, mode="reflect")
+    out = out * (1 + p.warp * field / max(field.std(), 1e-9)) + p.offset
     if rng.uniform() < 0.5:           # desalineación RGB-LiDAR de menos de un píxel
         out = ndimage.shift(out, rng.uniform(-0.7, 0.7, 2), order=1, mode="nearest")
 
-    # Confianza como la de ARKit: baja donde faltan datos, en bordes, de canto y lejos.
-    spread = np.sqrt((ws * (vs - out) ** 2).sum(0) / np.maximum(total, 1e-9)) / np.maximum(out, 0.1)
-    conf = np.full((h, w), 2, np.uint8)
-    conf[(spread > 0.02) | (total < 0.25) | (out > 0.7 * p.max_range)] = 1
-    conf[(spread > 0.06) | (total < 0.05) | (out > 0.9 * p.max_range)] = 0
+    # Confianza con las frecuencias medidas en ARKitScenes según el salto de profundidad local, la luz y
+    # la distancia; en manchas, no píxel a píxel.
+    lum_px, rel = c.mean(-1), jump(out)
+    p0 = np.interp(rel, [0, 0.07, 0.15, 0.3, 0.6], [0.006, 0.02, 0.06, 0.08, 0.16])
+    p1 = np.interp(rel, [0, 0.07, 0.15, 0.3, 0.6], [0.02, 0.06, 0.26, 0.37, 0.48])
+    p0 = p0 + np.interp(lum_px, [0.05, 0.15, 0.3], [0.07, 0.03, 0]) + np.interp(out, [2.5, 3.5, 5], [0, 0.18, 0.4])
+    p1 = p1 + np.interp(lum_px, [0.05, 0.3], [0.08, 0]) + np.interp(out, [2.5, 3.5], [0, 0.08])
+    # La confianza baja también donde la medida es mala de verdad.
+    bad = np.where(d > 0, np.clip(np.abs(out - d) / np.maximum(d, 0.1) / 0.02, 0.3, 6), 1)
+    p0, p1 = p0 * bad * 0.7, p1 * bad
+    u = ndimage.gaussian_filter(rng.normal(size=(h, w)), 2.0)
+    u = 0.5 * (1 + special.erf(u / u.std() / np.sqrt(2)))
+    conf = np.where(u < p0, 0, np.where(u < p0 + p1, 1, 2)).astype(np.uint8)
     out[(total < 0.01) | (out <= 0)] = 0
     conf[out == 0] = 0
     return out.astype(np.float32), conf

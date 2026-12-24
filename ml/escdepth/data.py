@@ -140,7 +140,11 @@ class Hypersim(Dataset):
 
 class ARKitScenes(Dataset):
     """Subconjunto "upsampling" de https://github.com/apple/ARKitScenes: LiDAR y láser reales.
-    <root>/{Training,Validation}/<vídeo>/{wide,lowres_depth,confidence,highres_depth,wide_intrinsics}"""
+    <root>/{Training,Validation}/<vídeo>/{wide,lowres_depth,confidence,highres_depth}
+    Los paquetes no traen la calibración: se usa la focal típica de ese iPad (0,827–0,848 × ancho en
+    cuatro escenas del conjunto "raw"); solo interviene en las normales. Con wide_intrinsics/ se usa la real."""
+
+    FOCAL = 0.837
 
     def __init__(self, root, h, w, split="Training", seed=0):
         self.h, self.w, self.seed, self.train = h, w, seed, split == "Training"
@@ -158,7 +162,12 @@ class ARKitScenes(Dataset):
         rgb = read("wide")[..., ::-1].astype(np.float32) / 255
         gt, lidar = cv2.imread(str(hi), cv2.IMREAD_UNCHANGED) / 1000.0, read("lowres_depth") / 1000.0
         conf = read("confidence")
-        w0, h0, fx, fy, cx, cy = np.loadtxt(hi.parent.parent / "wide_intrinsics" / f"{hi.stem}.pincam")
+        cam = hi.parent.parent / "wide_intrinsics" / f"{hi.stem}.pincam"
+        h0, w0 = rgb.shape[:2]
+        fx = fy = self.FOCAL * w0
+        cx, cy = w0 / 2, h0 / 2
+        if cam.exists():
+            w0, h0, fx, fy, cx, cy = np.loadtxt(cam)
         rgb, gt = _resize(rgb, self.h, self.w), _resize(gt.astype(np.float32), self.h, self.w, nearest=True)
         lidar = lidar.astype(np.float32)
         assert lidar.shape == (LIDAR_H, LIDAR_W)
