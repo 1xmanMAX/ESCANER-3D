@@ -81,6 +81,8 @@ def main():
     if a.sobreajustar: val = sets[-1]
 
     model = EscDepth(a.promptda_repo, a.ckpt, a.height, a.width).to(device).train()
+    if a.lr_encoder == 0:
+        model.vit.requires_grad_(False)  # sin gradientes que no se van a usar: cada paso cuesta mucho menos
     opt = torch.optim.AdamW(model.param_groups(a.lr_encoder, a.lr, a.lr_nuevas), weight_decay=0.01)
     base_lr = [g["lr"] for g in opt.param_groups]
     ema, step = copy.deepcopy(model).eval(), 0
