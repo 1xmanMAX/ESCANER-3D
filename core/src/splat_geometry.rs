@@ -10,7 +10,7 @@ use crate::tsdf::{DepthFrame, TsdfParams, TsdfVolume};
 use brush_render::camera::{Camera, focal_to_fov};
 use brush_render::gaussian_splats::{SplatRenderMode, Splats, TextureMode};
 use brush_render::kernels::camera_model::CameraModel;
-use brush_train::geometry::{GeometryConfig, GeometryPrior, render_depth, set_config};
+use brush_train::geometry::{GeometryConfig, GeometryPrior, render_cover, render_depth, set_config};
 use glam::{Mat4, UVec2, Vec3, vec2};
 use rustc_hash::FxHashMap;
 use std::path::Path;
@@ -143,6 +143,31 @@ pub fn render_depths(
         let size = (full.as_vec2() * s).round().as_uvec2().max(UVec2::splat(16));
         let depth = rt.block_on(render_depth(&splats, &camera(v), size, max_depth * 1.2)).map_err(|e| e.to_string())?;
         f(v, size.x as usize, size.y as usize, depth);
+    }
+    Ok(())
+}
+
+/// Opacidad de la superficie visible: parte de cada píxel que tapan las gaussianas cuyo centro está a
+/// menos de `band` metros de la profundidad de referencia `truth(foto, x, y)` (píxeles de la foto).
+/// 1 = opaca; lo que falta es luz que la atraviesa o que se queda en gaussianas flotantes.
+pub fn surface_cover(
+    dataset: &Path, ply: &Path, band: f32, max_views: usize, truth: impl Fn(&Photo, usize, usize) -> f32, mut f: impl FnMut(&Photo, Vec<f32>),
+) -> Result<(), String> {
+    let views = read_photos(dataset)?;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let splats = load_splats(&rt, ply)?;
+    let centers = crate::splat_ply::PlyVertices::read(ply).and_then(|p| p.positions()).map_err(|e| e.to_string())?;
+    for v in views.iter().step_by(views.len().div_ceil(max_views.max(1))) {
+        let (w2c, k) = (v.cam_to_world.inverse(), v.intrinsics);
+        let near = |p: &Vec3| {
+            let c = w2c.transform_point3(*p);
+            let (x, y) = (c.x / c.z * k.fx + k.cx, c.y / c.z * k.fy + k.cy);
+            let inside = c.z > 0.05 && x >= 0.0 && y >= 0.0 && x < v.width as f32 && y < v.height as f32;
+            f32::from(inside && (c.z - truth(v, x as usize, y as usize)).abs() < band)
+        };
+        let mask = centers.iter().map(near).collect();
+        let cover = rt.block_on(render_cover(&splats, &camera(v), UVec2::new(v.width, v.height), mask)).map_err(|e| e.to_string())?;
+        f(v, cover);
     }
     Ok(())
 }

@@ -13,6 +13,7 @@ use escaner_core::surface_nets::extract_mesh;
 use escaner_core::tsdf::{DepthFrame, TsdfParams, TsdfVolume};
 use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use std::fmt::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 const R: f32 = 0.3;
@@ -27,8 +28,23 @@ fn look_at_cv(pos: Vec3) -> Mat4 {
     Mat4::from_cols(x.extend(0.0), y.extend(0.0), z.extend(0.0), pos.extend(1.0))
 }
 
-/// Esfera con textura de tablero de colores sobre fondo negro: (profundidad, BGRA).
-fn render(cam: Mat4, k: Intrinsics) -> (Vec<f32>, Vec<u8>) {
+/// Qué hay detrás de la esfera: nada (negro, sin LiDAR, como un objeto recortado) o una habitación con
+/// textura que el LiDAR también ve, como en un escaneo de verdad.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Fondo {
+    Negro,
+    Habitacion,
+}
+
+/// Semilado de la habitación (m).
+const ROOM: f32 = 1.6;
+
+fn tile(a: f32, b: f32, f: f32) -> bool {
+    ((a * f).floor() as i32 + (b * f).floor() as i32).rem_euclid(2) == 0
+}
+
+/// Esfera con textura de tablero de colores: (profundidad, BGRA).
+fn render(cam: Mat4, k: Intrinsics, fondo: Fondo) -> (Vec<f32>, Vec<u8>) {
     let o = cam.w_axis.truncate();
     let mut d = vec![0f32; W * H];
     let mut c = vec![0u8; W * H * 4];
@@ -40,72 +56,113 @@ fn render(cam: Mat4, k: Intrinsics) -> (Vec<f32>, Vec<u8>) {
             let disc = b * b - 4.0 * a * cc;
             let i = v * W + u;
             c[i * 4 + 3] = 255;
+            let mut rgb = Vec3::ZERO;
             if disc >= 0.0 {
                 let t = (-b - disc.sqrt()) / (2.0 * a);
                 d[i] = t;
                 let p = (o + dw * t).normalize();
-                let lon = p.z.atan2(p.x);
-                let lat = p.y.asin();
-                let check = ((lon * 4.0).floor() as i32 + (lat * 4.0).floor() as i32).rem_euclid(2) == 0;
-                let base = [(p.x * 0.5 + 0.5) * 255.0, (p.y * 0.5 + 0.5) * 255.0, (p.z * 0.5 + 0.5) * 255.0];
-                let f = if check { 1.0 } else { 0.35 };
-                c[i * 4] = (base[2] * f) as u8;
-                c[i * 4 + 1] = (base[1] * f) as u8;
-                c[i * 4 + 2] = (base[0] * f) as u8;
+                let f = if tile(p.z.atan2(p.x), p.y.asin(), 4.0) { 1.0 } else { 0.35 };
+                rgb = (p * 0.5 + 0.5) * f;
+            } else if fondo == Fondo::Habitacion {
+                let t = (Vec3::splat(ROOM).copysign(dw) - o) / dw;
+                d[i] = t.min_element();
+                let p = o + dw * d[i];
+                let f = |a: f32, b: f32| if tile(a, b, 3.0) { 1.0 } else { 0.55 };
+                rgb = if t.x <= t.y && t.x <= t.z {
+                    Vec3::new(0.8, 0.7, 0.5) * f(p.y, p.z)
+                } else if t.y <= t.z {
+                    Vec3::new(0.5, 0.6, 0.55) * f(p.x, p.z)
+                } else {
+                    Vec3::new(0.55, 0.65, 0.85) * f(p.x, p.y)
+                };
+                rgb *= 0.8 + 0.2 * (p.dot(Vec3::new(2.0, 3.0, 5.0))).sin();
             }
+            let q = (rgb * 255.0).as_u8vec3();
+            c[i * 4..i * 4 + 3].copy_from_slice(&[q.z, q.y, q.x]);
         }
     }
     (d, c)
 }
 
-#[test]
-fn lidar_to_trained_gaussian_splat() {
-    let k = Intrinsics { fx: 140.0, fy: 140.0, cx: W as f32 / 2.0, cy: H as f32 / 2.0 };
-    let root = std::env::temp_dir().join("escaner_splat_pipeline");
-    let _ = std::fs::remove_dir_all(&root);
-    let ds = root.join("dataset");
-    let images = ds.join("images");
-    let sparse = ds.join("sparse/0");
+/// Escribe las fotos y poses de un dataset COLMAP y llama a `f` con cada vista.
+fn write_views(ds: &Path, cams: &[Mat4], k: Intrinsics, fondo: Fondo, mut f: impl FnMut(Mat4, &[f32], &[u8])) {
+    let (images, sparse) = (ds.join("images"), ds.join("sparse/0"));
     std::fs::create_dir_all(&images).unwrap();
     std::fs::create_dir_all(&sparse).unwrap();
-
-    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.01, truncation: 0.04, ..Default::default() });
-    let mut cams = String::new();
-    let mut imgs = String::new();
-    let mut id = 1;
-    for el in [-0.5f32, 0.1, 0.7] {
-        for i in 0..12 {
-            let az = (i as f32 + el) / 12.0 * std::f32::consts::TAU;
-            let cam = look_at_cv(Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos()) * 1.1);
-            let (depth, bgra) = render(cam, k);
-            vol.integrate(&DepthFrame {
-                depth: &depth, width: W, height: H, stride: W, confidence: None, min_confidence: 0,
-                intrinsics: k, cam_to_world: cam,
-                color: Some(ColorImage::Bgra8 { data: &bgra, stride: W * 4, width: W, height: H }),
-            });
-            let rgb: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
-            let name = format!("{id:05}.png");
-            image::save_buffer(images.join(&name), &rgb, W as u32, H as u32, image::ColorType::Rgb8).unwrap();
-            let w2c = cam.inverse();
-            let q = Quat::from_mat3(&Mat3::from_mat4(w2c));
-            let t = w2c.w_axis;
-            writeln!(cams, "{id} PINHOLE {W} {H} {} {} {} {}", k.fx, k.fy, k.cx, k.cy).unwrap();
-            writeln!(imgs, "{id} {} {} {} {} {} {} {} {id} {name}\n", q.w, q.x, q.y, q.z, t.x, t.y, t.z).unwrap();
-            id += 1;
-        }
+    let (mut cameras, mut imgs) = (String::new(), String::new());
+    for (id, cam) in cams.iter().enumerate().map(|(i, c)| (i + 1, *c)) {
+        let (depth, bgra) = render(cam, k, fondo);
+        f(cam, &depth, &bgra);
+        let rgb: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        let name = format!("{id:05}.png");
+        image::save_buffer(images.join(&name), &rgb, W as u32, H as u32, image::ColorType::Rgb8).unwrap();
+        let w2c = cam.inverse();
+        let q = Quat::from_mat3(&Mat3::from_mat4(w2c));
+        let t = w2c.w_axis;
+        writeln!(cameras, "{id} PINHOLE {W} {H} {} {} {} {}", k.fx, k.fy, k.cx, k.cy).unwrap();
+        writeln!(imgs, "{id} {} {} {} {} {} {} {} {id} {name}\n", q.w, q.x, q.y, q.z, t.x, t.y, t.z).unwrap();
     }
-    std::fs::write(sparse.join("cameras.txt"), cams).unwrap();
+    std::fs::write(sparse.join("cameras.txt"), cameras).unwrap();
     std::fs::write(sparse.join("images.txt"), imgs).unwrap();
     std::fs::write(sparse.join("points3D.txt"), "").unwrap();
+}
 
-    let mesh = extract_mesh(&vol, 0.05);
-    let lidar = PointCloud::from_mesh(&mesh);
+/// Vistas en tres alturas alrededor de la esfera; `shift` = 0,5 cae entre dos vistas de entrenamiento.
+fn orbit(per_ring: usize, shift: f32) -> Vec<Mat4> {
+    let ring = |el: f32| (0..per_ring).map(move |i| {
+        let az = (i as f32 + el + shift) / per_ring as f32 * std::f32::consts::TAU;
+        look_at_cv(Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos()) * 1.1)
+    });
+    [-0.5, 0.1, 0.7].into_iter().flat_map(ring).collect()
+}
+
+struct Scene {
+    root: PathBuf,
+    ds: PathBuf,
+    k: Intrinsics,
+    vol: TsdfVolume,
+    lidar: PointCloud,
+}
+
+/// Escaneo simulado: dataset de entrenamiento, vistas de prueba (`prueba/`), TSDF y semilla.
+fn scene(root: PathBuf, fondo: Fondo) -> Scene {
+    let k = Intrinsics { fx: 140.0, fy: 140.0, cx: W as f32 / 2.0, cy: H as f32 / 2.0 };
+    let _ = std::fs::remove_dir_all(&root);
+    let ds = root.join("dataset");
+    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.01, truncation: 0.04, ..Default::default() });
+    write_views(&ds, &orbit(12, 0.0), k, fondo, |cam, depth, bgra| {
+        vol.integrate(&DepthFrame {
+            depth, width: W, height: H, stride: W, confidence: None, min_confidence: 0,
+            intrinsics: k, cam_to_world: cam,
+            color: Some(ColorImage::Bgra8 { data: bgra, stride: W * 4, width: W, height: H }),
+        });
+    });
+    write_views(&root.join("prueba"), &orbit(4, 0.5), k, fondo, |_, _, _| ());
+    let lidar = PointCloud::from_mesh(&extract_mesh(&vol, 0.05));
     lidar.write_ply(root.join("puntos.ply")).unwrap();
-    lidar.voxel_downsample(0.015).write_gaussian_init_ply(ds.join("init.ply"), 0.6).unwrap();
-    let init = PlyVertices::read(ds.join("init.ply")).unwrap().count;
-    println!("init: {init} gaussianas desde {} puntos LiDAR", lidar.len());
-
+    // Las paredes se ven de 3 a 4 veces más lejos: semilla más separada, unos 2 píxeles como en la esfera.
+    let part = |keep: &dyn Fn(Vec3) -> bool, voxel: f32| {
+        let ids: Vec<usize> = (0..lidar.len()).filter(|i| keep(lidar.positions[*i])).collect();
+        PointCloud {
+            positions: ids.iter().map(|i| lidar.positions[*i]).collect(),
+            normals: ids.iter().map(|i| lidar.normals[*i]).collect(),
+            colors: ids.iter().map(|i| lidar.colors[*i]).collect(),
+        }.voxel_downsample(voxel)
+    };
+    let (mut seed, walls) = (part(&|p| p.length() < 2.0 * R, 0.015), part(&|p| p.length() >= 2.0 * R, 0.045));
+    seed.positions.extend(walls.positions);
+    seed.normals.extend(walls.normals);
+    seed.colors.extend(walls.colors);
+    seed.write_gaussian_init_ply(ds.join("init.ply"), 0.6).unwrap();
     vol.save(&root.join("tsdf.bin")).unwrap();
+    println!("init: {} gaussianas desde {} puntos LiDAR", PlyVertices::read(ds.join("init.ply")).unwrap().count, lidar.len());
+    Scene { root, ds, k, vol, lidar }
+}
+
+#[test]
+fn lidar_to_trained_gaussian_splat() {
+    let Scene { root, ds, k, vol, lidar } = scene(std::env::temp_dir().join("escaner_splat_pipeline"), Fondo::Negro);
+    let mesh = extract_mesh(&vol, 0.05);
     let error = |m: &escaner_core::mesh::Mesh| m.positions.iter().map(|p| (Vec3::from(*p).length() - R).abs()).sum::<f32>() / m.positions.len() as f32;
     let mut out = std::path::PathBuf::new();
     let mut errors = Vec::new();
@@ -124,7 +181,7 @@ fn lidar_to_trained_gaussian_splat() {
         let (mut e, mut inside, mut hits) = (Vec::new(), 0usize, 0usize);
         escaner_core::splat_geometry::render_depths(&ds, &out, 3.0, 12, |v, w, h, depth| {
             assert_eq!((w, h), (W, H));
-            let truth = render(v.cam_to_world, k).0;
+            let truth = render(v.cam_to_world, k, Fondo::Negro).0;
             inside += truth.iter().filter(|t| **t > 0.0).count();
             for (d, t) in depth.iter().zip(&truth).filter(|(d, t)| **d > 0.0 && **t > 0.0) {
                 e.push((d - t).abs());
@@ -158,4 +215,61 @@ fn lidar_to_trained_gaussian_splat() {
     let mean_err: f32 = rs.positions.iter().map(|p| (Vec3::from(*p).length() - R).abs()).sum::<f32>() / rs.positions.len() as f32;
     println!("error medio de los centros respecto a la esfera: {:.2} mm", mean_err * 1e3);
     assert!(mean_err < 0.02);
+}
+
+/// Banco de pruebas: evolución de un entrenamiento, medida en vistas que no se usan para entrenar.
+/// ESCENA=negro|habitacion PASOS=3000 GUIA=0|1 cargo test --release --features splat --test splat_pipeline -- --ignored --nocapture
+/// CADA = pasos entre medidas, REFINAR = pasos entre densificaciones, DESDE = primer paso que se mide, GUARDAR=1 no borra nada.
+#[test]
+#[ignore = "tarda minutos; es para comparar configuraciones"]
+fn evolucion() {
+    let var = |n: &str, d: &str| std::env::var(n).unwrap_or_else(|_| d.to_owned());
+    let fondo = if var("ESCENA", "habitacion") == "negro" { Fondo::Negro } else { Fondo::Habitacion };
+    let (steps, guided): (u32, bool) = (var("PASOS", "1200").parse().unwrap(), var("GUIA", "0") == "1");
+    let Scene { root, ds, k, .. } = scene(std::env::temp_dir().join(format!("escaner_evolucion_{}", std::process::id())), fondo);
+    let mut opts = TrainOptions::preset(0, root.join("exports"));
+    (opts.total_steps, opts.max_resolution, opts.export_every) = (steps, 160, var("CADA", "300").parse().unwrap());
+    opts.refine_every = var("REFINAR", "200").parse().unwrap();
+    opts.surface_tsdf = guided.then(|| root.join("tsdf.bin"));
+    let mut last = Default::default();
+    train(&ds, &opts, &AtomicBool::new(false), |p| last = p).expect("entrenamiento");
+    println!("{fondo:?} guía {guided}: {last:?}");
+    println!("  ply | n | opacidad p10/p50/p90 | capa visible: media, p10 | esfera: media/mediana/p95 mm, cobertura % | fondo: media mm, % | PSNR entr./prueba");
+    let test = root.join("prueba");
+    let mut plys: Vec<_> = std::fs::read_dir(&opts.export_dir).unwrap().map(|e| e.unwrap().path()).collect();
+    let from: u32 = var("DESDE", "0").parse().unwrap();
+    plys.retain(|p| p.file_stem().unwrap().to_string_lossy().trim_start_matches("splat_").parse::<u32>().unwrap() >= from);
+    plys.push(ds.join("init.ply"));
+    plys.sort_by_key(|p| (!p.ends_with("init.ply"), p.clone()));
+    let views: std::collections::HashMap<_, _> = escaner_core::colmap::read_photos(&test).unwrap().into_iter()
+        .map(|p| (p.name.clone(), render(p.cam_to_world, k, fondo).0)).collect();
+    let near = |t: f32| t > 0.0 && t < 1.12; // la esfera; las paredes quedan más lejos
+    let pct = |v: &mut Vec<f32>, q: f32| { v.sort_by(f32::total_cmp); if v.is_empty() { f32::NAN } else { v[((v.len() - 1) as f32 * q) as usize] } };
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+    for ply in plys {
+        let p = PlyVertices::read(&ply).unwrap();
+        let mut op: Vec<f32> = p.column("opacity").unwrap().into_iter().map(escaner_core::splat_ply::sigmoid).collect();
+        let mut cover = Vec::new();
+        escaner_core::splat_geometry::surface_cover(&test, &ply, 0.03, 99, |v, x, y| views[&v.name][y * W + x], |v, c| {
+            cover.extend(c.iter().zip(&views[&v.name]).filter(|(_, t)| near(**t)).map(|(c, _)| *c));
+        }).unwrap();
+        let (mut e, mut bg, mut n, mut nb) = (Vec::new(), Vec::new(), 0, 0);
+        escaner_core::splat_geometry::render_depths(&test, &ply, 6.0, 99, |v, _, _, d| {
+            for (d, t) in d.iter().zip(&views[&v.name]).filter(|(_, t)| **t > 0.0) {
+                let (err, count) = if near(*t) { (&mut e, &mut n) } else { (&mut bg, &mut nb) };
+                *count += 1;
+                if *d > 0.0 { err.push((d - t).abs() * 1e3) }
+            }
+        }).unwrap();
+        let psnr = |d: &Path| escaner_core::splat_geometry::psnr(d, &ply, 12).unwrap();
+        println!("  {} | {} | {:.2}/{:.2}/{:.2} | {:.3} {:.3} | {:.1}/{:.1}/{:.1} {:.0} | {:.1} {:.0} | {:.2}/{:.2}",
+            ply.file_stem().unwrap().to_string_lossy(), p.count, pct(&mut op, 0.1), pct(&mut op, 0.5), pct(&mut op, 0.9),
+            mean(&cover), pct(&mut cover, 0.1), mean(&e), pct(&mut e, 0.5), pct(&mut e, 0.95), 100.0 * e.len() as f32 / n as f32,
+            mean(&bg), 100.0 * bg.len() as f32 / nb.max(1) as f32, psnr(&ds), psnr(&test));
+    }
+    if std::env::var("GUARDAR").is_ok() {
+        println!("resultados en {}", root.display());
+    } else {
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

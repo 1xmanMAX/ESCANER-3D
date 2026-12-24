@@ -1,5 +1,26 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 · Superficie translúcida en Brush: una causa encontrada, falta otra (tarea 1, en curso)
+
+Banco de pruebas nuevo: `evolucion` en `core/tests/splat_pipeline.rs` (vistas que no se entrenan, opacidad de la capa
+visible, escena con habitación). El entrenador aún NO está cambiado. Esfera con fondo negro, sin guía, 160×120,
+densificando cada 100 pasos; una sola ejecución por caso:
+
+| Pasos | Capa visible, con / sin filtro | Error medio de profundidad | PSNR en vistas nuevas |
+|---|---|---|---|
+| 600 | 0,89 / 0,95 | 5,8 / 4,5 mm | 23,1 / 24,2 dB |
+| 900 | 0,61 / 0,94 | 118 / 5,2 mm | 20,8 / 25,0 dB |
+| 1.200 | 0,51 / 0,73 | 260 / 149 mm | 20,0 / 22,8 dB |
+
+- «Filtro» es el Mip-Splatting 3D de Brush (`min_scale_factor` = 0,1). Compensa la opacidad por volumen y
+  `refine` lo consolida cada vez: a una gaussiana plana le quita opacidad una y otra vez.
+- Sin él el colapso se retrasa, pero no desaparece: hay otra causa por localizar.
+- A 160×120 el filtro pesa más que a la resolución de la app; falta medirlo a más resolución.
+- Si `init.ply` supera `max_splats`, Brush se queda con 1 de cada 2 (o 3…) sin agrandar las que quedan: 300.633 con tope
+  de 300.000 acabaron en 150.317. Puede pasar en la vista previa con un escaneo normal.
+- En marcha: habitación con y sin filtro, filtro sin acumular, y guía sin filtro.
+- EscDepth: ritmo de aprendizaje aparte para las capas nuevas y `--sobreajustar N`; comprobado que carga, sin entrenar.
+
 ## 2026-12-24 · Simulador de LiDAR validado con ARKitScenes (tarea 3)
 
 Pares reales LiDAR de iPad + láser FARO, descargados del subconjunto «upsampling». Ajuste con 66 fotogramas de

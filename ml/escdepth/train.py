@@ -56,6 +56,9 @@ def main():
     ap.add_argument("--height", type=int, default=756); ap.add_argument("--width", type=int, default=1008)
     ap.add_argument("--steps", type=int, default=150_000); ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--lr", type=float, default=5e-5); ap.add_argument("--lr-encoder", type=float, default=5e-6)
+    ap.add_argument("--lr-nuevas", type=float, default=5e-4, help="capas que parten de cero")
+    ap.add_argument("--sobreajustar", type=int, default=0, metavar="N",
+                    help="entrena y evalúa con las mismas N habitaciones: si el error no se desploma, hay un fallo")
     ap.add_argument("--workers", type=int, default=8); ap.add_argument("--eval-every", type=int, default=2000)
     ap.add_argument("--eval-batches", type=int, default=50); ap.add_argument("--out", default="salida")
     a = ap.parse_args()
@@ -69,12 +72,15 @@ def main():
     if a.arkitscenes: sets.append(ARKitScenes(a.arkitscenes, a.height, a.width))
     if a.capturas: sets.append(Capturas(a.capturas, a.height, a.width))
     if a.procedural: sets.append(ProceduralRooms(a.steps * a.batch, a.height, a.width))
+    if a.sobreajustar: sets.append(ProceduralRooms(a.sobreajustar, a.height, a.width, train=False))
     assert sets, "indica al menos una fuente de datos"
     weights = torch.cat([torch.full((len(s),), 1 / len(s), dtype=torch.double) for s in sets])
     val = ARKitScenes(a.arkitscenes, a.height, a.width, "Validation") if a.arkitscenes else ProceduralRooms(200, a.height, a.width, seed=999, train=False)
 
+    if a.sobreajustar: val = sets[-1]
+
     model = EscDepth(a.promptda_repo, a.ckpt, a.height, a.width).to(device).train()
-    opt = torch.optim.AdamW(model.param_groups(a.lr_encoder, a.lr), weight_decay=0.01)
+    opt = torch.optim.AdamW(model.param_groups(a.lr_encoder, a.lr, a.lr_nuevas), weight_decay=0.01)
     base_lr = [g["lr"] for g in opt.param_groups]
     ema, step = copy.deepcopy(model).eval(), 0
     if a.resume:
