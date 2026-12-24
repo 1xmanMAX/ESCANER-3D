@@ -87,6 +87,11 @@ impl GeoTransform {
     pub fn apply(&self, local: DVec3) -> DVec3 {
         self.scale * (self.rotation * arkit_to_enu(local)) + self.translation
     }
+    /// Inversa: CRS → marco local (mundo ARKit).
+    pub fn unapply(&self, survey: DVec3) -> DVec3 {
+        let e = self.rotation.transpose() * (survey - self.translation) / self.scale;
+        DVec3::new(e.x, e.z, -e.y)
+    }
     /// Rumbo del eje −z de ARKit respecto al norte (grados, horario), útil para mostrar.
     pub fn yaw_degrees(&self) -> f64 {
         let n = self.rotation * DVec3::Y;
@@ -212,7 +217,7 @@ fn jacobi_eigen(a: &mut [[f64; 4]; 4]) -> ([f64; 4], [[f64; 4]; 4]) {
                     continue;
                 }
                 let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
-                let t = theta.signum().max(0.0).mul_add(2.0, -1.0) / (theta.abs() + (theta * theta + 1.0).sqrt());
+                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
                 let t = if theta == 0.0 { 1.0 } else { t };
                 let c = 1.0 / (t * t + 1.0).sqrt();
                 let s = t * c;

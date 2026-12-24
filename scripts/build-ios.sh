@@ -9,12 +9,14 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim >/dev/null
 # A20 Pro / A18 / A17: armv8.6+ con NEON; el target por defecto de iOS ya habilita NEON.
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 cargo build --release --features splat --target aarch64-apple-ios
-cargo build --release --features splat --target aarch64-apple-ios-sim
+SLICES=(-library target/aarch64-apple-ios/release/libescaner_core.a -headers include)
+# DEVICE_ONLY=1: solo iPhone (la mitad de tiempo; lo usa la integración continua).
+if [ -z "${DEVICE_ONLY:-}" ]; then
+  cargo build --release --features splat --target aarch64-apple-ios-sim
+  SLICES+=(-library target/aarch64-apple-ios-sim/release/libescaner_core.a -headers include)
+fi
 
 OUT=../ios/Frameworks/EscanerCore.xcframework
 rm -rf "$OUT"
-xcodebuild -create-xcframework \
-  -library target/aarch64-apple-ios/release/libescaner_core.a -headers include \
-  -library target/aarch64-apple-ios-sim/release/libescaner_core.a -headers include \
-  -output "$OUT"
+xcodebuild -create-xcframework "${SLICES[@]}" -output "$OUT"
 echo "OK → $OUT"
