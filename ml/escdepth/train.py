@@ -61,6 +61,7 @@ def main():
                     help="entrena y evalúa con las mismas N habitaciones: si el error no se desploma, hay un fallo")
     ap.add_argument("--workers", type=int, default=8); ap.add_argument("--eval-every", type=int, default=2000)
     ap.add_argument("--eval-batches", type=int, default=50); ap.add_argument("--out", default="salida")
+    ap.add_argument("--pesos", type=json.loads, default={}, help='cambia pesos de la pérdida: \'{"depth": 10}\'')
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -117,7 +118,7 @@ def main():
         for flag in (False, True):
             m = real == flag
             if m.any():
-                l, parts = escdepth_loss(tuple(p[m] for p in pred), med[m], b["gt"][m], b["k"][m], b["lidar"][m], b["conf"][m], real=flag)
+                l, parts = escdepth_loss(tuple(p[m] for p in pred), med[m], b["gt"][m], b["k"][m], b["lidar"][m], b["conf"][m], real=flag, weights=a.pesos)
                 loss = loss + l * m.float().mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()

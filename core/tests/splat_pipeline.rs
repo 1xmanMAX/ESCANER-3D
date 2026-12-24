@@ -220,14 +220,14 @@ fn lidar_to_trained_gaussian_splat() {
 
 /// Banco de pruebas: evolución de un entrenamiento, medida en vistas que no se usan para entrenar.
 /// ESCENA=negro|habitacion PASOS=3000 GUIA=0|1 cargo test --release --features splat --test splat_pipeline -- --ignored --nocapture
-/// CADA = pasos entre medidas, REFINAR = pasos entre densificaciones, DESDE = primer paso que se mide, GUARDAR=1 no borra nada.
+/// CADA = pasos entre medidas, REFINAR = pasos entre densificaciones, DESDE = primer paso que se mide, GUARDAR=1 no borra nada, MALLA=1 mide también las mallas.
 #[test]
 #[ignore = "tarda minutos; es para comparar configuraciones"]
 fn evolucion() {
     let var = |n: &str, d: &str| std::env::var(n).unwrap_or_else(|_| d.to_owned());
     let fondo = if var("ESCENA", "habitacion") == "negro" { Fondo::Negro } else { Fondo::Habitacion };
     let (steps, guided): (u32, bool) = (var("PASOS", "1200").parse().unwrap(), var("GUIA", "0") == "1");
-    let Scene { root, ds, k, .. } = scene(std::env::temp_dir().join(format!("escaner_evolucion_{}", std::process::id())), fondo);
+    let Scene { root, ds, k, vol, .. } = scene(std::env::temp_dir().join(format!("escaner_evolucion_{}", std::process::id())), fondo);
     let mut opts = TrainOptions::preset(0, root.join("exports"));
     (opts.total_steps, opts.max_resolution, opts.export_every) = (steps, 160, var("CADA", "300").parse().unwrap());
     opts.refine_every = var("REFINAR", "200").parse().unwrap();
@@ -247,6 +247,32 @@ fn evolucion() {
     let near = |t: f32| t > 0.0 && t < 1.12; // la esfera; las paredes quedan más lejos
     let pct = |v: &mut Vec<f32>, q: f32| { v.sort_by(f32::total_cmp); if v.is_empty() { f32::NAN } else { v[((v.len() - 1) as f32 * q) as usize] } };
     let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+    if var("MALLA", "0") == "1" {
+        // Distancia de cada vértice a la superficie exacta, y parte de la esfera que cubre la malla.
+        let report = |name: &str, m: &escaner_core::mesh::Mesh| {
+            let (mut ball, mut wall) = (Vec::new(), Vec::new());
+            let mut cells = std::collections::HashSet::new();
+            for p in m.positions.iter().map(|p| Vec3::from(*p)) {
+                if p.length() < 2.0 * R {
+                    ball.push((p.length() - R).abs() * 1e3);
+                    let d = p.normalize();
+                    cells.insert(((d.y * 10.0).floor() as i32, (d.z.atan2(d.x) * 5.0).floor() as i32));
+                } else {
+                    wall.push((p.abs().max_element() - ROOM).abs() * 1e3);
+                }
+            }
+            println!("  malla {name}: esfera {:.2}/{:.2}/{:.2} mm (media/mediana/p95, {} vértices, {} sectores) | pared {:.2}/{:.2}/{:.2} ({})",
+                mean(&ball), pct(&mut ball, 0.5), pct(&mut ball, 0.95), ball.len(), cells.len(),
+                mean(&wall), pct(&mut wall, 0.5), pct(&mut wall, 0.95), wall.len());
+        };
+        report("TSDF LiDAR", &extract_mesh(&vol, 0.05));
+        for ply in plys.iter().filter(|p| !p.ends_with("init.ply")) {
+            match escaner_core::splat_geometry::mesh_from_splats(&ds, ply, 0.005, 5.0, 99) {
+                Ok(m) => report(&ply.file_stem().unwrap().to_string_lossy(), &m),
+                Err(e) => println!("  malla {}: {e}", ply.display()),
+            }
+        }
+    }
     for ply in plys {
         let p = PlyVertices::read(&ply).unwrap();
         let mut op: Vec<f32> = p.column("opacity").unwrap().into_iter().map(escaner_core::splat_ply::sigmoid).collect();

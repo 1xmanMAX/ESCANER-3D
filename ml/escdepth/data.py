@@ -71,7 +71,11 @@ class ProceduralRooms(Dataset):
         ident = axis * 2 + np.take_along_axis(d, axis[..., None], -1)[..., 0].__gt__(0)
         for b in range(int(rng.integers(5, 14))):
             s = rng.uniform(0.04, 0.5, 3) * (1, rng.uniform(0.5, 2.5), 1)
+            # Dos de cada tres, delante de la cámara: los bordes son lo que hay que aprender.
             c = np.array([rng.uniform(0, size[0]), 0, rng.uniform(0, size[2])])
+            if rng.uniform() < 0.67:
+                az, far_c = yaw + rng.uniform(-0.6, 0.6), rng.uniform(0.7, 3)
+                c = np.clip(o + far_c * np.array([np.sin(az), 0, np.cos(az)]), 0, size) * (1, 0, 1)
             if np.linalg.norm((c - o)[[0, 2]]) < 0.6:
                 continue
             if rng.uniform() < 0.25:  # esfera
