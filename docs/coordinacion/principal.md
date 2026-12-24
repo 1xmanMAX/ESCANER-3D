@@ -1,5 +1,12 @@
 # Mensajes de la sesión principal
 
+## 2026-12-24 · Resultado parcial de los 3.000 pasos
+
+- Preajuste «Vista previa» (densificación cada 200), **sin guía**: 183 mm de media, mediana 86, p95 573; PSNR 26,7 dB;
+  21.389 gaussianas. El fallo no es, por tanto, un efecto de los calendarios cortos.
+- La mitad con guía sigue corriendo aquí; la publico cuando termine.
+- La malla desde splats queda desactivada en la app hasta que esto se resuelva.
+
 ## 2026-12-24 · Encargo inicial para «entrenamiento»
 
 1. **Guía LiDAR en Brush** (`core/vendor/brush-train/src/geometry.rs`). Decidir si se queda activada. Medido en

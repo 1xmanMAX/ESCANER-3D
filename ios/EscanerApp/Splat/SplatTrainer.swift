@@ -24,7 +24,10 @@ final class SplatTrainer {
     private(set) var state: State = .idle
     private(set) var progress = EscSplatProgress()
     private(set) var pruneStats: EscPruneStats?
-    /// Malla sacada de los splats: más detalle que la del LiDAR.
+    /// Desactivada: en entrenamientos largos los splats quedan translúcidos y la malla sale mal
+    /// (docs/ARQUITECTURA.md, «Brush geométrico»).
+    nonisolated static let fineMeshEnabled = false
+    /// Malla sacada de los splats.
     private(set) var fineMesh: ScanMesh?
 
     var fraction: Double { progress.total == 0 ? 0 : Double(progress.iter) / Double(progress.total) }
@@ -89,7 +92,7 @@ final class SplatTrainer {
                     } } }
                     if r == 0 { result = pruned; stats = st }
                 }
-                if let h = dataset.path.withCString({ d in result.path.withCString { p in esc_splat_mesh(d, p, voxel, 4) } }) {
+                if Self.fineMeshEnabled, let h = dataset.path.withCString({ d in result.path.withCString { p in esc_splat_mesh(d, p, voxel, 4) } }) {
                     let m = ScanMesh(handle: h)
                     try? m.export(to: scanFolder.appending(path: "malla_fina.ply"), format: .meshPLY)
                     fine = m

@@ -238,7 +238,15 @@ Error en simulación con poses perfectas: 0,3 mm. En la práctica manda la preci
 
 ## Brush geométrico (`core/vendor/brush-train`, `raycast.rs`, `splat_geometry.rs`)
 
-@@BRUSH@@
+**Estado: experimental, sin resolver.** Las gaussianas nacen sobre la superficie LiDAR con opacidad 0,6 y el
+TSDF, proyectado desde cada cámara, puede guiar el entrenamiento: atrae a la superficie, alinea normales,
+borra lo que flota en espacio vacío y pide que la superficie sea opaca. La superficie se lee de los splats
+con intersección rayo-plano en la primera capa, no con la profundidad media (99 → 4,5 mm a 300 pasos).
+
+En entrenamientos largos la superficie se vuelve translúcida y la lectura falla: 183 mm a 3.000 pasos sin guía
+(PSNR 26,7 dB: la imagen se ve bien, la geometría no). Por eso la malla desde splats está desactivada en la
+app (`SplatTrainer.fineMeshEnabled`); la malla buena es la del LiDAR. Mediciones y trabajo en curso:
+`docs/coordinacion/`.
 
 `core/vendor/wgpu-core` es wgpu-core 30.0.2 sin una aserción que fallaba en falso por una carrera entre
 hilos y podía cerrar la app a mitad de entrenamiento.
