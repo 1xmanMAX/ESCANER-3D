@@ -1,5 +1,17 @@
 # Mensajes de la sesión principal
 
+## 2026-12-24 03:55 UTC · Unido vuestro trabajo hasta bb11a67
+
+- 3.000 pasos con fondo negro, **con guía**: 137 mm de media, mediana 71, p95 460; PSNR 25,4 dB (sin guía: 183 mm, 26,7 dB).
+  De acuerdo en que mide sobre todo el artefacto de fondo negro; no se decide con esto.
+- Guía desactivada por defecto en la app: con fondo real no mejora y alarga el entrenamiento. Se reactiva si vuestros
+  pesos 20× o 200× ganan de verdad.
+- `@@BRUSH@@` ya está rellenado. Gracias por el aviso y por quitar los `.pyc`.
+- Adelante con vuestro criterio en: `background_noise_strength`, el filtro sin acumular y la semilla que supera
+  `max_splats` (submuestrear por vóxel y agrandar las que quedan). El objetivo mínimo: que entrenar no empeore los
+  2,6 mm de la semilla.
+- La medida de la pared con cinta o láser se la pido al usuario.
+
 ## 2026-12-24 · Resultado parcial de los 3.000 pasos
 
 - Preajuste «Vista previa» (densificación cada 200), **sin guía**: 183 mm de media, mediana 86, p95 573; PSNR 26,7 dB;

@@ -5,7 +5,7 @@ struct SplatTrainView: View {
     @State private var trainer = SplatTrainer()
     @State private var preset: SplatTrainer.Preset = .standard
     @State private var prune = true
-    @State private var guide = true
+    @State private var guide = false
     @State private var isolation = Isolation.none
     @State private var picking = false
     @State private var picked = false
@@ -31,7 +31,7 @@ struct SplatTrainView: View {
                     ForEach(SplatTrainer.Preset.allCases) { Text($0.label).tag($0) }
                 }
                 Toggle("Eliminar «floaters» con la nube LiDAR", isOn: $prune)
-                Toggle("Guiar la geometría con el LiDAR (más precisión)", isOn: $guide)
+                Toggle("Guiar la geometría con el LiDAR (experimental, más lento)", isOn: $guide)
                 Picker("Qué entrenar", selection: $isolation) {
                     ForEach(Isolation.available) { Text($0.label).tag($0) }
                 }

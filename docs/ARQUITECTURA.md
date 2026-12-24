@@ -243,10 +243,11 @@ TSDF, proyectado desde cada cámara, puede guiar el entrenamiento: atrae a la su
 borra lo que flota en espacio vacío y pide que la superficie sea opaca. La superficie se lee de los splats
 con intersección rayo-plano en la primera capa, no con la profundidad media (99 → 4,5 mm a 300 pasos).
 
-En entrenamientos largos la superficie se vuelve translúcida y la lectura falla: 183 mm a 3.000 pasos sin guía
-(PSNR 26,7 dB: la imagen se ve bien, la geometría no). Por eso la malla desde splats está desactivada en la
-app (`SplatTrainer.fineMeshEnabled`); la malla buena es la del LiDAR. Mediciones y trabajo en curso:
-`docs/coordinacion/`.
+En la esfera sobre fondo negro, a 3.000 pasos la lectura falla (183 mm sin guía, 137 con guía). La causa principal
+son unas pocas gaussianas negras, opacas y enormes que tapan la escena; con una habitación real detrás no pasa y el
+error queda en ~8 mm a 1.200 pasos, con y sin guía. Aun así es peor que la semilla LiDAR (2,6 mm), por lo que la guía
+está desactivada por defecto y la malla desde splats también (`SplatTrainer.fineMeshEnabled`): la malla buena es la
+del LiDAR. Mediciones y trabajo en curso: `docs/coordinacion/`.
 
 `core/vendor/wgpu-core` es wgpu-core 30.0.2 sin una aserción que fallaba en falso por una carrera entre
 hilos y podía cerrar la app a mitad de entrenamiento.
