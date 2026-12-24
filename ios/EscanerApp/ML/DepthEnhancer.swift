@@ -49,8 +49,9 @@ final class DepthEnhancer {
         CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &pool)
     }
 
+    /// `aligned`: false da la profundidad tal cual sale de la red, para comprobarla.
     /// `scene`: el escaneo hasta ahora; EscDepth lo usa como guía. Llamar desde la cola de fusión.
-    func enhance(_ frame: ARFrame, scene: RustScanner? = nil) -> Output? {
+    func enhance(_ frame: ARFrame, scene: RustScanner? = nil, aligned: Bool = true) -> Output? {
         guard let depthData = frame.sceneDepth ?? frame.smoothedSceneDepth, let rgb = photo(frame) else { return nil }
         let depth = depthData.depthMap
         guard CVPixelBufferGetWidth(depth) == 256, CVPixelBufferGetHeight(depth) == 192 else { return nil }
@@ -88,6 +89,16 @@ final class DepthEnhancer {
             guard var d = plane(result, "depth") else { return nil }
             let scale = hi - lo
             for i in d.indices { d[i] = d[i] * scale + lo }
+            // La red contesta siempre: quitar lo que el LiDAR no respalda (cielo, fondo fuera de alcance).
+            CVPixelBufferLockBaseAddress(depth, .readOnly)
+            if let conf { CVPixelBufferLockBaseAddress(conf, .readOnly) }
+            _ = esc_depth_reject_unsupported(&d, UInt32(width), UInt32(height), depthPointer, 256, 192, depthRow, confPointer, confRow, 1, 1)
+            if aligned, ScanSettings.shared.aiFollowsLidar {
+                _ = esc_depth_align(&d, UInt32(width), UInt32(height), depthPointer, 256, 192, depthRow, confPointer, confRow,
+                                    Float(ScanSettings.shared.lidarOffset))
+            }
+            if let conf { CVPixelBufferUnlockBaseAddress(conf, .readOnly) }
+            CVPixelBufferUnlockBaseAddress(depth, .readOnly)
             return Output(depth: d, width: width, height: height)
         case .escDepth:
             guard var d = plane(result, "log_depth"), let c = plane(result, "confidence") else { return nil }

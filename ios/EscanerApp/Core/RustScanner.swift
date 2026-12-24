@@ -65,7 +65,7 @@ final class RustScanner {
                                                          sy: Float(enhanced.height) / Float(ih))
             Pose.setCamToWorld(&f, Pose.arkitToOpenCV(frame.camera.transform))
             setColor(&f, image)
-            esc_scanner_set_depth_offset(handle, Float(ScanSettings.shared.aiOffset))
+            esc_scanner_set_depth_offset(handle, ScanSettings.shared.aiFollowsLidar ? 0 : Float(ScanSettings.shared.aiOffset))
             guard let conf = enhanced.confidence else { return esc_scanner_integrate(handle, &f) }
             return conf.withUnsafeBufferPointer { c in
                 f.confidence = c.baseAddress
@@ -126,7 +126,7 @@ final class RustScanner {
         return esc_scanner_integrate(handle, &f)
     }
 
-    func extractMesh(minWeight: Float = 0.5, smoothIterations: UInt32 = 3) -> ScanMesh? {
+    func extractMesh(minWeight: Float = 1.5, smoothIterations: UInt32 = 3) -> ScanMesh? {
         guard let m = esc_scanner_extract_mesh(handle, minWeight, smoothIterations) else { return nil }
         return ScanMesh(handle: m)
     }

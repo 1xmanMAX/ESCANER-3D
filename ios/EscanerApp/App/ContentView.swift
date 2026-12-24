@@ -126,11 +126,16 @@ final class ScanSettings {
     var lidarOffset: Double {
         didSet { UserDefaults.standard.set(lidarOffset, forKey: "lidarOffset") }
     }
+    /// Tras comprobar el LiDAR con la cinta: la profundidad IA se escala a él en cada foto, en vez de usar `aiOffset`.
+    var aiFollowsLidar: Bool {
+        didSet { UserDefaults.standard.set(aiFollowsLidar, forKey: "aiFollowsLidar") }
+    }
     var aiOffset: Double {
         didSet { UserDefaults.standard.set(aiOffset, forKey: "aiOffset") }
     }
     private init() {
         lidarOffset = UserDefaults.standard.double(forKey: "lidarOffset")
+        aiFollowsLidar = UserDefaults.standard.bool(forKey: "aiFollowsLidar")
         aiOffset = UserDefaults.standard.double(forKey: "aiOffset")
         saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
         aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true

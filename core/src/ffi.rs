@@ -543,6 +543,48 @@ unsafe fn tight<T: Copy>(p: *const T, w: usize, h: usize, stride_bytes: usize) -
     (0..h).flat_map(|y| unsafe { slice::from_raw_parts((p as *const u8).add(y * stride_bytes) as *const T, w) }.iter().copied()).collect()
 }
 
+/// Pone a 0 los píxeles de la profundidad de la red que el LiDAR no respalda. Ver `depth_prep::reject_unsupported`.
+/// Devuelve cuántos quita. `confidence` NULL = todo fiable; `net` sin relleno por fila.
+///
+/// # Safety
+/// Punteros válidos para las dimensiones indicadas.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_depth_reject_unsupported(
+    net: *mut f32, net_width: u32, net_height: u32,
+    lidar: *const f32, width: u32, height: u32, lidar_stride: u32,
+    confidence: *const u8, conf_stride: u32, min_confidence: u8, radius: u32,
+) -> u64 {
+    if net.is_null() || lidar.is_null() || net_width == 0 || net_height == 0 || width == 0 || height == 0 {
+        return 0;
+    }
+    let (nw, nh, w, h) = (net_width as usize, net_height as usize, width as usize, height as usize);
+    let l = unsafe { tight(lidar, w, h, lidar_stride as usize) };
+    let c = (!confidence.is_null()).then(|| unsafe { tight(confidence, w, h, conf_stride as usize) });
+    let net = unsafe { slice::from_raw_parts_mut(net, nw * nh) };
+    crate::depth_prep::reject_unsupported(net, nw, nh, &l, c.as_deref(), min_confidence, w, h, radius as usize) as u64
+}
+
+/// Escala la profundidad de la red al LiDAR corregido con `lidar_offset` (m). Ver `depth_prep::align_to_lidar`.
+/// Devuelve la escala aplicada.
+///
+/// # Safety
+/// Punteros válidos para las dimensiones indicadas; `confidence` puede ser NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_depth_align(
+    net: *mut f32, net_width: u32, net_height: u32,
+    lidar: *const f32, width: u32, height: u32, lidar_stride: u32,
+    confidence: *const u8, conf_stride: u32, lidar_offset: f32,
+) -> f32 {
+    if net.is_null() || lidar.is_null() || net_width == 0 || net_height == 0 || width == 0 || height == 0 {
+        return 1.0;
+    }
+    let (nw, nh, w, h) = (net_width as usize, net_height as usize, width as usize, height as usize);
+    let l = unsafe { tight(lidar, w, h, lidar_stride as usize) };
+    let c = (!confidence.is_null()).then(|| unsafe { tight(confidence, w, h, conf_stride as usize) });
+    let net = unsafe { slice::from_raw_parts_mut(net, nw * nh) };
+    crate::depth_prep::align_to_lidar(net, nw, nh, &l, c.as_deref(), w, h, lidar_offset)
+}
+
 /// Entrada de EscDepth (5×height×width floats en `out`) a partir del LiDAR, su confianza (NULL = alta) y el
 /// escaneo ya fusionado visto desde la cámara (`scene` NULL = nada aún). Pose OpenCV column-major,
 /// intrínsecos a la resolución del LiDAR. 0 ok, -1 sin datos.

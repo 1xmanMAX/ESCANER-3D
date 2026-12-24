@@ -225,7 +225,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     /// En la cola de fusión: guarda malla, nube, TSDF y dataset de la sección actual.
     private func saveCurrent(smoothIterations: UInt32 = 3) -> ScanMesh? {
-        let mesh = scanner?.extractMesh(minWeight: 0.5, smoothIterations: smoothIterations)
+        let mesh = scanner?.extractMesh(smoothIterations: smoothIterations)
         if let mesh {
             try? mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
             try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)

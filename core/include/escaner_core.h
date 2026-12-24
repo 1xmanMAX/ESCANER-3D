@@ -258,6 +258,16 @@ int32_t esc_prompt_prepare(const float *depth, uint32_t width, uint32_t height, 
                            const uint8_t *confidence, uint32_t conf_stride, uint8_t min_confidence,
                            float *out_normalized, float *out_min, float *out_max);
 
+// Pone a 0 la profundidad de la red donde el LiDAR no la respalda (cielo, fondo lejano). lidar_stride en bytes.
+uint64_t esc_depth_reject_unsupported(float *net, uint32_t net_width, uint32_t net_height,
+                                      const float *lidar, uint32_t width, uint32_t height, uint32_t lidar_stride,
+                                      const uint8_t *confidence, uint32_t conf_stride, uint8_t min_confidence, uint32_t radius);
+
+// Escala la profundidad de la red para que coincida en mediana con el LiDAR + lidar_offset (m). Devuelve la escala.
+float esc_depth_align(float *net, uint32_t net_width, uint32_t net_height,
+                      const float *lidar, uint32_t width, uint32_t height, uint32_t lidar_stride,
+                      const uint8_t *confidence, uint32_t conf_stride, float lidar_offset);
+
 // ───────────── Gaussian Splatting ─────────────
 
 typedef struct EscSplatScene EscSplatScene;

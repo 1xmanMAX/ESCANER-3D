@@ -42,7 +42,7 @@ final class LiDARChecker: NSObject, ARSessionDelegate {
         queue.async { [self] in
             let a = wall(frame)
             // La red es lenta: una de cada varias medidas basta para la mediana.
-            let b = a == nil ? nil : enhancer.flatMap { e in e.enhance(frame).flatMap { wall($0, frame) } }
+            let b = a == nil ? nil : enhancer.flatMap { e in e.enhance(frame, aligned: false).flatMap { wall($0, frame) } }
             let name = enhancer?.kind.title
             if let a { push(&lidar, a.distance) } else { lidar = []; ai = [] }
             if let b { push(&ai, b.distance) }
@@ -143,9 +143,9 @@ struct LiDARCheckView: View {
                 }
                 Section("Corrección activa") {
                     LabeledContent("LiDAR", value: mm(settings.lidarOffset))
-                    LabeledContent("Profundidad IA", value: mm(settings.aiOffset))
-                    if settings.lidarOffset != 0 || settings.aiOffset != 0 {
-                        Button("Quitar la corrección", role: .destructive) { settings.lidarOffset = 0; settings.aiOffset = 0 }
+                    LabeledContent("Profundidad IA", value: settings.aiFollowsLidar ? "sigue al LiDAR" : mm(settings.aiOffset))
+                    if settings.lidarOffset != 0 || settings.aiOffset != 0 || settings.aiFollowsLidar {
+                        Button("Quitar la corrección", role: .destructive) { settings.lidarOffset = 0; settings.aiOffset = 0; settings.aiFollowsLidar = false }
                     }
                 }
             }
@@ -161,12 +161,16 @@ struct LiDARCheckView: View {
         let a = summary(samples.compactMap { s in s.ai.map { $0 - s.real } })
         Section {
             Text("LiDAR: \(verdict(l))")
-            if a.count > 0 { Text("\(checker.aiName ?? "IA"): \(verdict(a))") }
-            if l.usable || a.usable {
-                Button("Corregir los próximos escaneos") {
-                    if l.usable { settings.lidarOffset = -l.median }
-                    if a.usable { settings.aiOffset = -a.median }
+            if a.count > 0, !l.steady { Text("\(checker.aiName ?? "IA"): \(verdict(a))") }
+            if l.steady {
+                if a.count > 0 { Text("\(checker.aiName ?? "IA"): se ajustará al LiDAR en cada foto") }
+                Button("Usar en los próximos escaneos") {
+                    settings.lidarOffset = l.usable ? -l.median : 0
+                    settings.aiOffset = 0
+                    settings.aiFollowsLidar = true
                 }
+            } else if a.usable {
+                Button("Corregir solo la profundidad IA") { settings.aiOffset = -a.median; settings.aiFollowsLidar = false }
             }
         } header: { Text("Resultado") } footer: {
             Text("Diferencias de menos de 5 mm no se corrigen: son del orden del error de medir con la cinta y de no saber dónde está exactamente el centro de la cámara. Los escaneos ya hechos no cambian.")
@@ -174,8 +178,10 @@ struct LiDARCheckView: View {
     }
 
     private struct Summary { let count: Int, median: Double, spread: Double
+        /// El aparato es de fiar, mida bien o con un error fijo conocido.
+        var steady: Bool { count >= 3 && spread <= 0.01 && abs(median) <= 0.06 }
         /// Tres medidas que coinciden entre sí a varias distancias: es un desplazamiento fijo y se puede quitar.
-        var usable: Bool { count >= 3 && spread <= 0.01 && abs(median) >= 0.005 && abs(median) <= 0.06 }
+        var usable: Bool { steady && abs(median) >= 0.005 }
     }
 
     private func summary(_ d: [Double]) -> Summary {
