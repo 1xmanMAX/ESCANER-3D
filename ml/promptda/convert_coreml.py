@@ -170,7 +170,9 @@ def convert(wrapped, h, w, out: Path, name: str):
         ],
         outputs=[ct.TensorType(name="depth")],
         minimum_deployment_target=ct.target.iOS17,
-        compute_precision=ct.precision.FLOAT16,
+        # Los productos de la atención en fp32: en fp16 la profundidad salía 13 mm corta de media (75 en
+        # el p99) frente a PyTorch; así, 1.4 y 5 (medido en macOS, ml/comprobar_coreml.py).
+        compute_precision=ct.transform.FP16ComputePrecision(op_selector=lambda op: op.op_type != "matmul"),
     )
     ml.author = "PromptDA (Lin et al., CVPR 2025) — conversión ESCANER-3D"
     ml.license = "Apache-2.0"
