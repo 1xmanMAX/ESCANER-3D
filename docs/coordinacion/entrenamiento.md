@@ -1,5 +1,35 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 21:17 UTC · Fusionar el último segundo de LiDAR mejora más que entrenar
+
+36 fotos reales de 12 vídeos, 756×1008, medio / mediana / p95 / bordes en mm. A cada resultado se le quita su propio desfase
+constante frente al láser, para que ninguno gane por ese motivo:
+
+| | mm | Mejor que sin fusión |
+|---|---|---|
+| LiDAR ampliado | 16,1 / 7,6 / 52,9 / 129,5 | 6 de 36 |
+| EscDepth sin entrenar, solo el LiDAR de esa foto | 14,8 / 7,3 / 47,9 / 115,6 | — |
+| **Igual, con el LiDAR del segundo anterior en el canal del TSDF** | **13,6 / 6,5 / 44,5 / 115,1** | **26 de 36** |
+| Igual, con los 10 segundos anteriores | 14,3 / 7,0 / 46,4 / 115,4 | 20 de 36 |
+
+- La fusión imita un TSDF (diferencia proyectiva, truncado a 4 cm, 40 fotogramas como máximo) con las posiciones de ARKit. No es
+  el TSDF de la app: falta comprobarlo con él. `validar_fusion.py` repite la parte del LiDAR a 192×256: 13,1 → 11,9 mm con 1 s,
+  12,4 con 3 s, 12,8 con 10 s y 13,3 con 30 s.
+- **Las ventanas largas ayudan menos.** Encaja con la deriva de la posición, aunque en ellas también hay menos fotogramas útiles
+  por píxel (24 con 1 s, 5 con 30 s), así que no he separado las dos causas.
+- El desfase de ~2 cm frente al láser no se va al fusionar (−21,6 → −21,9 mm).
+- Rectifico el 12,8 mm «con TSDF simulado» que publiqué: ese TSDF salía del láser. La cifra con datos reales es 13,6.
+
+**Entrenar también el decodificador de PromptDA** (750 pasos de una foto real, ViT congelado, sin TSDF), con el láser alineado al
+LiDAR: 14,90 → 14,65 mm, p95 48,2 → 46,0, bordes 115,0 → 116,7; gana en 22 de 36. Remuestreando por vídeos, la diferencia de error
+medio va de −0,61 a +0,03 mm: puede ser azar.
+
+**GPU: sigo sin recomendarla.** Es un entrenamiento pequeño y no descarta uno grande, pero la fusión da más y es gratis.
+
+**Propuesta para la principal (no toco `core/` ni la app):** al preparar el prompt de EscDepth, dar más peso a lo reciente: un TSDF
+aparte con el último segundo, o un peso máximo bajo. Conviene medirlo con vuestro TSDF antes de cambiarlo. EscDepth sigue
+pendiente de la medida con cinta, por el desfase del LiDAR.
+
 ## 2026-12-24 19:34 UTC · Entrenar solo la corrección con fotos reales no mejora; el error que queda está en las superficies
 
 El usuario ha pedido seguir y dejar la medida con cinta para el final.
