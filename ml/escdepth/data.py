@@ -146,7 +146,11 @@ class ARKitScenes(Dataset):
 
     FOCAL = 0.837
 
-    def __init__(self, root, h, w, split="Training", seed=0):
+    def __init__(self, root, h, w, split="Training", seed=0, align=True):
+        """`align`: el LiDAR de este conjunto lee unos 2 cm corto frente al láser (validar_lidar.py) y no se
+        sabe si el iPhone también. Se quita ese desplazamiento de cada fotograma a la etiqueta: el modelo
+        aprende forma y bordes, y la escala la sigue poniendo el sensor."""
+        self.align = align
         self.h, self.w, self.seed, self.train = h, w, seed, split == "Training"
         self.items = sorted(Path(root, split).glob("*/highres_depth/*.png"))
         assert self.items, f"no hay fotogramas de ARKitScenes en {root}/{split}"
@@ -171,6 +175,11 @@ class ARKitScenes(Dataset):
         rgb, gt = _resize(rgb, self.h, self.w), _resize(gt.astype(np.float32), self.h, self.w, nearest=True)
         lidar = lidar.astype(np.float32)
         assert lidar.shape == (LIDAR_H, LIDAR_W)
+        if self.align:
+            g = _resize(gt, LIDAR_H, LIDAR_W, nearest=True)
+            ok = (g > 0) & (lidar > 0) & (conf == 2)
+            if ok.sum() > 500:
+                gt = np.where(gt > 0, gt + np.median((lidar - g)[ok]), 0).astype(np.float32)
         return pack(augment_color(rgb, rng) if self.train else rgb, gt,
                     (fx * self.w / w0, fy * self.h / h0, cx * self.w / w0, cy * self.h / h0), rng,
                     lidar=lidar, conf=conf, real=True)
