@@ -108,10 +108,10 @@ fn write_views(ds: &Path, cams: &[Mat4], k: Intrinsics, fondo: Fondo, mut f: imp
 }
 
 /// Vistas en tres alturas alrededor de la esfera; `shift` = 0,5 cae entre dos vistas de entrenamiento.
-fn orbit(per_ring: usize, shift: f32) -> Vec<Mat4> {
+fn orbit(per_ring: usize, shift: f32, dist: f32) -> Vec<Mat4> {
     let ring = |el: f32| (0..per_ring).map(move |i| {
         let az = (i as f32 + el + shift) / per_ring as f32 * std::f32::consts::TAU;
-        look_at_cv(Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos()) * 1.1)
+        look_at_cv(Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos()) * dist)
     });
     [-0.5, 0.1, 0.7].into_iter().flat_map(ring).collect()
 }
@@ -124,20 +124,21 @@ struct Scene {
     lidar: PointCloud,
 }
 
-/// Escaneo simulado: dataset de entrenamiento, vistas de prueba (`prueba/`), TSDF y semilla.
+/// Escaneo simulado: dataset de entrenamiento, vistas de prueba (`prueba/`) y al doble de cerca que las fotos (`cerca/`), TSDF y semilla.
 fn scene(root: PathBuf, fondo: Fondo) -> Scene {
     let k = Intrinsics { fx: 140.0, fy: 140.0, cx: W as f32 / 2.0, cy: H as f32 / 2.0 };
     let _ = std::fs::remove_dir_all(&root);
     let ds = root.join("dataset");
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.01, truncation: 0.04, ..Default::default() });
-    write_views(&ds, &orbit(12, 0.0), k, fondo, |cam, depth, bgra| {
+    write_views(&ds, &orbit(12, 0.0, 1.1), k, fondo, |cam, depth, bgra| {
         vol.integrate(&DepthFrame {
             depth, width: W, height: H, stride: W, confidence: None, min_confidence: 0,
             intrinsics: k, cam_to_world: cam,
             color: Some(ColorImage::Bgra8 { data: bgra, stride: W * 4, width: W, height: H }),
         });
     });
-    write_views(&root.join("prueba"), &orbit(4, 0.5), k, fondo, |_, _, _| ());
+    write_views(&root.join("prueba"), &orbit(4, 0.5, 1.1), k, fondo, |_, _, _| ());
+    write_views(&root.join("cerca"), &orbit(4, 0.5, 0.6), k, fondo, |_, _, _| ());
     let lidar = PointCloud::from_mesh(&extract_mesh(&vol, 0.05));
     lidar.write_ply(root.join("puntos.ply")).unwrap();
     // Las paredes se ven de 3 a 4 veces más lejos: semilla más separada, unos 2 píxeles como en la esfera.
@@ -234,7 +235,7 @@ fn evolucion() {
     let mut last = Default::default();
     train(&ds, &opts, &AtomicBool::new(false), |p| last = p).expect("entrenamiento");
     println!("{fondo:?} guía {guided}: {last:?}");
-    println!("  ply | n | opacidad p10/p50/p90 | capa visible: media, p10 | esfera: media/mediana/p95 mm, cobertura % | fondo: media mm, % | PSNR entr./prueba");
+    println!("  ply | n | opacidad p10/p50/p90 | capa visible: media, p10 | esfera: media/mediana/p95 mm, cobertura % | fondo: media mm, % | PSNR entr./prueba/cerca");
     let test = root.join("prueba");
     let mut plys: Vec<_> = std::fs::read_dir(&opts.export_dir).unwrap().map(|e| e.unwrap().path()).collect();
     let from: u32 = var("DESDE", "0").parse().unwrap();
@@ -262,10 +263,10 @@ fn evolucion() {
             }
         }).unwrap();
         let psnr = |d: &Path| escaner_core::splat_geometry::psnr(d, &ply, 12).unwrap();
-        println!("  {} | {} | {:.2}/{:.2}/{:.2} | {:.3} {:.3} | {:.1}/{:.1}/{:.1} {:.0} | {:.1} {:.0} | {:.2}/{:.2}",
+        println!("  {} | {} | {:.2}/{:.2}/{:.2} | {:.3} {:.3} | {:.1}/{:.1}/{:.1} {:.0} | {:.1} {:.0} | {:.2}/{:.2}/{:.2}",
             ply.file_stem().unwrap().to_string_lossy(), p.count, pct(&mut op, 0.1), pct(&mut op, 0.5), pct(&mut op, 0.9),
             mean(&cover), pct(&mut cover, 0.1), mean(&e), pct(&mut e, 0.5), pct(&mut e, 0.95), 100.0 * e.len() as f32 / n as f32,
-            mean(&bg), 100.0 * bg.len() as f32 / nb.max(1) as f32, psnr(&ds), psnr(&test));
+            mean(&bg), 100.0 * bg.len() as f32 / nb.max(1) as f32, psnr(&ds), psnr(&test), psnr(&root.join("cerca")));
     }
     if std::env::var("GUARDAR").is_ok() {
         println!("resultados en {}", root.display());
