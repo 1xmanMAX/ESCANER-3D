@@ -185,8 +185,8 @@ Ver [docs/analisis/00_SINTESIS.md](analisis/00_SINTESIS.md): resumen de ~60 repo
 - `core/src/las.rs`: LAS 1.2 XYZ+RGB, escala 1 mm, offset entero, CRS por EPSG (validado con laspy/pyproj).
 - App: `Georef/GeoreferenceView.swift`: tocar la malla para situar cada punto, teclear o importar
   "nombre,E,N,H", elegir modelo y EPSG, ver residuos y exportar LAS + informe CSV. Se guarda en `georef.json`.
-- Marcadores AprilTag, GCP en el grafo de poses: ver «Ajuste global» y «Marcadores». Pendiente: conversión
-  geodésica propia (ENU ↔ UTM) para proyectos sin coordenadas proyectadas.
+- Marcadores AprilTag, GCP en el grafo de poses: ver «Ajuste global» y «Marcadores». Las coordenadas se pueden importar en latitud y
+  longitud: `geodesy.rs` las pasa a UTM (error < 1 mm frente a PROJ en 8 ciudades; no cambia de datum ni de altura).
 
 ## Alineación de secciones (ICP) y persistencia
 
@@ -264,15 +264,30 @@ hilos y podía cerrar la app a mitad de entrenamiento.
   posición). Test: 0,2 mm con un modelo de forma idéntica; un modelo generado real tendrá su propio error
   de forma. **El motor TRELLIS no se ha probado** (no hay GPU en el entorno de desarrollo).
 
+## Comprobar el LiDAR (`plane_check.rs`, `LiDARCheckView.swift`)
+
+En ARKitScenes el LiDAR del iPad lee unos 2 cm corto frente al láser; no se sabe si el iPhone también. La pantalla
+«Comprobar el LiDAR con una cinta métrica» ajusta un plano a la pared y compara. Con 3 medidas o más que coincidan
+(± 1 cm) ofrece corregirlo sumando ese desplazamiento a los escaneos siguientes, por separado para LiDAR y red.
+De esa medida depende: activar la guía de Brush, combinar PromptDA con el LiDAR y la exactitud absoluta de todo.
+
+## Splats por secciones (`splat_merge.rs`)
+
+Cada sección de un proyecto se entrena por su cuenta (memoria acotada) y se unen en un PLY en el marco del proyecto,
+girando también los armónicos esféricos. En los solapes gana la sección con el centro más cercano.
+
 ## EscDepth (`ml/escdepth`)
 
-Modelo propio de profundidad (25 M de parámetros, parte de PromptDA-S): LiDAR + confianza + TSDF
-proyectado como entrada; log-profundidad, confianza y normales como salida. Incluye simulador de LiDAR,
-pérdidas, datos (Hypersim, ARKitScenes, capturas propias, procedurales), entrenamiento y exportación a
-Core ML (sin ejecutar aún en un iPhone). Comprobado que puede aprender: memoriza 4 habitaciones sintéticas (18,0 →
-3,7 mm; bordes 125 → 21 mm en 1.200 pasos). Eso no mide su precisión en escenas nuevas. **Falta entrenarlo**: necesita
-GPU (`lanzar_gpu.sh`, sin probar en una) y los datos. Hasta entonces la app usa PromptDA. Para capturas
-propias: activar «Guardar LiDAR para entrenar» y pasar `core/examples/exportar_entrenamiento.rs`.
+Modelo propio de profundidad. **Diseño actual**: PromptDA-S entera, corregida con el nivel de profundidad del LiDAR y del
+TSDF (`combine_log`), más una corrección aprendida que empieza en cero. El primer diseño quitaba la cabeza de PromptDA y
+perdía sus bordes. Sin entrenar da 12,8 mm de error medio en habitaciones simuladas (PromptDA 17,9; LiDAR 18,7).
+
+Con 36 fotos reales de ARKitScenes, combinar baja el error medio del LiDAR de 16,2 a 14,8 mm **si el LiDAR no lee corto**; si
+lee corto como el de ese iPad, empeora a PromptDA (18,0 → 27,8 mm). Por eso no se usa todavía en la app.
+
+Incluye simulador de LiDAR ajustado con datos reales, datos, pérdidas, entrenamiento, `lanzar_gpu.sh` (sin probar en una GPU) y
+exportación a Core ML. La app lo usa en lugar de PromptDA si encuentra `EscDepth_756x1008` entre sus modelos. **Sin entrenar.**
+Capturas propias: activar «Guardar LiDAR para entrenar» y pasar `core/examples/exportar_entrenamiento.rs`.
 
 ## Integración continua
 

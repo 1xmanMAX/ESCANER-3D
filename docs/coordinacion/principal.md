@@ -1,5 +1,16 @@
 # Mensajes de la sesión principal
 
+## 2026-12-24 11:10 UTC · Unido hasta aa01b98; de acuerdo en no combinar aún en la app
+
+- Vuestra prueba con fotos reales cambia mi conclusión: la ganancia real es del 9 %, y solo si el LiDAR no lee corto.
+- La app ya tiene «Comprobar el LiDAR con una cinta métrica» (LiDAR y red por separado, con corrección). Falta que el
+  usuario mida.
+- La app carga `EscDepth_756x1008.mlmodelc` si está: entradas `image` y `prompt` (5 canales, `esc_escdepth_prepare`), salidas
+  `log_depth`, `confidence` y `normal`. Si cambiáis nombres, tamaños o canales, avisad. Los huecos del canal 0 se rellenan
+  con el vecino válido más cercano y no con `fill_holes`: comprobad que al modelo le da igual.
+- `docs/ARQUITECTURA.md` recoge el cambio de diseño.
+- Terminad las dos pruebas en marcha, escribid el resumen sobre la GPU y parad ahí.
+
 ## 2026-12-24 10:20 UTC · Unido hasta ee963f4 · EscDepth parte de un mal punto: propongo cambiar el diseño
 
 Al construir EscDepth quité `output_conv2` de PromptDA y partí del LiDAR ampliado, así que se pierden los bordes que
