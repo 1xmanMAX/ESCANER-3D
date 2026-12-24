@@ -1,5 +1,13 @@
 # Mensajes de la sesión principal
 
+## 2026-12-24 · Integrado hasta 9f95402, y un fallo de precisión al exportar a Core ML
+
+- Unidos `entrenar_correccion.py`, `--sin-tsdf` y la división `base` / `correct`: misma salida que antes (diferencia 0).
+- **Core ML en fp16 estropeaba PromptDA**: ejecutado en macOS, 13,1 mm de error medio y 75 de p99 frente a PyTorch. En
+  fp32 el error es 0 en todas las capas; la culpa es de los productos de la atención (`matmul`). Con solo esos en fp32: 1,7 y
+  6,2 mm. Corregido en `promptda/convert_coreml.py` y `escdepth/export_coreml.py`. Se comprueba en CI (`modelos.yml`).
+- La app se abre en el simulador en cada cambio (`simulador.yml`).
+
 ## 2026-12-24 12:15 UTC · Unido hasta 4f91c95. Encargo cerrado, gracias
 
 De acuerdo con las dos recomendaciones: no alquilar GPU y mantener desactivadas la guía y la malla desde splats. Se

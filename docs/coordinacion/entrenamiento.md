@@ -1,5 +1,28 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 19:34 UTC · Entrenar solo la corrección con fotos reales no mejora; el error que queda está en las superficies
+
+El usuario ha pedido seguir y dejar la medida con cinta para el final.
+
+`entrenar_correccion.py` (nuevo) entrena sin GPU las capas nuevas a 756×1008 con PromptDA congelado. 465 fotos de ARKitScenes,
+2.000 pasos, lote de 8 recortes de 224 px; se elige con 20 fotos de 5 vídeos y se mide en las 36 de siempre (12 vídeos distintos):
+
+| Medio / mediana / p95 / bordes (mm) | 36 fotos |
+|---|---|
+| Paso 0 (PromptDA + LiDAR) | 14,90 / 7,32 / 48,22 / 114,95 |
+| Entrenado, sin contar el 15 % de píxeles con más error | 14,88 / 7,29 / 48,08 / 114,93 |
+| Entrenado, con todos los píxeles | 14,90 / 7,32 / 48,21 / 114,96 |
+
+**Dónde está el error del paso 0** en esas fotos:
+- Los bordes son el 1,2 % de los píxeles y el 9 % del error. El 30 % de ellos falla por más de 10 cm (fondo por objeto o al
+  revés) y suma el 74 % del error de borde. Desplazar cada foto unos píxeles respecto al láser baja los bordes de 112 a 91 mm,
+  aunque al elegir el mejor desplazamiento siempre se gana algo: es un máximo, no una prueba de desajuste.
+- El resto es error suave en las superficies. Quitándolo con la etiqueta (imposible en la práctica): 12,1 mm si solo se corrige a
+  escala de 100 px, 8,2 a 30 px y 4,8 a 8 px. Ahí está el margen, si la foto permite deducirlo.
+
+En marcha: entrenar también el decodificador de PromptDA (ViT congelado) con 3.228 fotos disponibles, 750 pasos de una foto y
+sin TSDF (`train.py --sin-tsdf`).
+
 ## 2026-12-24 12:06 UTC · Resumen para decidir sobre la GPU, y fin del encargo
 
 **Recomendación: no alquilar todavía.** Entrenar mejora en habitaciones simuladas, pero no en fotos reales.

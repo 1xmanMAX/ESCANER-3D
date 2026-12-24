@@ -124,6 +124,11 @@ class EscDepth(nn.Module):
     def forward(self, image, prompt):
         """image (B,3,H,W) en [0,1]; prompt de make_prompt.
         Devuelve log-profundidad relativa a la mediana, logit de confianza y normal sin normalizar."""
+        f, base = self.base(image, prompt)
+        return self.correct(image, f, base)
+
+    def base(self, image, prompt):
+        """Rasgos de PromptDA a media resolución (B,32,H/2,W/2) y su log-profundidad ya combinada con el sensor."""
         x = (image - self.mean) / self.std
         f = self.vit.get_intermediate_layers(x, self.layer_idxs, return_class_token=True)
         # PromptDA tal cual: LiDAR normalizado entre su mínimo y su máximo (da igual la escala).
@@ -137,15 +142,18 @@ class EscDepth(nn.Module):
         seen = prompt[:, 4:5]
         ref = prompt[:, :1] * (1 - seen) + prompt[:, 3:4] * seen
         sure = torch.maximum(seen, prompt[:, 2:3] * (prompt[:, 1:2] > 0.75).to(seen.dtype))
-        b1 = combine_log(net, ref, sure)
-        # Lo que se entrena: una corrección que empieza en cero.
-        d1 = self.detail1(x)
+        f = F.interpolate(f, (self.h // 2, self.w // 2), mode="bilinear", align_corners=False)
+        return f, combine_log(net, ref, sure)
+
+    def correct(self, image, f, base):
+        """Lo que se entrena desde cero: una corrección que empieza en cero. Solo convoluciones, así que admite
+        recortes (de esquina y lados pares) de las salidas de `base`."""
+        d1 = self.detail1((image - self.mean) / self.std)
         d2 = self.detail2(d1)
-        b2, f = F.avg_pool2d(b1, 2), F.interpolate(f, (self.h // 2, self.w // 2), mode="bilinear", align_corners=False)
-        f = self.merge2(torch.cat([f, d2, b2], 1))
-        f = F.interpolate(f, (self.h, self.w), mode="bilinear", align_corners=False)
-        out = self.head(self.merge1(torch.cat([f, d1, b1], 1)))
-        return b1 + out[:, :1], out[:, 1:2], out[:, 2:5]
+        f = self.merge2(torch.cat([f, d2, F.avg_pool2d(base, 2)], 1))
+        f = F.interpolate(f, scale_factor=2.0, mode="bilinear", align_corners=False)
+        out = self.head(self.merge1(torch.cat([f, d1, base], 1)))
+        return base + out[:, :1], out[:, 1:2], out[:, 2:5]
 
     def _dpt(self, feats, prompt):
         s, maps = self.dpt.scratch, []
