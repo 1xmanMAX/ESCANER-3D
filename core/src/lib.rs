@@ -20,6 +20,7 @@ pub mod ffi;
 pub mod linalg;
 pub mod mesh;
 pub mod posegraph;
+pub mod project_fuse;
 pub mod pointcloud;
 pub mod spatial;
 #[cfg(feature = "splat")]

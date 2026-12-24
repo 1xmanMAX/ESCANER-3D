@@ -67,6 +67,39 @@ fn tsdf_save_load_roundtrip() {
     let _ = std::fs::remove_file(path);
 }
 
+/// Dos secciones de la misma esfera en marcos distintos se funden en una sola superficie cerrada.
+#[test]
+fn fused_project_has_single_watertight_surface() {
+    use escaner_core::project_fuse::{Part, fuse};
+    let vol = scan(0.01);
+    let path = std::env::temp_dir().join("escaner_fusion.tsdf");
+    vol.save(&path).unwrap();
+    let poses = [
+        Mat4::from_rotation_translation(glam::Quat::from_euler(glam::EulerRot::YXZ, 0.6, 0.02, -0.01), Vec3::new(0.013, 0.021, -0.007)),
+        Mat4::from_rotation_translation(glam::Quat::from_rotation_y(-0.35), Vec3::new(0.013, 0.021, -0.007)),
+    ];
+    let part = |t: Mat4| Part { path: path.clone(), transform: t, min: Vec3::splat(-0.32), max: Vec3::splat(0.32) };
+    let mesh = fuse(&poses.map(part), vol.params, 0.25, 2, 0.05).unwrap();
+    let centre = Vec3::new(0.013, 0.021, -0.007);
+    let errs: Vec<f32> = mesh.positions.iter().map(|p| ((Vec3::from(*p) - centre).length() - R).abs()).collect();
+    let mean = errs.iter().sum::<f32>() / errs.len() as f32;
+    let max = errs.iter().cloned().fold(0.0, f32::max);
+    // Cerrada: cada arista la comparten exactamente dos triángulos (con teselas de 25 cm soldadas).
+    let mut edges = std::collections::HashMap::new();
+    for t in mesh.indices.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+        }
+    }
+    let open = edges.values().filter(|&&n| n == 1).count();
+    println!("fusión: {} vértices, error medio {:.2} mm, máx {:.2} mm, aristas abiertas {open}", errs.len(), mean * 1e3, max * 1e3);
+    assert!(mean < 0.001 && max < 0.005, "{mean} {max}");
+    assert_eq!(open, 0);
+    // Una sola capa: el nº de vértices es el de una esfera, no el de dos.
+    assert!(errs.len() < 20_000, "{}", errs.len());
+    let _ = std::fs::remove_file(path);
+}
+
 fn scan(voxel: f32) -> TsdfVolume {
     let k = Intrinsics { fx: 212.0, fy: 212.0, cx: 128.0, cy: 96.0 };
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: voxel, truncation: 4.0 * voxel, ..Default::default() });

@@ -892,6 +892,52 @@ pub unsafe extern "C" fn esc_graph_optimize(
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EscProjectPart {
+    /// TSDF guardado con `esc_scanner_save`.
+    pub path: *const c_char,
+    /// Sección → proyecto, column-major.
+    pub transform: [f32; 16],
+    /// Caja de la sección en su marco local.
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+/// Funde los TSDF de todas las secciones en una sola malla, por teselas de `tile_m` metros (memoria
+/// acotada). NULL si falla. Liberar con `esc_mesh_free`.
+///
+/// # Safety
+/// `parts` válido para `count` elementos con rutas válidas.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_project_fuse(parts: *const EscProjectPart, count: u32, params: TsdfParams, tile_m: f32, min_weight: f32, smooth_iterations: u32) -> *mut EscMesh {
+    if parts.is_null() || count == 0 || !(params.voxel_size > 0.0) || !(params.truncation > 0.0) || !(tile_m > 0.0) {
+        return ptr::null_mut();
+    }
+    let mut list = Vec::new();
+    for p in unsafe { slice::from_raw_parts(parts, count as usize) } {
+        if p.path.is_null() {
+            return ptr::null_mut();
+        }
+        let Ok(path) = (unsafe { CStr::from_ptr(p.path) }).to_str() else { return ptr::null_mut() };
+        list.push(crate::project_fuse::Part {
+            path: path.into(),
+            transform: Mat4::from_cols_array(&p.transform),
+            min: p.min.into(),
+            max: p.max.into(),
+        });
+    }
+    match crate::project_fuse::fuse(&list, params, tile_m, 3, min_weight) {
+        Ok(mut mesh) if !mesh.positions.is_empty() => {
+            if smooth_iterations > 0 {
+                mesh.taubin_smooth(smooth_iterations as usize, 0.5, -0.53);
+            }
+            Box::into_raw(Box::new(EscMesh { mesh }))
+        }
+        _ => ptr::null_mut(),
+    }
+}
+
+#[repr(C)]
 pub struct EscGlobalResult {
     /// Column-major: T · source ≈ target.
     pub transform: [f32; 16],

@@ -48,7 +48,7 @@ impl<'a> Neighborhood<'a> {
         let bz = (l.z >= BLOCK) as usize;
         let blk = self.blocks[bx + 2 * by + 4 * bz]?;
         let li = local_index(l.x - bx as i32 * BLOCK, l.y - by as i32 * BLOCK, l.z - bz as i32 * BLOCK);
-        Some((blk.tsdf[li], blk.weight[li], blk.color[li]))
+        Some((blk.tsdf(li), blk.weight(li), blk.color(li)))
     }
 }
 
@@ -64,6 +64,12 @@ struct CellVertex {
 
 /// Extrae la isosuperficie tsdf = 0 usando solo vóxeles con peso >= `min_weight`.
 pub fn extract_mesh(vol: &TsdfVolume, min_weight: f32) -> Mesh {
+    extract_cells(vol, min_weight, |_| true).0
+}
+
+/// Como `extract_mesh`, pero solo genera las caras cuya celda cumple `owns`. Devuelve también la
+/// celda de cada vértice: identifica el mismo vértice en teselas vecinas para soldarlas.
+pub fn extract_cells(vol: &TsdfVolume, min_weight: f32, owns: impl Fn(IVec3) -> bool + Sync) -> (Mesh, Vec<IVec3>) {
     let vs = vol.params.voxel_size;
     let min_weight = min_weight.max(1e-6);
 
@@ -163,7 +169,7 @@ pub fn extract_mesh(vol: &TsdfVolume, min_weight: f32) -> Mesh {
         .enumerate()
         .flat_map_iter(|(i0, v)| {
             let mut out: Vec<[u32; 6]> = Vec::new();
-            for a in 0..3 {
+            for a in 0..if owns(v.cell) { 3 } else { 0 } {
                 let s = v.edge_sign[a];
                 if s == 0 {
                     continue;
@@ -188,5 +194,5 @@ pub fn extract_mesh(vol: &TsdfVolume, min_weight: f32) -> Mesh {
         })
         .collect();
     mesh.indices = tris.into_iter().flatten().collect();
-    mesh
+    (mesh, flat.into_iter().map(|v| v.cell).collect())
 }

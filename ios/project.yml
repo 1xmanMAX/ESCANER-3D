@@ -34,7 +34,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.escaner3d.app
-        SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Frameworks/EscanerCore.xcframework/ios-arm64/Headers
         OTHER_LDFLAGS: -lc++
     info:
       path: EscanerApp/Info.plist

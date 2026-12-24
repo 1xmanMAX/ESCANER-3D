@@ -12,26 +12,67 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub const BLOCK: i32 = 8;
 pub const BLOCK_VOXELS: usize = (BLOCK * BLOCK * BLOCK) as usize;
 
+/// Bloque compacto: 9 bytes por vóxel (antes 24 con f32), con los campos separados para que la
+/// lectura de la distancia no arrastre el color. Los redondeos quedan muy por debajo del ruido del
+/// LiDAR: distancia 1/32767 de la truncación (1 µm con 4 cm), color 10 bits por canal.
 #[derive(Clone)]
 pub struct Block {
-    /// Distancia truncada normalizada en [-1, 1].
-    pub tsdf: [f32; BLOCK_VOXELS],
-    pub weight: [f32; BLOCK_VOXELS],
-    /// Color RGB acumulado (media ponderada), [0,255].
-    pub color: [[f32; 3]; BLOCK_VOXELS],
-    /// Peso propio del color: solo cuenta observaciones que aportaron color (si se usara el peso
-    /// del TSDF, las observaciones sin color arrastrarían la media hacia el negro).
-    pub color_weight: [f32; BLOCK_VOXELS],
+    tsdf: [i16; BLOCK_VOXELS],
+    /// Peso ×256.
+    weight: [u16; BLOCK_VOXELS],
+    /// RGB 10:10:10.
+    color: [u32; BLOCK_VOXELS],
+    /// Peso propio del color ×32: solo cuenta observaciones que aportaron color (con el peso del
+    /// TSDF, las que no traen color arrastrarían la media hacia el negro).
+    color_weight: [u8; BLOCK_VOXELS],
 }
+
+const WEIGHT_SCALE: f32 = 256.0;
+const COLOR_WEIGHT_SCALE: f32 = 32.0;
+const COLOR_SCALE: f32 = 1023.0 / 255.0;
 
 impl Block {
     fn new() -> Box<Self> {
         Box::new(Self {
-            tsdf: [1.0; BLOCK_VOXELS],
-            weight: [0.0; BLOCK_VOXELS],
-            color: [[0.0; 3]; BLOCK_VOXELS],
-            color_weight: [0.0; BLOCK_VOXELS],
+            tsdf: [i16::MAX; BLOCK_VOXELS],
+            weight: [0; BLOCK_VOXELS],
+            color: [0; BLOCK_VOXELS],
+            color_weight: [0; BLOCK_VOXELS],
         })
+    }
+    #[inline]
+    pub fn tsdf(&self, i: usize) -> f32 {
+        self.tsdf[i] as f32 / 32767.0
+    }
+    #[inline]
+    pub fn weight(&self, i: usize) -> f32 {
+        self.weight[i] as f32 / WEIGHT_SCALE
+    }
+    #[inline]
+    pub fn color(&self, i: usize) -> [f32; 3] {
+        let c = self.color[i];
+        [c & 1023, (c >> 10) & 1023, (c >> 20) & 1023].map(|v| v as f32 / COLOR_SCALE)
+    }
+    /// Media ponderada de la distancia con una observación nueva.
+    #[inline]
+    fn fuse(&mut self, i: usize, t: f32, w: f32, max_weight: f32) {
+        let w0 = self.weight(i);
+        let wn = w0 + w;
+        self.tsdf[i] = ((self.tsdf(i) * w0 + t * w) / wn * 32767.0).round() as i16;
+        self.weight[i] = (wn.min(max_weight.min(255.0)) * WEIGHT_SCALE).round().max(1.0) as u16;
+    }
+    #[inline]
+    fn fuse_color(&mut self, i: usize, rgb: [f32; 3], w: f32) {
+        let w0 = self.color_weight[i] as f32 / COLOR_WEIGHT_SCALE;
+        let (old, wn) = (self.color(i), w0 + w);
+        if wn <= 0.0 {
+            return;
+        }
+        let c = std::array::from_fn::<u32, 3, _>(|k| {
+            (((old[k] * w0 + rgb[k] * w) / wn) * COLOR_SCALE).round().clamp(0.0, 1023.0) as u32
+        });
+        self.color[i] = c[0] | c[1] << 10 | c[2] << 20;
+        self.color_weight[i] = (wn * COLOR_WEIGHT_SCALE).round().clamp(1.0, 255.0) as u8;
     }
 }
 
@@ -226,29 +267,14 @@ impl TsdfVolume {
                             // Peso: confianza del sensor y caída cuadrática con la distancia (ruido LiDAR ∝ d²).
                             let wi = wconf / (1.0 + d * d);
                             let li = local_index(x, y, z);
-                            let w0 = blk.weight[li];
-                            let wn = w0 + wi;
-                            blk.tsdf[li] = (blk.tsdf[li] * w0 + t * wi) / wn;
-                            if t.abs() < 1.0 {
-                                if let Some(img) = &f.color {
-                                    let nu = uf / f.width as f32;
-                                    let nv = vf / f.height as f32;
-                                    if let Some(rgb) = img.sample_normalized(nu, nv) {
-                                        // Más peso al color cerca de la superficie (menos mezcla con el fondo).
-                                        let wc = wi * (1.0 - t.abs());
-                                        let cw0 = blk.color_weight[li];
-                                        let cwn = cw0 + wc;
-                                        if cwn > 0.0 {
-                                            let c = &mut blk.color[li];
-                                            for k in 0..3 {
-                                                c[k] = (c[k] * cw0 + rgb[k] * wc) / cwn;
-                                            }
-                                            blk.color_weight[li] = cwn.min(p.max_weight);
-                                        }
-                                    }
-                                }
+                            blk.fuse(li, t, wi, p.max_weight);
+                            if t.abs() < 1.0
+                                && let Some(img) = &f.color
+                                && let Some(rgb) = img.sample_normalized(uf / f.width as f32, vf / f.height as f32)
+                            {
+                                // Más peso al color cerca de la superficie (menos mezcla con el fondo).
+                                blk.fuse_color(li, rgb, wi * (1.0 - t.abs()));
                             }
-                            blk.weight[li] = wn.min(p.max_weight);
                         }
                     }
                 }
@@ -265,18 +291,125 @@ impl TsdfVolume {
         let l = g.rem_euclid(IVec3::splat(BLOCK));
         let i = *self.index.get(&b)? as usize;
         let li = local_index(l.x, l.y, l.z);
-        Some((self.blocks[i].tsdf[li], self.blocks[i].weight[li]))
+        Some((self.blocks[i].tsdf(li), self.blocks[i].weight(li)))
+    }
+}
+
+impl TsdfVolume {
+    /// Funde `other` en este volumen aplicando `t` (other → este), como `transformLayer` +
+    /// `mergeLayer` de voxblox: muestreo trilineal de la distancia y media ponderada por peso.
+    /// Solo rellena los bloques de `region` (coordenadas de bloque, máximo excluido).
+    pub fn merge_transformed(&mut self, other: &TsdfVolume, t: Mat4, region: (IVec3, IVec3)) {
+        let (sb, db) = (other.block_size_m(), self.block_size_m());
+        let mut wanted: FxHashSet<IVec3> = FxHashSet::default();
+        // Un bloque girado cabe en la esfera de radio √3/2·lado alrededor de su centro.
+        let r = Vec3::splat(sb * 0.5 * 3f32.sqrt());
+        for c in &other.coords {
+            let centre = t.transform_point3((c.as_vec3() + 0.5) * sb);
+            let lo = ((centre - r) / db).floor().as_ivec3().max(region.0);
+            let hi = ((centre + r) / db).floor().as_ivec3().min(region.1 - 1);
+            for z in lo.z..=hi.z {
+                for y in lo.y..=hi.y {
+                    for x in lo.x..=hi.x {
+                        wanted.insert(IVec3::new(x, y, z));
+                    }
+                }
+            }
+        }
+        let inv = t.inverse();
+        let (dv, sv) = (self.params.voxel_size, other.params.voxel_size);
+        // La distancia va normalizada por la truncación de cada volumen.
+        let rescale = other.params.truncation / self.params.truncation;
+        let max_w = self.params.max_weight;
+        let sampled: Vec<(IVec3, Vec<(u16, f32, f32, [f32; 3])>)> = wanted
+            .into_par_iter()
+            .map(|b| {
+                let mut out = Vec::new();
+                let mut near = NearBlock { vol: other, coord: IVec3::MAX, block: None };
+                for z in 0..BLOCK {
+                    for y in 0..BLOCK {
+                        for x in 0..BLOCK {
+                            let g = b * BLOCK + IVec3::new(x, y, z);
+                            let q = inv.transform_point3((g.as_vec3() + 0.5) * dv) / sv - 0.5;
+                            let base = q.floor();
+                            let f = q - base;
+                            let (mut d, mut w, mut seen) = (0.0, 0.0, 0.0);
+                            for k in 0..8 {
+                                let o = IVec3::new(k & 1, (k >> 1) & 1, k >> 2);
+                                let Some((td, tw)) = near.get(base.as_ivec3() + o) else { continue };
+                                let c = if o.x == 1 { f.x } else { 1.0 - f.x }
+                                    * if o.y == 1 { f.y } else { 1.0 - f.y }
+                                    * if o.z == 1 { f.z } else { 1.0 - f.z };
+                                d += c * td;
+                                w += c * tw;
+                                seen += c;
+                            }
+                            // Tolera vecinos sin observar (borde de la banda), no una mayoría.
+                            if seen < 0.5 {
+                                continue;
+                            }
+                            d /= seen;
+                            let rgb = near.color((q + 0.5).floor().as_ivec3());
+                            out.push((local_index(x, y, z) as u16, (d * rescale).clamp(-1.0, 1.0), w, rgb));
+                        }
+                    }
+                }
+                (b, out)
+            })
+            .collect();
+        for (b, voxels) in sampled {
+            if voxels.is_empty() {
+                continue;
+            }
+            let i = self.get_or_alloc(b);
+            let blk = &mut self.blocks[i];
+            for (li, d, w, rgb) in voxels {
+                blk.fuse(li as usize, d, w, max_w);
+                if rgb[0] >= 0.0 && d.abs() < 1.0 {
+                    blk.fuse_color(li as usize, rgb, w.min(4.0) * (1.0 - d.abs()));
+                }
+            }
+        }
+    }
+}
+
+/// Lectura de vóxeles que recuerda el último bloque (casi todos los accesos seguidos son al mismo).
+struct NearBlock<'a> {
+    vol: &'a TsdfVolume,
+    coord: IVec3,
+    block: Option<&'a Block>,
+}
+
+impl NearBlock<'_> {
+    fn locate(&mut self, g: IVec3) -> (Option<&Block>, usize) {
+        let b = g.div_euclid(IVec3::splat(BLOCK));
+        if b != self.coord {
+            self.coord = b;
+            self.block = self.vol.index.get(&b).map(|&i| &*self.vol.blocks[i as usize]);
+        }
+        let l = g.rem_euclid(IVec3::splat(BLOCK));
+        (self.block, local_index(l.x, l.y, l.z))
+    }
+    /// (distancia, peso) si el vóxel tiene observaciones.
+    fn get(&mut self, g: IVec3) -> Option<(f32, f32)> {
+        let (b, i) = self.locate(g);
+        b.filter(|b| b.weight[i] > 0).map(|b| (b.tsdf(i), b.weight(i)))
+    }
+    /// Color, o negativo si no hay.
+    fn color(&mut self, g: IVec3) -> [f32; 3] {
+        let (b, i) = self.locate(g);
+        b.filter(|b| b.color_weight[i] > 0).map_or([-1.0; 3], |b| b.color(i))
     }
 }
 
 // ───────────────────────────── Persistencia (secciones en disco) ─────────────────────────────
 
-const MAGIC: &[u8; 8] = b"ESCTSDF1";
+const MAGIC: &[u8; 8] = b"ESCTSDF2";
 
 impl TsdfVolume {
     /// Guarda el volumen (bloques con peso > 0) en formato binario little-endian.
     /// Cabecera: magic, 5×f32 de parámetros, u64 frames, u32 bloques; luego por bloque
-    /// 3×i32 coordenada + tsdf, peso, color (3 canales) y peso de color, cada uno 512×f32.
+    /// 3×i32 coordenada + distancia i16, peso u16, color u32 y peso de color u8 (512 de cada uno).
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         use std::io::Write;
         let mut w = std::io::BufWriter::new(std::fs::File::create(path)?);
@@ -286,7 +419,7 @@ impl TsdfVolume {
             w.write_all(&v.to_le_bytes())?;
         }
         w.write_all(&self.frames_integrated.to_le_bytes())?;
-        let used: Vec<usize> = (0..self.blocks.len()).filter(|&i| self.blocks[i].weight.iter().any(|&x| x > 0.0)).collect();
+        let used: Vec<usize> = (0..self.blocks.len()).filter(|&i| self.blocks[i].weight.iter().any(|&x| x > 0)).collect();
         w.write_all(&(used.len() as u32).to_le_bytes())?;
         let mut buf = Vec::with_capacity(std::mem::size_of::<Block>() + 12);
         for i in used {
@@ -295,10 +428,10 @@ impl TsdfVolume {
             for v in c.to_array() {
                 buf.extend_from_slice(&v.to_le_bytes());
             }
-            for arr in [&b.tsdf, &b.weight, &b.color_weight] {
-                arr.iter().for_each(|v| buf.extend_from_slice(&v.to_le_bytes()));
-            }
-            b.color.iter().flatten().for_each(|v| buf.extend_from_slice(&v.to_le_bytes()));
+            b.tsdf.iter().for_each(|v| buf.extend_from_slice(&v.to_le_bytes()));
+            b.weight.iter().for_each(|v| buf.extend_from_slice(&v.to_le_bytes()));
+            b.color.iter().for_each(|v| buf.extend_from_slice(&v.to_le_bytes()));
+            buf.extend_from_slice(&b.color_weight);
             w.write_all(&buf)?;
         }
         w.flush()
@@ -332,24 +465,23 @@ impl TsdfVolume {
         let n = u32::from_le_bytes(u4) as usize;
         let mut vol = TsdfVolume::new(params);
         vol.frames_integrated = frames;
-        let per_block = 12 + 4 * BLOCK_VOXELS * 6;
+        let per_block = 12 + BLOCK_VOXELS * 9;
         let mut buf = vec![0u8; per_block];
         for _ in 0..n {
             r.read_exact(&mut buf)?;
-            let f = |k: usize| f32::from_le_bytes(buf[k..k + 4].try_into().unwrap());
             let i = |k: usize| i32::from_le_bytes(buf[k..k + 4].try_into().unwrap());
             let coord = IVec3::new(i(0), i(4), i(8));
             let idx = vol.get_or_alloc(coord);
             let b = &mut vol.blocks[idx];
-            let base = 12;
-            for v in 0..BLOCK_VOXELS {
-                b.tsdf[v] = f(base + 4 * v);
-                b.weight[v] = f(base + 4 * (BLOCK_VOXELS + v));
-                b.color_weight[v] = f(base + 4 * (2 * BLOCK_VOXELS + v));
-                for k in 0..3 {
-                    b.color[v][k] = f(base + 4 * (3 * BLOCK_VOXELS + 3 * v + k));
-                }
+            let u2 = |k: usize| [buf[k], buf[k + 1]];
+            const N: usize = BLOCK_VOXELS;
+            for v in 0..N {
+                b.tsdf[v] = i16::from_le_bytes(u2(12 + 2 * v));
+                b.weight[v] = u16::from_le_bytes(u2(12 + 2 * N + 2 * v));
+                let c = 12 + 4 * N + 4 * v;
+                b.color[v] = u32::from_le_bytes([buf[c], buf[c + 1], buf[c + 2], buf[c + 3]]);
             }
+            b.color_weight.copy_from_slice(&buf[12 + 8 * N..]);
         }
         Ok(vol)
     }

@@ -7,14 +7,18 @@ final class RustScanner {
     private let handle: OpaquePointer
     let voxelSize: Float
 
-    init?(voxelSize: Float, maxDepth: Float = 4.0) {
-        let params = EscTsdfParams(
+    static func params(voxelSize: Float, maxDepth: Float = 4.0) -> EscTsdfParams {
+        EscTsdfParams(
             voxel_size: voxelSize,
             truncation: max(4 * voxelSize, 0.015), // ruido LiDAR ~1 cm: no truncar por debajo
             min_depth: 0.15,
             max_depth: maxDepth,
             max_weight: 128
         )
+    }
+
+    init?(voxelSize: Float, maxDepth: Float = 4.0) {
+        let params = Self.params(voxelSize: voxelSize, maxDepth: maxDepth)
         guard let h = esc_scanner_new(params) else { return nil }
         handle = h
         self.voxelSize = voxelSize

@@ -200,8 +200,30 @@ final class SectionAligner {
         }
     }
 
-    /// Malla conjunta de las secciones situadas en el marco del proyecto.
-    func mergedProject(_ p: Project) -> ScanMesh? { ScanMesh.merge(parts(p) { _, j in j.placed }) }
+    /// Malla única del proyecto: funde los volúmenes de las secciones situadas (sin superficies
+    /// dobles en los solapes), por teselas para acotar la memoria.
+    func mergedProject(_ p: Project) -> ScanMesh? {
+        var paths: [UnsafeMutablePointer<CChar>?] = []
+        defer { paths.forEach { free($0) } }
+        var list: [EscProjectPart] = []
+        for j in p.jornadas where j.placed {
+            for s in j.sections {
+                let url = ProjectStore.folder(p, j, s).appending(path: "tsdf.bin")
+                guard FileManager.default.fileExists(atPath: url.path), let path = strdup(url.path) else { continue }
+                paths.append(path)
+                var part = EscProjectPart()
+                part.path = UnsafePointer(path)
+                withUnsafeMutableBytes(of: &part.transform) { d in s.transform.withUnsafeBytes { d.copyMemory(from: $0) } }
+                part.min = (s.localMin[0], s.localMin[1], s.localMin[2])
+                part.max = (s.localMax[0], s.localMax[1], s.localMax[2])
+                list.append(part)
+            }
+        }
+        guard !list.isEmpty,
+              let m = esc_project_fuse(list, UInt32(list.count), RustScanner.params(voxelSize: p.voxelSize), 3, 0.5, 3)
+        else { return nil }
+        return ScanMesh(handle: m)
+    }
 }
 
 extension simd_float4x4 {

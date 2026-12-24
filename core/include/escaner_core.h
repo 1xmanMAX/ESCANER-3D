@@ -120,6 +120,17 @@ int32_t esc_graph_optimize(EscGraphSection *sections, uint32_t section_count, Es
                            const EscGraphGcp *gcps, uint32_t gcp_count, uint32_t model);
 
 typedef struct {
+    const char *path;          // TSDF guardado con esc_scanner_save
+    float transform[16];       // sección → proyecto, column-major
+    float min[3], max[3];      // caja en el marco de la sección
+} EscProjectPart;
+
+// Funde los TSDF en una sola malla sin superficies dobles, por teselas de tile_m metros
+// (memoria acotada). NULL si falla. Liberar con esc_mesh_free.
+EscMesh *esc_project_fuse(const EscProjectPart *parts, uint32_t count, EscTsdfParams params, float tile_m,
+                          float min_weight, uint32_t smooth_iterations);
+
+typedef struct {
     float transform[16];       // T · source ≈ target
     float score, second_score; // encaje de la mejor solución y de la siguiente distinta
     uint8_t reliable;
