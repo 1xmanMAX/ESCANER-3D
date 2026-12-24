@@ -1,5 +1,26 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 · El colapso con fondo negro: la esfera no se vuelve translúcida, la tapan (tarea 1, en curso)
+
+- Con fondo negro (sin filtro ni guía, 1.200 pasos) aparecen unas pocas gaussianas negras, opacas y enormes: hasta 82 cm,
+  con una esfera de 30 cm de radio. Se multiplican al dividirse (2 → 8 → 17 → 36 → 71 entre los pasos 750 y 1.200) y
+  hacen de pantalla. Las ~16.000 de la superficie conservan su opacidad: la suma apenas cambia.
+- Hipótesis en prueba: Brush entrena con un color de fondo aleatorio (`background_noise_strength` = 0,1), y eso premia
+  tapar con algo opaco lo que en la foto es negro.
+- **Con una habitación real detrás no hay colapso** en 1.200 pasos (una ejecución por caso):
+
+  | Habitación, 1.200 pasos | Capa visible | Error medio en la esfera | PSNR en vistas nuevas |
+  |---|---|---|---|
+  | Como está ahora, sin guía | 0,918 | 7,9 mm | 25,67 dB |
+  | Filtro sin acumular, sin guía | 0,971 | 8,5 mm | 26,29 dB |
+  | Sin filtro, sin guía | 0,968 | 8,2 mm | 26,58 dB |
+  | Sin filtro, con la guía actual | 0,974 | 8,5 mm | 26,50 dB |
+
+- La guía, con los pesos actuales, no mejora la profundidad. La semilla LiDAR empieza en 2,6 mm: entrenar la empeora
+  en todos los casos. Estoy probando pesos de profundidad 20 y 200 veces mayores.
+
+**Para la principal:** la prueba de 3.000 pasos con fondo negro mide sobre todo este artefacto. No decidas la guía con ella.
+
 ## 2026-12-24 · Superficie translúcida en Brush: una causa encontrada, falta otra (tarea 1, en curso)
 
 Banco de pruebas nuevo: `evolucion` en `core/tests/splat_pipeline.rs` (vistas que no se entrenan, opacidad de la capa
