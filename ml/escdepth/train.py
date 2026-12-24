@@ -22,20 +22,20 @@ from losses import escdepth_loss, metrics
 from model import EscDepth, make_prompt
 
 
-def predict(model, b):
-    prompt, log_med = make_prompt(b["lidar"], b["conf"], b["tsdf"])
+def predict(model, b, tsdf=True):
+    prompt, log_med = make_prompt(b["lidar"], b["conf"], b["tsdf"] if tsdf else torch.zeros_like(b["tsdf"]))
     return model(b["image"], prompt), log_med
 
 
 @torch.no_grad()
-def evaluate(model, loader, device, limit):
+def evaluate(model, loader, device, limit, tsdf=True):
     """Compara con lo que habría sin red: el LiDAR ampliado."""
     import torch.nn.functional as F
     model.eval()
     acc, n = {}, 0
     for b in loader:
         b = {k: v.to(device) if torch.is_tensor(v) else v for k, v in b.items()}
-        (d, _, _), med = predict(model, b)
+        (d, _, _), med = predict(model, b, tsdf)
         base = F.interpolate(b["lidar"], d.shape[-2:], mode="bilinear", align_corners=False)
         for name, x in (("modelo", torch.exp(d.float() + med)), ("lidar", base)):
             for k, v in metrics(x, b["gt"]).items():
@@ -61,6 +61,7 @@ def main():
                     help="entrena y evalúa con las mismas N habitaciones: si el error no se desploma, hay un fallo")
     ap.add_argument("--workers", type=int, default=8); ap.add_argument("--eval-every", type=int, default=2000)
     ap.add_argument("--eval-batches", type=int, default=50); ap.add_argument("--out", default="salida")
+    ap.add_argument("--sin-tsdf", action="store_true", help="en ARKitScenes el TSDF se fabrica desde el láser: así no se cuela la etiqueta")
     ap.add_argument("--pesos", type=json.loads, default={}, help='cambia pesos de la pérdida: \'{"depth": 10}\'')
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
@@ -104,7 +105,7 @@ def main():
         print(json.dumps(line, ensure_ascii=False), flush=True)
         log.write(json.dumps(line, ensure_ascii=False) + "\n"); log.flush()
 
-    report(evaluate(ema, val_loader, device, a.eval_batches))
+    report(evaluate(ema, val_loader, device, a.eval_batches, not a.sin_tsdf))
     for b in loader:
         warm = min(1.0, (step + 1) / min(1000, a.steps // 10 + 1))
         f = warm * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * step / a.steps)))
@@ -112,7 +113,7 @@ def main():
             g["lr"] = lr * f
         b = {k: v.to(device, non_blocking=True) if torch.is_tensor(v) else v for k, v in b.items()}
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
-            pred, med = predict(model, b)
+            pred, med = predict(model, b, not a.sin_tsdf)
         pred = tuple(p.float() for p in pred)
         # Un lote puede mezclar etiquetas reales y sintéticas: cada parte con sus reglas.
         loss, parts, real = 0, {}, b["real"].bool()
@@ -134,7 +135,7 @@ def main():
         if step % 50 == 0:
             report({"perdida": round(float(loss), 4)} | {k: round(v, 4) for k, v in parts.items()})
         if step % a.eval_every == 0 or step == a.steps:
-            report(evaluate(ema, val_loader, device, a.eval_batches))
+            report(evaluate(ema, val_loader, device, a.eval_batches, not a.sin_tsdf))
             torch.save({"model": model.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(), "step": step, "steps": a.steps}, out / "ultimo.tmp")
             (out / "ultimo.tmp").replace(out / "ultimo.pt")  # si se corta a medias, queda el anterior
 
