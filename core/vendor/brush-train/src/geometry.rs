@@ -146,6 +146,18 @@ pub(crate) async fn loss(splats: &Splats, camera: &Camera, img_size: UVec2, step
     )
 }
 
+/// Parte de cada píxel (0–1) que tapan las gaussianas con `mask` = 1, con las demás haciendo de pantalla:
+/// si se marcan las de la superficie visible, 1 menos esto es la luz que la atraviesa. Sin gradientes.
+pub async fn render_cover(splats: &Splats, camera: &Camera, size: UVec2, mask: Vec<f32>) -> anyhow::Result<Vec<f32>> {
+    let n = mask.len();
+    let color = Tensor::<2>::from_data(TensorData::new(mask, [n, 1]), &splats.device()).repeat_dim(1, 3);
+    let (img, _) =
+        brush_render::gaussian_splats::render_splats(recolored(splats, color), camera, size, Vec3::ZERO, None, TextureMode::Float).await;
+    let data: Vec<f32> =
+        img.into_data_async().await.map_err(|e| anyhow::anyhow!("{e:?}"))?.try_to_vec().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    Ok(data.chunks_exact(4).map(|p| p[0]).collect())
+}
+
 /// Profundidad de la primera superficie (m, 0 donde no la hay) vista desde una cámara. Sin gradientes.
 ///
 /// La media ponderada normal no sirve: con un 5 % de luz que atraviese la superficie y dé un metro más

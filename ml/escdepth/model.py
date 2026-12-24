@@ -123,7 +123,11 @@ class EscDepth(nn.Module):
         p = s.refinenet1(p, r[0], prompt_depth=prompt)
         return s.output_conv1(p)
 
-    def param_groups(self, lr_encoder, lr_rest):
-        enc = list(self.vit.parameters())
-        ids = {id(p) for p in enc}
-        return [{"params": enc, "lr": lr_encoder}, {"params": [p for p in self.parameters() if id(p) not in ids], "lr": lr_rest}]
+    def param_groups(self, lr_encoder, lr_rest, lr_new):
+        """Tres ritmos: ViT preentrenado, decoder de PromptDA y capas nuevas (parten de cero)."""
+        enc, new = list(self.vit.parameters()), []
+        for m in (self.detail1, self.detail2, self.merge2, self.merge1, self.head):
+            new += list(m.parameters())
+        ids = {id(p) for p in enc + new}
+        rest = [p for p in self.parameters() if id(p) not in ids]
+        return [{"params": enc, "lr": lr_encoder}, {"params": rest, "lr": lr_rest}, {"params": new, "lr": lr_new}]

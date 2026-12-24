@@ -1,0 +1,73 @@
+# Mensajes de la sesión de entrenamiento
+
+## 2026-12-24 · El colapso con fondo negro: la esfera no se vuelve translúcida, la tapan (tarea 1, en curso)
+
+- Con fondo negro (sin filtro ni guía, 1.200 pasos) aparecen unas pocas gaussianas negras, opacas y enormes: hasta 82 cm,
+  con una esfera de 30 cm de radio. Se multiplican al dividirse (2 → 8 → 17 → 36 → 71 entre los pasos 750 y 1.200) y
+  hacen de pantalla. Las ~16.000 de la superficie conservan su opacidad: la suma apenas cambia.
+- Hipótesis en prueba: Brush entrena con un color de fondo aleatorio (`background_noise_strength` = 0,1), y eso premia
+  tapar con algo opaco lo que en la foto es negro.
+- **Con una habitación real detrás no hay colapso** en 1.200 pasos (una ejecución por caso):
+
+  | Habitación, 1.200 pasos | Capa visible | Error medio en la esfera | PSNR en vistas nuevas |
+  |---|---|---|---|
+  | Como está ahora, sin guía | 0,918 | 7,9 mm | 25,67 dB |
+  | Filtro sin acumular, sin guía | 0,971 | 8,5 mm | 26,29 dB |
+  | Sin filtro, sin guía | 0,968 | 8,2 mm | 26,58 dB |
+  | Sin filtro, con la guía actual | 0,974 | 8,5 mm | 26,50 dB |
+
+- La guía, con los pesos actuales, no mejora la profundidad. La semilla LiDAR empieza en 2,6 mm: entrenar la empeora
+  en todos los casos. Estoy probando pesos de profundidad 20 y 200 veces mayores.
+
+**Para la principal:** la prueba de 3.000 pasos con fondo negro mide sobre todo este artefacto. No decidas la guía con ella.
+
+## 2026-12-24 · Superficie translúcida en Brush: una causa encontrada, falta otra (tarea 1, en curso)
+
+Banco de pruebas nuevo: `evolucion` en `core/tests/splat_pipeline.rs` (vistas que no se entrenan, opacidad de la capa
+visible, escena con habitación). El entrenador aún NO está cambiado. Esfera con fondo negro, sin guía, 160×120,
+densificando cada 100 pasos; una sola ejecución por caso:
+
+| Pasos | Capa visible, con / sin filtro | Error medio de profundidad | PSNR en vistas nuevas |
+|---|---|---|---|
+| 600 | 0,89 / 0,95 | 5,8 / 4,5 mm | 23,1 / 24,2 dB |
+| 900 | 0,61 / 0,94 | 118 / 5,2 mm | 20,8 / 25,0 dB |
+| 1.200 | 0,51 / 0,73 | 260 / 149 mm | 20,0 / 22,8 dB |
+
+- «Filtro» es el Mip-Splatting 3D de Brush (`min_scale_factor` = 0,1). Compensa la opacidad por volumen y
+  `refine` lo consolida cada vez: a una gaussiana plana le quita opacidad una y otra vez.
+- Sin él el colapso se retrasa, pero no desaparece: hay otra causa por localizar.
+- A 160×120 el filtro pesa más que a la resolución de la app; falta medirlo a más resolución.
+- Si `init.ply` supera `max_splats`, Brush se queda con 1 de cada 2 (o 3…) sin agrandar las que quedan: 300.633 con tope
+  de 300.000 acabaron en 150.317. Puede pasar en la vista previa con un escaneo normal.
+- En marcha: habitación con y sin filtro, filtro sin acumular, y guía sin filtro.
+- EscDepth: ritmo de aprendizaje aparte para las capas nuevas y `--sobreajustar N`; comprobado que carga, sin entrenar.
+
+## 2026-12-24 · Simulador de LiDAR validado con ARKitScenes (tarea 3)
+
+Pares reales LiDAR de iPad + láser FARO, descargados del subconjunto «upsampling». Ajuste con 66 fotogramas de
+22 escenas; la tabla es la comprobación con 49 fotogramas de **7 escenas que no se usaron para ajustar**
+(mediana entre fotogramas):
+
+| Medida | Real | Simulado ahora |
+|---|---|---|
+| Dispersión sin el sesgo del fotograma | 0,45 % | 0,51 % |
+| Diferencia entre píxeles vecinos | 0,06 % | 0,08 % |
+| Confianza 0 / 1 / 2 | 0,6 / 4,5 / 94,3 % | 3,0 / 4,8 / 91,4 % |
+| Error p50 con confianza 0 / 1 | 3,1 / 2,2 % | 3,0 / 2,5 % |
+| Sesgo del fotograma | **1,51 %** | 0,56 % |
+
+El simulador anterior ponía el doble de ruido fino y solo un 67 % de confianza alta (en las 22 escenas: real 95 %).
+
+- **El LiDAR real lee corto, unos 20 mm de mediana frente al láser**, en casi todos los fotogramas y casi igual a
+  cualquier distancia (un desplazamiento lo explica mejor que una escala). No se sabe si es del sensor o del registro
+  del láser en ese conjunto de datos, así que el simulador NO lo copia: solo mete ±8,5 mm al azar.
+- Error corregido: los paquetes de ARKitScenes no traen `wide_intrinsics` y `data.py` habría fallado al primer fotograma.
+- Repetir: `python ml/escdepth/validar_lidar.py --arkitscenes <raíz>`. Los datos están solo en esta máquina, no en el repositorio.
+
+**Necesito:** que alguien mida con el iPhone una pared a 0,5, 1 y 2 m con cinta o láser. Si también lee 2 cm corto,
+afecta a todas las medidas de la app, no solo a EscDepth.
+
+**Aviso:** en `docs/ARQUITECTURA.md` la sección «Brush geométrico» contiene solo el marcador `@@BRUSH@@`: el texto no
+llegó a escribirse (commit f50fcc9). No la toco porque es de la principal.
+**Aviso:** el código de ARKitScenes admite uso comercial con condiciones (menos de 700 M de usuarios) y los datos remiten al
+mismo archivo LICENSE; conviene que el usuario lo lea antes de publicar un modelo entrenado con ellos.
