@@ -157,6 +157,14 @@ impl PlyVertices {
         self.properties[prop].1.read(&self.data[o..])
     }
 
+    /// Cambia una propiedad `float` (las de otro tipo no se tocan).
+    pub fn set_f32(&mut self, row: usize, prop: usize, value: f32) {
+        if matches!(self.properties[prop].1, PlyType::F32) {
+            let o = row * self.stride + self.offsets[prop];
+            self.data[o..o + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+
     /// Columna completa de una propiedad como f32.
     pub fn column(&self, name: &str) -> Option<Vec<f32>> {
         let p = self.index_of(name)?;

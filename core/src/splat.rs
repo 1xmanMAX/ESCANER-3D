@@ -6,6 +6,7 @@
 use brush_process::config::TrainStreamConfig;
 use brush_process::message::{ProcessMessage, TrainMessage};
 use brush_process::{DataSource, ProcessDevice, burn_init_setup, create_process_with_device};
+use crate::splat_ply::PlyVertices;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -82,6 +83,7 @@ pub fn train(
         Some(p) => Some(crate::splat_geometry::enable_guide(p, 0.5).map_err(|e| format!("TSDF: {e}"))?),
         None => None,
     };
+    let _seed = thin_seed(dataset, opts.max_splats as usize).map_err(|e| format!("semilla: {e}"))?;
     let o = opts.clone();
     let export_dir = o.export_dir.to_string_lossy().into_owned();
 
@@ -163,6 +165,66 @@ pub fn train(
     })
 }
 
+/// Semilla recortada mientras dura el entrenamiento; al soltarse devuelve la original a su sitio.
+struct SeedGuard {
+    full: PathBuf,
+    seed: PathBuf,
+}
+
+impl Drop for SeedGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::rename(&self.full, &self.seed);
+    }
+}
+
+/// Si la semilla pasa de `max_splats`, Brush se queda con 1 de cada 2 (o 3…) sin agrandarlas y la superficie
+/// queda con agujeros. Aquí se deja una por vóxel, agrandada para tapar lo mismo, y sitio para densificar.
+fn thin_seed(dataset: &Path, max_splats: usize) -> std::io::Result<Option<SeedGuard>> {
+    let g = SeedGuard { full: dataset.join("init_completa.ply"), seed: dataset.join("init.ply") };
+    if g.full.exists() {
+        std::fs::rename(&g.full, &g.seed)?; // un entrenamiento anterior se cortó a medias
+    }
+    // Sin guarda todavía: no hay nada que devolver.
+    let g = std::mem::ManuallyDrop::new(g);
+    if !g.seed.exists() {
+        return Ok(None);
+    }
+    let ply = PlyVertices::read(&g.seed)?;
+    if ply.count <= max_splats {
+        return Ok(None);
+    }
+    let thin = thin_splats(&ply, max_splats / 2)?;
+    std::fs::rename(&g.seed, &g.full)?;
+    let g = std::mem::ManuallyDrop::into_inner(g);
+    thin.write(&g.seed)?;
+    Ok(Some(g))
+}
+
+/// Como mucho `target` gaussianas repartidas por igual, con la escala aumentada en la misma proporción.
+fn thin_splats(ply: &PlyVertices, target: usize) -> std::io::Result<PlyVertices> {
+    let pos = ply.positions()?;
+    let scales: Vec<usize> = ["scale_0", "scale_1", "scale_2"].iter().filter_map(|n| ply.index_of(n)).collect();
+    let mut size: Vec<f32> = scales.first().map_or(vec![0.01f32.ln()], |s| (0..ply.count).map(|i| ply.get(i, *s)).collect());
+    let mid = size.len() / 2;
+    let mut voxel = size.select_nth_unstable_by(mid, f32::total_cmp).1.exp().max(1e-4);
+    let keep = loop {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let keep: Vec<usize> = (0..pos.len()).filter(|i| seen.insert((pos[*i] / voxel).floor().as_ivec3())).collect();
+        if keep.len() <= target.max(1) {
+            break keep;
+        }
+        voxel *= 1.1;
+    };
+    let mut out = ply.select(&keep);
+    let grow = 0.5 * (ply.count as f32 / keep.len() as f32).ln();
+    for s in scales {
+        for i in 0..out.count {
+            out.set_f32(i, s, out.get(i, s) + grow);
+        }
+    }
+    Ok(out)
+}
+
 /// El último `splat_<iter>.ply` (los números van con ceros a la izquierda, el orden léxico sirve).
 fn latest_export(dir: &Path) -> Option<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -175,4 +237,35 @@ fn latest_export(dir: &Path) -> Option<PathBuf> {
         .collect();
     v.sort();
     v.pop()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_seed_is_thinned_and_restored() {
+        let dir = std::env::temp_dir().join("escaner_semilla");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pc = crate::pointcloud::PointCloud::default();
+        for i in 0..10_000 {
+            pc.positions.push(glam::Vec3::new((i % 100) as f32, (i / 100) as f32, 0.0) * 0.01);
+            pc.normals.push(glam::Vec3::Z);
+        }
+        pc.write_gaussian_init_ply(dir.join("init.ply"), 0.6).unwrap();
+        assert!(thin_seed(&dir, 10_000).unwrap().is_none());
+        let before = PlyVertices::read(dir.join("init.ply")).unwrap();
+        let guard = thin_seed(&dir, 9_000).unwrap().unwrap();
+        let thin = PlyVertices::read(dir.join("init.ply")).unwrap();
+        assert!(thin.count <= 4_500 && thin.count > 1_000, "{}", thin.count);
+        // Área total cubierta: la misma.
+        let area = |p: &PlyVertices| p.column("scale_0").unwrap().iter().map(|s| (2.0 * s).exp()).sum::<f32>();
+        assert!((area(&thin) / area(&before) - 1.0).abs() < 0.1, "{} {}", area(&thin), area(&before));
+        // Cortado a medias (la app se cierra): la siguiente vez parte de la original.
+        std::mem::forget(guard);
+        drop(thin_seed(&dir, 9_000).unwrap().unwrap());
+        assert_eq!(PlyVertices::read(dir.join("init.ply")).unwrap().count, 10_000);
+        assert!(!dir.join("init_completa.ply").exists());
+    }
 }
