@@ -88,9 +88,8 @@ def main():
     ema, step = copy.deepcopy(model).eval(), 0
     if a.resume:
         c = torch.load(a.resume, map_location=device, weights_only=True)
-        # El embedding posicional fijo depende de la resolución: no se hereda.
         for m, key in ((model, "model"), (ema, "ema")):
-            m.load_state_dict({k: v for k, v in c[key].items() if k != "pos_embed_fixed"}, strict=False)
+            m.load_weights(c[key])
         if c.get("steps") == a.steps:
             opt.load_state_dict(c["opt"]); step = c["step"]
             torch.manual_seed(step)  # que no repita los mismos ejemplos del principio

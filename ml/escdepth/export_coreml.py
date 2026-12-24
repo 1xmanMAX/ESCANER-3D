@@ -21,9 +21,7 @@ class Export(torch.nn.Module):
 def load(a):
     m = EscDepth(a.promptda_repo, None, a.height, a.width)
     if a.ckpt:
-        sd = torch.load(a.ckpt, map_location="cpu", weights_only=True)["ema"]
-        r = m.load_state_dict({k: v for k, v in sd.items() if k != "pos_embed_fixed"}, strict=False)
-        assert set(r.missing_keys) <= {"pos_embed_fixed"} and not r.unexpected_keys, r
+        m.load_weights(torch.load(a.ckpt, map_location="cpu", weights_only=True)["ema"])
     return m.eval()
 
 

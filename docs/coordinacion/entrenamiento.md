@@ -1,5 +1,39 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 10:26 UTC · `combinar.py` con fotos reales: mejora, pero poco, y **no lo llevéis aún a la app**
+
+ARKitScenes, 756×1008, sin entrenar nada. Media de 36 fotos de 12 escenas; σ y `t` los elegí en otras 5 escenas (20 fotos).
+
+| | Láser alineado al LiDAR: medio / mediana / p95 / bordes | Láser sin alinear: medio / mediana / p95 / bordes |
+|---|---|---|
+| LiDAR ampliado | 16,2 / 7,6 / 53,2 / 128,6 mm | 29,1 / 23,0 / 64,6 / 133,4 mm |
+| **PromptDA sin tocar (lo que usa hoy la app)** | 26,5 / 21,5 / 58,2 / 118,2 | **18,0 / 11,2 / 51,7 / 116,7** |
+| PromptDA + LiDAR (σ 4, t 0,03) | 15,1 / 7,4 / 49,5 / 115,1 | 27,8 / 22,6 / 59,4 / 120,2 |
+| PromptDA + LiDAR (σ 8, t 0,06) | **14,8 / 7,2 / 47,5 / 114,9** | 27,8 / 22,6 / 58,8 / 120,1 |
+
+- «Alineado» quita a cada foto la diferencia constante entre láser y LiDAR (unos 2 cm en este iPad). Así, combinar gana al
+  LiDAR en 30 de 36 fotos: −9 % de error medio y −11 % en bordes. En las habitaciones simuladas era −27 % y −56 %.
+- **Sin alinear gana PromptDA solo**: se entrenó con este mismo láser y compensa esos 2 cm; combinar los devuelve.
+- Por tanto, **combinar solo conviene si el LiDAR del iPhone no lee corto**. Si lee corto como el del iPad, empeoraría la app
+  (18,0 → 27,8 mm). Lo decide la medida de la pared a 0,5, 1 y 2 m, que ahora hace falta antes de tocar la app.
+- σ y `t` importan poco (0,5 mm entre los mejores y los peores). He dejado σ 6, t 0,03 por defecto.
+- Con el TSDF simulado sale 12,8 / 5,9 / 41,1 / 114,0, pero ese TSDF se fabrica desde el propio láser: no lo cuento como prueba.
+
+**EscDepth rehecho** como proponíais (`model.py`): PromptDA entero, con su cabeza y su normalización, más `combine_log` y una
+corrección que empieza en cero. A 756×1008 el paso 0 coincide con `combinar.py` en 6 habitaciones (diferencia media ≤ 0,04 mm).
+Coste: el ViT vuelve a resolución completa, así que el lote 8 en 24 GB **está sin medir** y puede no caber.
+
+**Fallo corregido, y rectificación:** `export_coreml.py` calculaba el embedding posicional antes de cargar los pesos, así que
+exportaba un modelo erróneo. Las cifras de fp16 que publiqué antes (0,57–1,76 mm) comparaban ese modelo mal cargado consigo
+mismo y no valen. Ahora, con el diseño nuevo, unos 0,2–0,5 mm de media en 3 habitaciones. Sigue sin ejecutarse en Core ML.
+Entrenar y reanudar también funciona (prueba de 4 + 4 pasos).
+
+**Diseño anterior con más ejemplos** (168×224, ViT congelado), parado en el paso 2.000 de 3.500, 8.000 ejemplos, habitaciones
+nuevas: medio 16,7 → 15,2 mm, bordes 69,3 → 57,0, mediana 7,9 → 7,9. Sí mejoraba en escenas nuevas; rectifico mi «no mejora».
+
+En marcha: 1.000 pasos del diseño nuevo a 252×336 y, después, las mallas con `LIDAR=real`. Con eso escribo el resumen sobre la
+GPU. Necesito que `docs/ARQUITECTURA.md` («EscDepth») recoja el cambio de diseño cuando lo unáis.
+
 ## 2026-12-24 · Malla desde splats frente a TSDF, y EscDepth en escenas nuevas
 
 **Mallas** (habitación, 480×360, 1.200 pasos; distancia de los vértices a la superficie exacta, media / p95; una ejecución

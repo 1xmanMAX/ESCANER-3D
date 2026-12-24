@@ -11,24 +11,12 @@ import torch
 import torch.nn.functional as F
 
 from losses import metrics
+from model import combine_log
 
 
-def _blur(x, s):
-    r = int(3 * s)
-    k = torch.exp(-torch.arange(-r, r + 1, device=x.device).float() ** 2 / (2 * s * s))
-    k = k / k.sum()
-    return F.conv2d(F.conv2d(x, k.view(1, 1, 1, -1), padding=(0, r)), k.view(1, 1, -1, 1), padding=(r, 0))
-
-
-def combine(depth, ref, ok, sigma=4.0, t=0.03):
+def combine(depth, ref, ok, sigma=6.0, t=0.03):
     """depth (B,1,H,W) de la red; ref (B,1,192,256) medida y ok su validez. Todo en metros."""
-    low = F.interpolate(torch.log(depth.clamp_min(1e-3)), ref.shape[-2:], mode="area")
-    err = torch.log(ref.clamp_min(1e-3)) - low
-    jump = F.max_pool2d(low, 5, 1, 2) + F.max_pool2d(-low, 5, 1, 2)
-    w = ok.float() * (jump < 0.05) * (err.abs() < 4 * t) / (1 + (err / t) ** 2)
-    den = _blur(w, sigma)
-    fix = _blur(err * w, sigma) / den.clamp_min(1e-3) * (den > 1e-3)
-    return depth * torch.exp(F.interpolate(fix, depth.shape[-2:], mode="bilinear", align_corners=False))
+    return torch.exp(combine_log(torch.log(depth.clamp_min(1e-3)), torch.log(ref.clamp_min(1e-3)), ok.float(), sigma, t))
 
 
 def main():
