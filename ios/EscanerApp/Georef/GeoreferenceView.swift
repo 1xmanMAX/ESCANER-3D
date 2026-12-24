@@ -64,8 +64,11 @@ struct PointPickerView: UIViewRepresentable {
 }
 
 struct GeoreferenceView: View {
-    let mesh: ScanMesh
+    @State private var mesh: ScanMesh
+    @State private var meshVersion = 0
+    @State private var adjusting = false
     let folder: URL
+    let project: ProjectController?
     @State private var store: GeorefStore
     @State private var selected: UUID?
     @State private var result: GeorefResult?
@@ -74,10 +77,13 @@ struct GeoreferenceView: View {
     @State private var showImport = false
     @State private var exported: [URL] = []
 
-    init(mesh: ScanMesh, folder: URL) {
-        self.mesh = mesh
+    init(mesh: ScanMesh, folder: URL, project: ProjectController? = nil) {
+        _mesh = State(initialValue: mesh)
         self.folder = folder
-        _store = State(initialValue: GeorefStore.load(folder))
+        self.project = project
+        var s = GeorefStore.load(folder)
+        if let project { s.points = project.relocated(s.points) }
+        _store = State(initialValue: s)
     }
 
     var body: some View {
@@ -85,12 +91,15 @@ struct GeoreferenceView: View {
             PointPickerView(mesh: mesh, points: store.points) { local in
                 if let id = selected, let i = store.points.firstIndex(where: { $0.id == id }) {
                     store.points[i].local = local
+                    store.points[i].section = nil // se vuelve a asignar al ajustar
+                    store.points[i].sectionLocal = nil
                 } else {
                     store.points.append(ControlPoint(name: "P\(store.points.count + 1)", local: local))
                     selected = store.points.last?.id
                 }
                 changed()
             }
+            .id(meshVersion)
             .overlay(alignment: .top) {
                 Text(selectedName.map { "Toca la malla para situar \($0)" } ?? "Toca la malla para añadir un punto")
                     .font(.caption).padding(6).background(.thinMaterial, in: Capsule()).padding(8)
@@ -181,6 +190,28 @@ struct GeoreferenceView: View {
             if r.residuals.values.contains(where: \.suspect) {
                 Label("Hay puntos sospechosos (en rojo): revisa sus coordenadas o su posición en la malla.",
                       systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            }
+        }
+        if let project {
+            Section {
+                Button {
+                    adjusting = true
+                    Task {
+                        let (points, merged) = await project.adjust(points: store.points, model: store.model)
+                        store.points = points
+                        if let merged { mesh = merged; meshVersion += 1 }
+                        adjusting = false
+                        changed()
+                    }
+                } label: {
+                    HStack {
+                        Text("Repartir la corrección entre las secciones")
+                        if adjusting { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(adjusting || r.control.count < 3)
+            } footer: {
+                Text("Mueve cada sección (no solo el conjunto) para encajar en los puntos de control: corrige la deriva acumulada. Compara después el error de comprobación.")
             }
         }
         Section("Exportar") {

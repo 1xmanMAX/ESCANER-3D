@@ -5,16 +5,15 @@ import simd
 ///
 /// - Marco del proyecto = mundo ARKit de la primera jornada.
 /// - Cada jornada que se relocaliza con el ARWorldMap de la anterior comparte ese marco; si no se
-///   relocaliza, tiene marco propio y sus secciones quedan "sin alinear" con el resto (hasta que
-///   exista el registro global).
+///   relocaliza, tiene marco propio y se intenta situar con el registro global (`registered`).
 /// - Cada sección guarda su TSDF, malla y fotos en su carpeta, en coordenadas de su jornada, y una
-///   transformación sección → proyecto refinada por ICP contra las secciones que solapan.
+///   transformación sección → proyecto que calcula el grafo de poses global.
 struct ProjectSection: Codable, Identifiable, Hashable {
     enum Status: String, Codable {
         case reference      // primera sección: define el marco
-        case icp            // pose ARKit corregida por ICP
-        case arkit          // ICP no concluyente: se conserva la pose de ARKit
-        case unaligned      // marco desconocido (jornada sin relocalizar)
+        case icp            // unida a otras secciones por ICP y ajustada en el grafo
+        case arkit          // sin enlaces ICP: posición de ARKit
+        case unaligned      // marco desconocido (jornada sin situar)
     }
     var id = UUID()
     var name: String
@@ -24,32 +23,52 @@ struct ProjectSection: Codable, Identifiable, Hashable {
     var transform: [Float] = ProjectSection.identity
     var status: Status = .arkit
     var note = ""
-    var fitness: Float?
-    var rmse: Float?
-    /// Corrección aplicada por ICP.
-    var correctionCm: Float?
-    var correctionDeg: Float?
-    /// Caja envolvente en el marco del proyecto (para buscar solapes sin cargar mallas).
-    var boundsMin: [Float] = [0, 0, 0]
-    var boundsMax: [Float] = [0, 0, 0]
+    /// Caja envolvente en el marco de la propia sección (permite buscar solapes sin cargar mallas).
+    var localMin: [Float] = [0, 0, 0]
+    var localMax: [Float] = [0, 0, 0]
 
     static let identity: [Float] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
     var matrix: simd_float4x4 {
-        get {
-            let t = transform
-            return simd_float4x4(columns: (SIMD4(t[0], t[1], t[2], t[3]), SIMD4(t[4], t[5], t[6], t[7]),
-                                           SIMD4(t[8], t[9], t[10], t[11]), SIMD4(t[12], t[13], t[14], t[15])))
-        }
-        set {
-            transform = [newValue.columns.0, newValue.columns.1, newValue.columns.2, newValue.columns.3]
-                .flatMap { [$0.x, $0.y, $0.z, $0.w] }
-        }
+        get { simd_float4x4(columnMajor: transform) }
+        set { transform = newValue.columnMajor }
     }
 
-    func overlaps(_ lo: SIMD3<Float>, _ hi: SIMD3<Float>, margin: Float = 0.3) -> Bool {
-        (0..<3).allSatisfy { boundsMin[$0] - margin <= hi[$0] && lo[$0] <= boundsMax[$0] + margin }
+    var center: SIMD3<Float> {
+        SIMD3(localMin[0] + localMax[0], localMin[1] + localMax[1], localMin[2] + localMax[2]) / 2
     }
+
+    /// Caja envolvente en el marco del proyecto con la pose actual.
+    var bounds: (SIMD3<Float>, SIMD3<Float>) {
+        var lo = SIMD3<Float>(repeating: .infinity), hi = SIMD3<Float>(repeating: -.infinity)
+        let m = matrix
+        for k in 0..<8 {
+            let c = SIMD4<Float>(k & 1 == 0 ? localMin[0] : localMax[0], k & 2 == 0 ? localMin[1] : localMax[1],
+                                 k & 4 == 0 ? localMin[2] : localMax[2], 1)
+            let q = m * c
+            lo = simd_min(lo, SIMD3(q.x, q.y, q.z))
+            hi = simd_max(hi, SIMD3(q.x, q.y, q.z))
+        }
+        return (lo, hi)
+    }
+
+    func overlaps(_ o: ProjectSection, margin: Float = 0.2) -> Bool {
+        let (a, b) = (bounds, o.bounds)
+        return (0..<3).allSatisfy { a.0[$0] - margin <= b.1[$0] && b.0[$0] - margin <= a.1[$0] }
+    }
+}
+
+/// Medida ICP entre dos secciones: transform = T_i⁻¹ · T_j. Se guarda para reoptimizar el grafo
+/// completo cada vez que entra una sección, sin repetir los ICP anteriores.
+struct SectionLoop: Codable, Hashable {
+    var i: UUID
+    var j: UUID
+    var transform: [Float]
+    var information: [Double]
+    var fitness: Float
+    var rmse: Float
+    /// false = el grafo la descartó por contradecir a las demás.
+    var active = true
 }
 
 struct Jornada: Codable, Identifiable, Hashable {
@@ -60,6 +79,10 @@ struct Jornada: Codable, Identifiable, Hashable {
     var sections: [ProjectSection] = []
     /// Comparte el marco del proyecto (primera jornada o relocalizada).
     var inProjectFrame = true
+    /// Situada después por registro global (sin relocalización de ARKit).
+    var registered = false
+    /// Sus secciones están en el marco del proyecto.
+    var placed: Bool { inProjectFrame || registered }
     var hasWorldMap = false
     var finished = false
     /// Contador para nombres de carpeta únicos.
@@ -73,6 +96,7 @@ struct Project: Codable, Identifiable, Hashable {
     var voxelSize: Float
     var recordKeyframes: Bool
     var jornadas: [Jornada] = []
+    var loops: [SectionLoop] = []
 
     var sectionCount: Int { jornadas.reduce(0) { $0 + $1.sections.count } }
 }

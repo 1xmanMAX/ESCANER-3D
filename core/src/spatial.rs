@@ -63,6 +63,24 @@ impl HashGrid {
         best
     }
 
+    /// Recorre los puntos a distancia <= `radius` de `q`: f(índice, distancia²).
+    pub fn for_each_within(&self, points: &[Vec3], q: Vec3, radius: f32, mut f: impl FnMut(u32, f32)) {
+        let c = Self::key(q, self.inv_cell);
+        let r = (radius * self.inv_cell).ceil() as i32;
+        for dz in -r..=r {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    for &i in self.cells.get(&(c + IVec3::new(dx, dy, dz))).into_iter().flatten() {
+                        let d2 = points[i as usize].distance_squared(q);
+                        if d2 <= radius * radius {
+                            f(i, d2);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// k vecinos más cercanos de `q` (excluye índice `skip` si se da). Devuelve (índice, distancia²) ordenados.
     pub fn knn(&self, points: &[Vec3], q: Vec3, k: usize, skip: Option<u32>, out: &mut Vec<(u32, f32)>) {
         out.clear();

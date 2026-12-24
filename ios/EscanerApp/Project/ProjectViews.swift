@@ -39,22 +39,74 @@ final class ProjectController {
         return (s, url)
     }
 
-    /// Registra una sección cerrada y la alinea en segundo plano.
+    /// Registra una sección cerrada y recoloca el proyecto en segundo plano.
     func addSection(_ s: ProjectSection, mesh: ScanMesh, jornada ji: Int) {
         project.jornadas[ji].sections.append(s)
         save()
+        run { aligner, p in aligner.add(s.id, mesh: mesh, to: &p) } then: { [self] in
+            if let sec = project.jornadas[ji].sections.first(where: { $0.id == s.id }) { lastNote = "\(sec.name): \(sec.note)" }
+        }
+    }
+
+    func retryPlacement(_ jornada: UUID) {
+        run { aligner, p in
+            guard let k = p.jornadas.firstIndex(where: { $0.id == jornada }) else { return }
+            aligner.place(jornada: k, in: &p)
+            aligner.describe(&p)
+        } then: { [self] in
+            let ok = project.jornadas.first { $0.id == jornada }?.registered ?? false
+            lastNote = ok ? "Jornada situada en el proyecto"
+                : "No se encontró una posición fiable: escanea una zona ya cubierta por otra jornada"
+        }
+    }
+
+    /// Ajuste global con puntos de control: reparte la deriva entre las secciones.
+    func adjust(points: [ControlPoint], model: GeoModel) async -> ([ControlPoint], ScanMesh?) {
+        await withCheckedContinuation { cont in
+            var out = points
+            var merged: ScanMesh?
+            run { aligner, p in
+                aligner.attach(&out, in: p)
+                aligner.optimize(&p, gcps: out, model: model)
+                aligner.describe(&p)
+                merged = aligner.mergedProject(p)
+            } then: { [self] in cont.resume(returning: (relocated(out), merged)) }
+        }
+    }
+
+    /// Posición actual en el proyecto de los puntos ya asignados a una sección.
+    func relocated(_ points: [ControlPoint]) -> [ControlPoint] {
+        let sections = Dictionary(uniqueKeysWithValues: project.jornadas.flatMap(\.sections).map { ($0.id, $0.matrix) })
+        return points.map { p in
+            var p = p
+            if let id = p.section, let l = p.sectionLocal, let m = sections[id] {
+                let q = m * SIMD4<Float>(Float(l.x), Float(l.y), Float(l.z), 1)
+                p.local = SIMD3(Double(q.x), Double(q.y), Double(q.z))
+            }
+            return p
+        }
+    }
+
+    /// Ejecuta `work` en la cola de alineación con el proyecto actual y aplica solo lo que esa cola
+    /// calcula (poses, notas, enlaces): entre tanto la app puede haber añadido secciones.
+    private func run(_ work: @escaping (SectionAligner, inout Project) -> Void, then done: @escaping () -> Void) {
         aligning += 1
-        let snapshot = project
         queue.async { [self] in
-            var sec = s
-            aligner.align(mesh, section: &sec, project: snapshot, jornada: ji)
+            var p = DispatchQueue.main.sync { project }
+            work(aligner, &p)
+            let result = p
             DispatchQueue.main.async { [self] in
-                if let k = project.jornadas[ji].sections.firstIndex(where: { $0.id == sec.id }) {
-                    project.jornadas[ji].sections[k] = sec
+                for j in result.jornadas {
+                    guard let k = project.jornadas.firstIndex(where: { $0.id == j.id }) else { continue }
+                    project.jornadas[k].registered = j.registered
+                    for s in j.sections {
+                        if let n = project.jornadas[k].sections.firstIndex(where: { $0.id == s.id }) { project.jornadas[k].sections[n] = s }
+                    }
                 }
-                lastNote = "\(sec.name): \(sec.note)"
+                project.loops = result.loops
                 aligning -= 1
                 save()
+                done()
             }
         }
     }
@@ -156,7 +208,9 @@ struct ProjectDetailView: View {
     var body: some View {
         List {
             if controller.aligning > 0 {
-                Label("Alineando \(controller.aligning) sección(es)…", systemImage: "arrow.triangle.2.circlepath")
+                Label("Ajustando el proyecto…", systemImage: "arrow.triangle.2.circlepath")
+            } else if !controller.lastNote.isEmpty {
+                Text(controller.lastNote).font(.caption).foregroundStyle(.secondary)
             }
             ForEach(controller.project.jornadas) { j in
                 Section {
@@ -165,8 +219,14 @@ struct ProjectDetailView: View {
                 } header: {
                     Text("Jornada \(j.number) · \(j.date.formatted(date: .abbreviated, time: .shortened))")
                 } footer: {
-                    if !j.inProjectFrame {
-                        Text("Esta jornada no se relocalizó en el mapa anterior: tiene su propio sistema de coordenadas y no entra en el conjunto.")
+                    if !j.placed {
+                        VStack(alignment: .leading) {
+                            Text("Esta jornada no se relocalizó y aún no se ha podido situar: no entra en el conjunto. Necesita ver alguna zona ya escaneada en otra jornada.")
+                            Button("Buscar su posición en el proyecto") { controller.retryPlacement(j.id) }
+                                .disabled(controller.aligning > 0 || j.sections.isEmpty)
+                        }
+                    } else if j.registered {
+                        Text("Situada por su geometría (sin relocalización de ARKit).")
                     } else if j.hasWorldMap {
                         Text("Mapa ARKit guardado: la siguiente jornada podrá continuar en el mismo sistema de coordenadas.")
                     }
@@ -197,7 +257,7 @@ struct ProjectDetailView: View {
         }
         .navigationTitle(controller.project.name)
         .navigationDestination(item: $scanning) { run in ProjectScanView(controller: controller, run: run) }
-        .navigationDestination(item: $merged) { r in MeshResultView(result: r) }
+        .navigationDestination(item: $merged) { r in MeshResultView(result: r, project: controller) }
     }
 
     private func sectionRow(_ s: ProjectSection) -> some View {

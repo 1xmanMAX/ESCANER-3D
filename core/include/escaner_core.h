@@ -92,6 +92,42 @@ EscMesh *esc_mesh_merge(const EscMesh *const *meshes, const float *transforms, u
 int32_t esc_icp_align(const float *source, uint64_t source_count, const float *target, uint64_t target_count,
                       const float *initial, EscIcpOptions options, EscIcpResult *out);
 
+// ───────────── Grafo de poses global y registro sin pose inicial ─────────────
+typedef struct {
+    double transform[16];      // sección → proyecto, column-major. Entrada y salida
+    double center[3];          // centro de la sección en su marco local
+    uint32_t jornada;
+    uint8_t in_project_frame;  // jornada en el marco del proyecto
+} EscGraphSection;
+
+typedef struct {
+    uint32_t i, j;
+    float transform[16];       // esc_icp_align(source = sección j local, target = sección i local)
+    double information[36];
+    double chi2;               // salida (NaN si no válida)
+    uint8_t active;            // salida: 0 = rechazada por inconsistente
+} EscGraphLoop;
+
+typedef struct {
+    uint32_t section;
+    double local[3];           // en el marco de la sección
+    double survey[3];          // E, N, H
+    double sigma;              // m
+} EscGraphGcp;
+
+// Solo puntos de control en gcps (no los de comprobación). model como en esc_georef_solve.
+int32_t esc_graph_optimize(EscGraphSection *sections, uint32_t section_count, EscGraphLoop *loops, uint32_t loop_count,
+                           const EscGraphGcp *gcps, uint32_t gcp_count, uint32_t model);
+
+typedef struct {
+    float transform[16];       // T · source ≈ target
+    float score, second_score; // encaje de la mejor solución y de la siguiente distinta
+    uint8_t reliable;
+} EscGlobalResult;
+
+// y = vertical en ambas mallas. voxel típico 0.08. 0 ok, -1 sin solución.
+int32_t esc_global_register(const EscMesh *source, const EscMesh *target, float voxel, EscGlobalResult *out);
+
 // ───────────── Georreferenciación con puntos de control (GCP) y LAS ─────────────
 // Marco local = mundo ARKit (m). Se pasa a ENU provisional (E=x, N=-z, U=y) y se estima
 // survey = s·R·enu(local) + t, todo en double (las coordenadas UTM no caben en float).

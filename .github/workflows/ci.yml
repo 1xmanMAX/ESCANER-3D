@@ -30,19 +30,12 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            core/target
-          key: rust-ios-${{ hashFiles('core/Cargo.lock') }}
       - run: rustup update stable --no-self-update
-      - name: Núcleo Rust para iPhone (sin LTO, solo para comprobar)
+      - name: Núcleo Rust para iPhone (sin el entrenador; lo cubre ios-splat.yml)
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
           DEVICE_ONLY: "1"
+          NO_SPLAT: "1"
         run: ./scripts/build-ios.sh
       - run: brew install xcodegen
       - name: Compilar la app

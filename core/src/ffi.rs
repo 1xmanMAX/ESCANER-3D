@@ -345,6 +345,30 @@ pub unsafe extern "C" fn esc_splat_scene_sort(s: *mut EscSplatScene, eye: *const
     s.order.as_ptr()
 }
 
+/// Compilación sin el entrenador (más rápida, para desarrollo): mismos símbolos, siempre error.
+#[cfg(not(feature = "splat"))]
+mod train_stub {
+    use super::*;
+    use std::ffi::c_void;
+
+    /// # Safety
+    /// `out_path` NULL o con capacidad `out_len`.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn esc_splat_train(
+        _dataset: *const c_char, _options: *const c_void, _progress: *const c_void, _user: *mut c_void,
+        out_path: *mut c_char, out_len: usize,
+    ) -> i32 {
+        let msg = b"Esta compilacion no incluye el entrenador de Gaussian Splatting\0";
+        if !out_path.is_null() && out_len >= msg.len() {
+            unsafe { ptr::copy_nonoverlapping(msg.as_ptr(), out_path as *mut u8, msg.len()) };
+        }
+        -1
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn esc_splat_cancel() {}
+}
+
 #[cfg(feature = "splat")]
 mod train_ffi {
     use super::*;
@@ -770,6 +794,133 @@ pub unsafe extern "C" fn esc_mesh_merge(meshes: *const *const EscMesh, transform
         out.indices.extend(src.indices.iter().map(|i| i + base));
     }
     Box::into_raw(Box::new(EscMesh { mesh: out }))
+}
+
+// ───────────────────────────── Grafo de poses y registro global ─────────────────────────────
+
+use crate::posegraph::{self, LoopMeasurement, ProjectGcp, Section};
+use glam::DMat4;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EscGraphSection {
+    /// Sección → proyecto, column-major. Entrada y salida.
+    pub transform: [f64; 16],
+    /// Centro de la sección en su marco local.
+    pub center: [f64; 3],
+    pub jornada: u32,
+    pub in_project_frame: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EscGraphLoop {
+    pub i: u32,
+    pub j: u32,
+    /// Salida de `esc_icp_align(source = sección j local, target = sección i local)`.
+    pub transform: [f32; 16],
+    pub information: [f64; 36],
+    /// Salida: χ² final (NaN si no válida) y si se ha usado (0 = rechazada).
+    pub chi2: f64,
+    pub active: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EscGraphGcp {
+    pub section: u32,
+    pub local: [f64; 3],
+    pub survey: [f64; 3],
+    pub sigma: f64,
+}
+
+/// Optimiza las poses de todas las secciones. `model` como en `esc_georef_solve` (0..4). Pasar solo
+/// puntos de control, no los de comprobación. 0 ok, -1 argumentos inválidos.
+///
+/// # Safety
+/// Punteros válidos para sus tamaños (`loops`/`gcps` pueden ser NULL si su tamaño es 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_graph_optimize(
+    sections: *mut EscGraphSection, section_count: u32, loops: *mut EscGraphLoop, loop_count: u32,
+    gcps: *const EscGraphGcp, gcp_count: u32, model: u32,
+) -> i32 {
+    if sections.is_null() || section_count == 0 || model > 4
+        || (loop_count > 0 && loops.is_null()) || (gcp_count > 0 && gcps.is_null())
+    {
+        return -1;
+    }
+    let secs = unsafe { slice::from_raw_parts_mut(sections, section_count as usize) };
+    let lps: &mut [EscGraphLoop] = if loop_count == 0 { &mut [] } else { unsafe { slice::from_raw_parts_mut(loops, loop_count as usize) } };
+    let pts: &[EscGraphGcp] = if gcp_count == 0 { &[] } else { unsafe { slice::from_raw_parts(gcps, gcp_count as usize) } };
+    let mut s: Vec<Section> = secs
+        .iter()
+        .map(|x| Section {
+            pose: DMat4::from_cols_array(&x.transform),
+            center: DVec3::from_array(x.center),
+            jornada: x.jornada,
+            in_project_frame: x.in_project_frame != 0,
+        })
+        .collect();
+    let l: Vec<LoopMeasurement> = lps
+        .iter()
+        .map(|x| LoopMeasurement {
+            i: x.i as usize,
+            j: x.j as usize,
+            z: Mat4::from_cols_array(&x.transform).as_dmat4(),
+            info: std::array::from_fn(|a| std::array::from_fn(|b| x.information[a * 6 + b])),
+        })
+        .collect();
+    let g: Vec<ProjectGcp> = pts
+        .iter()
+        .map(|x| ProjectGcp {
+            section: x.section as usize,
+            local: DVec3::from_array(x.local),
+            survey: DVec3::from_array(x.survey),
+            sigma: x.sigma,
+        })
+        .collect();
+    let model = [Model::Yaw4, Model::YawScale5, Model::Rigid6, Model::Similarity7, Model::Auto][model as usize];
+    let r = posegraph::optimize_project(&mut s, &l, &g, model, &posegraph::Options::default());
+    for (o, x) in secs.iter_mut().zip(&s) {
+        o.transform = x.pose.to_cols_array();
+    }
+    for (k, o) in lps.iter_mut().enumerate() {
+        o.chi2 = r.loop_chi2[k];
+        o.active = r.loop_active[k] as u8;
+    }
+    0
+}
+
+#[repr(C)]
+pub struct EscGlobalResult {
+    /// Column-major: T · source ≈ target.
+    pub transform: [f32; 16],
+    pub score: f32,
+    pub second_score: f32,
+    /// 1 si es fiable (encaja bien y no hay otra solución parecida).
+    pub reliable: u8,
+}
+
+/// Registro sin pose inicial (y vertical en ambas). `voxel` típico 0.08. 0 ok, -1 sin solución.
+///
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_global_register(source: *const EscMesh, target: *const EscMesh, voxel: f32, out: *mut EscGlobalResult) -> i32 {
+    if source.is_null() || target.is_null() || out.is_null() || !(voxel > 0.0) {
+        return -1;
+    }
+    let (s, t) = unsafe { (PointCloud::from_mesh(&(*source).mesh), PointCloud::from_mesh(&(*target).mesh)) };
+    let Some(r) = crate::global_reg::register(&s, &t, voxel) else { return -1 };
+    unsafe {
+        *out = EscGlobalResult {
+            transform: r.transform.to_cols_array(),
+            score: r.score,
+            second_score: r.second_score,
+            reliable: r.is_reliable() as u8,
+        };
+    }
+    0
 }
 
 #[cfg(test)]

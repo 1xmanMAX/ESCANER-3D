@@ -41,6 +41,8 @@ struct MeshViewer: UIViewRepresentable {
 
 struct MeshResultView: View {
     let result: ScanResult
+    /// Solo al ver un proyecto completo: permite repartir la corrección de los puntos de control.
+    var project: ProjectController?
     @State private var exported: [URL] = []
 
     var body: some View {
@@ -65,7 +67,7 @@ struct MeshResultView: View {
                     if (try? result.mesh.exportLAS(to: url, transform: nil, epsgHorizontal: 0, epsgVertical: 0)) != nil { exported = [url] }
                 }
                 NavigationLink("Georreferenciar con puntos de control") {
-                    GeoreferenceView(mesh: result.mesh, folder: result.folder)
+                    GeoreferenceView(mesh: result.mesh, folder: result.folder, project: project)
                 }
                 if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent)", item: url) }
                 ShareLink("Compartir carpeta del escaneo", item: result.folder)

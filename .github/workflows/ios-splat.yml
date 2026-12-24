@@ -1,0 +1,39 @@
+name: iOS con entrenador Brush
+on:
+  push:
+    paths: ["core/**", "scripts/build-ios.sh", ".github/workflows/ios-splat.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-splat-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: rust-ios-splat-${{ hashFiles('core/Cargo.lock') }}
+      - run: rustup update stable --no-self-update
+      - name: Núcleo Rust con Brush (sin LTO)
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          DEVICE_ONLY: "1"
+        run: ./scripts/build-ios.sh
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: rust-ios-splat-${{ hashFiles('core/Cargo.lock') }}

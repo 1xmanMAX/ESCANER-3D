@@ -13,6 +13,7 @@
 pub mod camera;
 pub mod depth_prep;
 pub mod georef;
+pub mod global_reg;
 pub mod icp;
 pub mod las;
 pub mod ffi;

@@ -13,6 +13,9 @@ struct ControlPoint: Codable, Identifiable, Hashable {
     var role: Role = .control
     /// Mundo ARKit (m); nil hasta marcarlo en la malla.
     var local: SIMD3<Double>?
+    /// En proyectos: sección a la que pertenece y posición en su marco (se mueve con ella).
+    var section: UUID?
+    var sectionLocal: SIMD3<Double>?
     var east: Double?, north: Double?, height: Double?
 
     var survey: SIMD3<Double>? {

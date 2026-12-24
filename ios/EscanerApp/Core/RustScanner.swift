@@ -155,6 +155,13 @@ final class ScanMesh {
         return (lo, hi)
     }
 
+    func distance(to q: SIMD3<Float>) -> Float {
+        var best = Float.infinity
+        let p = positions
+        for i in 0..<vertexCount { best = min(best, simd_distance_squared(q, SIMD3(p[3 * i], p[3 * i + 1], p[3 * i + 2]))) }
+        return best.squareRoot()
+    }
+
     /// Une mallas aplicando a cada una su transformación.
     static func merge(_ parts: [(ScanMesh, simd_float4x4)]) -> ScanMesh? {
         guard !parts.isEmpty else { return nil }
