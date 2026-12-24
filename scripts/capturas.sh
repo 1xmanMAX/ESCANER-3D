@@ -4,6 +4,9 @@
 set -uo pipefail
 APP="$1"; OUT="$2"; ID=com.escaner3d.app
 mkdir -p "$OUT"
+# El simulador no abre apps que exigen ARKit: quitar el requisito solo en esta copia y volver a firmarla.
+/usr/libexec/PlistBuddy -c "Delete :UIRequiredDeviceCapabilities" "$APP/Info.plist" 2>/dev/null
+codesign --force --sign - --deep "$APP" 2>/dev/null
 DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=[x for v in json.load(sys.stdin)['devices'].values() for x in v if 'iPhone' in x['name'] and 'Pro' in x['name']]; print(d[-1]['udid'])")
 xcrun simctl boot "$DEV" 2>/dev/null; xcrun simctl bootstatus "$DEV" -b >/dev/null
 xcrun simctl install "$DEV" "$APP"
