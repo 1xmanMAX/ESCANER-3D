@@ -69,15 +69,17 @@ pub fn enable_guide(tsdf: &Path, min_weight: f32) -> std::io::Result<GuideGuard>
             normal: v.normal.iter().flat_map(|n| n.map(|x| x as f32 / 127.0)).collect(),
         })
     };
+    // Pesos medidos con la prueba `evolucion` (docs/coordinacion/entrenamiento.md): más profundidad acerca la
+    // superficie al LiDAR a costa del parecido con las fotos, y también a sus errores si los tiene.
     set_config(Some(GeometryConfig {
         provider: Arc::new(provider),
         every: 2,
         max_size: 400,
         band: (3.0 * voxel).max(0.03),
-        depth_weight: 0.1,
-        normal_weight: 0.01,
+        depth_weight: 8.0,
+        normal_weight: 0.05,
         free_space_weight: 0.1,
-        opaque_weight: 0.3,
+        opaque_weight: 0.1,
         flatten_weight: 0.0,
     }));
     Ok(GuideGuard)

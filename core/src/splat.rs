@@ -97,6 +97,11 @@ pub fn train(
                 c.train_config.refine_every = o.refine_every.max(1);
                 // Densificar durante la primera mitad, como en 3DGS (15k de 30k).
                 c.train_config.growth_stop_iter = o.total_steps / 2;
+                if o.surface_tsdf.is_some() {
+                    // El filtro 3D de Mip-Splatting resta opacidad a las gaussianas planas. Para ver la escena
+                    // compensa (de cerca da ~1,7 dB más); si se busca geometría, estorba.
+                    c.train_config.min_scale_factor = 0.0;
+                }
                 c.model_config.sh_degree = o.sh_degree.min(3);
                 c.load_config.max_resolution = o.max_resolution;
                 c.process_config.export_path = export_dir;
