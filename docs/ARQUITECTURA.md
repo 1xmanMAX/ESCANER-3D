@@ -297,3 +297,18 @@ Capturas propias: activar «Guardar LiDAR para entrenar» y pasar `core/examples
 
 `.github/workflows/ci.yml`: pruebas de Rust (Linux) y compilación de la app con Xcode (macOS) en cada push.
 `ios-splat.yml`: núcleo con Brush para iPhone. Comprueba que compila; **no sustituye a probar en un iPhone**.
+
+## Medir, recortar y recuperar
+
+- `core/src/edit.rs`: recorte con caja girada (corta los triángulos, borde recto), trozos sueltos, y volumen y superficie
+  sobre una base horizontal. En la app, «Medir y recortar» desde el resultado; lo editado va a `malla_editada.ply` y el
+  original no se toca. El volumen cuenta como macizo lo que no se vio por debajo.
+- El TSDF y las poses se guardan cada 45 s (archivo aparte y renombrar). Si la app se cierra, «Escaneos» o el proyecto
+  ofrecen recuperar el escaneo.
+
+## Comprobaciones en macOS (GitHub Actions)
+
+- `simulador.yml`: abre 17 pantallas en el simulador con un escaneo sintético (`App/Demo.swift`, solo depuración), guarda
+  capturas y falla si la app se cierra. No cubre cámara, LiDAR ni ARKit.
+- `modelos.yml`: ejecuta PromptDA y MobileSAM en Core ML y los compara con PyTorch.
+- `ipa.yml` (a mano): app completa sin firmar, para instalar con AltStore, SideStore o Sideloadly.

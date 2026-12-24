@@ -120,7 +120,7 @@ struct MeshToolsView: View {
         if volume.below > 0.0001 { LabeledContent("Por debajo de la base", value: cubic(volume.below)) }
         LabeledContent("Superficie de la malla", value: String(format: "%.2f m²", volume.surface))
         Slider(value: $base, in: bounds.lo.y...max(bounds.hi.y, bounds.lo.y + 0.01)) { editing in if !editing { updateVolume() } }
-        Text("Mide toda la malla que se ve: recorta antes lo que no quieras contar. La malla debe llegar hasta la base por todo el borde.")
+        Text("Mide toda la malla que se ve: recorta antes lo que no quieras contar. La malla debe llegar hasta la base por todo el borde, y lo que no se escaneó por debajo (una mesa, por ejemplo) cuenta como macizo.")
             .font(.caption).foregroundStyle(.secondary)
     }
 
