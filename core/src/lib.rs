@@ -11,6 +11,7 @@
 //! Las poses de ARKit (y arriba, z hacia atrás) se convierten en Swift.
 
 pub mod camera;
+pub mod colmap;
 pub mod depth_prep;
 pub mod georef;
 pub mod global_reg;
@@ -23,6 +24,7 @@ pub mod mesh;
 pub mod posegraph;
 pub mod raycast;
 pub mod project_fuse;
+pub mod object;
 pub mod pointcloud;
 pub mod spatial;
 #[cfg(feature = "splat")]

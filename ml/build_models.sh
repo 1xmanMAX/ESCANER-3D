@@ -17,3 +17,10 @@ CKPT="$WORK/prompt-depth-anything-vits.ckpt"
 
 python "$ROOT/ml/promptda/convert_coreml.py" --promptda-repo "$WORK/PromptDA" --ckpt "$CKPT" \
   --height 756 --width 1008 --out "$ROOT/ios/Models/PromptDA_S_756x1008.mlpackage"
+
+# MobileSAM (Apache-2.0): recorte del objeto que toque el usuario.
+[ -d "$WORK/MobileSAM" ] || git clone --depth 1 https://github.com/ChaoningZhang/MobileSAM "$WORK/MobileSAM"
+pip install -q timm pillow --index-url https://pypi.org/simple
+pip install -q --index-url https://download.pytorch.org/whl/cpu "torchvision==0.22.0"
+python "$ROOT/ml/mobilesam/convert_coreml.py" --repo "$WORK/MobileSAM" --ckpt "$WORK/MobileSAM/weights/mobile_sam.pt" \
+  --out "$ROOT/ios/Models/MobileSAM_PuntoCaja.mlpackage"

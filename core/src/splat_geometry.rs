@@ -2,6 +2,7 @@
 //! malla fina a partir de los splats ya entrenados.
 
 use crate::camera::{ColorImage, Intrinsics};
+use crate::colmap::{Photo, read_photos};
 use crate::mesh::Mesh;
 use crate::raycast::raycast;
 use crate::surface_nets::extract_mesh;
@@ -10,9 +11,9 @@ use brush_render::camera::{Camera, focal_to_fov};
 use brush_render::gaussian_splats::SplatRenderMode;
 use brush_render::kernels::camera_model::CameraModel;
 use brush_train::geometry::{GeometryConfig, GeometryPrior, render_depth, set_config};
-use glam::{Mat4, Quat, UVec2, Vec3, vec2};
+use glam::{Mat4, UVec2, Vec3, vec2};
 use rustc_hash::FxHashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Vista guardada en 6 bytes por píxel: el trazado de rayos cuesta decenas de ms y cada cámara se
@@ -78,54 +79,23 @@ pub fn enable_guide(tsdf: &Path, min_weight: f32) -> std::io::Result<GuideGuard>
     Ok(GuideGuard)
 }
 
-pub struct View {
-    pub image: PathBuf,
-    pub camera: Camera,
-    pub size: UVec2,
-}
-
-/// Lee `sparse/0/{cameras,images}.txt` (PINHOLE), el formato que escribe la app.
-pub fn read_views(dataset: &Path) -> Result<Vec<View>, String> {
-    let read = |n: &str| std::fs::read_to_string(dataset.join("sparse/0").join(n)).map_err(|e| format!("{n}: {e}"));
-    let nums = |f: &[&str]| -> Option<Vec<f64>> { f.iter().map(|x| x.parse().ok()).collect() };
-    let mut cams: FxHashMap<&str, Vec<f64>> = FxHashMap::default();
-    let (cameras, images) = (read("cameras.txt")?, read("images.txt")?);
-    for l in cameras.lines().filter(|l| !l.starts_with('#')) {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        if f.len() >= 8 && f[1] == "PINHOLE" {
-            cams.insert(f[0], nums(&f[2..8]).ok_or("cameras.txt mal formado")?);
-        }
-    }
-    let mut out = Vec::new();
-    for l in images.lines().filter(|l| !l.starts_with('#')) {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        if f.len() < 10 {
-            continue; // línea de puntos 2D (vacía en nuestros datasets)
-        }
-        let (Some(p), Some(c)) = (nums(&f[1..8]), cams.get(f[8])) else { continue };
-        let q = Quat::from_xyzw(p[1] as f32, p[2] as f32, p[3] as f32, p[0] as f32).normalize();
-        let t = Vec3::new(p[4] as f32, p[5] as f32, p[6] as f32);
-        let size = UVec2::new(c[0] as u32, c[1] as u32);
-        out.push(View {
-            image: dataset.join("images").join(f[9..].join(" ")),
-            camera: Camera::new(
-                -(q.inverse() * t),
-                q.inverse(),
-                focal_to_fov(c[2], size.x, &CameraModel::Pinhole),
-                focal_to_fov(c[3], size.y, &CameraModel::Pinhole),
-                vec2((c[4] / c[0]) as f32, (c[5] / c[1]) as f32),
-                CameraModel::Pinhole,
-            ),
-            size,
-        });
-    }
-    if out.is_empty() { Err("el dataset no tiene cámaras PINHOLE".into()) } else { Ok(out) }
+fn camera(p: &Photo) -> Camera {
+    let (_, r, t) = p.cam_to_world.to_scale_rotation_translation();
+    let (w, h, k) = (p.width, p.height, p.intrinsics);
+    Camera::new(
+        t,
+        r,
+        focal_to_fov(k.fx as f64, w, &CameraModel::Pinhole),
+        focal_to_fov(k.fy as f64, h, &CameraModel::Pinhole),
+        vec2(k.cx / w as f32, k.cy / h as f32),
+        CameraModel::Pinhole,
+    )
 }
 
 /// Malla a partir de splats entrenados: renderiza la profundidad desde las cámaras de las fotos y la
 /// funde en un TSDF fino (como 2DGS y PGSR), con el color de las fotos.
 pub fn mesh_from_splats(dataset: &Path, ply: &Path, voxel: f32, max_depth: f32, max_views: usize) -> Result<Mesh, String> {
-    let views = read_views(dataset)?;
+    let views = read_photos(dataset)?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     let device = crate::splat::device(&rt);
     let bytes = std::fs::read(ply).map_err(|e| e.to_string())?;
@@ -137,13 +107,15 @@ pub fn mesh_from_splats(dataset: &Path, ply: &Path, voxel: f32, max_depth: f32, 
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: voxel, truncation: 4.0 * voxel, min_depth: 0.05, max_depth, max_weight: 128.0 });
     let step = views.len().div_ceil(max_views.max(1));
     for v in views.iter().step_by(step) {
-        let f = (960.0 / v.size.max_element() as f32).min(1.0);
-        let size = (v.size.as_vec2() * f).round().as_uvec2().max(UVec2::splat(16));
-        let depth = rt.block_on(render_depth(&splats, &v.camera, size, max_depth * 1.2)).map_err(|e| e.to_string())?;
-        let k = intrinsics(&v.camera, size);
+        let cam = camera(v);
+        let full = UVec2::new(v.width, v.height);
+        let f = (960.0 / full.max_element() as f32).min(1.0);
+        let size = (full.as_vec2() * f).round().as_uvec2().max(UVec2::splat(16));
+        let depth = rt.block_on(render_depth(&splats, &cam, size, max_depth * 1.2)).map_err(|e| e.to_string())?;
+        let k = intrinsics(&cam, size);
         let (w, h) = (size.x as usize, size.y as usize);
         let depth = drop_grazing(&depth, k, w, h);
-        let photo = image::open(&v.image)
+        let photo = image::open(dataset.join("images").join(&v.name))
             .ok()
             .map(|i| i.resize_exact(size.x, size.y, image::imageops::FilterType::Triangle).into_rgba8().into_raw())
             .map(|mut p| {
@@ -153,7 +125,7 @@ pub fn mesh_from_splats(dataset: &Path, ply: &Path, voxel: f32, max_depth: f32, 
         vol.integrate(&DepthFrame {
             depth: &depth, width: w, height: h, stride: w, confidence: None, min_confidence: 0,
             intrinsics: k,
-            cam_to_world: Mat4::from_rotation_translation(v.camera.rotation, v.camera.position),
+            cam_to_world: v.cam_to_world,
             color: photo.as_ref().map(|p| ColorImage::Bgra8 { data: p, stride: w * 4, width: w, height: h }),
         });
     }

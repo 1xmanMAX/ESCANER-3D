@@ -1,0 +1,167 @@
+"""Datos de EscDepth. Todos devuelven el mismo diccionario:
+image (3,H,W) [0,1] · gt (1,H,W) m, 0 = sin etiqueta · k (fx fy cx cy en píxeles de image)
+lidar (1,192,256) m · conf (1,192,256) 0/1/2 · tsdf (1,192,256) m · real (bool)
+
+Fuentes: Hypersim (sintético, LiDAR simulado), ARKitScenes (LiDAR de iPad + láser FARO reales) y
+habitaciones procedurales sin descargas, para comprobar que toda la cadena funciona."""
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+
+from lidar_sim import LIDAR_H, LIDAR_W, simulate_lidar, simulate_tsdf_prior
+
+
+def _resize(img, h, w, nearest=False):
+    import cv2
+    return cv2.resize(img, (w, h), interpolation=cv2.INTER_NEAREST if nearest else cv2.INTER_AREA)
+
+
+def pack(rgb, depth, k, rng, lidar=None, conf=None, tsdf=None, real=False, p_no_tsdf=0.35, p_no_lidar=0.05):
+    """Completa una muestra: simula lo que falte y borra entradas al azar (así el mismo modelo vale en
+    el primer fotograma, sin escaneo previo, y en un iPhone sin LiDAR)."""
+    if lidar is None:
+        lidar, conf = simulate_lidar(depth, rgb, rng)
+    if tsdf is None:
+        tsdf = simulate_tsdf_prior(depth, rng)
+    if rng.uniform() < p_no_tsdf:
+        tsdf = np.zeros_like(tsdf)
+    elif rng.uniform() < p_no_lidar:
+        lidar, conf = np.zeros_like(lidar), np.zeros_like(conf)
+    t = lambda a: torch.from_numpy(np.ascontiguousarray(a, dtype=np.float32))
+    return {"image": t(rgb).permute(2, 0, 1), "gt": t(depth)[None], "k": t(np.asarray(k)), "lidar": t(lidar)[None],
+            "conf": t(conf)[None], "tsdf": t(tsdf)[None], "real": real}
+
+
+def augment_color(rgb, rng):
+    """Exposición, balance de blancos y ruido de la cámara del iPhone."""
+    rgb = np.clip(rgb * rng.uniform(0.7, 1.3) * rng.uniform(0.92, 1.08, 3), 0, 1) ** rng.uniform(0.85, 1.18)
+    return np.clip(rgb + rng.normal(0, rng.uniform(0, 0.02), rgb.shape), 0, 1).astype(np.float32)
+
+
+class ProceduralRooms(Dataset):
+    """Habitaciones con cajas y esferas, trazadas analíticamente: verdad exacta y bordes nítidos."""
+
+    def __init__(self, n, h, w, seed=0, train=True):
+        self.n, self.h, self.w, self.seed, self.train = n, h, w, seed, train
+
+    def __len__(self):
+        return self.n
+
+    def __getitem__(self, i):
+        rng = np.random.default_rng([self.seed, i])
+        h, w = self.h, self.w
+        f = 0.75 * w * rng.uniform(0.9, 1.1)
+        k = (f, f, w / 2 + rng.uniform(-5, 5), h / 2 + rng.uniform(-5, 5))
+        v, u = np.mgrid[0:h, 0:w] + 0.5
+        d = np.stack([(u - k[2]) / f, (v - k[3]) / f, np.ones_like(u)], -1)
+        yaw, pitch = rng.uniform(0, 2 * np.pi), rng.uniform(-0.1, 0.5)
+        cy, sy, cp, sp = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch)
+        # y hacia abajo; suelo en y = 0 y techo en y = -2,6.
+        rot = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]]) @ np.array([[1, 0, 0], [0, cp, sp], [0, -sp, cp]])
+        d = d @ rot.T
+        size = np.array([rng.uniform(2.5, 6), 2.6, rng.uniform(2.5, 6)])
+        o = np.array([rng.uniform(0.3, 0.7) * size[0], -rng.uniform(1.1, 1.7), rng.uniform(0.3, 0.7) * size[2]])
+        safe = np.where(np.abs(d) < 1e-9, 1e-9, d)
+
+        lo, hi = np.array([0, -2.6, 0]), np.array([size[0], 0, size[2]])
+        far = np.where(safe > 0, (hi - o) / safe, (lo - o) / safe)
+        t, axis = far.min(-1), far.argmin(-1)
+        ident = axis * 2 + np.take_along_axis(d, axis[..., None], -1)[..., 0].__gt__(0)
+        for b in range(int(rng.integers(5, 14))):
+            s = rng.uniform(0.04, 0.5, 3) * (1, rng.uniform(0.5, 2.5), 1)
+            c = np.array([rng.uniform(0, size[0]), 0, rng.uniform(0, size[2])])
+            if np.linalg.norm((c - o)[[0, 2]]) < 0.6:
+                continue
+            if rng.uniform() < 0.25:  # esfera
+                r = rng.uniform(0.05, 0.35)
+                c[1] = -r - rng.uniform(0, 1)
+                oc = o - c
+                a, bb, cc = (d * d).sum(-1), (d @ oc), oc @ oc - r * r
+                disc = bb * bb - a * cc
+                hit = (-bb - np.sqrt(np.maximum(disc, 0))) / a
+                m, ax = (disc > 0) & (hit > 0.05) & (hit < t), np.full(t.shape, 6)
+            else:
+                base = -rng.choice([0, 0, 0.7, 1.2])
+                l, g = np.array([c[0] - s[0], base - s[1], c[2] - s[2]]), np.array([c[0] + s[0], base, c[2] + s[2]])
+                t0, t1 = (l - o) / safe, (g - o) / safe
+                near, ax, out = np.minimum(t0, t1).max(-1), np.minimum(t0, t1).argmax(-1), np.maximum(t0, t1).min(-1)
+                m, hit = (near < out) & (near > 0.05) & (near < t), near
+            t = np.where(m, hit, t)
+            ident = np.where(m, 100 + 10 * b + ax, ident)
+        p = o + d * t[..., None]
+        # Color por objeto y cara + textura + luz.
+        rgb = np.zeros((h, w, 3))
+        for j in np.unique(ident):
+            r2 = np.random.default_rng([self.seed, i, int(j)])
+            m = ident == j
+            q, tex = p[m], r2.uniform(3, 30, 3)
+            pat = 0.5 + 0.5 * np.sin(q @ tex) if r2.uniform() < 0.5 else ((np.floor(q * r2.uniform(3, 12)).sum(-1) % 2) if r2.uniform() < 0.4 else np.ones(len(q)))
+            rgb[m] = r2.uniform(0.05, 0.95, 3) * (0.7 + 0.3 * pat[:, None])
+        rgb = np.clip(rgb * (0.55 + 0.6 / (1 + 0.3 * t[..., None])), 0, 1).astype(np.float32)
+        if self.train:
+            rgb = augment_color(rgb, rng)
+        return pack(rgb, t.astype(np.float32), k, rng, p_no_tsdf=0.35 if self.train else 0.5, p_no_lidar=0.05 if self.train else 0)
+
+
+class Hypersim(Dataset):
+    """https://github.com/apple/ml-hypersim (CC BY-SA 3.0). Carpeta raíz con ai_*_*/images/…"""
+
+    FOCAL, W0, H0 = 886.81, 1024, 768
+
+    def __init__(self, root, h, w, seed=0):
+        self.h, self.w, self.seed = h, w, seed
+        self.items = sorted(Path(root).glob("ai_*/images/scene_cam_*_geometry_hdf5/frame.*.depth_meters.hdf5"))
+        assert self.items, f"no hay fotogramas de Hypersim en {root}"
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, i):
+        import h5py
+        rng = np.random.default_rng([self.seed, i, int(torch.randint(1 << 30, (1,)))])
+        geo = self.items[i]
+        frame = geo.name.split(".")[1]
+        color = geo.parent.parent / geo.parent.name.replace("geometry_hdf5", "final_hdf5") / f"frame.{frame}.color.hdf5"
+        with h5py.File(geo) as f:
+            dist = f["dataset"][:].astype(np.float32)
+        with h5py.File(color) as f:
+            hdr = f["dataset"][:].astype(np.float32)
+        # Distancia al centro óptico → z de cámara.
+        v, u = np.mgrid[0:self.H0, 0:self.W0] + 0.5
+        z = dist / np.sqrt(((u - self.W0 / 2) / self.FOCAL) ** 2 + ((v - self.H0 / 2) / self.FOCAL) ** 2 + 1)
+        z = np.nan_to_num(z, nan=0, posinf=0, neginf=0)
+        rgb = np.clip(hdr / max(np.percentile(hdr, 90), 1e-3) * 0.8, 0, 1) ** (1 / 2.2)
+        rgb, z = _resize(rgb, self.h, self.w), _resize(z, self.h, self.w, nearest=True)
+        s = self.w / self.W0
+        return pack(augment_color(rgb, rng), z, (self.FOCAL * s, self.FOCAL * s, self.w / 2, self.h / 2), rng)
+
+
+class ARKitScenes(Dataset):
+    """Subconjunto "upsampling" de https://github.com/apple/ARKitScenes: LiDAR y láser reales.
+    <root>/{Training,Validation}/<vídeo>/{wide,lowres_depth,confidence,highres_depth,wide_intrinsics}"""
+
+    def __init__(self, root, h, w, split="Training", seed=0):
+        self.h, self.w, self.seed, self.train = h, w, seed, split == "Training"
+        self.items = sorted(Path(root, split).glob("*/highres_depth/*.png"))
+        assert self.items, f"no hay fotogramas de ARKitScenes en {root}/{split}"
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, i):
+        import cv2
+        rng = np.random.default_rng([self.seed, i, int(torch.randint(1 << 30, (1,)))] if self.train else [self.seed, i])
+        hi = self.items[i]
+        read = lambda d: cv2.imread(str(hi.parent.parent / d / hi.name), cv2.IMREAD_UNCHANGED)
+        rgb = read("wide")[..., ::-1].astype(np.float32) / 255
+        gt, lidar = cv2.imread(str(hi), cv2.IMREAD_UNCHANGED) / 1000.0, read("lowres_depth") / 1000.0
+        conf = read("confidence")
+        w0, h0, fx, fy, cx, cy = np.loadtxt(hi.parent.parent / "wide_intrinsics" / f"{hi.stem}.pincam")
+        rgb, gt = _resize(rgb, self.h, self.w), _resize(gt.astype(np.float32), self.h, self.w, nearest=True)
+        lidar = lidar.astype(np.float32)
+        assert lidar.shape == (LIDAR_H, LIDAR_W)
+        return pack(augment_color(rgb, rng) if self.train else rgb, gt,
+                    (fx * self.w / w0, fy * self.h / h0, cx * self.w / w0, cy * self.h / h0), rng,
+                    lidar=lidar, conf=conf, real=True)

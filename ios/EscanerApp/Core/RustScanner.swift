@@ -41,6 +41,9 @@ final class RustScanner {
         return RustScanner(handle: h, voxelSize: voxelSize)
     }
 
+    /// Para otras funciones del núcleo que solo leen el volumen.
+    var pointer: OpaquePointer { handle }
+
     func reset() { esc_scanner_reset(handle) }
     var blockCount: UInt64 { esc_scanner_block_count(handle) }
     var memoryBytes: UInt64 { esc_scanner_memory_bytes(handle) }

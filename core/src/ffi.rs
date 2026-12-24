@@ -823,6 +823,65 @@ pub unsafe extern "C" fn esc_mesh_merge(meshes: *const *const EscMesh, transform
     Box::into_raw(Box::new(EscMesh { mesh: out }))
 }
 
+// ───────────────────────────── Aislar un objeto ─────────────────────────────
+
+/// Submalla del objeto tocado, separada de su apoyo. NULL si no es un objeto suelto.
+///
+/// # Safety
+/// `m` válido; `tap` con 3 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_object_segment(m: *const EscMesh, tap: *const f32, voxel_size: f32, max_radius: f32) -> *mut EscMesh {
+    if m.is_null() || tap.is_null() || !(voxel_size > 0.0) || !(max_radius > 0.0) {
+        return ptr::null_mut();
+    }
+    let t = glam::Vec3::from_slice(unsafe { slice::from_raw_parts(tap, 3) });
+    match crate::object::segment(unsafe { &(*m).mesh }, t, voxel_size, max_radius) {
+        Some(mesh) => Box::into_raw(Box::new(EscMesh { mesh })),
+        None => ptr::null_mut(),
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EscPhotoPrompt {
+    /// Nombre del archivo en `images/` (UTF-8 con NUL).
+    pub name: [c_char; 64],
+    pub width: u32,
+    pub height: u32,
+    /// 1 si el objeto se ve en la foto; si no, el resto no vale.
+    pub visible: u8,
+    /// Píxeles de la foto: punto sobre el objeto y caja.
+    pub point: [f32; 2],
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+}
+
+/// Proyecta el objeto en todas las fotos de un dataset. Devuelve el nº de fotos (puede superar
+/// `capacity`; solo se escriben las que caben) o -1.
+///
+/// # Safety
+/// Punteros válidos; `out` con capacidad `capacity`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_object_prompts(object: *const EscMesh, scene: *const EscScanner, dataset: *const c_char, out: *mut EscPhotoPrompt, capacity: u32) -> i32 {
+    if object.is_null() || scene.is_null() || dataset.is_null() || out.is_null() {
+        return -1;
+    }
+    let Ok(ds) = (unsafe { CStr::from_ptr(dataset) }).to_str() else { return -1 };
+    let Ok(photos) = crate::colmap::read_photos(std::path::Path::new(ds)) else { return -1 };
+    let (o, v) = unsafe { (&(*object).mesh, &(*scene).volume) };
+    for (i, p) in photos.iter().take(capacity as usize).enumerate() {
+        let mut e = EscPhotoPrompt { name: [0; 64], width: p.width, height: p.height, visible: 0, point: [0.0; 2], min: [0.0; 2], max: [0.0; 2] };
+        for (d, s) in e.name.iter_mut().take(63).zip(p.name.bytes()) {
+            *d = s as c_char;
+        }
+        if let Some(q) = crate::object::prompt(o, v, p.intrinsics, p.cam_to_world, p.width as f32, p.height as f32) {
+            (e.visible, e.point, e.min, e.max) = (1, q.point.into(), q.min.into(), q.max.into());
+        }
+        unsafe { out.add(i).write(e) };
+    }
+    photos.len() as i32
+}
+
 // ───────────────────────────── Marcadores AprilTag ─────────────────────────────
 
 use crate::markers::MarkerTracker;

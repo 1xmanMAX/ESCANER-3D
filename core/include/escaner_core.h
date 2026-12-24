@@ -92,6 +92,19 @@ EscMesh *esc_mesh_merge(const EscMesh *const *meshes, const float *transforms, u
 int32_t esc_icp_align(const float *source, uint64_t source_count, const float *target, uint64_t target_count,
                       const float *initial, EscIcpOptions options, EscIcpResult *out);
 
+// ───────────── Aislar un objeto con un toque ─────────────
+// Submalla del objeto tocado, separada de su apoyo. NULL si no es un objeto suelto.
+EscMesh *esc_object_segment(const EscMesh *m, const float tap[3], float voxel_size, float max_radius);
+typedef struct {
+    char name[64];                  // archivo en images/
+    uint32_t width, height;
+    uint8_t visible;                // 0 = el objeto no se ve en la foto
+    float point[2], min[2], max[2]; // píxeles: punto sobre el objeto y caja
+} EscPhotoPrompt;
+// Proyecta el objeto en todas las fotos. Devuelve el nº de fotos (escribe como mucho capacity) o -1.
+int32_t esc_object_prompts(const EscMesh *object, const EscScanner *scene, const char *dataset_dir,
+                           EscPhotoPrompt *out, uint32_t capacity);
+
 // ───────────── Marcadores AprilTag (tag36h11) como puntos de control ─────────────
 typedef struct EscMarkers EscMarkers;
 typedef struct {

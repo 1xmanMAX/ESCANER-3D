@@ -6,7 +6,22 @@ struct SplatTrainView: View {
     @State private var preset: SplatTrainer.Preset = .standard
     @State private var prune = true
     @State private var guide = true
-    @State private var isolateObject = false
+    @State private var isolation = Isolation.none
+    @State private var picking = false
+    @State private var picked = false
+
+    enum Isolation: String, CaseIterable, Identifiable {
+        case none, automatic, tap
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .none: "Escena completa"
+            case .automatic: "Objeto principal (automático)"
+            case .tap: "Objeto que yo toque"
+            }
+        }
+        static var available: [Isolation] { ObjectSegmenter.isAvailable ? allCases : [.none, .automatic] }
+    }
     @State private var masking: Double?
 
     var body: some View {
@@ -17,7 +32,12 @@ struct SplatTrainView: View {
                 }
                 Toggle("Eliminar «floaters» con la nube LiDAR", isOn: $prune)
                 Toggle("Guiar la geometría con el LiDAR (más precisión)", isOn: $guide)
-                Toggle("Aislar el objeto (máscaras de Vision)", isOn: $isolateObject)
+                Picker("Qué entrenar", selection: $isolation) {
+                    ForEach(Isolation.available) { Text($0.label).tag($0) }
+                }
+                if isolation == .tap {
+                    Button(picked ? "Objeto elegido · cambiar" : "Elegir el objeto en la malla") { picking = true }
+                }
                 if let masking { ProgressView("Generando máscaras…", value: masking) }
             } footer: {
                 Text("Entrena en el iPhone con Brush (GPU). Las poses vienen de ARKit y la semilla del LiDAR, así que no hace falta calcular la estructura desde cero. Mantén el iPhone conectado y sin bloquear.")
@@ -57,6 +77,9 @@ struct SplatTrainView: View {
             }
         }
         .navigationTitle("Gaussian Splatting")
+        .sheet(isPresented: $picking) {
+            NavigationStack { ObjectPickerView(scanFolder: scanFolder) { picked = true } }
+        }
         .onDisappear { if trainer.state == .running { trainer.cancel() } }
         // iOS suspende la GPU en segundo plano: evitar que la pantalla se bloquee mientras entrena.
         .onChange(of: trainer.state) { _, s in UIApplication.shared.isIdleTimerDisabled = (s == .running) }
@@ -66,13 +89,16 @@ struct SplatTrainView: View {
         Task {
             let dataset = scanFolder.appending(path: "dataset")
             let masks = dataset.appending(path: "masks")
-            if isolateObject {
+            switch isolation {
+            case .tap:
+                guard picked else { picking = true; return }
+            case .automatic:
                 masking = 0
                 _ = try? await ObjectMasker.generateMasks(images: dataset.appending(path: "images"), masks: masks) { p in
                     Task { @MainActor in masking = p }
                 }
                 masking = nil
-            } else {
+            case .none:
                 try? FileManager.default.removeItem(at: masks) // escena completa: sin máscaras
             }
             trainer.start(scanFolder: scanFolder, preset: preset, pruneWithLiDAR: prune, useLiDARGuide: guide)
