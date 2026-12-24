@@ -39,7 +39,7 @@ def core(path):
     for name, res, args in [("scanner_new", P, [Params]), ("scanner_integrate", C.c_int64, [P, C.POINTER(Frame)]), ("scanner_free", None, [P]),
                             ("scanner_extract_mesh", P, [P, f32, u32]), ("mesh_vertex_count", C.c_uint64, [P]), ("mesh_triangle_count", C.c_uint64, [P]),
                             ("mesh_positions", f32p, [P]), ("mesh_indices", C.POINTER(u32), [P]), ("mesh_colors", u8p, [P]), ("mesh_free", None, [P]),
-                            ("mesh_export", C.c_int32, [P, C.c_char_p, u32]),
+                            ("mesh_remove_loose", P, [P, f32, u32, C.POINTER(u32)]), ("mesh_export", C.c_int32, [P, C.c_char_p, u32]),
                             ("prompt_prepare", C.c_int32, [f32p, u32, u32, u32, u8p, u32, C.c_uint8, f32p, f32p, f32p]),
                             ("depth_reject_unsupported", C.c_uint64, [f32p, u32, u32, f32p, u32, u32, u32, u8p, u32, C.c_uint8, u32]),
                             ("depth_align", f32, [f32p, u32, u32, f32p, u32, u32, u32, u8p, u32, f32])]:
@@ -62,6 +62,7 @@ def scan(L, frames, k, voxel, out):
             conf = np.ascontiguousarray(conf, np.uint8); f.conf, f.conf_stride = ptr(conf, C.c_uint8), w
         assert L.esc_scanner_integrate(s, C.byref(f)) > 0
     m = L.esc_scanner_extract_mesh(s, PESO, 3)
+    clean = L.esc_mesh_remove_loose(m, 0, MOTAS, None); L.esc_mesh_free(m); m = clean
     nv, nt = L.esc_mesh_vertex_count(m), L.esc_mesh_triangle_count(m)
     v = np.ctypeslib.as_array(L.esc_mesh_positions(m), (nv, 3)).copy(); t = np.ctypeslib.as_array(L.esc_mesh_indices(m), (nt, 3)).astype(int)
     c = np.ctypeslib.as_array(L.esc_mesh_colors(m), (nv, 3)).copy()
@@ -88,9 +89,9 @@ def seen(p, depths, poses, k, tol):
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("captura"); ap.add_argument("--voxel", type=float, required=True); ap.add_argument("--nucleo", required=True)
 ap.add_argument("--promptda-repo"); ap.add_argument("--ckpt"); ap.add_argument("--deriva", type=float, default=3.0)
-ap.add_argument("--sin-filtro", action="store_true", help="además, PromptDA sin quitar lo que el LiDAR no respalda"); ap.add_argument("--radio", type=int, default=1)
-ap.add_argument("--peso", type=float, default=1.5, help="peso mínimo para sacar superficie"); ap.add_argument("--modo", help="solo los modos que empiecen así")
-a = ap.parse_args(); PESO = a.peso
+ap.add_argument("--sin-filtro", action="store_true", help="además, PromptDA sin quitar lo que el LiDAR no respalda"); ap.add_argument("--motas", type=int, default=150, help="quitar trozos con menos triángulos"); ap.add_argument("--radio", type=int, default=1)
+ap.add_argument("--peso", type=float, default=0.5, help="peso mínimo para sacar superficie"); ap.add_argument("--modo", help="solo los modos que empiecen así")
+a = ap.parse_args(); PESO, MOTAS = a.peso, a.motas
 D, L, rng = Path(a.captura), core(a.nucleo), np.random.default_rng(0)
 cams = np.load(D / "camaras.npz"); poses, k = cams["cam_a_mundo"], cams["k"].astype(np.float64); n = len(poses)
 depths = [np.load(D / f"prof_{i:03}.npy") for i in range(n)]

@@ -312,3 +312,9 @@ Capturas propias: activar «Guardar LiDAR para entrenar» y pasar `core/examples
   capturas y falla si la app se cierra. No cubre cámara, LiDAR ni ARKit.
 - `modelos.yml`: ejecuta PromptDA y MobileSAM en Core ML y los compara con PyTorch.
 - `ipa.yml` (a mano): app completa sin firmar, para instalar con AltStore, SideStore o Sideloadly.
+
+## Escaneo virtual (`pruebas/escaneo_virtual`)
+
+Compara en milímetros lo que reconstruye el núcleo con modelos 3D conocidos; resultados en su README. De ahí salen dos pasos
+tras PromptDA (`depth_prep.rs`): `reject_unsupported` quita la profundidad que el LiDAR no respalda y `align_to_lidar` la escala
+al LiDAR en cada foto, solo cuando el usuario ya ha comprobado el LiDAR con la cinta.

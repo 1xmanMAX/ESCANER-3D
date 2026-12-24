@@ -118,8 +118,8 @@ int64_t esc_splat_merge(const EscProjectPart *parts, uint32_t count, const char 
 // ───────────── Medir y recortar ─────────────
 // Caja girada yaw radianes en torno a la vertical; keep_inside 0 = quitar lo de dentro. NULL si no queda nada.
 EscMesh *esc_mesh_crop(const EscMesh *m, const float center[3], const float half[3], float yaw, uint8_t keep_inside);
-// Quita los trozos sueltos menores que min_fraction del mayor.
-EscMesh *esc_mesh_remove_loose(const EscMesh *m, float min_fraction, uint32_t *removed);
+// Quita los trozos sueltos menores que min_fraction del mayor, o con menos de min_triangles.
+EscMesh *esc_mesh_remove_loose(const EscMesh *m, float min_fraction, uint32_t min_triangles, uint32_t *removed);
 // Abre una malla PLY exportada por la app. NULL si no lo es.
 EscMesh *esc_mesh_load(const char *path);
 typedef struct { double above, below, surface, footprint; } EscVolume; // m³, m³, m², m²

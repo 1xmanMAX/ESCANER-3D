@@ -126,9 +126,13 @@ final class RustScanner {
         return esc_scanner_integrate(handle, &f)
     }
 
-    func extractMesh(minWeight: Float = 1.5, smoothIterations: UInt32 = 3) -> ScanMesh? {
-        guard let m = esc_scanner_extract_mesh(handle, minWeight, smoothIterations) else { return nil }
-        return ScanMesh(handle: m)
+    func extractMesh(minWeight: Float = 0.5, smoothIterations: UInt32 = 3) -> ScanMesh? {
+        guard let raw = esc_scanner_extract_mesh(handle, minWeight, smoothIterations) else { return nil }
+        // Motas sueltas de errores de borde. No subir el peso mínimo para esto: a 3 m cada foto pesa 9 veces
+        // menos que a 1 m y desaparecerían las paredes.
+        guard let clean = esc_mesh_remove_loose(raw, 0, 150, nil) else { return ScanMesh(handle: raw) }
+        esc_mesh_free(raw)
+        return ScanMesh(handle: clean)
     }
 }
 
@@ -189,7 +193,7 @@ final class ScanMesh {
     /// Sin los trozos sueltos menores que `fraction` del mayor, y cuántos se han quitado.
     func withoutLooseParts(fraction: Float) -> (ScanMesh, Int)? {
         var n: UInt32 = 0
-        return esc_mesh_remove_loose(handle, fraction, &n).map { (ScanMesh(handle: $0), Int(n)) }
+        return esc_mesh_remove_loose(handle, fraction, 0, &n).map { (ScanMesh(handle: $0), Int(n)) }
     }
 
     /// Altura del suelo o de la base: la más repetida en la mitad baja de la malla, no el punto más bajo,

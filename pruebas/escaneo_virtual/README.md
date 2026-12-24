@@ -1,0 +1,30 @@
+# Escaneo virtual
+
+Modelos 3D conocidos → «fotos» y profundidad exacta con Blender → LiDAR simulado (`ml/escdepth/lidar_sim.py`) →
+el mismo núcleo Rust de la app → error en mm contra el original.
+
+```bash
+pip install bpy numpy pillow scipy                       # Blender, Python 3.13
+python renderizar.py pieza capturas/pieza --distancia 0.6
+(cd ../../core && cargo rustc --release --lib --crate-type cdylib)
+python reconstruir.py capturas/pieza --voxel 0.0025 --nucleo ../../core/target/release/libescaner_core.so \
+  --promptda-repo PromptDA --ckpt prompt-depth-anything-vits.ckpt
+python comparar.py capturas/pieza --foto 3
+```
+
+48 fotos por objeto. Silla, gnomo y elefante son de Poly Haven (CC0); la pieza la modela `renderizar.py`.
+
+| Error medio (mm) | Pieza 30 cm | Gnomo 60 cm | Elefante 11 cm | Silla en habitación |
+|---|---|---|---|---|
+| LiDAR solo | 2,35 | 6,63 | 1,77 | 8,23 |
+| PromptDA como estaba | 4,07 | 49,36 | 1,99 | 10,49 |
+| + quitar lo que el LiDAR no respalda | 3,22 | 10,05 | 1,85 | 10,17 |
+| + alineado al LiDAR | **1,91** | 7,83 | **1,64** | **5,60** |
+| Profundidad y poses perfectas (límite del núcleo) | 0,34 | 0,70 | 0,63 | 1,43 |
+
+- «Alineado al LiDAR» exige hacer antes «Comprobar el LiDAR con una cinta métrica»: aquí el LiDAR simulado no tiene error
+  constante; el real puede tenerlo.
+- De la silla solo se recupera el 63 % a menos de 1 cm: patas y listones finos se pierden.
+- No subir el peso mínimo de la malla para quitar motas: con 1,5 desaparecían las paredes de la habitación.
+- Límites: ruido del LiDAR y deriva de poses (3 mm, 0,1°) simulados; PromptDA en PyTorch, no en Core ML; 48 fotos sueltas, no un
+  escaneo continuo. No sustituye a probar con un iPhone.

@@ -1,5 +1,11 @@
 # Mensajes de la sesión principal
 
+## 2026-12-24 · Escaneo virtual: PromptDA lee largo en proporción a la distancia
+
+`pruebas/escaneo_virtual` reconstruye modelos conocidos. Con LiDAR simulado sin sesgo, PromptDA lee un 0,6-1 % largo (3 mm a 35 cm,
+13 mm a 1,35 m). Encaja con que aprendiera a compensar un LiDAR corto como el de ARKitScenes, sin demostrarlo. También inventa
+paredes donde el LiDAR no llega. Ambas cosas se corrigen en `core/src/depth_prep.rs`. Pendiente: estructuras finas.
+
 ## 2026-12-24 · Integrado hasta 9f95402, y un fallo de precisión al exportar a Core ML
 
 - Unidos `entrenar_correccion.py`, `--sin-tsdf` y la división `base` / `correct`: misma salida que antes (diferencia 0).

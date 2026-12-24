@@ -1017,16 +1017,16 @@ pub unsafe extern "C" fn esc_mesh_crop(m: *const EscMesh, center: *const f32, ha
     if mesh.indices.is_empty() { ptr::null_mut() } else { Box::into_raw(Box::new(EscMesh { mesh })) }
 }
 
-/// Quita los trozos sueltos menores que `min_fraction` del mayor. Escribe cuántos en `removed`.
+/// Quita los trozos sueltos menores que `min_fraction` del mayor o con menos de `min_triangles`. Escribe cuántos en `removed`.
 ///
 /// # Safety
 /// `m` válido; `removed` NULL o válido.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn esc_mesh_remove_loose(m: *const EscMesh, min_fraction: f32, removed: *mut u32) -> *mut EscMesh {
+pub unsafe extern "C" fn esc_mesh_remove_loose(m: *const EscMesh, min_fraction: f32, min_triangles: u32, removed: *mut u32) -> *mut EscMesh {
     if m.is_null() {
         return ptr::null_mut();
     }
-    let (mesh, n) = crate::edit::remove_loose_parts(unsafe { &(*m).mesh }, min_fraction);
+    let (mesh, n) = crate::edit::remove_loose_parts(unsafe { &(*m).mesh }, min_fraction, min_triangles);
     if !removed.is_null() {
         unsafe { *removed = n as u32 };
     }

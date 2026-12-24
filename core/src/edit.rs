@@ -131,8 +131,9 @@ pub fn crop(mesh: &Mesh, b: &CropBox, keep_inside: bool) -> Mesh {
     w.out
 }
 
-/// Quita los trozos sueltos con menos de `min_fraction` de los triángulos del mayor. Devuelve cuántos quitó.
-pub fn remove_loose_parts(mesh: &Mesh, min_fraction: f32) -> (Mesh, usize) {
+/// Quita los trozos sueltos con menos de `min_fraction` de los triángulos del mayor, o con menos de `min_triangles`.
+/// Devuelve cuántos quitó.
+pub fn remove_loose_parts(mesh: &Mesh, min_fraction: f32, min_triangles: u32) -> (Mesh, usize) {
     let n = mesh.positions.len();
     let mut parent: Vec<u32> = (0..n as u32).collect();
     fn root(p: &mut [u32], mut i: u32) -> u32 {
@@ -161,6 +162,7 @@ pub fn remove_loose_parts(mesh: &Mesh, min_fraction: f32) -> (Mesh, usize) {
         size[root(&mut parent, t[0]) as usize] += 1;
     }
     let limit = size.iter().copied().max().unwrap_or(0) as f32 * min_fraction;
+    let limit = limit.max(min_triangles as f32);
     let removed = size.iter().filter(|s| **s > 0 && (**s as f32) < limit).count();
     let mut w = Builder { out: Mesh::default(), kept: vec![u32::MAX; n], cut: Default::default() };
     for t in mesh.indices.chunks_exact(3) {
@@ -304,7 +306,9 @@ mod tests {
         m.normals.extend(&small.normals);
         m.colors.extend(&small.colors);
         m.indices.extend(small.indices.iter().map(|i| i + base));
-        let (clean, removed) = remove_loose_parts(&m, 0.1);
+        let (clean, removed) = remove_loose_parts(&m, 0.1, 0);
+        assert_eq!(remove_loose_parts(&m, 0.0, 100).1, 1);
+        assert_eq!(remove_loose_parts(&m, 0.0, 12).1, 0);
         assert_eq!(removed, 1);
         assert_eq!(clean.indices.len(), 8 * 8 * 6 * 6);
     }
