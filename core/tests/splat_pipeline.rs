@@ -116,6 +116,39 @@ fn orbit(per_ring: usize, shift: f32, dist: f32) -> Vec<Mat4> {
     [-0.5, 0.1, 0.7].into_iter().flat_map(ring).collect()
 }
 
+/// Defectos del LiDAR medidos en ARKitScenes (ml/escdepth/validar_lidar.py): menos resolución que la foto,
+/// bordes redondeados, un desplazamiento por fotograma (σ 8,5 mm) y un error suave por zonas (0,5 %).
+/// Sin el sesgo común de ~2 cm, que no se sabe si tiene el iPhone.
+fn degrade(depth: &[f32], frame: usize) -> (Vec<f32>, usize, usize) {
+    let (w, h) = (W / 2, H / 2);
+    let rnd = |i: usize| {
+        let x = ((frame * 131 + i * 17 + 7) as f32 * 12.9898).sin() * 43758.547;
+        x - x.floor() - 0.5
+    };
+    let offset = 0.0085 * (0..12).map(rnd).sum::<f32>(); // suma de 12 uniformes: normal de σ = 1
+    let waves: Vec<[f32; 3]> = (0..6).map(|j| [rnd(20 + j) * 20.0, rnd(40 + j) * 20.0, rnd(60 + j) * 6.283]).collect();
+    let mut out = vec![0.0; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (mut sum, mut n) = (0.0, 0);
+            for v in (y * 2).saturating_sub(4)..(y * 2 + 6).min(H) {
+                for u in (x * 2).saturating_sub(4)..(x * 2 + 6).min(W) {
+                    if depth[v * W + u] > 0.0 {
+                        sum += depth[v * W + u];
+                        n += 1;
+                    }
+                }
+            }
+            if depth[y * 2 * W + x * 2] > 0.0 {
+                let (a, b) = (x as f32 / w as f32, y as f32 / h as f32);
+                let field = waves.iter().map(|q| (q[0] * a + q[1] * b + q[2]).sin()).sum::<f32>() / 3f32.sqrt();
+                out[y * w + x] = sum / n as f32 * (1.0 + 0.005 * field) + offset;
+            }
+        }
+    }
+    (out, w, h)
+}
+
 struct Scene {
     root: PathBuf,
     ds: PathBuf,
@@ -125,15 +158,18 @@ struct Scene {
 }
 
 /// Escaneo simulado: dataset de entrenamiento, vistas de prueba (`prueba/`) y al doble de cerca que las fotos (`cerca/`), TSDF y semilla.
-fn scene(root: PathBuf, fondo: Fondo) -> Scene {
+fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool) -> Scene {
     let k = Intrinsics { fx: 140.0, fy: 140.0, cx: W as f32 / 2.0, cy: H as f32 / 2.0 };
     let _ = std::fs::remove_dir_all(&root);
     let ds = root.join("dataset");
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.01, truncation: 0.04, ..Default::default() });
+    let mut frame = 0;
     write_views(&ds, &orbit(12, 0.0, 1.1), k, fondo, |cam, depth, bgra| {
+        let (depth, w, h) = if real_lidar { degrade(depth, frame) } else { (depth.to_vec(), W, H) };
+        frame += 1;
         vol.integrate(&DepthFrame {
-            depth, width: W, height: H, stride: W, confidence: None, min_confidence: 0,
-            intrinsics: k, cam_to_world: cam,
+            depth: &depth, width: w, height: h, stride: w, confidence: None, min_confidence: 0,
+            intrinsics: k.scaled(w as f32 / W as f32, h as f32 / H as f32), cam_to_world: cam,
             color: Some(ColorImage::Bgra8 { data: bgra, stride: W * 4, width: W, height: H }),
         });
     });
@@ -162,7 +198,7 @@ fn scene(root: PathBuf, fondo: Fondo) -> Scene {
 
 #[test]
 fn lidar_to_trained_gaussian_splat() {
-    let Scene { root, ds, k, vol, lidar } = scene(std::env::temp_dir().join("escaner_splat_pipeline"), Fondo::Negro);
+    let Scene { root, ds, k, vol, lidar } = scene(std::env::temp_dir().join("escaner_splat_pipeline"), Fondo::Negro, false);
     let mesh = extract_mesh(&vol, 0.05);
     let error = |m: &escaner_core::mesh::Mesh| m.positions.iter().map(|p| (Vec3::from(*p).length() - R).abs()).sum::<f32>() / m.positions.len() as f32;
     let mut out = std::path::PathBuf::new();
@@ -220,14 +256,15 @@ fn lidar_to_trained_gaussian_splat() {
 
 /// Banco de pruebas: evolución de un entrenamiento, medida en vistas que no se usan para entrenar.
 /// ESCENA=negro|habitacion PASOS=3000 GUIA=0|1 cargo test --release --features splat --test splat_pipeline -- --ignored --nocapture
-/// CADA = pasos entre medidas, REFINAR = pasos entre densificaciones, DESDE = primer paso que se mide, GUARDAR=1 no borra nada, MALLA=1 mide también las mallas.
+/// CADA = pasos entre medidas, REFINAR = pasos entre densificaciones, DESDE = primer paso que se mide, GUARDAR=1 no borra nada, MALLA=1 mide también las mallas,
+/// LIDAR=real añade los defectos medidos en ARKitScenes.
 #[test]
 #[ignore = "tarda minutos; es para comparar configuraciones"]
 fn evolucion() {
     let var = |n: &str, d: &str| std::env::var(n).unwrap_or_else(|_| d.to_owned());
     let fondo = if var("ESCENA", "habitacion") == "negro" { Fondo::Negro } else { Fondo::Habitacion };
     let (steps, guided): (u32, bool) = (var("PASOS", "1200").parse().unwrap(), var("GUIA", "0") == "1");
-    let Scene { root, ds, k, vol, .. } = scene(std::env::temp_dir().join(format!("escaner_evolucion_{}", std::process::id())), fondo);
+    let Scene { root, ds, k, vol, .. } = scene(std::env::temp_dir().join(format!("escaner_evolucion_{}", std::process::id())), fondo, var("LIDAR", "perfecto") == "real");
     let mut opts = TrainOptions::preset(0, root.join("exports"));
     (opts.total_steps, opts.max_resolution, opts.export_every) = (steps, 160, var("CADA", "300").parse().unwrap());
     opts.refine_every = var("REFINAR", "200").parse().unwrap();

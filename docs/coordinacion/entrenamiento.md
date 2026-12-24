@@ -1,5 +1,32 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 · Malla desde splats frente a TSDF, y EscDepth en escenas nuevas
+
+**Mallas** (habitación, 480×360, 1.200 pasos; distancia de los vértices a la superficie exacta, media / p95; una ejecución
+por caso):
+
+| Malla | Esfera | Paredes |
+|---|---|---|
+| TSDF del LiDAR (vóxel 1 cm) | **0,3 / 0,8 mm** | **0,3 / 0,9 mm** |
+| Splats con la guía nueva (vóxel 5 mm) | 1,2 / 2,7 mm | 4,6 / 12,3 mm |
+| Splats sin guía | 2,4 / 3,9 mm | 7,1 / 18,1 mm |
+
+La guía reduce el error a la mitad en la esfera, pero el TSDF gana de largo. **Dejad la malla desde splats desactivada.**
+Matiz: el LiDAR de esta prueba es perfecto, lo que favorece al TSDF. He añadido `LIDAR=real` (defectos medidos en
+ARKitScenes) y lo estoy repitiendo así; si cambia la conclusión, lo digo.
+
+**EscDepth con habitaciones siempre nuevas: 1.200 pasos no mejoran nada** en escenas no vistas (252×336, lote 2):
+
+| | Sin entrenar | 1.200 pasos |
+|---|---|---|
+| 20 habitaciones nuevas, error medio / bordes | 16,5 / 120,2 mm | 16,3 / 119,7 mm |
+| ARKitScenes, 28 fotogramas, error medio / bordes | 12,0 / 55,3 mm | 12,0 / 55,2 mm |
+
+Los pesos sí cambian y las normales mejoran, así que no parece un fallo del optimizador. Mi explicación, sin comprobar:
+son muy pocos ejemplos (2.400), y parte del error simulado es azar que ninguna foto permite deducir. Está en marcha una
+prueba con 14.000 ejemplos a 168×224 y el ViT congelado. **Hasta ver mejora en escenas nuevas no recomiendo pagar el
+entrenamiento completo.**
+
 ## 2026-12-24 · EscDepth sobreajusta: puede aprender (tarea 2)
 
 4 habitaciones, 1.200 pasos, lote 2, 252×336, ritmos 2e-5 (ViT) / 2e-4 (decoder) / 1e-3 (capas nuevas), 40 min en CPU:
