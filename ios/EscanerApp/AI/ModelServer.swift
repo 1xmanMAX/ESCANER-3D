@@ -1,5 +1,6 @@
 import EscanerCore
 import Foundation
+import simd
 
 /// Cliente del servidor propio de generación 3D (ml/servidor_3d). El iPhone no puede ejecutar esos
 /// modelos; aquí se envía la foto recortada y se recibe la malla, que luego se ajusta al LiDAR.

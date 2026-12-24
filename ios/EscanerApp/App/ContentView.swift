@@ -51,7 +51,12 @@ struct ContentView: View {
                     Text("PromptDA combina la foto con el LiDAR y da profundidad métrica a 1008×756 (el LiDAR solo da 256×192): bordes y detalles finos mucho más precisos, a menor frecuencia de fusión.")
                 }
                 Section {
-                    NavigationLink("Ajustes de IA (Gemini)") { AISettingsView() }
+                    Toggle("Guardar LiDAR para entrenar", isOn: $settings.saveTrainingData)
+                } footer: {
+                    Text("Añade el LiDAR original de cada foto al escaneo (unos 0,25 MB por foto). Sirve para entrenar EscDepth, nuestro modelo propio. Nada sale del iPhone.")
+                }
+                Section {
+                    NavigationLink("Ajustes de IA") { AISettingsView() }
                     NavigationLink("Escaneos guardados") { ScanLibraryView() }
                 }
             }
@@ -112,7 +117,11 @@ final class ScanSettings {
     var aiDepth: Bool {
         didSet { UserDefaults.standard.set(aiDepth, forKey: "aiDepth") }
     }
+    var saveTrainingData: Bool {
+        didSet { UserDefaults.standard.set(saveTrainingData, forKey: "saveTrainingData") }
+    }
     private init() {
+        saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
         aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true
         quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard
     }

@@ -2,7 +2,7 @@
 image (3,H,W) [0,1] · gt (1,H,W) m, 0 = sin etiqueta · k (fx fy cx cy en píxeles de image)
 lidar (1,192,256) m · conf (1,192,256) 0/1/2 · tsdf (1,192,256) m · real (bool)
 
-Fuentes: Hypersim (sintético, LiDAR simulado), ARKitScenes (LiDAR de iPad + láser FARO reales) y
+Fuentes: capturas propias de la app, Hypersim (sintético, LiDAR simulado), ARKitScenes (LiDAR de iPad + láser FARO reales) y
 habitaciones procedurales sin descargas, para comprobar que toda la cadena funciona."""
 from pathlib import Path
 
@@ -165,3 +165,36 @@ class ARKitScenes(Dataset):
         return pack(augment_color(rgb, rng) if self.train else rgb, gt,
                     (fx * self.w / w0, fy * self.h / h0, cx * self.w / w0, cy * self.h / h0), rng,
                     lidar=lidar, conf=conf, real=True)
+
+
+class Capturas(Dataset):
+    """Escaneos hechos con la app con «Guardar LiDAR para entrenar» activado y procesados con
+    core/examples/exportar_entrenamiento.rs. La referencia es el TSDF del escaneo completo: buena en
+    superficies, sin dato en los bordes (ahí enseñan los sintéticos)."""
+
+    def __init__(self, root, h, w, seed=0):
+        self.h, self.w, self.seed, self.items = h, w, seed, []
+        for idx in sorted(Path(root).rglob("dataset/entrenamiento/indice.csv")):
+            for line in idx.read_text().splitlines()[1:]:
+                name, gw, gh, *k = line.split(",")
+                if (idx.parents[1] / "lidar" / f"{name}.lidar").exists():
+                    self.items.append((idx.parents[1], name, int(gw), int(gh), [float(x) for x in k]))
+        assert self.items, f"no hay capturas preparadas en {root}"
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, i):
+        import cv2
+        d, name, gw, gh, (fx, fy, cx, cy) = self.items[i]
+        rng = np.random.default_rng([self.seed, i, int(torch.randint(1 << 30, (1,)))])
+        rgb = cv2.imread(str(d / "images" / name))[..., ::-1].astype(np.float32) / 255
+        gt = np.fromfile(d / "entrenamiento" / f"{name}.gt", "<f4").reshape(gh, gw)
+        raw = (d / "lidar" / f"{name}.lidar").read_bytes()  # f32 192×256 + confianza u8 192×256
+        n = LIDAR_H * LIDAR_W
+        lidar = np.nan_to_num(np.frombuffer(raw, "<f4", n).reshape(LIDAR_H, LIDAR_W)).copy()
+        conf = np.frombuffer(raw, "u1", n, n * 4).reshape(LIDAR_H, LIDAR_W).copy()
+        sx, sy = self.w / gw, self.h / gh
+        # El TSDF de la propia escena no puede ser entrada y referencia a la vez: se degrada.
+        return pack(augment_color(_resize(rgb, self.h, self.w), rng), _resize(gt, self.h, self.w, nearest=True),
+                    (fx * sx, fy * sy, cx * sx, cy * sy), rng, lidar=lidar, conf=conf, real=True)

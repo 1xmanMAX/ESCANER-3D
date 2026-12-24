@@ -50,7 +50,24 @@ final class KeyframeRecorder {
             if dt < minTranslation && angle < minRotation { return false }
         }
         lastPose = pose
+        if ScanSettings.shared.saveTrainingData { lastLidar = Self.lidar(frame) }
         return true
+    }
+
+    private var lastLidar: Data?
+
+    /// LiDAR sin suavizar de un fotograma: f32 192×256 en metros + confianza u8 (datos de EscDepth).
+    private static func lidar(_ frame: ARFrame) -> Data? {
+        guard let d = frame.sceneDepth, let conf = d.confidenceMap, CVPixelBufferGetWidth(d.depthMap) == 256 else { return nil }
+        var out = Data()
+        for (buffer, bytes) in [(d.depthMap, 4), (conf, 1)] {
+            CVPixelBufferLockBaseAddress(buffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+            let row = CVPixelBufferGetBytesPerRow(buffer)
+            for y in 0..<CVPixelBufferGetHeight(buffer) { out.append(Data(bytes: base + y * row, count: 256 * bytes)) }
+        }
+        return out
     }
 
     /// Guarda el frame (normal o de alta resolución) con su pose e intrínsecos.
@@ -65,6 +82,14 @@ final class KeyframeRecorder {
             fx: k.columns.0.x, fy: k.columns.1.y, cx: k.columns.2.x, cy: k.columns.2.y,
             width: Int(res.width), height: Int(res.height)))
 
+        // Los fotogramas de alta resolución no traen profundidad: usar la del último normal.
+        if ScanSettings.shared.saveTrainingData, let raw = Self.lidar(frame) ?? lastLidar {
+            let dir = folder.appending(path: "lidar", directoryHint: .isDirectory)
+            writeQueue.async {
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? raw.write(to: dir.appending(path: name + ".lidar"))
+            }
+        }
         let image = CIImage(cvPixelBuffer: frame.capturedImage)
         let url = imagesFolder.appending(path: name)
         writeQueue.async { [ci] in

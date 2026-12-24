@@ -3,7 +3,7 @@
 Etapas (docs/analisis/01 §11.4):
   1. Adaptación:  --hypersim … --steps 10000 --lr-encoder 0      (cabezas y canales nuevos)
   2. Mezcla:      --hypersim … --arkitscenes … --steps 150000 --resume etapa1.pt
-  3. Afinado:     igual con capturas propias y --steps 20000 --lr-encoder 1e-6 --lr 1e-5
+  3. Afinado:     igual con --capturas … y --steps 20000 --lr-encoder 1e-6 --lr 1e-5
 Comprobación sin datos ni GPU: python train.py --procedural --height 252 --width 336 --steps 300
 
 Una GPU de 24 GB con lote 8 a 756×1008 en precisión mixta es el punto de partida razonable."""
@@ -17,7 +17,7 @@ from pathlib import Path
 import torch
 from torch.utils.data import ConcatDataset, DataLoader, WeightedRandomSampler
 
-from data import ARKitScenes, Hypersim, ProceduralRooms
+from data import ARKitScenes, Capturas, Hypersim, ProceduralRooms
 from losses import escdepth_loss, metrics
 from model import EscDepth, make_prompt
 
@@ -52,7 +52,7 @@ def main():
     ap.add_argument("--promptda-repo", required=True)
     ap.add_argument("--ckpt", help="pesos de PromptDA-S de partida")
     ap.add_argument("--resume")
-    ap.add_argument("--hypersim"); ap.add_argument("--arkitscenes"); ap.add_argument("--procedural", action="store_true")
+    ap.add_argument("--hypersim"); ap.add_argument("--arkitscenes"); ap.add_argument("--capturas"); ap.add_argument("--procedural", action="store_true")
     ap.add_argument("--height", type=int, default=756); ap.add_argument("--width", type=int, default=1008)
     ap.add_argument("--steps", type=int, default=150_000); ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--lr", type=float, default=5e-5); ap.add_argument("--lr-encoder", type=float, default=5e-6)
@@ -67,6 +67,7 @@ def main():
     sets = []
     if a.hypersim: sets.append(Hypersim(a.hypersim, a.height, a.width))
     if a.arkitscenes: sets.append(ARKitScenes(a.arkitscenes, a.height, a.width))
+    if a.capturas: sets.append(Capturas(a.capturas, a.height, a.width))
     if a.procedural: sets.append(ProceduralRooms(a.steps * a.batch, a.height, a.width))
     assert sets, "indica al menos una fuente de datos"
     weights = torch.cat([torch.full((len(s),), 1 / len(s), dtype=torch.double) for s in sets])
