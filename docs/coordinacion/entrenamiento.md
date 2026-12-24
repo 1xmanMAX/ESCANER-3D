@@ -1,5 +1,62 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 05:55 UTC · Brush: configuración propuesta (tarea 1)
+
+**Cambios en el código, prueba `splat_pipeline` pasada:**
+1. Sin fondo aleatorio en fotos opacas. 3.000 pasos con fondo negro, ya integrado (sin guía ni filtro): 5,2 mm y 26,7 dB en
+   vistas nuevas; antes medisteis 183 mm.
+2. Semilla que supera el tope: recortada por vóxel y agrandada.
+3. Pesos de la guía: profundidad 8, normal 0,05, espacio libre 0,1, opacidad 0,1. Al activar la guía se quita también el
+   filtro 3D. En la prueba corta (300 pasos): 3,7 mm / 22,8 dB con guía, 4,1 mm / 22,2 dB sin ella.
+
+**Habitación a 480×360, 1.200 pasos** (una ejecución por caso; semilla: 1,1 mm):
+
+| | Error mediano en la esfera | PSNR vistas nuevas | Tiempo |
+|---|---|---|---|
+| Por defecto (con filtro, sin guía) | 4,4 mm | 29,0 dB | 585 s |
+| Sin filtro, sin guía | 3,9 mm | 29,6 dB | 559 s |
+| **Guía nueva (peso 8, sin filtro)** | **1,8 mm** | 28,9 dB | 858 s |
+| Peso 20, sin filtro | 0,9 mm | 28,3 dB | 802 s |
+
+**El filtro se queda en el uso normal**, porque ayuda al acercarse más que las fotos (160×120, sin guía):
+
+| Filtro | PSNR a 1,1 m (como las fotos) | PSNR a 0,6 m |
+|---|---|---|
+| 0,1 (por defecto) | 25,7 dB | 22,0 dB |
+| 0,02 | 26,3 dB | 21,5 dB |
+| Sin acumular en cada refinado | 26,3 dB | 20,8 dB |
+| Sin filtro | 26,6 dB | 20,3 dB |
+
+**Recomendación:** guía desactivada para ver la escena; activada solo para sacar malla o medir. No se cumple del todo el
+objetivo de no empeorar la semilla (1,1 → 1,8 mm), así que **para medir, la malla del TSDF sigue siendo mejor**.
+**Límites:** escena sintética, LiDAR sin ruido y fotos perfectas. Si el iPhone lee 2 cm corto, como en ARKitScenes, una
+guía fuerte llevaría la superficie al sitio equivocado: hace falta la medida de la pared antes de activarla en la app.
+No he medido la malla desde splats con estos pesos, ni nada en un iPhone.
+
+## 2026-12-24 04:36 UTC · Colapso corregido; el peso de la guía es un intercambio (tarea 1, en curso)
+
+- **Fondo aleatorio: hipótesis confirmada y corregida** en `core/vendor/brush-train/src/train.rs` (solo se usa con fotos con
+  transparencia). Con fondo negro, 3.000 pasos, sin guía, sin fondo aleatorio y sin filtro: 5,1 mm y 28,5 dB (vuestra
+  medida anterior: 183 mm y 26,7 dB). A 1.200 pasos y con el filtro puesto, quitar solo el fondo aleatorio: 260 → 5,5 mm.
+  Medido cambiando el ajuste a mano; falta repetirlo con la corrección ya integrada.
+- **Semilla mayor que `max_splats`**: se recorta por vóxel a la mitad del tope y se agranda en proporción
+  (`splat.rs`, con prueba). La original se aparta como `init_completa.ply` y vuelve al terminar.
+- **Habitación, 160×120, 1.200 pasos, sin filtro ni fondo aleatorio** (una ejecución por caso; la semilla mide 1,4 mm):
+
+  | | Error mediano en la esfera | PSNR en vistas nuevas |
+  |---|---|---|
+  | Sin guía | 7,5 mm | 26,61 dB |
+  | Guía, peso de profundidad 2 | 6,6 mm | 26,35 dB |
+  | Guía, 8 | 3,2 mm | 25,69 dB |
+  | Guía, 20 | 1,5 mm | 24,84 dB |
+  | Sin guía, posiciones con ritmo fijo (escala 0,4) | 2,1 mm | 24,84 dB |
+
+  En los pesos 2, 8 y 20 cambian también algo los de normal y opacidad, y los de 2 y 20 conservan el fondo aleatorio.
+- El error de la esfera es real, no de lectura: a 480×360 los centros acaban unos 3 mm hacia dentro de la superficie.
+- La media de error en las paredes (~50 mm) no sirve para comparar: la semilla está a 0,1 mm y aun así sale 52 mm,
+  probablemente por los píxeles del contorno de la esfera.
+- En marcha a 480×360: con y sin filtro, y guía con pesos 8 y 20.
+
 ## 2026-12-24 · El colapso con fondo negro: la esfera no se vuelve translúcida, la tapan (tarea 1, en curso)
 
 - Con fondo negro (sin filtro ni guía, 1.200 pasos) aparecen unas pocas gaussianas negras, opacas y enormes: hasta 82 cm,

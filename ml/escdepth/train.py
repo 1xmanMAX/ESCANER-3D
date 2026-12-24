@@ -90,6 +90,7 @@ def main():
             m.load_state_dict({k: v for k, v in c[key].items() if k != "pos_embed_fixed"}, strict=False)
         if c.get("steps") == a.steps:
             opt.load_state_dict(c["opt"]); step = c["step"]
+            torch.manual_seed(step)  # que no repita los mismos ejemplos del principio
 
     sampler = WeightedRandomSampler(weights, (a.steps - step) * a.batch)
     loader = DataLoader(ConcatDataset(sets), a.batch, sampler=sampler, num_workers=a.workers, drop_last=True, pin_memory=device == "cuda")
@@ -132,7 +133,8 @@ def main():
             report({"perdida": round(float(loss), 4)} | {k: round(v, 4) for k, v in parts.items()})
         if step % a.eval_every == 0 or step == a.steps:
             report(evaluate(ema, val_loader, device, a.eval_batches))
-            torch.save({"model": model.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(), "step": step, "steps": a.steps}, out / "ultimo.pt")
+            torch.save({"model": model.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(), "step": step, "steps": a.steps}, out / "ultimo.tmp")
+            (out / "ultimo.tmp").replace(out / "ultimo.pt")  # si se corta a medias, queda el anterior
 
 
 if __name__ == "__main__":

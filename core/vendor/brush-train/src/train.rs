@@ -239,7 +239,9 @@ impl SplatTrainer {
         let base_bg = glam::Vec3::new(base[0], base[1], base[2]);
         let background = sample_background_color(
             base_bg,
-            self.config.background_noise_strength,
+            // ESCANER-3D: solo con fotos recortadas. En una foto opaca premia tapar lo negro con gaussianas
+            // gigantes, que acaban delante de la superficie.
+            if has_alpha { self.config.background_noise_strength } else { 0.0 },
             &mut self.rng,
         );
 
