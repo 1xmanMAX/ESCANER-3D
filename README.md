@@ -17,13 +17,23 @@ core/            Núcleo Rust: TSDF disperso, Surface Nets, nube de puntos, expo
   tests/         Test de precisión con escaneo sintético
 ios/             App SwiftUI (ARKit, RealityKit, Metal, SceneKit) — proyecto XcodeGen
 scripts/         build-ios.sh → EscanerCore.xcframework
-docs/            Arquitectura
+ml/              Modelos: PromptDA, MobileSAM, EscDepth (propio) y servidor 3D
+docs/            Arquitectura, análisis de ~60 proyectos y marcadores imprimibles
 ```
+
+**Proyectos grandes:** secciones y jornadas alineadas con un grafo de poses global, puntos de control
+(a mano o con marcadores AprilTag), LAS georreferenciado e informe de precisión.
 
 ## Compilar (macOS con Xcode 16+)
 
 ```bash
 ./scripts/build-ios.sh
+```
+
+Modelos Core ML (opcional; sin ellos la app funciona, pero sin profundidad IA ni recorte por toque):
+
+```bash
+./ml/build_models.sh
 ```
 
 ```bash

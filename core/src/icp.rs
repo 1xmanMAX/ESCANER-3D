@@ -10,7 +10,7 @@
 //!
 //! Convención: busca `T` tal que `T · source ≈ target` (ambos en metros, marco libre).
 //! Necesita una pose inicial aproximada: converge desde 6° y 22 cm de error (test), de sobra para
-//! ARKit. Sin pose inicial (otra jornada sin relocalizar) hace falta registro global (FPFH), pendiente.
+//! ARKit. Sin pose inicial (otra jornada sin relocalizar) se usa antes `global_reg`.
 
 use crate::linalg::symmetric_eigen3;
 use crate::pointcloud::PointCloud;

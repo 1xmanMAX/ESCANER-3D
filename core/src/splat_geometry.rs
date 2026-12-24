@@ -8,7 +8,7 @@ use crate::raycast::raycast;
 use crate::surface_nets::extract_mesh;
 use crate::tsdf::{DepthFrame, TsdfParams, TsdfVolume};
 use brush_render::camera::{Camera, focal_to_fov};
-use brush_render::gaussian_splats::SplatRenderMode;
+use brush_render::gaussian_splats::{SplatRenderMode, Splats, TextureMode};
 use brush_render::kernels::camera_model::CameraModel;
 use brush_train::geometry::{GeometryConfig, GeometryPrior, render_depth, set_config};
 use glam::{Mat4, UVec2, Vec3, vec2};
@@ -42,6 +42,7 @@ impl Drop for GuideGuard {
 /// Usa el TSDF como guía de los entrenamientos hasta que se suelte el valor devuelto.
 pub fn enable_guide(tsdf: &Path, min_weight: f32) -> std::io::Result<GuideGuard> {
     let vol = TsdfVolume::load(tsdf)?;
+    let voxel = vol.params.voxel_size;
     let cache: Mutex<(FxHashMap<[u32; 9], Arc<Packed>>, usize)> = Mutex::default();
     let provider = move |c: &Camera, size: UVec2| -> Option<GeometryPrior> {
         let (p, r) = (c.position, c.rotation);
@@ -72,9 +73,12 @@ pub fn enable_guide(tsdf: &Path, min_weight: f32) -> std::io::Result<GuideGuard>
         provider: Arc::new(provider),
         every: 2,
         max_size: 400,
-        depth_weight: 0.2,
-        normal_weight: 0.05,
-        flatten_weight: 0.01,
+        band: (3.0 * voxel).max(0.03),
+        depth_weight: 0.1,
+        normal_weight: 0.01,
+        free_space_weight: 0.1,
+        opaque_weight: 0.3,
+        flatten_weight: 0.0,
     }));
     Ok(GuideGuard)
 }
@@ -92,32 +96,68 @@ fn camera(p: &Photo) -> Camera {
     )
 }
 
-/// Malla a partir de splats entrenados: renderiza la profundidad desde las cámaras de las fotos y la
-/// funde en un TSDF fino (como 2DGS y PGSR), con el color de las fotos.
-pub fn mesh_from_splats(dataset: &Path, ply: &Path, voxel: f32, max_depth: f32, max_views: usize) -> Result<Mesh, String> {
+fn load_splats(rt: &tokio::runtime::Runtime, ply: &Path) -> Result<Splats, String> {
+    let device = crate::splat::device(rt);
+    let bytes = std::fs::read(ply).map_err(|e| e.to_string())?;
+    let msg = rt.block_on(brush_serde::load_splat_from_ply(&bytes[..], None)).map_err(|e| e.to_string())?;
+    Ok(msg.data.into_splats(&device, SplatRenderMode::Default))
+}
+
+/// Parecido con las fotos (PSNR en dB, media de como mucho `max_views`).
+pub fn psnr(dataset: &Path, ply: &Path, max_views: usize) -> Result<f32, String> {
     let views = read_photos(dataset)?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-    let device = crate::splat::device(&rt);
-    let bytes = std::fs::read(ply).map_err(|e| e.to_string())?;
-    let splats = rt
-        .block_on(brush_serde::load_splat_from_ply(&bytes[..], None))
-        .map_err(|e| e.to_string())?
-        .data
-        .into_splats(&device, SplatRenderMode::Default);
-    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: voxel, truncation: 4.0 * voxel, min_depth: 0.05, max_depth, max_weight: 128.0 });
-    let step = views.len().div_ceil(max_views.max(1));
-    for v in views.iter().step_by(step) {
-        let cam = camera(v);
+    let splats = load_splats(&rt, ply)?;
+    let (mut total, mut n) = (0.0, 0);
+    for v in views.iter().step_by(views.len().div_ceil(max_views.max(1))) {
+        let photo = image::open(dataset.join("images").join(&v.name)).map_err(|e| e.to_string())?;
+        let s = (960.0 / v.width.max(v.height) as f32).min(1.0);
+        let size = UVec2::new((v.width as f32 * s) as u32, (v.height as f32 * s) as u32);
+        let photo = photo.resize_exact(size.x, size.y, image::imageops::FilterType::Triangle).into_rgb8();
+        let img = rt.block_on(async {
+            let cam = camera(v);
+            let r = brush_render::gaussian_splats::render_splats(splats.clone(), &cam, size, Vec3::ZERO, None, TextureMode::Float);
+            r.await.0.into_data_async().await
+        });
+        let img: Vec<f32> = img.map_err(|e| format!("{e:?}"))?.try_to_vec().map_err(|e| format!("{e:?}"))?;
+        let mse = img.chunks_exact(4).zip(photo.pixels())
+            .map(|(a, b)| (0..3).map(|k| (a[k].clamp(0.0, 1.0) - b[k] as f32 / 255.0).powi(2)).sum::<f32>() / 3.0)
+            .sum::<f32>() / (size.x * size.y) as f32;
+        total += -10.0 * mse.max(1e-10).log10();
+        n += 1;
+    }
+    Ok(total / n.max(1) as f32)
+}
+
+/// Profundidad de los splats (z en metros, 0 = no opaco) vista desde las fotos del dataset.
+/// Llama a `f(foto, ancho, alto, profundidad)` con como mucho `max_views` vistas repartidas.
+pub fn render_depths(
+    dataset: &Path, ply: &Path, max_depth: f32, max_views: usize, mut f: impl FnMut(&Photo, usize, usize, Vec<f32>),
+) -> Result<(), String> {
+    let views = read_photos(dataset)?;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let splats = load_splats(&rt, ply)?;
+    for v in views.iter().step_by(views.len().div_ceil(max_views.max(1))) {
         let full = UVec2::new(v.width, v.height);
-        let f = (960.0 / full.max_element() as f32).min(1.0);
-        let size = (full.as_vec2() * f).round().as_uvec2().max(UVec2::splat(16));
-        let depth = rt.block_on(render_depth(&splats, &cam, size, max_depth * 1.2)).map_err(|e| e.to_string())?;
-        let k = intrinsics(&cam, size);
-        let (w, h) = (size.x as usize, size.y as usize);
+        let s = (960.0 / full.max_element() as f32).min(1.0);
+        let size = (full.as_vec2() * s).round().as_uvec2().max(UVec2::splat(16));
+        let depth = rt.block_on(render_depth(&splats, &camera(v), size, max_depth * 1.2)).map_err(|e| e.to_string())?;
+        f(v, size.x as usize, size.y as usize, depth);
+    }
+    Ok(())
+}
+
+/// Malla a partir de splats entrenados: funde su profundidad en un TSDF fino (como 2DGS y PGSR), con
+/// el color de las fotos.
+pub fn mesh_from_splats(dataset: &Path, ply: &Path, voxel: f32, max_depth: f32, max_views: usize) -> Result<Mesh, String> {
+    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: voxel, truncation: 4.0 * voxel, min_depth: 0.05, max_depth, max_weight: 128.0 });
+    render_depths(dataset, ply, max_depth, max_views, |v, w, h, depth| {
+        let (sx, sy) = (w as f32 / v.width as f32, h as f32 / v.height as f32);
+        let k = Intrinsics { fx: v.intrinsics.fx * sx, fy: v.intrinsics.fy * sy, cx: v.intrinsics.cx * sx, cy: v.intrinsics.cy * sy };
         let depth = drop_grazing(&depth, k, w, h);
         let photo = image::open(dataset.join("images").join(&v.name))
             .ok()
-            .map(|i| i.resize_exact(size.x, size.y, image::imageops::FilterType::Triangle).into_rgba8().into_raw())
+            .map(|i| i.resize_exact(w as u32, h as u32, image::imageops::FilterType::Triangle).into_rgba8().into_raw())
             .map(|mut p| {
                 p.chunks_exact_mut(4).for_each(|c| c.swap(0, 2));
                 p
@@ -128,7 +168,7 @@ pub fn mesh_from_splats(dataset: &Path, ply: &Path, voxel: f32, max_depth: f32, 
             cam_to_world: v.cam_to_world,
             color: photo.as_ref().map(|p| ColorImage::Bgra8 { data: p, stride: w * 4, width: w, height: h }),
         });
-    }
+    })?;
     // Al menos dos vistas de acuerdo a ~1 m (peso 0,5 cada una).
     let mut mesh = extract_mesh(&vol, 0.6);
     mesh.taubin_smooth(3, 0.5, -0.53);

@@ -113,9 +113,7 @@ Brush 300 pasos (38 s en CPU con lavapipe, sin GPU) → 7.842 gaussianas → pod
 Para iOS, `cargo check --target aarch64-apple-ios --features splat` compila sin errores;
 el rendimiento real en GPU de iPhone queda por medir en el dispositivo.
 
-**Pendiente (fase 2b):** pérdida de profundidad LiDAR dentro de Brush (requiere renderizar
-profundidad en su rasterizador y su backward), regularización de normales tipo 2DGS/PGSR,
-y extracción de malla desde el splat (TSDF de profundidades renderizadas, reutilizando `tsdf.rs`).
+**Fase 2b (hecha):** guía geométrica con el TSDF y malla desde los splats; ver «Brush geométrico» más abajo.
 
 ## 5. Frameworks de Apple para LiDAR y 3D
 
@@ -187,8 +185,8 @@ Ver [docs/analisis/00_SINTESIS.md](analisis/00_SINTESIS.md): resumen de ~60 repo
 - `core/src/las.rs`: LAS 1.2 XYZ+RGB, escala 1 mm, offset entero, CRS por EPSG (validado con laspy/pyproj).
 - App: `Georef/GeoreferenceView.swift`: tocar la malla para situar cada punto, teclear o importar
   "nombre,E,N,H", elegir modelo y EPSG, ver residuos y exportar LAS + informe CSV. Se guarda en `georef.json`.
-- Pendiente: marcadores AprilTag con refinado subpíxel, GCP dentro del grafo de poses (deriva no rígida),
-  conversión geodésica propia (ENU ↔ UTM) para proyectos sin coordenadas proyectadas.
+- Marcadores AprilTag, GCP en el grafo de poses: ver «Ajuste global» y «Marcadores». Pendiente: conversión
+  geodésica propia (ENU ↔ UTM) para proyectos sin coordenadas proyectadas.
 
 ## Alineación de secciones (ICP) y persistencia
 
@@ -200,7 +198,6 @@ Ver [docs/analisis/00_SINTESIS.md](analisis/00_SINTESIS.md): resumen de ~60 repo
   deslizamiento (suelo y paredes encajan enseguida y dominan la mediana).
 - `TsdfVolume::save/load` (`esc_scanner_save/load`): cada sección se guarda en disco y se recarga
   exactamente igual (test de ida y vuelta).
-- Pendiente: registro global sin pose inicial (FPFH), grafo de poses con GCP, exportación por teselas.
 
 ## Proyectos: secciones y jornadas (app)
 
@@ -214,11 +211,56 @@ Flujo (`ios/EscanerApp/Project/`):
    abre otra con el TSDF vacío: la memoria queda acotada por sección. Conviene empezarla mirando
    parte de la anterior para que haya solape.
 4. **Alineación** (`SectionAligner`, en segundo plano): ICP contra las secciones anteriores cuya caja
-   envolvente solapa (solo esas se cargan). Se acepta si solape ≥ 20 %, error ≤ 3 vóxeles, geometría
-   no degenerada y corrección ≤ 50 cm / 10°; si no, se conserva la pose de ARKit y se explica el motivo.
+   envolvente solapa (solo esas se cargan). Cada medida aceptable entra en el grafo de poses, que recoloca todas las secciones.
    Esto también cierra bucles entre jornadas relocalizadas.
 5. **Conjunto**: "Ver y exportar el proyecto completo" une todas las secciones con sus
    transformaciones; desde ahí se georreferencia con GCP y se exporta LAS/PLY/OBJ/USDZ.
 
-Pendiente: grafo de poses global (hoy cada sección se alinea una vez, contra las anteriores),
-registro global para jornadas sin relocalizar, entrenamiento de splats por sección.
+## Ajuste global (`core/src/posegraph.rs`, `global_reg.rs`, `project_fuse.rs`)
+
+- **Grafo de poses**: un nodo por sección, centrado en ella. Une odometría ARKit (con deriva según la
+  distancia), ICP por parejas, gravedad y puntos de control. La información del ICP se rebaja (puntos
+  correlacionados) y lleva un suelo de 5 mm / 0,1°. Los cierres contradictorios se descartan.
+  Test con ICP real en un recorrido de 48 m: deriva máxima 21 cm → 5 mm.
+- **Puntos de control**: «Repartir la corrección entre las secciones» mueve cada sección, no solo el
+  conjunto. Test: error de comprobación 4,7 cm → 1 cm.
+- **Registro global** para jornadas que ARKit no relocaliza: FPFH + RANSAC con la vertical conocida. Si
+  hay otra solución parecida (habitaciones iguales) no se acepta.
+- **Fusión**: los TSDF de todas las secciones se funden por teselas de 3 m (memoria acotada), sin
+  superficies dobles en los solapes. El vóxel ocupa 9 bytes (antes 24) con la misma precisión.
+
+## Marcadores AprilTag (`core/src/markers.rs`)
+
+Hoja imprimible: `docs/marcadores/marcadores_0-11.pdf` (tag36h11; se genera con `scripts/marcadores.py`).
+La app los detecta sola al escanear y triangula el centro desde ≥ 3 sitios con > 5° de separación. Al
+georreferenciar aparecen ya situados; basta que el punto se llame como el marcador («7», «TAG7»).
+Error en simulación con poses perfectas: 0,3 mm. En la práctica manda la precisión de ARKit.
+
+## Brush geométrico (`core/vendor/brush-train`, `raycast.rs`, `splat_geometry.rs`)
+
+@@BRUSH@@
+
+`core/vendor/wgpu-core` es wgpu-core 30.0.2 sin una aserción que fallaba en falso por una carrera entre
+hilos y podía cerrar la app a mitad de entrenamiento.
+
+## Objetos: aislar y completar
+
+- **Aislar** (`object.rs`, `ObjectSegmenter.swift`): un toque en la malla → se separa de su apoyo en 3D → se
+  proyecta en cada foto como punto y caja → MobileSAM recorta la silueta. Máscaras coherentes entre fotos.
+- **Completar con IA** (`fit_model.rs`, `ml/servidor_3d`): la mejor foto recortada va a un servidor propio con
+  GPU, que devuelve un modelo completo sin medidas; la app lo ajusta a lo escaneado (escala, rumbo y
+  posición). Test: 0,2 mm con un modelo de forma idéntica; un modelo generado real tendrá su propio error
+  de forma. **El motor TRELLIS no se ha probado** (no hay GPU en el entorno de desarrollo).
+
+## EscDepth (`ml/escdepth`)
+
+Modelo propio de profundidad (25 M de parámetros, parte de PromptDA-S): LiDAR + confianza + TSDF
+proyectado como entrada; log-profundidad, confianza y normales como salida. Incluye simulador de LiDAR,
+pérdidas, datos (Hypersim, ARKitScenes, capturas propias, procedurales), entrenamiento y exportación a
+Core ML. **Falta entrenarlo**: necesita GPU y los datos. Hasta entonces la app usa PromptDA. Para capturas
+propias: activar «Guardar LiDAR para entrenar» y pasar `core/examples/exportar_entrenamiento.rs`.
+
+## Integración continua
+
+`.github/workflows/ci.yml`: pruebas de Rust (Linux) y compilación de la app con Xcode (macOS) en cada push.
+`ios-splat.yml`: núcleo con Brush para iPhone. Comprueba que compila; **no sustituye a probar en un iPhone**.

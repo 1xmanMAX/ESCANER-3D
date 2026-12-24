@@ -33,11 +33,13 @@ crate-type = ["staticlib", "rlib"]
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
 
 [patch."https://github.com/ArthurBrussee/brush"]
 rrfd = { path = "vendor/rrfd" }
 brush-train = { path = "vendor/brush-train" }
+
+[patch.crates-io]
+wgpu-core = { path = "vendor/wgpu-core" }
 
 [dev-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }

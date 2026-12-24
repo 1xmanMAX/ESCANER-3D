@@ -224,7 +224,7 @@ pub unsafe extern "C" fn esc_mesh_export(m: *const EscMesh, path: *const c_char,
                 pc.write_ply(path)
             } else {
                 // Brush densifica por su cuenta: basta una semilla de ~8 mm.
-                pc.voxel_downsample(0.008).write_gaussian_init_ply(path, 0.1)
+                pc.voxel_downsample(0.008).write_gaussian_init_ply(path, 0.6)
             }
         }
         _ => return -1,

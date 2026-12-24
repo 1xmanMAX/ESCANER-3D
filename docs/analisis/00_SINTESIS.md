@@ -166,7 +166,7 @@ Métrica de aceptación: error absoluto medio y percentil 95 frente a láser en 
 ## 5. Lo que sigue sin verificar
 
 - Ningún modelo se ha medido en un iPhone (latencias del Neural Engine son estimaciones o cifras de Apple).
-- El código Swift/Metal no se ha compilado (no hay Xcode en este entorno).
+- La app compila en Xcode (integración continua), pero no se ha ejecutado en un iPhone.
 - Cifras de papers marcadas ⚠️ en cada informe; WorldMirror 3 no tiene código publicado.
 - Licencias: este estudio es de aprendizaje; lo que se distribuya en la app se reimplementa o usa
   pesos con licencia compatible (PromptDA, Depth Anything V2-S: Apache-2.0).
