@@ -27,6 +27,8 @@ pub struct TrainOptions {
     /// Exportar un PLY intermedio cada N pasos (0 = solo al final).
     pub export_every: u32,
     pub export_dir: PathBuf,
+    /// TSDF del escaneo LiDAR: guía de profundidad y normales (None = solo fotos).
+    pub surface_tsdf: Option<PathBuf>,
 }
 
 impl TrainOptions {
@@ -38,7 +40,7 @@ impl TrainOptions {
             2 => (15_000, 1600, 1_500_000, 3), // alta
             _ => (30_000, 1920, 3_000_000, 3), // máxima (como el 3DGS original)
         };
-        Self { total_steps, max_resolution, max_splats, sh_degree, refine_every: 200, export_every: 0, export_dir }
+        Self { total_steps, max_resolution, max_splats, sh_degree, refine_every: 200, export_every: 0, export_dir, surface_tsdf: None }
     }
 }
 
@@ -56,7 +58,7 @@ pub struct SplatProgress {
     pub elapsed_s: f32,
 }
 
-fn device(rt: &tokio::runtime::Runtime) -> ProcessDevice {
+pub(crate) fn device(rt: &tokio::runtime::Runtime) -> ProcessDevice {
     DEVICE.get_or_init(|| rt.block_on(burn_init_setup())).clone()
 }
 
@@ -76,6 +78,10 @@ pub fn train(
         .build()
         .map_err(|e| e.to_string())?;
     let dev = device(&rt);
+    let _guide = match &opts.surface_tsdf {
+        Some(p) => Some(crate::splat_geometry::enable_guide(p, 0.5).map_err(|e| format!("TSDF: {e}"))?),
+        None => None,
+    };
     let o = opts.clone();
     let export_dir = o.export_dir.to_string_lossy().into_owned();
 

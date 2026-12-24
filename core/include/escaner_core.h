@@ -92,6 +92,23 @@ EscMesh *esc_mesh_merge(const EscMesh *const *meshes, const float *transforms, u
 int32_t esc_icp_align(const float *source, uint64_t source_count, const float *target, uint64_t target_count,
                       const float *initial, EscIcpOptions options, EscIcpResult *out);
 
+// ───────────── Marcadores AprilTag (tag36h11) como puntos de control ─────────────
+typedef struct EscMarkers EscMarkers;
+typedef struct {
+    uint32_t id, views;
+    double position[3];      // centro, en el marco de las poses
+    double sigma;            // m
+    double reprojection_px;
+} EscMarker;
+EscMarkers *esc_markers_new(void);
+void esc_markers_free(EscMarkers *m);
+void esc_markers_clear(EscMarkers *m);
+// Luminancia de 8 bits; cam_to_world column-major (OpenCV). Devuelve marcadores visibles o -1.
+int32_t esc_markers_observe(EscMarkers *m, const uint8_t *luma, uint32_t width, uint32_t height, uint32_t stride,
+                            EscIntrinsics intrinsics, const float *cam_to_world);
+// Vistos desde >= 3 sitios con paralaje. Devuelve el total (escribe como mucho capacity).
+uint32_t esc_markers_solve(const EscMarkers *m, EscMarker *out, uint32_t capacity);
+
 // ───────────── Grafo de poses global y registro sin pose inicial ─────────────
 typedef struct {
     double transform[16];      // sección → proyecto, column-major. Entrada y salida
@@ -231,6 +248,7 @@ typedef struct {
     uint32_t sh_degree;       // UINT32_MAX = del preajuste
     uint32_t export_every;    // 0 = solo al final
     const char *export_dir;
+    const char *surface_tsdf; // tsdf.bin del escaneo: guía de profundidad y normales. NULL = solo fotos
 } EscSplatTrainOptions;
 
 typedef void (*EscSplatProgressFn)(EscSplatProgress progress, void *user_data);
@@ -239,6 +257,8 @@ typedef void (*EscSplatProgressFn)(EscSplatProgress progress, void *user_data);
 int32_t esc_splat_train(const char *dataset_dir, const EscSplatTrainOptions *options,
                         EscSplatProgressFn progress, void *user_data, char *out_path, size_t out_len);
 void esc_splat_cancel(void);
+// Malla fina: profundidad de los splats vista desde las fotos, fundida en un TSDF. NULL si falla.
+EscMesh *esc_splat_mesh(const char *dataset_dir, const char *ply, float voxel_size, float max_depth);
 
 #ifdef __cplusplus
 }

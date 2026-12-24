@@ -18,13 +18,17 @@ pub mod icp;
 pub mod las;
 pub mod ffi;
 pub mod linalg;
+pub mod markers;
 pub mod mesh;
 pub mod posegraph;
+pub mod raycast;
 pub mod project_fuse;
 pub mod pointcloud;
 pub mod spatial;
 #[cfg(feature = "splat")]
 pub mod splat;
+#[cfg(feature = "splat")]
+pub mod splat_geometry;
 pub mod splat_ply;
 pub mod surface_nets;
 pub mod tsdf;

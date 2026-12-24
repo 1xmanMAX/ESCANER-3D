@@ -129,7 +129,8 @@ final class SectionAligner {
             }
             let points: [EscGraphGcp] = g > 0 ? [] : gcps.compactMap { c in
                 guard c.role == .control, let id = c.section, let n = index[id], let l = c.sectionLocal, let s = c.survey else { return nil }
-                return EscGraphGcp(section: n, local: (l.x, l.y, l.z), survey: (s.x, s.y, s.z), sigma: 0.01)
+                return EscGraphGcp(section: n, local: (l.x, l.y, l.z), survey: (s.x, s.y, s.z),
+                                   sigma: max(0.005, c.sigma ?? 0.01))
             }
             guard esc_graph_optimize(&secs, UInt32(secs.count), &loops, UInt32(loops.count),
                                      points, UInt32(points.count), model.rawValue) == 0 else { continue }

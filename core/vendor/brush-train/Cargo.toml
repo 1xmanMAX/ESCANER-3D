@@ -1,0 +1,32 @@
+# Copia de `brush-train` (Apache-2.0, https://github.com/ArthurBrussee/brush, commit f0c682cc) con
+# un añadido de ESCANER-3D: src/geometry.rs (guía de profundidad y normales) y su uso en train.rs.
+[package]
+name = "brush-train"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[features]
+debug-validation = ["brush-render/debug-validation"]
+
+[dependencies]
+brush-render = { git = "https://github.com/ArthurBrussee/brush", rev = "f0c682ccd370c4d1b7fa6ef60c02531587de82d2" }
+brush-dataset = { git = "https://github.com/ArthurBrussee/brush", rev = "f0c682ccd370c4d1b7fa6ef60c02531587de82d2" }
+brush-loss = { git = "https://github.com/ArthurBrussee/brush", rev = "f0c682ccd370c4d1b7fa6ef60c02531587de82d2" }
+brush-serde = { git = "https://github.com/ArthurBrussee/brush", rev = "f0c682ccd370c4d1b7fa6ef60c02531587de82d2" }
+brush-cube = { git = "https://github.com/ArthurBrussee/brush", rev = "f0c682ccd370c4d1b7fa6ef60c02531587de82d2" }
+lpips = { git = "https://github.com/ArthurBrussee/brush", rev = "f0c682ccd370c4d1b7fa6ef60c02531587de82d2" }
+
+anyhow = "1.0.94"
+image = { version = "0.25", default-features = false }
+clap = { version = "4.5.23", features = ["derive"] }
+serde = { version = "1.0.215", default-features = false, features = ["derive", "alloc"] }
+glam = "0.33"
+rand = "0.10.0"
+tracing = "0.1.41"
+log = "0.4.22"
+hashbrown = "0.16"
+ball-tree = "0.5.1"
+rayon = "1.11"
+tokio = { version = "1.42.0", default-features = false, features = ["io-util", "rt"] }
+burn = { git = "https://github.com/tracel-ai/burn", branch = "main", default-features = false, features = ["std", "optim", "extension", "cubecl", "fusion", "autodiff"] }

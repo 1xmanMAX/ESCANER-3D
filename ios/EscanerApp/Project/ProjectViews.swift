@@ -74,6 +74,13 @@ final class ProjectController {
         }
     }
 
+    /// Marcadores de todas las secciones situadas.
+    func markers() -> [(marker: FoundMarker, section: ProjectSection?)] {
+        project.jornadas.filter(\.placed).flatMap { j in
+            j.sections.flatMap { s in FoundMarker.load(ProjectStore.folder(project, j, s)).map { ($0, s) } }
+        }
+    }
+
     /// Posición actual en el proyecto de los puntos ya asignados a una sección.
     func relocated(_ points: [ControlPoint]) -> [ControlPoint] {
         let sections = Dictionary(uniqueKeysWithValues: project.jornadas.flatMap(\.sections).map { ($0.id, $0.matrix) })
@@ -323,6 +330,7 @@ struct ProjectScanView: View {
                     stat("Sección", section.name)
                     stat("Frames", "\(session.framesIntegrated)")
                     stat("Memoria", String(format: "%.0f MB", session.memoryMB))
+                    if session.markerCount > 0 { stat("Marcadores", "\(session.markerCount)") }
                     stat("Mapa", mappingLabel)
                 }
                 .padding(10)

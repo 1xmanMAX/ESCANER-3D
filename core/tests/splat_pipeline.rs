@@ -105,14 +105,27 @@ fn lidar_to_trained_gaussian_splat() {
     let init = PlyVertices::read(ds.join("init.ply")).unwrap().count;
     println!("init: {init} gaussianas desde {} puntos LiDAR", lidar.len());
 
-    let mut opts = TrainOptions::preset(0, root.join("exports"));
-    opts.total_steps = 300;
-    opts.max_resolution = 160;
-    opts.refine_every = 100;
-    let mut last = Default::default();
-    let out = train(&ds, &opts, &AtomicBool::new(false), |p| last = p).expect("entrenamiento");
-    println!("progreso final: {last:?}\nsalida: {}", out.display());
-    assert_eq!(last.stage, 5);
+    vol.save(&root.join("tsdf.bin")).unwrap();
+    let error = |m: &escaner_core::mesh::Mesh| m.positions.iter().map(|p| (Vec3::from(*p).length() - R).abs()).sum::<f32>() / m.positions.len() as f32;
+    let mut out = std::path::PathBuf::new();
+    let mut errors = Vec::new();
+    for guided in [false, true] {
+        let mut opts = TrainOptions::preset(0, root.join(if guided { "exports_guia" } else { "exports" }));
+        opts.total_steps = 300;
+        opts.max_resolution = 160;
+        opts.refine_every = 100;
+        opts.surface_tsdf = guided.then(|| root.join("tsdf.bin"));
+        let mut last = Default::default();
+        out = train(&ds, &opts, &AtomicBool::new(false), |p| last = p).expect("entrenamiento");
+        println!("guía {guided}: {last:?}");
+        assert_eq!(last.stage, 5);
+        let fine = escaner_core::splat_geometry::mesh_from_splats(&ds, &out, 0.005, 3.0, 100).expect("malla");
+        println!("guía {guided}: malla desde splats {} vértices, error medio {:.2} mm", fine.vertex_count(), error(&fine) * 1e3);
+        errors.push(error(&fine));
+    }
+    println!("malla LiDAR: {:.2} mm", error(&mesh) * 1e3);
+    assert!(errors[1] < errors[0], "la guía no mejora la geometría: {errors:?}");
+    assert!(errors[1] < 0.004, "{errors:?}");
 
     let trained = PlyVertices::read(&out).unwrap();
     assert!(trained.count > 0);

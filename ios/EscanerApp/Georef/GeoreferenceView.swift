@@ -69,6 +69,7 @@ struct GeoreferenceView: View {
     @State private var adjusting = false
     let folder: URL
     let project: ProjectController?
+    private let markers: [(marker: FoundMarker, section: ProjectSection?)]
     @State private var store: GeorefStore
     @State private var selected: UUID?
     @State private var result: GeorefResult?
@@ -83,6 +84,8 @@ struct GeoreferenceView: View {
         self.project = project
         var s = GeorefStore.load(folder)
         if let project { s.points = project.relocated(s.points) }
+        markers = project?.markers() ?? FoundMarker.load(folder).map { ($0, nil) }
+        s.points.merge(markers: markers)
         _store = State(initialValue: s)
     }
 
@@ -93,6 +96,7 @@ struct GeoreferenceView: View {
                     store.points[i].local = local
                     store.points[i].section = nil // se vuelve a asignar al ajustar
                     store.points[i].sectionLocal = nil
+                    store.points[i].sigma = nil
                 } else {
                     store.points.append(ControlPoint(name: "P\(store.points.count + 1)", local: local))
                     selected = store.points.last?.id
@@ -153,7 +157,7 @@ struct GeoreferenceView: View {
         } header: {
             Text("Puntos (\(store.points.count))")
         } footer: {
-            Text("Selecciona un punto y toca la malla para situarlo. Los de comprobación no entran en el ajuste: miden la precisión real.")
+            Text("Selecciona un punto y toca la malla para situarlo. Los marcadores AprilTag vistos al escanear se sitúan solos (nombre = su número). Los de comprobación no entran en el ajuste: miden la precisión real.")
         }
     }
 
@@ -250,6 +254,7 @@ struct GeoreferenceView: View {
                             store.points.append(ControlPoint(name: name, east: e, north: n, height: h))
                         }
                     }
+                    store.points.merge(markers: markers)
                     showImport = false
                     changed()
                 }

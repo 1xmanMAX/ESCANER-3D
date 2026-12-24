@@ -16,6 +16,8 @@ struct ControlPoint: Codable, Identifiable, Hashable {
     /// En proyectos: sección a la que pertenece y posición en su marco (se mueve con ella).
     var section: UUID?
     var sectionLocal: SIMD3<Double>?
+    /// Precisión de la posición en el escaneo (m); la dan los marcadores AprilTag.
+    var sigma: Double?
     var east: Double?, north: Double?, height: Double?
 
     var survey: SIMD3<Double>? {
@@ -126,7 +128,31 @@ enum Georeferencer {
     }
 }
 
-/// Persistencia en la carpeta del escaneo.
+extension [ControlPoint] {
+    /// Incorpora los marcadores situados al escanear: completa los puntos con su número ("7",
+    /// "TAG7") y añade los que falten. No toca los que el usuario ya ha situado a mano.
+    mutating func merge(markers: [(marker: FoundMarker, section: ProjectSection?)]) {
+        let best = Dictionary(grouping: markers) { $0.marker.id }.compactMapValues { $0.min { $0.marker.sigma < $1.marker.sigma } }
+        for (id, m) in best.sorted(by: { $0.key < $1.key }) {
+            var k = firstIndex { FoundMarker.id(fromName: $0.name) == id }
+            if k == nil {
+                append(ControlPoint(name: "TAG\(id)"))
+                k = count - 1
+            }
+            guard let k, self[k].local == nil else { continue }
+            let p = m.marker.position
+            self[k].local = p
+            self[k].sigma = m.marker.sigma
+            if let s = m.section {
+                let q = s.matrix * SIMD4<Float>(Float(p.x), Float(p.y), Float(p.z), 1)
+                self[k].local = SIMD3(Double(q.x), Double(q.y), Double(q.z))
+                self[k].section = s.id
+                self[k].sectionLocal = p
+            }
+        }
+    }
+}
+
 struct GeorefStore: Codable {
     var points: [ControlPoint] = []
     var model: GeoModel = .auto

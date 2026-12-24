@@ -24,6 +24,8 @@ final class SplatTrainer {
     private(set) var state: State = .idle
     private(set) var progress = EscSplatProgress()
     private(set) var pruneStats: EscPruneStats?
+    /// Malla sacada de los splats: más detalle que la del LiDAR.
+    private(set) var fineMesh: ScanMesh?
 
     var fraction: Double { progress.total == 0 ? 0 : Double(progress.iter) / Double(progress.total) }
 
@@ -39,14 +41,18 @@ final class SplatTrainer {
     }
 
     /// `scanFolder` contiene `dataset/` (fotos + poses + init.ply) y `puntos.ply` (nube LiDAR).
-    func start(scanFolder: URL, preset: Preset, pruneWithLiDAR: Bool = true) {
+    func start(scanFolder: URL, preset: Preset, pruneWithLiDAR: Bool = true, useLiDARGuide: Bool = true) {
         guard state != .running else { return }
         state = .running
         progress = EscSplatProgress()
         pruneStats = nil
+        fineMesh = nil
         let dataset = scanFolder.appending(path: "dataset")
         let exports = scanFolder.appending(path: "splat_entrenamiento")
         let lidar = scanFolder.appending(path: "puntos.ply")
+        let tsdf = scanFolder.appending(path: "tsdf.bin")
+        let hasTSDF = useLiDARGuide && FileManager.default.fileExists(atPath: tsdf.path)
+        let voxel = max(0.002, ScanSettings.shared.quality.voxelSize / 2)
 
         Thread.detachNewThread { [weak self] in
             let box = Unmanaged.passRetained(ProgressBox { p in
@@ -55,19 +61,21 @@ final class SplatTrainer {
             defer { box.release() }
             var out = [CChar](repeating: 0, count: 4096)
             let code: Int32 = dataset.path.withCString { ds in
-                exports.path.withCString { ex in
+                exports.path.withCString { ex in tsdf.path.withCString { ts in
                     var opts = EscSplatTrainOptions(
                         preset: preset.rawValue, total_steps: 0, max_resolution: 0, max_splats: 0,
-                        sh_degree: UInt32.max, export_every: 0, export_dir: ex)
+                        sh_degree: UInt32.max, export_every: 0, export_dir: ex,
+                        surface_tsdf: hasTSDF ? ts : nil)
                     return esc_splat_train(ds, &opts, { p, user in
                         guard let user else { return }
                         Unmanaged<ProgressBox>.fromOpaque(user).takeUnretainedValue().send(p)
                     }, box.toOpaque(), &out, out.count)
-                }
+                } }
             }
             let message = String(cString: out)
             var final: State
             var stats: EscPruneStats?
+            var fine: ScanMesh?
             switch code {
             case 0:
                 var result = URL(fileURLWithPath: message)
@@ -81,12 +89,18 @@ final class SplatTrainer {
                     } } }
                     if r == 0 { result = pruned; stats = st }
                 }
+                if let h = dataset.path.withCString({ d in result.path.withCString { p in esc_splat_mesh(d, p, voxel, 4) } }) {
+                    let m = ScanMesh(handle: h)
+                    try? m.export(to: scanFolder.appending(path: "malla_fina.ply"), format: .meshPLY)
+                    fine = m
+                }
                 final = .finished(result)
             case 1: final = .cancelled
             default: final = .failed(message)
             }
             Task { @MainActor in
                 self?.pruneStats = stats
+                self?.fineMesh = fine
                 self?.state = final
             }
         }

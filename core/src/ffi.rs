@@ -367,6 +367,11 @@ mod train_stub {
 
     #[unsafe(no_mangle)]
     pub extern "C" fn esc_splat_cancel() {}
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn esc_splat_mesh(_ds: *const c_char, _ply: *const c_char, _voxel: f32, _max: f32) -> *mut EscMesh {
+        ptr::null_mut()
+    }
 }
 
 #[cfg(feature = "splat")]
@@ -389,6 +394,8 @@ mod train_ffi {
         pub sh_degree: u32,
         pub export_every: u32,
         pub export_dir: *const c_char,
+        /// `tsdf.bin` del escaneo como guía geométrica; NULL = solo fotos.
+        pub surface_tsdf: *const c_char,
     }
 
     pub type EscSplatProgressFn = extern "C" fn(progress: SplatProgress, user_data: *mut c_void);
@@ -440,6 +447,7 @@ mod train_ffi {
             opts.sh_degree = o.sh_degree;
         }
         opts.export_every = o.export_every;
+        opts.surface_tsdf = unsafe { path_of(o.surface_tsdf) }.map(Into::into);
         CANCEL.store(false, Ordering::Relaxed);
         // Un pánico no debe cruzar la frontera C.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -462,6 +470,25 @@ mod train_ffi {
                 write_out("pánico interno en el entrenamiento");
                 -1
             }
+        }
+    }
+
+    /// Malla fina a partir de un splat entrenado y las cámaras de su dataset. NULL si falla.
+    ///
+    /// # Safety
+    /// Cadenas UTF-8 con NUL.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn esc_splat_mesh(dataset: *const c_char, ply: *const c_char, voxel_size: f32, max_depth: f32) -> *mut EscMesh {
+        let (Some(ds), Some(p)) = (unsafe { path_of(dataset) }, unsafe { path_of(ply) }) else { return ptr::null_mut() };
+        if !(voxel_size > 0.0) || !(max_depth > 0.0) {
+            return ptr::null_mut();
+        }
+        let r = std::panic::catch_unwind(|| {
+            crate::splat_geometry::mesh_from_splats(std::path::Path::new(ds), std::path::Path::new(p), voxel_size, max_depth, 200)
+        });
+        match r {
+            Ok(Ok(mesh)) => Box::into_raw(Box::new(EscMesh { mesh })),
+            _ => ptr::null_mut(),
         }
     }
 
@@ -794,6 +821,84 @@ pub unsafe extern "C" fn esc_mesh_merge(meshes: *const *const EscMesh, transform
         out.indices.extend(src.indices.iter().map(|i| i + base));
     }
     Box::into_raw(Box::new(EscMesh { mesh: out }))
+}
+
+// ───────────────────────────── Marcadores AprilTag ─────────────────────────────
+
+use crate::markers::MarkerTracker;
+
+pub struct EscMarkers {
+    tracker: MarkerTracker,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EscMarker {
+    pub id: u32,
+    pub views: u32,
+    /// Centro del marcador en el marco de las poses.
+    pub position: [f64; 3],
+    pub sigma: f64,
+    pub reprojection_px: f64,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn esc_markers_new() -> *mut EscMarkers {
+    Box::into_raw(Box::new(EscMarkers { tracker: MarkerTracker::default() }))
+}
+
+/// # Safety
+/// `m` de `esc_markers_new` y sin liberar.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_markers_free(m: *mut EscMarkers) {
+    if !m.is_null() {
+        drop(unsafe { Box::from_raw(m) });
+    }
+}
+
+/// # Safety
+/// `m` válido.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_markers_clear(m: *mut EscMarkers) {
+    if let Some(m) = unsafe { m.as_mut() } {
+        m.tracker.clear();
+    }
+}
+
+/// Busca marcadores tag36h11 en la luminancia de un fotograma y acumula sus observaciones.
+/// `cam_to_world` column-major en convención OpenCV. Devuelve cuántos ve, -1 si hay error.
+///
+/// # Safety
+/// `luma` con `stride`×`height` bytes; `cam_to_world` con 16 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_markers_observe(
+    m: *mut EscMarkers, luma: *const u8, width: u32, height: u32, stride: u32, intrinsics: Intrinsics, cam_to_world: *const f32,
+) -> i32 {
+    if m.is_null() || luma.is_null() || cam_to_world.is_null() || stride < width || width == 0 || height == 0 {
+        return -1;
+    }
+    let (w, h, st) = (width as usize, height as usize, stride as usize);
+    let data = unsafe { slice::from_raw_parts(luma, st * (h - 1) + w) };
+    let pose = Mat4::from_cols_slice(unsafe { slice::from_raw_parts(cam_to_world, 16) }).as_dmat4();
+    unsafe { &mut *m }.tracker.observe(data, w, h, st, intrinsics, pose).len() as i32
+}
+
+/// Posiciones 3D de los marcadores vistos desde ≥ 3 sitios con paralaje. Devuelve cuántos hay
+/// (puede superar `capacity`; solo se escriben los que caben).
+///
+/// # Safety
+/// `out` válido para `capacity` elementos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_markers_solve(m: *const EscMarkers, out: *mut EscMarker, capacity: u32) -> u32 {
+    let Some(m) = (unsafe { m.as_ref() }) else { return 0 };
+    let found = m.tracker.solve();
+    if !out.is_null() {
+        for (i, f) in found.iter().take(capacity as usize).enumerate() {
+            let v = EscMarker { id: f.id, views: f.views, position: f.position.to_array(), sigma: f.sigma, reprojection_px: f.reprojection_px };
+            unsafe { out.add(i).write(v) };
+        }
+    }
+    found.len() as u32
 }
 
 // ───────────────────────────── Grafo de poses y registro global ─────────────────────────────

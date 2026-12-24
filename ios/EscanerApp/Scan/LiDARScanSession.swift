@@ -24,6 +24,9 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     private var busy = false
     private var scanner: RustScanner?
     private var recorder: KeyframeRecorder?
+    private let markers = MarkerTracker()
+    /// Marcadores AprilTag ya situados en la sección actual.
+    private(set) var markerCount = 0
     /// PromptDA en el Neural Engine (nil si el modelo no está en el bundle o está desactivado).
     private let enhancer: DepthEnhancer? = ScanSettings.shared.aiDepth ? DepthEnhancer() : nil
     var usesAIDepth: Bool { enhancer != nil }
@@ -103,6 +106,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             } else {
                 scanner.integrate(frame)
             }
+            let found = self.markers.observe(frame).map { _ in self.markers.solve().count }
             var added = false
             if let rec = self.recorder, rec.shouldCapture(frame) {
                 if self.highResAvailable {
@@ -119,6 +123,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 self.blockCount = blocks
                 self.memoryMB = mem
                 if added { self.keyframeCount += 1 }
+                if let found { self.markerCount = found }
                 self.busy = false
             }
         }
@@ -174,11 +179,13 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 let mesh = saveCurrent()
                 if let next {
                     scanner?.reset()
+                    markers.reset()
                     recorder = recordKeyframes ? KeyframeRecorder(folder: next.appending(path: "dataset", directoryHint: .isDirectory)) : nil
                     DispatchQueue.main.sync {
                         folder = next
                         framesIntegrated = 0
                         keyframeCount = 0
+                        markerCount = 0
                     }
                 }
                 cont.resume(returning: mesh)
@@ -216,7 +223,9 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             }
         }
         try? scanner?.save(to: folder.appending(path: "tsdf.bin"))
-        try? recorder?.finish()
+        _ = try? recorder?.finish()
+        let found = markers.solve()
+        if !found.isEmpty, let data = try? JSONEncoder().encode(found) { try? data.write(to: FoundMarker.url(folder), options: .atomic) }
         return mesh
     }
 

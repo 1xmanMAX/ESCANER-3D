@@ -25,6 +25,7 @@ struct LiDARScanView: View {
                     stat("Frames", "\(session.framesIntegrated)")
                     stat("Bloques", "\(session.blockCount)")
                     stat("Memoria", String(format: "%.0f MB", session.memoryMB))
+                    if session.markerCount > 0 { stat("Marcadores", "\(session.markerCount)") }
                     if recordKeyframes { stat("Fotos", "\(session.keyframeCount)") }
                 }
                 .padding(10)

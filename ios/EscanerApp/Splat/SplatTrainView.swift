@@ -5,6 +5,7 @@ struct SplatTrainView: View {
     @State private var trainer = SplatTrainer()
     @State private var preset: SplatTrainer.Preset = .standard
     @State private var prune = true
+    @State private var guide = true
     @State private var isolateObject = false
     @State private var masking: Double?
 
@@ -15,6 +16,7 @@ struct SplatTrainView: View {
                     ForEach(SplatTrainer.Preset.allCases) { Text($0.label).tag($0) }
                 }
                 Toggle("Eliminar «floaters» con la nube LiDAR", isOn: $prune)
+                Toggle("Guiar la geometría con el LiDAR (más precisión)", isOn: $guide)
                 Toggle("Aislar el objeto (máscaras de Vision)", isOn: $isolateObject)
                 if let masking { ProgressView("Generando máscaras…", value: masking) }
             } footer: {
@@ -37,6 +39,9 @@ struct SplatTrainView: View {
                             .font(.caption)
                     }
                     NavigationLink("Ver Gaussian Splat") { SplatViewerScreen(url: url) }
+                    if let m = trainer.fineMesh {
+                        NavigationLink("Ver malla fina (desde las fotos)") { MeshResultView(result: ScanResult(mesh: m, folder: scanFolder)) }
+                    }
                     ShareLink("Compartir PLY", item: url)
                     Button("Entrenar de nuevo") { start() }
                 case .failed(let msg):
@@ -70,7 +75,7 @@ struct SplatTrainView: View {
             } else {
                 try? FileManager.default.removeItem(at: masks) // escena completa: sin máscaras
             }
-            trainer.start(scanFolder: scanFolder, preset: preset, pruneWithLiDAR: prune)
+            trainer.start(scanFolder: scanFolder, preset: preset, pruneWithLiDAR: prune, useLiDARGuide: guide)
         }
     }
 }

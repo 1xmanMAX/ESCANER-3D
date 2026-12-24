@@ -67,6 +67,33 @@ fn tsdf_save_load_roundtrip() {
     let _ = std::fs::remove_file(path);
 }
 
+#[test]
+fn raycast_matches_true_surface() {
+    let vol = scan(0.01);
+    let k = Intrinsics { fx: 212.0, fy: 212.0, cx: 128.0, cy: 96.0 };
+    // Cámara en un ángulo que no se usó para escanear.
+    let cam = look_at_cv(Vec3::new(0.55, 0.35, 0.78), Vec3::ZERO);
+    let truth = render(cam, k);
+    let t0 = std::time::Instant::now();
+    let view = escaner_core::raycast::raycast(&vol, k, cam, W, H, 0.05);
+    let ms = t0.elapsed().as_secs_f32() * 1e3;
+    let (mut err, mut angle, mut n) = (0.0, 0.0, 0);
+    let w2c = cam.inverse();
+    for i in 0..W * H {
+        if view.depth[i] > 0.0 {
+            assert!(truth[i] > 0.0, "superficie inventada en {i}");
+            err += (view.depth[i] - truth[i]).abs();
+            let dc = Vec3::new(((i % W) as f32 + 0.5 - k.cx) / k.fx, ((i / W) as f32 + 0.5 - k.cy) / k.fy, 1.0) * truth[i];
+            let want = w2c.transform_vector3(cam.transform_point3(dc) / R);
+            angle += Vec3::from_slice(&view.normal[i * 3..]).dot(want).clamp(-1.0, 1.0).acos().to_degrees();
+            n += 1;
+        }
+    }
+    let hits = truth.iter().filter(|d| **d > 0.0).count();
+    println!("raycast: {n}/{hits} píxeles, {:.2} mm, {:.2}°, {ms:.1} ms", err / n as f32 * 1e3, angle / n as f32);
+    assert!(n as f32 > 0.75 * hits as f32 && err / (n as f32) < 0.001 && angle / (n as f32) < 3.0);
+}
+
 /// Dos secciones de la misma esfera en marcos distintos se funden en una sola superficie cerrada.
 #[test]
 fn fused_project_has_single_watertight_surface() {
