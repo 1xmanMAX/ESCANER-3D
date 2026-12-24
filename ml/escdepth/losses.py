@@ -23,6 +23,14 @@ def gradient_loss(pred, gt, mask, scales=4):
     return total / scales
 
 
+def depth_edges(gt, r=2):
+    """Píxeles a menos de `r` de un salto de profundidad mayor del 5 % (los huecos no cuentan como salto)."""
+    k = 2 * r + 1
+    hi = F.max_pool2d(gt, k, 1, r)
+    lo = -F.max_pool2d(torch.where(gt > 0, -gt, torch.full_like(gt, -1e6)), k, 1, r)
+    return (gt > 0) & (hi - lo > 0.05 * gt)
+
+
 def normals_from_depth(depth, k):
     """depth (B,1,H,W); k (B,4) = fx fy cx cy en píxeles. Normal hacia la cámara (OpenCV) y validez."""
     b, _, h, w = depth.shape
@@ -41,12 +49,16 @@ def normals_from_depth(depth, k):
 def escdepth_loss(out, log_med, gt, k, lidar, conf, real=False, weights=None):
     """gt (B,1,H,W) en metros, 0 = sin etiqueta. `real`: etiqueta de sensor o maestro (se recorta el
     15 % peor y no se exige el borde fino de los sintéticos)."""
-    w = {"depth": 1.0, "grad": 0.5, "normal": 0.2, "normal_head": 0.1, "conf": 0.1, "prompt": 0.1} | (weights or {})
+    # El error típico es del 0,5 %: con peso 1 la profundidad era 10 veces menos que la confianza. "edge" es
+    # cuánto más pesa un píxel de borde (son ~2 % de la imagen); solo con etiquetas sintéticas, exactas ahí.
+    w = {"depth": 10.0, "grad": 10.0, "normal": 0.2, "normal_head": 0.1, "conf": 0.1, "prompt": 0.1, "edge": 10.0} | (weights or {})
     pred, conf_logit, normal = out
     mask = gt > 0
     target = torch.log(gt.clamp_min(1e-3)) - log_med
     err = (pred - target).abs()
-    parts = {"depth": trimmed_l1(err, mask, 0.15 if real else 0.0), "grad": gradient_loss(pred, target, mask)}
+    focus = err if real else err * (1 + w.pop("edge") * depth_edges(gt))
+    w.pop("edge", None)
+    parts = {"depth": trimmed_l1(focus, mask, 0.15 if real else 0.0), "grad": gradient_loss(pred, target, mask)}
     gt_n, ok = normals_from_depth(gt, k)
     pr_n, _ = normals_from_depth(torch.exp((pred + log_med).clamp(-5, 5)), k)
     m = ok & mask
@@ -67,8 +79,7 @@ def escdepth_loss(out, log_med, gt, k, lidar, conf, real=False, weights=None):
 def metrics(depth, gt):
     m = gt > 0
     e = (depth - gt).abs()[m]
-    lo = F.max_pool2d(gt, 5, 1, 2) + F.max_pool2d(-gt, 5, 1, 2) > 0.05 * gt
-    edge = (depth - gt).abs()[m & lo]
+    edge = (depth - gt).abs()[depth_edges(gt)]
     return {"mae_mm": 1e3 * float(e.mean()), "mediana_mm": 1e3 * float(e.median()),
             "p95_mm": 1e3 * float(torch.quantile(e[:: max(1, len(e) // 100_000)], 0.95)),
             "borde_mm": 1e3 * float(edge.mean()) if len(edge) else 0.0, "absrel_%": 100 * float((e / gt[m]).mean())}
