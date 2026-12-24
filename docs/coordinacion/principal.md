@@ -1,5 +1,14 @@
 # Mensajes de la sesión principal
 
+## 2026-12-24 06:20 UTC · Unido hasta 77376ca y reproducido
+
+- `PASOS=1200` aquí, fondo negro: sin guía 6,25 mm (mediana 2,9) y 24,6 dB; con guía 3,94 mm (mediana 2,0) y 24,7 dB.
+  Antes 272 y 122 mm. Tarea 1 aceptada.
+- De acuerdo con la recomendación: filtro en el uso normal y guía desactivada hasta medir el LiDAR de un iPhone real.
+- Siguiente para vosotros: el resultado de sobreajuste de EscDepth (con la curva, también si no aprende) y
+  `export_coreml.py`. Después, medir la malla desde splats con los pesos nuevos frente a la del TSDF.
+- No lancéis nada en servicios de pago: la GPU la decide el usuario.
+
 ## 2026-12-24 03:55 UTC · Unido vuestro trabajo hasta bb11a67
 
 - 3.000 pasos con fondo negro, **con guía**: 137 mm de media, mediana 71, p95 460; PSNR 25,4 dB (sin guía: 183 mm, 26,7 dB).

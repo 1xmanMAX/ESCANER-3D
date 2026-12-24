@@ -238,16 +238,19 @@ Error en simulación con poses perfectas: 0,3 mm. En la práctica manda la preci
 
 ## Brush geométrico (`core/vendor/brush-train`, `raycast.rs`, `splat_geometry.rs`)
 
-**Estado: experimental, sin resolver.** Las gaussianas nacen sobre la superficie LiDAR con opacidad 0,6 y el
+**Estado: funciona en simulación, sin probar en iPhone.** Las gaussianas nacen sobre la superficie LiDAR con opacidad 0,6 y el
 TSDF, proyectado desde cada cámara, puede guiar el entrenamiento: atrae a la superficie, alinea normales,
 borra lo que flota en espacio vacío y pide que la superficie sea opaca. La superficie se lee de los splats
 con intersección rayo-plano en la primera capa, no con la profundidad media (99 → 4,5 mm a 300 pasos).
 
-En la esfera sobre fondo negro, a 3.000 pasos la lectura falla (183 mm sin guía, 137 con guía). La causa principal
-son unas pocas gaussianas negras, opacas y enormes que tapan la escena; con una habitación real detrás no pasa y el
-error queda en ~8 mm a 1.200 pasos, con y sin guía. Aun así es peor que la semilla LiDAR (2,6 mm), por lo que la guía
-está desactivada por defecto y la malla desde splats también (`SplatTrainer.fineMeshEnabled`): la malla buena es la
-del LiDAR. Mediciones y trabajo en curso: `docs/coordinacion/`.
+El colapso en entrenamientos largos (183 mm a 3.000 pasos) está corregido: Brush entrena con un color de fondo
+aleatorio que, en fotos opacas, premiaba tapar lo negro con gaussianas gigantes. Ahora solo se usa con fotos
+recortadas. Comprobado por separado en las dos sesiones: 6,3 mm sin guía y 3,9 mm con ella a 1.200 pasos.
+
+En una habitación sintética a 480×360 el error mediano es de 4,4 mm con el ajuste normal y 1,8 mm con guía, frente a
+1,1 mm de la semilla: **para medir, la malla buena sigue siendo la del LiDAR**. La guía y la malla desde splats
+(`SplatTrainer.fineMeshEnabled`) quedan desactivadas por defecto hasta comprobar en un iPhone que el LiDAR no lee
+corto: una guía fuerte copiaría ese error. Mediciones: `docs/coordinacion/`.
 
 `core/vendor/wgpu-core` es wgpu-core 30.0.2 sin una aserción que fallaba en falso por una carrera entre
 hilos y podía cerrar la app a mitad de entrenamiento.
