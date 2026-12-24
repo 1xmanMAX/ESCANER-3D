@@ -177,6 +177,28 @@ final class ScanMesh {
         return best.squareRoot()
     }
 
+    static func load(_ url: URL) -> ScanMesh? {
+        url.path.withCString { esc_mesh_load($0) }.map { ScanMesh(handle: $0) }
+    }
+
+    /// Recorte con una caja girada `yaw` radianes en torno a la vertical.
+    func cropped(center: SIMD3<Float>, half: SIMD3<Float>, yaw: Float, keepInside: Bool) -> ScanMesh? {
+        esc_mesh_crop(handle, [center.x, center.y, center.z], [half.x, half.y, half.z], yaw, keepInside ? 1 : 0).map { ScanMesh(handle: $0) }
+    }
+
+    /// Sin los trozos sueltos menores que `fraction` del mayor, y cuántos se han quitado.
+    func withoutLooseParts(fraction: Float) -> (ScanMesh, Int)? {
+        var n: UInt32 = 0
+        return esc_mesh_remove_loose(handle, fraction, &n).map { (ScanMesh(handle: $0), Int(n)) }
+    }
+
+    /// Volumen entre la malla y el plano horizontal a la altura `base`.
+    func volume(base: Float) -> EscVolume {
+        var v = EscVolume()
+        esc_mesh_volume(handle, base, &v)
+        return v
+    }
+
     /// Une mallas aplicando a cada una su transformación.
     static func merge(_ parts: [(ScanMesh, simd_float4x4)]) -> ScanMesh? {
         guard !parts.isEmpty else { return nil }
