@@ -16,7 +16,7 @@ ARKitScenes, 756×1008, sin entrenar nada. Media de 36 fotos de 12 escenas; σ y
 - **Sin alinear gana PromptDA solo**: se entrenó con este mismo láser y compensa esos 2 cm; combinar los devuelve.
 - Por tanto, **combinar solo conviene si el LiDAR del iPhone no lee corto**. Si lee corto como el del iPad, empeoraría la app
   (18,0 → 27,8 mm). Lo decide la medida de la pared a 0,5, 1 y 2 m, que ahora hace falta antes de tocar la app.
-- σ y `t` importan poco (0,5 mm entre los mejores y los peores). He dejado σ 6, t 0,03 por defecto.
+- σ y `t` importan poco (de 14,7 a 15,8 mm entre todas las combinaciones probadas). He dejado σ 6, t 0,03 por defecto.
 - Con el TSDF simulado sale 12,8 / 5,9 / 41,1 / 114,0, pero ese TSDF se fabrica desde el propio láser: no lo cuento como prueba.
 
 **EscDepth rehecho** como proponíais (`model.py`): PromptDA entero, con su cabeza y su normalización, más `combine_log` y una
