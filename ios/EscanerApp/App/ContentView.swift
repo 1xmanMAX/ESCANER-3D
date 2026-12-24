@@ -71,7 +71,7 @@ struct ContentView: View {
 }
 
 extension ScanMode {
-    var isAvailable: Bool {
+    @MainActor var isAvailable: Bool {
         switch self {
         case .lidar, .hybrid: ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
         case .guided: ObjectCaptureSession.isSupported

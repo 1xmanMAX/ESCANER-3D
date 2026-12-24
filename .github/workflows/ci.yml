@@ -43,6 +43,10 @@ jobs:
         run: |
           xcodebuild -version
           xcodegen
+          # Primero solo tipos: muestra de una vez los errores de todos los archivos.
+          xcrun -sdk iphoneos swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0 \
+            -I Frameworks/EscanerCore.xcframework/ios-arm64/Headers \
+            $(find EscanerApp -name '*.swift') 2>&1 | grep -E "error:|warning:" | sort -u || true
           set -o pipefail
           xcodebuild -project Escaner3D.xcodeproj -scheme Escaner3D -configuration Debug \
             -destination 'generic/platform=iOS' -derivedDataPath DerivedData \
