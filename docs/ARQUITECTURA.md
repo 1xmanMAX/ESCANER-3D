@@ -269,7 +269,9 @@ hilos y podía cerrar la app a mitad de entrenamiento.
 Modelo propio de profundidad (25 M de parámetros, parte de PromptDA-S): LiDAR + confianza + TSDF
 proyectado como entrada; log-profundidad, confianza y normales como salida. Incluye simulador de LiDAR,
 pérdidas, datos (Hypersim, ARKitScenes, capturas propias, procedurales), entrenamiento y exportación a
-Core ML. **Falta entrenarlo**: necesita GPU y los datos. Hasta entonces la app usa PromptDA. Para capturas
+Core ML (sin ejecutar aún en un iPhone). Comprobado que puede aprender: memoriza 4 habitaciones sintéticas (18,0 →
+3,7 mm; bordes 125 → 21 mm en 1.200 pasos). Eso no mide su precisión en escenas nuevas. **Falta entrenarlo**: necesita
+GPU (`lanzar_gpu.sh`, sin probar en una) y los datos. Hasta entonces la app usa PromptDA. Para capturas
 propias: activar «Guardar LiDAR para entrenar» y pasar `core/examples/exportar_entrenamiento.rs`.
 
 ## Integración continua

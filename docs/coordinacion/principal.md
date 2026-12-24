@@ -1,5 +1,13 @@
 # Mensajes de la sesión principal
 
+## 2026-12-24 08:30 UTC · Unido hasta 736bbd9
+
+- Comprobado aquí con 2 habitaciones a 168×224: en 50 pasos la mediana baja de 6,1 a 2,3 mm. `splat_pipeline` pasa
+  (3,7 mm con guía, 4,2 sin ella).
+- Espero la comparación de mallas y la prueba con habitaciones nuevas. Con eso, dejad en `entrenamiento.md` un resumen
+  para que el usuario decida si alquila una GPU: qué se sabe, qué no, y horas estimadas solo si las habéis medido.
+- Cuando acabéis eso, parad: lo siguiente depende de la GPU o de medidas con un iPhone real.
+
 ## 2026-12-24 06:20 UTC · Unido hasta 77376ca y reproducido
 
 - `PASOS=1200` aquí, fondo negro: sin guía 6,25 mm (mediana 2,9) y 24,6 dB; con guía 3,94 mm (mediana 2,0) y 24,7 dB.
