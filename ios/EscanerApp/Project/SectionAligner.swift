@@ -201,15 +201,30 @@ final class SectionAligner {
         }
     }
 
+    /// Une los splats entrenados de las secciones situadas. Devuelve cuántas secciones entraron.
+    func mergedSplats(_ p: Project, to out: URL) -> Int? {
+        withParts(p, file: "splat.ply") { list in
+            let n = out.path.withCString { esc_splat_merge(list, UInt32(list.count), $0) }
+            return n > 0 ? list.count : nil
+        }
+    }
+
     /// Malla única del proyecto: funde los volúmenes de las secciones situadas (sin superficies
     /// dobles en los solapes), por teselas para acotar la memoria.
     func mergedProject(_ p: Project) -> ScanMesh? {
-        var paths: [UnsafeMutablePointer<CChar>?] = []
+        withParts(p, file: "tsdf.bin") { list in
+            esc_project_fuse(list, UInt32(list.count), RustScanner.params(voxelSize: p.voxelSize), 3, 0.5, 3).map { ScanMesh(handle: $0) }
+        }
+    }
+
+    /// Prepara para Rust las secciones situadas que tienen `file`.
+    private func withParts<T>(_ p: Project, file: String, _ body: ([EscProjectPart]) -> T?) -> T? {
+        var paths: [UnsafeMutablePointer<CChar>] = []
         defer { paths.forEach { free($0) } }
         var list: [EscProjectPart] = []
         for j in p.jornadas where j.placed {
             for s in j.sections {
-                let url = ProjectStore.folder(p, j, s).appending(path: "tsdf.bin")
+                let url = ProjectStore.folder(p, j, s).appending(path: file)
                 guard FileManager.default.fileExists(atPath: url.path), let path = strdup(url.path) else { continue }
                 paths.append(path)
                 var part = EscProjectPart()
@@ -220,10 +235,7 @@ final class SectionAligner {
                 list.append(part)
             }
         }
-        guard !list.isEmpty,
-              let m = esc_project_fuse(list, UInt32(list.count), RustScanner.params(voxelSize: p.voxelSize), 3, 0.5, 3)
-        else { return nil }
-        return ScanMesh(handle: m)
+        return list.isEmpty ? nil : body(list)
     }
 }
 

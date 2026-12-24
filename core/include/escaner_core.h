@@ -92,6 +92,29 @@ EscMesh *esc_mesh_merge(const EscMesh *const *meshes, const float *transforms, u
 int32_t esc_icp_align(const float *source, uint64_t source_count, const float *target, uint64_t target_count,
                       const float *initial, EscIcpOptions options, EscIcpResult *out);
 
+typedef struct {
+    const char *path;          // TSDF guardado con esc_scanner_save
+    float transform[16];       // sección → proyecto, column-major
+    float min[3], max[3];      // caja en el marco de la sección
+} EscProjectPart;
+
+// ───────────── EscDepth, comprobación del LiDAR y coordenadas geográficas ─────────────
+// Entrada de EscDepth: 5×height×width floats. scene NULL = sin escaneo previo; confidence NULL = alta.
+int32_t esc_escdepth_prepare(const float *depth, uint32_t width, uint32_t height, uint32_t depth_stride,
+                             const uint8_t *confidence, uint32_t conf_stride, const EscScanner *scene,
+                             EscIntrinsics intrinsics, const float *cam_to_world, float *out, float *out_log_median);
+typedef struct { float distance, rms, tilt_deg; uint32_t points; } EscPlaneCheck;
+// Distancia perpendicular a la pared del centro de la imagen. 0 ok, 1 no es una pared lisa, -1 error.
+int32_t esc_wall_distance(const float *depth, uint32_t width, uint32_t height, uint32_t depth_stride,
+                          const uint8_t *confidence, uint32_t conf_stride, EscIntrinsics intrinsics, EscPlaneCheck *out);
+// Corrección (m) que se suma a la profundidad de los fotogramas siguientes.
+void esc_scanner_set_depth_offset(EscScanner *s, float metres);
+typedef struct { uint32_t zone; uint8_t north; double easting, northing; } EscUtm;
+// Grados → UTM (GRS80, sin cambio de datum). zone 0 = automática. 0 ok, -1 fuera de rango.
+int32_t esc_geo_to_utm(double lat, double lon, uint32_t zone, EscUtm *out);
+// Une los PLY entrenados de cada sección (parts[i].path) en el marco del proyecto. Nº de gaussianas o -1.
+int64_t esc_splat_merge(const EscProjectPart *parts, uint32_t count, const char *out);
+
 // ───────────── Aislar un objeto con un toque ─────────────
 // Submalla del objeto tocado, separada de su apoyo. NULL si no es un objeto suelto.
 EscMesh *esc_object_segment(const EscMesh *m, const float tap[3], float voxel_size, float max_radius);
@@ -160,11 +183,6 @@ typedef struct {
 int32_t esc_graph_optimize(EscGraphSection *sections, uint32_t section_count, EscGraphLoop *loops, uint32_t loop_count,
                            const EscGraphGcp *gcps, uint32_t gcp_count, uint32_t model);
 
-typedef struct {
-    const char *path;          // TSDF guardado con esc_scanner_save
-    float transform[16];       // sección → proyecto, column-major
-    float min[3], max[3];      // caja en el marco de la sección
-} EscProjectPart;
 
 // Funde los TSDF en una sola malla sin superficies dobles, por teselas de tile_m metros
 // (memoria acotada). NULL si falla. Liberar con esc_mesh_free.

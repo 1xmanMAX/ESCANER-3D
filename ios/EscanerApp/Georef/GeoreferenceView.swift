@@ -75,6 +75,9 @@ struct GeoreferenceView: View {
     @State private var result: GeorefResult?
     @State private var error: String?
     @State private var importText = ""
+    @State private var importFormat = Georeferencer.CoordinateFormat.projected
+    @State private var importETRS89 = true
+    @State private var importError: String?
     @State private var showImport = false
     @State private var exported: [URL] = []
 
@@ -239,15 +242,38 @@ struct GeoreferenceView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextEditor(text: $importText).font(.body.monospaced()).frame(minHeight: 200)
+                    Picker("Formato", selection: $importFormat) {
+                        ForEach(Georeferencer.CoordinateFormat.allCases) { Text($0.label).tag($0) }
+                    }
+                    if importFormat == .geographic {
+                        Picker("Datum de las coordenadas", selection: $importETRS89) {
+                            Text("ETRS89 (Europa: RTK, IGN)").tag(true)
+                            Text("WGS 84 (GPS)").tag(false)
+                        }
+                    }
                 } footer: {
-                    Text("Una línea por punto: nombre, E, N, H. Los nombres existentes se actualizan; los nuevos se añaden y luego se sitúan en la malla.")
+                    if importFormat == .geographic {
+                        Text("Se convierten a UTM. Grados decimales con punto (40.41682, -3.70379); la longitud oeste es negativa. La altura H se deja como la escribas: elipsoidal u ortométrica, pero la misma en todos los puntos. El GPS del móvil falla varios metros: usa un receptor RTK o puntos de un levantamiento.")
+                    }
+                }
+                Section {
+                    TextEditor(text: $importText).font(.body.monospaced()).frame(minHeight: 200)
+                    if let importError { Text(importError).foregroundStyle(.red) }
+                } footer: {
+                    Text("Una línea por punto: nombre y tres números. Los nombres existentes se actualizan; los nuevos se añaden y luego se sitúan en la malla.")
                 }
             }
             .navigationTitle("Importar coordenadas")
             .toolbar {
                 Button("Importar") {
-                    for (name, e, n, h) in Georeferencer.parseCoordinates(importText) {
+                    let imported: (points: [(String, Double, Double, Double)], epsg: Int?)
+                    do { imported = try Georeferencer.parse(importText, format: importFormat, etrs89: importETRS89) } catch {
+                        importError = error.localizedDescription
+                        return
+                    }
+                    importError = nil
+                    if let epsg = imported.epsg { store.epsgHorizontal = epsg }
+                    for (name, e, n, h) in imported.points {
                         if let i = store.points.firstIndex(where: { $0.name == name }) {
                             store.points[i].east = e; store.points[i].north = n; store.points[i].height = h
                         } else {

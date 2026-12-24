@@ -101,13 +101,41 @@ enum Georeferencer {
                             controlLOO: Accuracy(report.control_loo), check: Accuracy(report.check), residuals: map)
     }
 
-    /// Importa "nombre,E,N,H" (separador coma, punto y coma o tabulador; ignora cabeceras).
-    static func parseCoordinates(_ text: String) -> [(String, Double, Double, Double)] {
-        text.split(whereSeparator: \.isNewline).compactMap { line in
+    enum CoordinateFormat: String, CaseIterable, Identifiable {
+        case projected, geographic
+        var id: String { rawValue }
+        var label: String { self == .projected ? "E, N, H (metros)" : "Latitud, longitud, H (grados)" }
+    }
+
+    struct ImportError: LocalizedError {
+        let line: String
+        var errorDescription: String? { "No se entiende o está fuera de rango: «\(line)»" }
+    }
+
+    /// Lee "nombre, a, b, H" (coma, punto y coma, tabulador o espacio; ignora una cabecera). Con latitud y
+    /// longitud convierte a UTM, todos los puntos en la zona del primero, y devuelve también su EPSG.
+    static func parse(_ text: String, format: CoordinateFormat, etrs89: Bool) throws -> (points: [(String, Double, Double, Double)], epsg: Int?) {
+        var out: [(String, Double, Double, Double)] = []
+        var zone: UInt32 = 0
+        var epsg: Int?
+        for (i, raw) in text.split(whereSeparator: \.isNewline).enumerated() {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
             let f = line.split(whereSeparator: { ",;\t ".contains($0) }).map(String.init)
-            guard f.count >= 4, let e = Double(f[1]), let n = Double(f[2]), let h = Double(f[3]) else { return nil }
-            return (f[0], e, n, h)
+            guard f.count >= 4, let a = Double(f[1]), let b = Double(f[2]), let h = Double(f[3]) else {
+                if i == 0 { continue }
+                throw ImportError(line: line)
+            }
+            guard format == .geographic else { out.append((f[0], a, b, h)); continue }
+            var u = EscUtm()
+            guard esc_geo_to_utm(a, b, zone, &u) == 0 else { throw ImportError(line: line) }
+            zone = u.zone
+            // ETRS89 / UTM solo existe para las zonas europeas; en el resto, WGS 84.
+            let europe = etrs89 && u.north != 0 && (28...38).contains(u.zone)
+            epsg = epsg ?? Int(u.zone) + (europe ? 25800 : u.north != 0 ? 32600 : 32700)
+            out.append((f[0], u.easting, u.northing, h))
         }
+        return (out, epsg)
     }
 
     static func reportCSV(_ points: [ControlPoint], _ r: GeorefResult) -> String {

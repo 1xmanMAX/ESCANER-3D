@@ -56,6 +56,8 @@ struct ContentView: View {
                     Text("Añade el LiDAR original de cada foto al escaneo (unos 0,25 MB por foto). Sirve para entrenar EscDepth, nuestro modelo propio. Nada sale del iPhone.")
                 }
                 Section {
+                    NavigationLink("Comprobar el LiDAR con una cinta métrica") { LiDARCheckView() }
+                        .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
                     NavigationLink("Ajustes de IA") { AISettingsView() }
                     NavigationLink("Escaneos guardados") { ScanLibraryView() }
                 }
@@ -120,7 +122,16 @@ final class ScanSettings {
     var saveTrainingData: Bool {
         didSet { UserDefaults.standard.set(saveTrainingData, forKey: "saveTrainingData") }
     }
+    /// Corrección medida con una cinta (m), para el LiDAR y para la profundidad IA por separado.
+    var lidarOffset: Double {
+        didSet { UserDefaults.standard.set(lidarOffset, forKey: "lidarOffset") }
+    }
+    var aiOffset: Double {
+        didSet { UserDefaults.standard.set(aiOffset, forKey: "aiOffset") }
+    }
     private init() {
+        lidarOffset = UserDefaults.standard.double(forKey: "lidarOffset")
+        aiOffset = UserDefaults.standard.double(forKey: "aiOffset")
         saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
         aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true
         quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard

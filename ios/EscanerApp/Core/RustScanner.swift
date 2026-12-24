@@ -48,7 +48,6 @@ final class RustScanner {
     var blockCount: UInt64 { esc_scanner_block_count(handle) }
     var memoryBytes: UInt64 { esc_scanner_memory_bytes(handle) }
 
-    /// Integra un ARFrame con profundidad LiDAR. Devuelve bloques actualizados.
     /// Integra una profundidad ya mejorada (PromptDA, 1008x756) con el color del frame.
     @discardableResult
     func integrate(_ frame: ARFrame, enhanced: DepthEnhancer.Output) -> Int64 {
@@ -66,7 +65,14 @@ final class RustScanner {
                                                          sy: Float(enhanced.height) / Float(ih))
             Pose.setCamToWorld(&f, Pose.arkitToOpenCV(frame.camera.transform))
             setColor(&f, image)
-            return esc_scanner_integrate(handle, &f)
+            esc_scanner_set_depth_offset(handle, Float(ScanSettings.shared.aiOffset))
+            guard let conf = enhanced.confidence else { return esc_scanner_integrate(handle, &f) }
+            return conf.withUnsafeBufferPointer { c in
+                f.confidence = c.baseAddress
+                f.confidence_stride = UInt32(enhanced.width)
+                f.min_confidence = 1
+                return esc_scanner_integrate(handle, &f)
+            }
         }
     }
 
@@ -81,6 +87,7 @@ final class RustScanner {
         f.color.plane1_stride = UInt32(CVPixelBufferGetBytesPerRowOfPlane(image, 1))
     }
 
+    /// Integra un ARFrame con profundidad LiDAR. Devuelve bloques actualizados.
     @discardableResult
     func integrate(_ frame: ARFrame, minConfidence: ARConfidenceLevel = .medium) -> Int64 {
         guard let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth else { return 0 }
@@ -115,6 +122,7 @@ final class RustScanner {
         Pose.setCamToWorld(&f, Pose.arkitToOpenCV(frame.camera.transform))
 
         setColor(&f, image)
+        esc_scanner_set_depth_offset(handle, Float(ScanSettings.shared.lidarOffset))
         return esc_scanner_integrate(handle, &f)
     }
 

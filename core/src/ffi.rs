@@ -538,6 +538,140 @@ pub unsafe extern "C" fn esc_prompt_prepare(
     0
 }
 
+/// Copia un mapa con relleno por fila a filas seguidas.
+unsafe fn tight<T: Copy>(p: *const T, w: usize, h: usize, stride_bytes: usize) -> Vec<T> {
+    (0..h).flat_map(|y| unsafe { slice::from_raw_parts((p as *const u8).add(y * stride_bytes) as *const T, w) }.iter().copied()).collect()
+}
+
+/// Entrada de EscDepth (5×height×width floats en `out`) a partir del LiDAR, su confianza (NULL = alta) y el
+/// escaneo ya fusionado visto desde la cámara (`scene` NULL = nada aún). Pose OpenCV column-major,
+/// intrínsecos a la resolución del LiDAR. 0 ok, -1 sin datos.
+///
+/// # Safety
+/// Punteros válidos para las dimensiones indicadas.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_escdepth_prepare(
+    depth: *const f32, width: u32, height: u32, depth_stride: u32, confidence: *const u8, conf_stride: u32,
+    scene: *const EscScanner, intrinsics: Intrinsics, cam_to_world: *const f32, out: *mut f32, out_log_median: *mut f32,
+) -> i32 {
+    if depth.is_null() || cam_to_world.is_null() || out.is_null() || out_log_median.is_null() || width == 0 || height == 0 {
+        return -1;
+    }
+    let (w, h) = (width as usize, height as usize);
+    let lidar = unsafe { tight(depth, w, h, depth_stride as usize) };
+    let conf = if confidence.is_null() { Vec::new() } else { unsafe { tight(confidence, w, h, conf_stride as usize) } };
+    let pose = Mat4::from_cols_slice(unsafe { slice::from_raw_parts(cam_to_world, 16) });
+    let prior = match unsafe { scene.as_ref() } {
+        Some(s) if !s.volume.blocks.is_empty() => crate::raycast::raycast(&s.volume, intrinsics, pose, w, h, 1.0).depth,
+        _ => Vec::new(),
+    };
+    let dst = unsafe { slice::from_raw_parts_mut(out, 5 * w * h) };
+    match crate::depth_prep::escdepth_prompt(&lidar, &conf, &prior, w, h, dst) {
+        Some(m) => {
+            unsafe { *out_log_median = m };
+            0
+        }
+        None => -1,
+    }
+}
+
+// ───────────────────────────── Comprobar el LiDAR y coordenadas geográficas ─────────────────────────────
+
+#[repr(C)]
+pub struct EscPlaneCheck {
+    /// Distancia perpendicular del centro óptico a la pared (m), dispersión (m) e inclinación (grados).
+    pub distance: f32,
+    pub rms: f32,
+    pub tilt_deg: f32,
+    pub points: u32,
+}
+
+/// 0 ok, 1 la zona central no es una pared lisa, -1 error.
+///
+/// # Safety
+/// Punteros válidos para las dimensiones indicadas (`confidence` puede ser NULL).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_wall_distance(
+    depth: *const f32, width: u32, height: u32, depth_stride: u32, confidence: *const u8, conf_stride: u32,
+    intrinsics: Intrinsics, out: *mut EscPlaneCheck,
+) -> i32 {
+    if depth.is_null() || out.is_null() || width == 0 || height == 0 {
+        return -1;
+    }
+    let (w, h) = (width as usize, height as usize);
+    let d = unsafe { tight(depth, w, h, depth_stride as usize) };
+    let c = (!confidence.is_null()).then(|| unsafe { tight(confidence, w, h, conf_stride as usize) });
+    match crate::plane_check::wall_distance(&d, c.as_deref(), w, h, intrinsics) {
+        Some(r) => {
+            unsafe { *out = EscPlaneCheck { distance: r.distance, rms: r.rms, tilt_deg: r.tilt_deg, points: r.points } };
+            0
+        }
+        None => 1,
+    }
+}
+
+/// Corrección (m) que se suma a la profundidad de los fotogramas siguientes al fundirlos.
+///
+/// # Safety
+/// `s` válido o NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_scanner_set_depth_offset(s: *mut EscScanner, metres: f32) {
+    if let Some(s) = unsafe { s.as_mut() } {
+        s.volume.depth_offset = if metres.is_finite() { metres.clamp(-0.1, 0.1) } else { 0.0 };
+    }
+}
+
+#[repr(C)]
+pub struct EscUtm {
+    pub zone: u32,
+    pub north: u8,
+    pub easting: f64,
+    pub northing: f64,
+}
+
+/// Latitud/longitud en grados → UTM. `zone` 0 = la que corresponde. 0 ok, -1 fuera de rango.
+///
+/// # Safety
+/// `out` válido.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_geo_to_utm(lat: f64, lon: f64, zone: u32, out: *mut EscUtm) -> i32 {
+    if out.is_null() || zone > 60 {
+        return -1;
+    }
+    match crate::geodesy::to_utm(lat, lon, (zone > 0).then_some(zone as u8)) {
+        Some(u) => {
+            unsafe { *out = EscUtm { zone: u.zone as u32, north: u.north as u8, easting: u.easting, northing: u.northing } };
+            0
+        }
+        None => -1,
+    }
+}
+
+/// Une los splats de varias secciones en un PLY, en el marco del proyecto. Devuelve el nº de gaussianas o -1.
+/// `parts[i].path` es aquí el PLY entrenado de cada sección.
+///
+/// # Safety
+/// `parts` válido para `count` elementos; rutas UTF-8 con NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_splat_merge(parts: *const EscProjectPart, count: u32, out: *const c_char) -> i64 {
+    if parts.is_null() || out.is_null() || count == 0 {
+        return -1;
+    }
+    let text = |p: *const c_char| if p.is_null() { None } else { unsafe { CStr::from_ptr(p) }.to_str().ok() };
+    let mut pieces = Vec::new();
+    for p in unsafe { slice::from_raw_parts(parts, count as usize) } {
+        let Some(path) = text(p.path) else { return -1 };
+        pieces.push(crate::splat_merge::Piece {
+            path: path.into(),
+            transform: Mat4::from_cols_array(&p.transform),
+            min: p.min.into(),
+            max: p.max.into(),
+        });
+    }
+    let Some(out) = text(out) else { return -1 };
+    crate::splat_merge::merge(&pieces, std::path::Path::new(out)).map_or(-1, |n| n as i64)
+}
+
 // ───────────────────────────── Georreferenciación (GCP) y LAS ─────────────────────────────
 
 use crate::georef::{AccuracyStats, GcpRole, GeoTransform, GeorefError, Model};

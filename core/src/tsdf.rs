@@ -147,11 +147,13 @@ pub struct TsdfVolume {
     pub coords: Vec<IVec3>,
     pub index: FxHashMap<IVec3, u32>,
     pub frames_integrated: u64,
+    /// Se suma a cada medida al fundirla (m): corrige un LiDAR que lee corto (plane_check). No se guarda.
+    pub depth_offset: f32,
 }
 
 impl TsdfVolume {
     pub fn new(params: TsdfParams) -> Self {
-        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0 }
+        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0 }
     }
 
     pub fn reset(&mut self) {
@@ -184,6 +186,8 @@ impl TsdfVolume {
     /// Integra un frame. Devuelve el número de bloques actualizados.
     pub fn integrate(&mut self, f: &DepthFrame) -> usize {
         let p = self.params;
+        let offset = self.depth_offset;
+        let depth_at = |u: usize, v: usize| f.depth_at(u, v).map(|(d, w)| (d + offset, w));
         let inv_block = 1.0 / self.block_size_m();
         let world_to_cam = f.cam_to_world.inverse();
 
@@ -193,7 +197,7 @@ impl TsdfVolume {
             .map(|v| {
                 let mut set = FxHashSet::default();
                 for u in 0..f.width {
-                    let Some((d, _)) = f.depth_at(u, v) else { continue };
+                    let Some((d, _)) = depth_at(u, v) else { continue };
                     if d < p.min_depth || d > p.max_depth {
                         continue;
                     }
@@ -255,7 +259,7 @@ impl TsdfVolume {
                             if ui >= f.width || vi >= f.height {
                                 continue;
                             }
-                            let Some((d, wconf)) = f.depth_at(ui, vi) else { continue };
+                            let Some((d, wconf)) = depth_at(ui, vi) else { continue };
                             if d < p.min_depth || d > p.max_depth {
                                 continue;
                             }

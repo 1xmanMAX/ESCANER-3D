@@ -54,6 +54,24 @@ fn color_not_biased_by_colorless_frames() {
     assert!(mean_r > 240.0, "color oscurecido: rojo medio {mean_r}");
 }
 
+/// La corrección del LiDAR aleja la superficie de la cámara exactamente lo indicado.
+#[test]
+fn depth_offset_moves_the_surface() {
+    let k = Intrinsics { fx: 212.0, fy: 212.0, cx: 128.0, cy: 96.0 };
+    let depth = vec![1.0f32; W * H];
+    for offset in [0.0f32, 0.02] {
+        let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.01, truncation: 0.04, ..Default::default() });
+        vol.depth_offset = offset;
+        vol.integrate(&DepthFrame {
+            depth: &depth, width: W, height: H, stride: W, confidence: None, min_confidence: 0,
+            intrinsics: k, cam_to_world: Mat4::IDENTITY, color: None,
+        });
+        let m = extract_mesh(&vol, 0.05);
+        let z = m.positions.iter().map(|p| p[2]).sum::<f32>() / m.vertex_count() as f32;
+        assert!((z - 1.0 - offset).abs() < 5e-4, "{z}");
+    }
+}
+
 #[test]
 fn tsdf_save_load_roundtrip() {
     let vol = scan(0.01);

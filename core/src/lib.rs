@@ -14,6 +14,7 @@ pub mod camera;
 pub mod colmap;
 pub mod depth_prep;
 pub mod fit_model;
+pub mod geodesy;
 pub mod georef;
 pub mod global_reg;
 pub mod icp;
@@ -26,12 +27,14 @@ pub mod posegraph;
 pub mod raycast;
 pub mod project_fuse;
 pub mod object;
+pub mod plane_check;
 pub mod pointcloud;
 pub mod spatial;
 #[cfg(feature = "splat")]
 pub mod splat;
 #[cfg(feature = "splat")]
 pub mod splat_geometry;
+pub mod splat_merge;
 pub mod splat_ply;
 pub mod surface_nets;
 pub mod tsdf;

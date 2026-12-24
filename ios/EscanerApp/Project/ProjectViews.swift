@@ -131,6 +131,19 @@ final class ProjectController {
         return JornadaRun(jornada: ji, session: session, firstSection: s)
     }
 
+    func hasSplat(_ j: Jornada, _ s: ProjectSection) -> Bool {
+        FileManager.default.fileExists(atPath: ProjectStore.folder(project, j, s).appending(path: "splat.ply").path)
+    }
+    func hasPhotos(_ j: Jornada, _ s: ProjectSection) -> Bool { ScanFolder(url: ProjectStore.folder(project, j, s)).hasDataset }
+
+    /// Une los splats de las secciones ya entrenadas. Devuelve el archivo y cuántas entraron.
+    func mergedSplats() async -> (URL, Int)? {
+        let (p, out) = (project, folder.appending(path: "proyecto_splats.ply"))
+        return await withCheckedContinuation { cont in
+            queue.async { [self] in cont.resume(returning: aligner.mergedSplats(p, to: out).map { (out, $0) }) }
+        }
+    }
+
     func mergedMesh() async -> ScanMesh? {
         let p = project
         return await withCheckedContinuation { cont in
@@ -211,6 +224,9 @@ struct ProjectDetailView: View {
     @State private var scanning: JornadaRun?
     @State private var merged: ScanResult?
     @State private var loading = false
+    @State private var joining = false
+    @State private var splats: URL?
+    @State private var splatNote: String?
 
     var body: some View {
         List {
@@ -221,7 +237,15 @@ struct ProjectDetailView: View {
             }
             ForEach(controller.project.jornadas) { j in
                 Section {
-                    ForEach(j.sections) { s in sectionRow(s) }
+                    ForEach(j.sections) { s in
+                        sectionRow(s)
+                        if controller.hasPhotos(j, s) {
+                            NavigationLink(controller.hasSplat(j, s) ? "Splat de \(s.name): entrenado · repetir" : "Entrenar el splat de \(s.name)") {
+                                SplatTrainView(scanFolder: ProjectStore.folder(controller.project, j, s))
+                            }
+                            .font(.callout)
+                        }
+                    }
                     if j.sections.isEmpty { Text("Sin secciones").foregroundStyle(.secondary) }
                 } header: {
                     Text("Jornada \(j.number) · \(j.date.formatted(date: .abbreviated, time: .shortened))")
@@ -258,6 +282,26 @@ struct ProjectDetailView: View {
                     }
                 }
                 .disabled(controller.project.sectionCount == 0 || loading)
+                if controller.project.jornadas.contains(where: { j in j.placed && j.sections.contains { controller.hasSplat(j, $0) } }) {
+                    Button {
+                        joining = true
+                        Task {
+                            let r = await controller.mergedSplats()
+                            joining = false
+                            splats = r?.0
+                            splatNote = r.map { "\($0.1) de \(controller.project.sectionCount) secciones con splat entrenado" }
+                                ?? "No se pudieron unir: entrena todas las secciones con la misma calidad."
+                        }
+                    } label: {
+                        HStack {
+                            Label("Unir los splats de las secciones", systemImage: "sparkles")
+                            if joining { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(joining)
+                    if let splatNote { Text(splatNote).font(.caption).foregroundStyle(.secondary) }
+                    if let splats { NavigationLink("Ver el proyecto en splats") { SplatViewerScreen(url: splats) } }
+                }
             } footer: {
                 Text("Desde el conjunto se puede georreferenciar con puntos de control y exportar LAS, PLY, OBJ y USDZ.")
             }

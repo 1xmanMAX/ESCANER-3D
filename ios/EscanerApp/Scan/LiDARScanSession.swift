@@ -101,7 +101,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         busy = true
         queue.async { [weak self] in
             guard let self, let scanner = self.scanner else { return }
-            if let enhancer = self.enhancer, let hd = enhancer.enhance(frame) {
+            if let enhancer = self.enhancer, let hd = enhancer.enhance(frame, scene: scanner) {
                 scanner.integrate(frame, enhanced: hd)
             } else {
                 scanner.integrate(frame)
