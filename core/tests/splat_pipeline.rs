@@ -130,16 +130,18 @@ fn degrade(depth: &[f32], frame: usize) -> (Vec<f32>, usize, usize) {
     let mut out = vec![0.0; w * h];
     for y in 0..h {
         for x in 0..w {
+            let z = depth[y * 2 * W + x * 2];
             let (mut sum, mut n) = (0.0, 0);
             for v in (y * 2).saturating_sub(4)..(y * 2 + 6).min(H) {
                 for u in (x * 2).saturating_sub(4)..(x * 2 + 6).min(W) {
-                    if depth[v * W + u] > 0.0 {
+                    // Solo la misma superficie: mezclar la esfera con la pared crea un velo que el LiDAR real no da.
+                    if depth[v * W + u] > 0.0 && (depth[v * W + u] - z).abs() < 0.05 * z {
                         sum += depth[v * W + u];
                         n += 1;
                     }
                 }
             }
-            if depth[y * 2 * W + x * 2] > 0.0 {
+            if z > 0.0 {
                 let (a, b) = (x as f32 / w as f32, y as f32 / h as f32);
                 let field = waves.iter().map(|q| (q[0] * a + q[1] * b + q[2]).sin()).sum::<f32>() / 3f32.sqrt();
                 out[y * w + x] = sum / n as f32 * (1.0 + 0.005 * field) + offset;

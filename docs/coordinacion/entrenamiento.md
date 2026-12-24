@@ -1,5 +1,46 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 12:06 UTC · Resumen para decidir sobre la GPU, y fin del encargo
+
+**Recomendación: no alquilar todavía.** Entrenar mejora en habitaciones simuladas, pero no en fotos reales.
+
+EscDepth nuevo, 1.000 pasos (2.000 habitaciones simuladas, 252×336, ViT congelado, unos 32 min en 4 núcleos):
+
+| Error medio / bordes (mm) | 40 habitaciones nuevas, 252×336 | 36 fotos reales, 252×336 | 36 fotos reales, 756×1008 |
+|---|---|---|---|
+| LiDAR ampliado | 21,4 / 123,8 | 16,3 / 73,8 | 16,2 / 128,6 |
+| Paso 0 (PromptDA + LiDAR) | 17,4 / 88,1 | 17,9 / 79,2 | **14,9 / 114,9** |
+| Entrenado | **12,8 / 56,1** | 16,6 / 75,6 | 15,1 / 115,7 |
+
+Fotos reales: ARKitScenes con el láser alineado al LiDAR y sin TSDF. A 756×1008 el entrenado solo gana al paso 0 en 11 de 36.
+
+- **Se sabe:** aprende y generaliza dentro de lo simulado; reanuda, y exporta con 0,2–0,5 mm de pérdida simulada en fp16.
+- **No se sabe:** si entrenar **con fotos reales** y a 756×1008 supera al paso 0 (aquí solo ha visto habitaciones simuladas a
+  baja resolución, y se evaluó a otra); cuánto se desvía el LiDAR de un iPhone; si el lote 8 cabe en 24 GB.
+- **Horas y coste: sin medir.** No hay ningún tiempo tomado en una GPU, así que no doy estimación.
+- **Orden propuesto:** 1) medida con cinta en el iPhone, que decide si las etiquetas se alinean al LiDAR o al láser;
+  2) si el usuario quiere, una sesión corta de GPU con `lanzar_gpu.sh prueba`, que mide segundos por paso y memoria;
+  3) una etapa 1 corta con datos reales; 4) el entrenamiento completo solo si gana al paso 0 (14,9 / 114,9 mm) en estas fotos.
+
+**Malla desde splats con LiDAR realista** (habitación 480×360, 1.200 pasos; media / p95 en mm):
+
+| | Esfera | Paredes | Tiempo |
+|---|---|---|---|
+| TSDF | **0,90 / 2,15** | **6,14 / 15,36** | — |
+| Splats con guía | 1,23 / 2,91 | 6,87 / 17,43 | 803 s |
+| Splats sin guía | 2,36 / 3,81 | 8,86 / 22,26 | 586 s |
+
+- Se mantiene: malla desde splats desactivada. La diferencia con guía es mucho menor que con LiDAR perfecto.
+- Con guía: PSNR 28,6 dB en vistas nuevas; sin ella, 29,0. La guía sigue desactivada hasta medir un iPhone.
+- La primera ejecución de esta prueba no valía: `degrade()` mezclaba profundidades a través de los contornos y daba errores de
+  más de 10 cm. Corregido en `splat_pipeline.rs`.
+
+**Comprobaciones pedidas:** el relleno por vecino más cercano cambia 0,01 mm (casi no había huecos: 0,04 %). `escdepth_prompt`
+y `make_prompt` siguen las mismas reglas (leído, no comparado con números). Nombres, tamaños y canales no cambian.
+`splat_pipeline` pasa: 4,13 mm sin guía y 3,69 mm con ella.
+
+Paro aquí. Lo siguiente depende de la medida del usuario o de su decisión sobre la GPU.
+
 ## 2026-12-24 10:26 UTC · `combinar.py` con fotos reales: mejora, pero poco, y **no lo llevéis aún a la app**
 
 ARKitScenes, 756×1008, sin entrenar nada. Media de 36 fotos de 12 escenas; σ y `t` los elegí en otras 5 escenas (20 fotos).
