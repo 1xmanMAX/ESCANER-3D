@@ -105,6 +105,17 @@ typedef struct {
 int32_t esc_object_prompts(const EscMesh *object, const EscScanner *scene, const char *dataset_dir,
                            EscPhotoPrompt *out, uint32_t capacity);
 
+// ───────────── Modelos generados con escala real ─────────────
+// Malla desde memoria (calcula normales). NULL si los datos no son válidos.
+EscMesh *esc_mesh_new(const float *positions, const uint8_t *colors, uint32_t vertices, const uint32_t *indices, uint32_t triangles);
+typedef struct {
+    float transform[16];       // modelo → escaneo, column-major (incluye la escala)
+    float scale;
+    float error, second_error; // m; si se parecen, el objeto es simétrico
+} EscModelFit;
+// Ajusta un modelo sin medidas al objeto escaneado (y vertical en ambos). 0 ok, -1 si no encaja.
+int32_t esc_model_fit(const EscMesh *model, const EscMesh *object, EscModelFit *out);
+
 // ───────────── Marcadores AprilTag (tag36h11) como puntos de control ─────────────
 typedef struct EscMarkers EscMarkers;
 typedef struct {

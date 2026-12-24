@@ -13,6 +13,7 @@
 pub mod camera;
 pub mod colmap;
 pub mod depth_prep;
+pub mod fit_model;
 pub mod georef;
 pub mod global_reg;
 pub mod icp;

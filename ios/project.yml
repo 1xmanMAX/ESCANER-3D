@@ -41,6 +41,8 @@ targets:
         CFBundleDisplayName: Escáner 3D
         NSCameraUsageDescription: Se usa la cámara y el LiDAR para escanear objetos y espacios en 3D.
         NSPhotoLibraryUsageDescription: Para importar vídeos y fotos que reconstruir en 3D.
+        NSLocalNetworkUsageDescription: Para conectar con tu servidor de modelos 3D en la red local.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         UIRequiredDeviceCapabilities: [arkit, metal]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

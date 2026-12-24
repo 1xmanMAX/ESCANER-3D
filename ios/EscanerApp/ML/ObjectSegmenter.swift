@@ -69,6 +69,38 @@ enum ObjectSegmenter {
         return made
     }
 
+    /// La foto donde mejor se ve el objeto, con el fondo transparente (para el servidor 3D).
+    static func bestCutout(object: ScanMesh, scan: RustScanner, dataset: URL) throws -> Data {
+        guard let url = Bundle.main.url(forResource: modelName, withExtension: "mlmodelc") else { throw Failure.noModel }
+        let model = try MLModel(contentsOf: url)
+        var prompts = [EscPhotoPrompt](repeating: EscPhotoPrompt(), count: 2000)
+        let total = dataset.path.withCString { esc_object_prompts(object.handle, scan.pointer, $0, &prompts, UInt32(prompts.count)) }
+        // Grande en la imagen y sin tocar los bordes (objeto entero).
+        func score(_ p: EscPhotoPrompt) -> Float {
+            guard p.visible != 0 else { return -1 }
+            let whole = p.min.0 > 5 && p.min.1 > 5 && p.max.0 < Float(p.width) - 6 && p.max.1 < Float(p.height) - 6
+            return (p.max.0 - p.min.0) * (p.max.1 - p.min.1) * (whole ? 1 : 0.2)
+        }
+        guard total > 0, let p = prompts.prefix(Int(total)).max(by: { score($0) < score($1) }), p.visible != 0 else { throw Failure.noPhotos }
+        let name = withUnsafeBytes(of: p.name) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+        let file = dataset.appending(path: "images/\(name)")
+        let ci = CIContext()
+        let s = Float(size) / Float(max(p.width, p.height))
+        let (w, h) = (Int((Float(p.width) * s).rounded()), Int((Float(p.height) * s).rounded()))
+        guard let logits = try predict(model, ci, file, p, s), let photo = CIImage(contentsOf: file) else { throw Failure.noPhotos }
+        var mask = [UInt8](repeating: 0, count: w * h)
+        upsample(logits, to: &mask, w, h)
+        let tmp = FileManager.default.temporaryDirectory.appending(path: "mascara-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try write(mask, w, h, to: tmp)
+        guard let m = CIImage(contentsOf: tmp) else { throw Failure.noPhotos }
+        let small = photo.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / photo.extent.width, y: CGFloat(h) / photo.extent.height))
+        let cut = small.applyingFilter("CIBlendWithMask", parameters: [kCIInputMaskImageKey: m])
+        guard let png = ci.pngRepresentation(of: cut.cropped(to: m.extent), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        else { throw CocoaError(.fileWriteUnknown) }
+        return png
+    }
+
     private static func predict(_ model: MLModel, _ ci: CIContext, _ url: URL, _ p: EscPhotoPrompt, _ s: Float) throws -> [Float]? {
         guard let photo = CIImage(contentsOf: url) else { return nil }
         var buffer: CVPixelBuffer?

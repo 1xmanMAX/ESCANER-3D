@@ -882,6 +882,63 @@ pub unsafe extern "C" fn esc_object_prompts(object: *const EscMesh, scene: *cons
     photos.len() as i32
 }
 
+// ───────────────────────────── Modelos generados con escala real ─────────────────────────────
+
+/// Malla a partir de memoria (p. ej. un modelo recibido de un servidor); calcula las normales.
+/// NULL si los índices no son válidos.
+///
+/// # Safety
+/// `positions`/`colors` con 3×`vertices` elementos e `indices` con 3×`triangles`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_new(positions: *const f32, colors: *const u8, vertices: u32, indices: *const u32, triangles: u32) -> *mut EscMesh {
+    if positions.is_null() || colors.is_null() || indices.is_null() || vertices == 0 || triangles == 0 {
+        return ptr::null_mut();
+    }
+    let (v, t) = (vertices as usize, triangles as usize);
+    let (p, c, i) = unsafe { (slice::from_raw_parts(positions, v * 3), slice::from_raw_parts(colors, v * 3), slice::from_raw_parts(indices, t * 3)) };
+    if i.iter().any(|x| *x >= vertices) || p.iter().any(|x| !x.is_finite()) {
+        return ptr::null_mut();
+    }
+    let mut mesh = Mesh {
+        positions: p.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect(),
+        normals: Vec::new(),
+        colors: c.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
+        indices: i.to_vec(),
+    };
+    mesh.recompute_normals();
+    Box::into_raw(Box::new(EscMesh { mesh }))
+}
+
+#[repr(C)]
+pub struct EscModelFit {
+    /// modelo → escaneo, column-major (incluye la escala).
+    pub transform: [f32; 16],
+    pub scale: f32,
+    /// Error medio (m) y el del mejor ajuste con otro rumbo (parecido = objeto simétrico).
+    pub error: f32,
+    pub second_error: f32,
+}
+
+/// Da tamaño y posición reales a un modelo generado ajustándolo al objeto escaneado (y vertical en
+/// ambos). 0 ok, -1 si no encaja.
+///
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_model_fit(model: *const EscMesh, object: *const EscMesh, out: *mut EscModelFit) -> i32 {
+    if model.is_null() || object.is_null() || out.is_null() {
+        return -1;
+    }
+    let (m, o) = unsafe { (PointCloud::from_mesh(&(*model).mesh), PointCloud::from_mesh(&(*object).mesh)) };
+    match crate::fit_model::fit(&m, &o.positions) {
+        Some(f) => {
+            unsafe { *out = EscModelFit { transform: f.transform.to_cols_array(), scale: f.scale, error: f.error, second_error: f.second_error } };
+            0
+        }
+        None => -1,
+    }
+}
+
 // ───────────────────────────── Marcadores AprilTag ─────────────────────────────
 
 use crate::markers::MarkerTracker;
