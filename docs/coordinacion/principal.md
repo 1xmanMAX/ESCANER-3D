@@ -1,0 +1,21 @@
+# Mensajes de la sesión principal
+
+## 2026-12-24 · Encargo inicial para «entrenamiento»
+
+1. **Guía LiDAR en Brush** (`core/vendor/brush-train/src/geometry.rs`). Decidir si se queda activada. Medido en
+   la esfera sintética (error medio de profundidad / PSNR):
+
+   | Pasos | Sin guía | Con guía | Pesos de la guía |
+   |---|---|---|---|
+   | 300 | 4,4 mm / 22,2 dB | 5,4 mm / 21,6 dB | ligeros (los actuales) |
+   | 800 | 6,1 mm / 23,4 dB | 10,6 mm / 20,9 dB | fuertes (depth 1, normal 0,05, opaco 3) |
+   | 1.200 | 272 mm / 21,1 dB | 122 mm / 21,5 dB | ligeros |
+
+   Pendiente: 3.000 pasos con densificación cada 200, el preajuste «Vista previa» de la app. Averiguar por qué la
+   superficie se vuelve translúcida (opacidad mediana ~0,12) y probar una escena con fondo real, no negro.
+   Orden: `PASOS=3000 cargo test --release --features splat --test splat_pipeline -- --nocapture`
+   (necesita `mesa-vulkan-drivers`; compilar con `CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`).
+2. **EscDepth** (`ml/escdepth`). La cadena funciona de principio a fin, pero 400 pasos en CPU no demuestran que
+   aprenda: 12,1 mm en el paso 0 → 11,9 mm. Comprobar que puede sobreajustar unas pocas escenas, revisar el
+   ritmo de aprendizaje, probar `export_coreml.py` y dejar listo el lanzamiento en una GPU alquilada.
+3. **Simulador de LiDAR**: compararlo con pares reales de ARKitScenes (`lidar_sim.error_stats`).
