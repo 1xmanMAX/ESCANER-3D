@@ -18,15 +18,38 @@ class Export(torch.nn.Module):
         return d, torch.sigmoid(c), n
 
 
+def load(a):
+    m = EscDepth(a.promptda_repo, None, a.height, a.width)
+    if a.ckpt:
+        sd = torch.load(a.ckpt, map_location="cpu", weights_only=True)["ema"]
+        r = m.load_state_dict({k: v for k, v in sd.items() if k != "pos_embed_fixed"}, strict=False)
+        assert set(r.missing_keys) <= {"pos_embed_fixed"} and not r.unexpected_keys, r
+    return m.eval()
+
+
+@torch.no_grad()
+def check_fp16(a, m):
+    """El Neural Engine calcula en media precisión: cuánto cambia la profundidad (en CPU, sin Core ML)."""
+    from data import ProceduralRooms
+    from model import make_prompt
+    half = load(a).half()  # otra instancia: una copia compartiría el embedding posicional
+    rooms = ProceduralRooms(3, a.height, a.width, seed=999, train=False)
+    for i in range(3):
+        b = {k: v[None] for k, v in rooms[i].items() if torch.is_tensor(v)}
+        prompt, med = make_prompt(b["lidar"], b["conf"], b["tsdf"])
+        d32, d16 = (torch.exp(d.float() + med) for d in (m(b["image"], prompt)[0], half(b["image"].half(), prompt.half())[0]))
+        e = (d16 - d32).abs() * 1000
+        print(f"fp16 frente a fp32: medio {e.mean():.2f} mm, p99 {e.flatten()[::7].quantile(0.99):.2f}, máximo {e.max():.1f} (a {d32.mean():.1f} m)")
+        assert torch.isfinite(d16).all() and e.mean() < 5, "fp16 no es fiable con estos pesos"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--promptda-repo", required=True); ap.add_argument("--ckpt"); ap.add_argument("--out", required=True)
     ap.add_argument("--height", type=int, default=756); ap.add_argument("--width", type=int, default=1008)
     a = ap.parse_args()
-    m = EscDepth(a.promptda_repo, None, a.height, a.width)
-    if a.ckpt:
-        sd = torch.load(a.ckpt, map_location="cpu", weights_only=True)["ema"]
-        m.load_state_dict({k: v for k, v in sd.items() if k != "pos_embed_fixed"}, strict=False)
+    m = load(a)
+    check_fp16(a, m)
     ex = Export(m).eval()
     img, prm = torch.rand(1, 3, a.height, a.width), torch.zeros(1, PROMPT_CHANNELS, 192, 256)
     with torch.no_grad():

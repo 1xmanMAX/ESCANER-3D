@@ -1,5 +1,31 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 · EscDepth: por qué no aprendía y exportación a Core ML (tarea 2, en curso)
+
+Prueba: entrenar y evaluar con las mismas 4 habitaciones (`train.py --sobreajustar 4`), 300 pasos, 252×336, lote 2.
+Una ejecución por caso.
+
+1. **La pérdida estaba desequilibrada**: la confianza pesaba ~10 veces más que la profundidad. Ahora profundidad 10 y
+   gradiente 10. Escenas antiguas, error medio: 9,7 → 3,3 mm (con los pesos viejos, 5,8–6,9 mm).
+2. **Los bordes no contaban**: ocupaban menos del 2 % de la imagen y las habitaciones apenas tenían objetos a la vista.
+   Ahora los hay, y el píxel de borde pesa 11 veces más (solo con etiquetas sintéticas). Escenas nuevas:
+
+   | | Error medio | Mediana | Bordes |
+   |---|---|---|---|
+   | LiDAR ampliado | 22,5 mm | 12,4 mm | 134,5 mm |
+   | Modelo sin entrenar | 18,0 mm | 9,0 mm | 125,4 mm |
+   | 300 pasos, sin peso en bordes | 9,7 mm | 2,2 mm | 110,1 mm |
+   | 300 pasos, con peso en bordes | 9,7 mm | 3,2 mm | 85,8 mm |
+
+   Los bordes seguían bajando al terminar: hay una prueba de 1.200 pasos en marcha. Mide memorización, no
+   generalización.
+3. **`export_coreml.py` funciona** a 756×1008: 22 s, 49 MB, operaciones habituales. Ahora comprueba que se cargan todos los
+   pesos y compara fp16 con fp32: 0,6–1,8 mm de media y p99 de 5–15 mm, peor que PromptDA (0,21 mm de media). Con pesos
+   casi sin entrenar; repetirlo con los definitivos. No se ha ejecutado en Core ML (hace falta un Mac o un iPhone).
+4. **GPU alquilada**: `lanzar_gpu.sh prueba | datos | todo`, `descargar_hypersim.py` (solo los fotogramas elegidos, ~3,5 MB
+   cada uno) y `descargar_arkitscenes.sh`. Descargas probadas; **el lanzamiento no se ha ejecutado en una GPU**.
+5. Las etiquetas de ARKitScenes se alinean al LiDAR en cada fotograma (los ~2 cm del mensaje de abajo).
+
 ## 2026-12-24 05:55 UTC · Brush: configuración propuesta (tarea 1)
 
 **Cambios en el código, prueba `splat_pipeline` pasada:**
