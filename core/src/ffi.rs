@@ -957,6 +957,74 @@ pub unsafe extern "C" fn esc_mesh_merge(meshes: *const *const EscMesh, transform
     Box::into_raw(Box::new(EscMesh { mesh: out }))
 }
 
+// ───────────────────────────── Medir y recortar ─────────────────────────────
+
+/// Recorta con una caja girada `yaw` radianes en torno a la vertical. `keep_inside` 0 quita lo de dentro.
+/// NULL si no queda nada.
+///
+/// # Safety
+/// `m` válido; `center` y `half` con 3 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_crop(m: *const EscMesh, center: *const f32, half: *const f32, yaw: f32, keep_inside: u8) -> *mut EscMesh {
+    if m.is_null() || center.is_null() || half.is_null() {
+        return ptr::null_mut();
+    }
+    let v = |p: *const f32| glam::Vec3::from_slice(unsafe { slice::from_raw_parts(p, 3) });
+    let b = crate::edit::CropBox { center: v(center), half: v(half), yaw };
+    let mesh = crate::edit::crop(unsafe { &(*m).mesh }, &b, keep_inside != 0);
+    if mesh.indices.is_empty() { ptr::null_mut() } else { Box::into_raw(Box::new(EscMesh { mesh })) }
+}
+
+/// Quita los trozos sueltos menores que `min_fraction` del mayor. Escribe cuántos en `removed`.
+///
+/// # Safety
+/// `m` válido; `removed` NULL o válido.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_remove_loose(m: *const EscMesh, min_fraction: f32, removed: *mut u32) -> *mut EscMesh {
+    if m.is_null() {
+        return ptr::null_mut();
+    }
+    let (mesh, n) = crate::edit::remove_loose_parts(unsafe { &(*m).mesh }, min_fraction);
+    if !removed.is_null() {
+        unsafe { *removed = n as u32 };
+    }
+    if mesh.indices.is_empty() { ptr::null_mut() } else { Box::into_raw(Box::new(EscMesh { mesh })) }
+}
+
+/// Abre una malla PLY exportada por la app. NULL si no lo es.
+///
+/// # Safety
+/// `path` cadena válida.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_load(path: *const c_char) -> *mut EscMesh {
+    if path.is_null() {
+        return ptr::null_mut();
+    }
+    let Ok(p) = (unsafe { CStr::from_ptr(path) }).to_str() else { return ptr::null_mut() };
+    Mesh::read_ply(p).map_or(ptr::null_mut(), |mesh| Box::into_raw(Box::new(EscMesh { mesh })))
+}
+
+#[repr(C)]
+pub struct EscVolume {
+    /// m³ por encima y por debajo del plano horizontal; m² de superficie y de planta.
+    pub above: f64,
+    pub below: f64,
+    pub surface: f64,
+    pub footprint: f64,
+}
+
+/// Volumen entre la malla y el plano horizontal y = `base`.
+///
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_volume(m: *const EscMesh, base: f32, out: *mut EscVolume) {
+    if !m.is_null() && !out.is_null() {
+        let v = crate::edit::volume(unsafe { &(*m).mesh }, base);
+        unsafe { *out = EscVolume { above: v.above, below: v.below, surface: v.surface, footprint: v.footprint } };
+    }
+}
+
 // ───────────────────────────── Aislar un objeto ─────────────────────────────
 
 /// Submalla del objeto tocado, separada de su apoyo. NULL si no es un objeto suelto.

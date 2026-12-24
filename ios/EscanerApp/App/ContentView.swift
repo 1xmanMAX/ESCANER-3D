@@ -81,7 +81,7 @@ extension ScanMode {
     @MainActor var isAvailable: Bool {
         switch self {
         case .lidar, .hybrid: ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
-        case .guided: ObjectCaptureSession.isSupported
+        case .guided: ObjectCaptureFlowView.isSupported
         case .room: RoomCaptureSession.isSupported
         case .photo, .ai: true
         }

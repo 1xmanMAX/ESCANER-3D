@@ -1,11 +1,19 @@
 import RealityKit
 import SwiftUI
 
+#if targetEnvironment(simulator)
+/// Object Capture no existe en el simulador.
+struct ObjectCaptureFlowView: View {
+    static let isSupported = false
+    var body: some View { ContentUnavailableView("No disponible en el simulador", systemImage: "viewfinder") }
+}
+#else
 /// Captura guiada de Apple (RealityKit Object Capture, iOS 17+, iPhone/iPad con LiDAR).
 /// `ObjectCaptureSession` detecta el objeto, guía las pasadas alrededor y guarda fotos HEIC con
 /// profundidad LiDAR, gravedad y máscaras; luego `PhotogrammetrySession` reconstruye en el dispositivo.
 @MainActor
 struct ObjectCaptureFlowView: View {
+    static var isSupported: Bool { ObjectCaptureSession.isSupported }
     @State private var session: ObjectCaptureSession?
     @State private var folder = ScanStorage.newScanFolder(prefix: "objectcapture")
     @State private var reconstructing = false
@@ -103,3 +111,4 @@ struct ObjectCaptureFlowView: View {
         }
     }
 }
+#endif

@@ -116,6 +116,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                     added = true
                 }
             }
+            self.autosave(scanner)
             let blocks = scanner.blockCount
             let mem = Double(scanner.memoryBytes) / 1_048_576
             DispatchQueue.main.async {
@@ -127,6 +128,17 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 self.busy = false
             }
         }
+    }
+
+    private var lastSave = Date()
+
+    /// Guarda el volumen y las poses cada 45 s: si la app se cierra, el escaneo se recupera desde
+    /// «Escaneos» o desde el proyecto. En la cola de fusión.
+    private func autosave(_ scanner: RustScanner) {
+        guard Date().timeIntervalSince(lastSave) > 45 else { return }
+        try? scanner.save(to: folder.appending(path: "tsdf.bin"))
+        _ = try? recorder?.finish()
+        lastSave = Date()
     }
 
     private var highResAvailable: Bool {

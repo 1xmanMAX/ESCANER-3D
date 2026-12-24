@@ -213,7 +213,10 @@ fn sphere_reconstruction_is_accurate() {
     let mut m2 = mesh.clone();
     m2.taubin_smooth(5, 0.5, -0.53);
     m2.write_ply(dir.join("sphere.ply")).unwrap();
+    let back = escaner_core::mesh::Mesh::read_ply(dir.join("sphere.ply")).unwrap();
+    assert!(back.positions == m2.positions && back.indices == m2.indices && back.colors == m2.colors);
     m2.write_obj(dir.join("sphere.obj")).unwrap();
+    assert!(escaner_core::mesh::Mesh::read_ply(dir.join("sphere.obj")).is_err());
     let pc = PointCloud::from_mesh(&mesh).remove_statistical_outliers(16, 2.0);
     pc.write_gaussian_init_ply(dir.join("sphere_gs.ply"), 0.1).unwrap();
     assert!(pc.len() > mesh.vertex_count() * 9 / 10);

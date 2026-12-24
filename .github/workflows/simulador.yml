@@ -1,0 +1,37 @@
+name: Simulador
+on:
+  push:
+    paths: ["ios/**", "core/src/**", "core/include/**", "scripts/**", ".github/workflows/simulador.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sim-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pantallas:
+    name: Abrir todas las pantallas
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - name: Núcleo Rust para el simulador (sin entrenador)
+        env: { CARGO_PROFILE_RELEASE_LTO: "off", SIM_ONLY: "1", NO_SPLAT: "1" }
+        run: ./scripts/build-ios.sh
+      - run: brew install xcodegen
+      - name: Compilar para el simulador
+        working-directory: ios
+        run: |
+          xcodegen
+          set -o pipefail
+          xcodebuild -project Escaner3D.xcodeproj -scheme Escaner3D -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO -IDEBuildingContinueBuildingAfterErrors=YES build 2>&1 \
+            | grep -E "error:|BUILD|Undefined|ld:" | sort -u
+      - name: Capturas
+        run: ./scripts/capturas.sh ios/DerivedData/Build/Products/Debug-iphonesimulator/Escaner3D.app capturas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: capturas, path: capturas, retention-days: 14 }

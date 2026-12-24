@@ -19,6 +19,7 @@ pub mod georef;
 pub mod global_reg;
 pub mod icp;
 pub mod las;
+pub mod edit;
 pub mod ffi;
 pub mod linalg;
 pub mod markers;

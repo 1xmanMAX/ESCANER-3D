@@ -39,6 +39,27 @@ final class ProjectController {
         return (s, url)
     }
 
+    /// Secciones con volumen guardado que no llegaron a registrarse porque la app se cerró escaneando.
+    func interruptedSections() -> [(jornada: Int, section: ProjectSection)] {
+        project.jornadas.indices.flatMap { ji -> [(Int, ProjectSection)] in
+            let j = project.jornadas[ji]
+            guard j.sectionCounter > 0 else { return [] }
+            return (1...j.sectionCounter).compactMap { n in
+                let s = ProjectSection(name: "J\(j.number)·S\(n)", folderName: String(format: "seccion-%02d", n))
+                guard !j.sections.contains(where: { $0.folderName == s.folderName }),
+                      ScanFolder(url: ProjectStore.folder(project, j, s)).hasVolume else { return nil }
+                return (ji, s)
+            }
+        }
+    }
+
+    func recoverInterrupted() async {
+        for (ji, s) in interruptedSections() {
+            let folder = ScanFolder(url: ProjectStore.folder(project, project.jornadas[ji], s))
+            if let mesh = await Task.detached(operation: { folder.loadMesh() }).value { addSection(s, mesh: mesh, jornada: ji) }
+        }
+    }
+
     /// Registra una sección cerrada y recoloca el proyecto en segundo plano.
     func addSection(_ s: ProjectSection, mesh: ScanMesh, jornada ji: Int) {
         project.jornadas[ji].sections.append(s)
@@ -225,6 +246,7 @@ struct ProjectDetailView: View {
     @State private var merged: ScanResult?
     @State private var loading = false
     @State private var joining = false
+    @State private var recovering = false
     @State private var splats: URL?
     @State private var splatNote: String?
 
@@ -234,6 +256,13 @@ struct ProjectDetailView: View {
                 Label("Ajustando el proyecto…", systemImage: "arrow.triangle.2.circlepath")
             } else if !controller.lastNote.isEmpty {
                 Text(controller.lastNote).font(.caption).foregroundStyle(.secondary)
+            }
+            if scanning == nil, !controller.interruptedSections().isEmpty {
+                Button("Recuperar \(controller.interruptedSections().count) sección(es) interrumpida(s)", systemImage: "arrow.counterclockwise") {
+                    recovering = true
+                    Task { await controller.recoverInterrupted(); recovering = false }
+                }
+                .disabled(recovering)
             }
             ForEach(controller.project.jornadas) { j in
                 Section {

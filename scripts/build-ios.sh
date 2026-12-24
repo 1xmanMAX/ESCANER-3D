@@ -11,8 +11,12 @@ export IPHONEOS_DEPLOYMENT_TARGET=17.0
 # NO_SPLAT=1: sin el entrenador Brush (compila en ~1 min; para trabajar en la app).
 FEATURES=(--features splat)
 [ -n "${NO_SPLAT:-}" ] && FEATURES=()
-cargo build --release ${FEATURES[@]+"${FEATURES[@]}"} --target aarch64-apple-ios
-SLICES=(-library target/aarch64-apple-ios/release/libescaner_core.a -headers include)
+SLICES=()
+# SIM_ONLY=1: solo simulador.
+if [ -z "${SIM_ONLY:-}" ]; then
+  cargo build --release ${FEATURES[@]+"${FEATURES[@]}"} --target aarch64-apple-ios
+  SLICES+=(-library target/aarch64-apple-ios/release/libescaner_core.a -headers include)
+fi
 # DEVICE_ONLY=1: solo iPhone (la mitad de tiempo; lo usa la integración continua).
 if [ -z "${DEVICE_ONLY:-}" ]; then
   cargo build --release ${FEATURES[@]+"${FEATURES[@]}"} --target aarch64-apple-ios-sim

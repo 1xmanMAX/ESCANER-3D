@@ -3,7 +3,13 @@ import SwiftUI
 @main
 struct EscanerApp: App {
     var body: some Scene {
-        WindowGroup { ContentView() }
+        WindowGroup {
+            #if DEBUG
+            if let screen = Demo.screen { DemoView(screen: screen) } else { ContentView() }
+            #else
+            ContentView()
+            #endif
+        }
     }
 }
 

@@ -115,6 +115,17 @@ int32_t esc_geo_to_utm(double lat, double lon, uint32_t zone, EscUtm *out);
 // Une los PLY entrenados de cada sección (parts[i].path) en el marco del proyecto. Nº de gaussianas o -1.
 int64_t esc_splat_merge(const EscProjectPart *parts, uint32_t count, const char *out);
 
+// ───────────── Medir y recortar ─────────────
+// Caja girada yaw radianes en torno a la vertical; keep_inside 0 = quitar lo de dentro. NULL si no queda nada.
+EscMesh *esc_mesh_crop(const EscMesh *m, const float center[3], const float half[3], float yaw, uint8_t keep_inside);
+// Quita los trozos sueltos menores que min_fraction del mayor.
+EscMesh *esc_mesh_remove_loose(const EscMesh *m, float min_fraction, uint32_t *removed);
+// Abre una malla PLY exportada por la app. NULL si no lo es.
+EscMesh *esc_mesh_load(const char *path);
+typedef struct { double above, below, surface, footprint; } EscVolume; // m³, m³, m², m²
+// Volumen entre la malla y el plano horizontal y = base.
+void esc_mesh_volume(const EscMesh *m, float base, EscVolume *out);
+
 // ───────────── Aislar un objeto con un toque ─────────────
 // Submalla del objeto tocado, separada de su apoyo. NULL si no es un objeto suelto.
 EscMesh *esc_object_segment(const EscMesh *m, const float tap[3], float voxel_size, float max_radius);

@@ -414,7 +414,15 @@ impl TsdfVolume {
     /// Guarda el volumen (bloques con peso > 0) en formato binario little-endian.
     /// Cabecera: magic, 5×f32 de parámetros, u64 frames, u32 bloques; luego por bloque
     /// 3×i32 coordenada + distancia i16, peso u16, color u32 y peso de color u8 (512 de cada uno).
+    ///
+    /// Escribe aparte y renombra: si la app se cierra a medias queda intacto el guardado anterior.
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let tmp = path.with_extension("tmp");
+        self.write_to(&tmp)?;
+        std::fs::rename(tmp, path)
+    }
+
+    fn write_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         use std::io::Write;
         let mut w = std::io::BufWriter::new(std::fs::File::create(path)?);
         let p = &self.params;

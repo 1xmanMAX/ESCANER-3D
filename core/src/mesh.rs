@@ -112,6 +112,38 @@ impl Mesh {
         w.flush()
     }
 
+    /// Lee una malla escrita por `write_ply` (no es un lector PLY general).
+    pub fn read_ply(path: impl AsRef<Path>) -> io::Result<Self> {
+        let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_owned());
+        let b = std::fs::read(path)?;
+        const END: &[u8] = b"end_header\n";
+        let head = b.windows(END.len()).position(|w| w == END).ok_or_else(|| bad("sin cabecera PLY"))?;
+        let text = std::str::from_utf8(&b[..head]).map_err(|_| bad("cabecera no válida"))?;
+        let count = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)).and_then(|n| n.trim().parse::<usize>().ok());
+        let (Some(v), Some(f)) = (count("element vertex "), count("element face ")) else { return Err(bad("faltan elementos")) };
+        let data = &b[head + END.len()..];
+        if !text.contains("comment ESCANER-3D") || Some(data.len()) != v.checked_mul(27).and_then(|a| a.checked_add(f.checked_mul(13)?)) {
+            return Err(bad("no es una malla de ESCANER-3D"));
+        }
+        let f32s = |c: &[u8]| std::array::from_fn::<f32, 3, _>(|k| f32::from_le_bytes([c[4 * k], c[4 * k + 1], c[4 * k + 2], c[4 * k + 3]]));
+        let mut m = Self::default();
+        for c in data[..v * 27].chunks_exact(27) {
+            m.positions.push(f32s(c));
+            m.normals.push(f32s(&c[12..]));
+            m.colors.push([c[24], c[25], c[26]]);
+        }
+        for c in data[v * 27..].chunks_exact(13) {
+            for k in 0..3 {
+                let i = u32::from_le_bytes([c[1 + 4 * k], c[2 + 4 * k], c[3 + 4 * k], c[4 + 4 * k]]);
+                if c[0] != 3 || i as usize >= v {
+                    return Err(bad("índice fuera de rango"));
+                }
+                m.indices.push(i);
+            }
+        }
+        Ok(m)
+    }
+
     /// OBJ con color por vértice (extensión `v x y z r g b`, compatible con Blender/MeshLab).
     pub fn write_obj(&self, path: impl AsRef<Path>) -> io::Result<()> {
         let mut w = BufWriter::new(File::create(path)?);
