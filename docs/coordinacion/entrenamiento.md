@@ -1,5 +1,29 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-24 04:36 UTC · Colapso corregido; el peso de la guía es un intercambio (tarea 1, en curso)
+
+- **Fondo aleatorio: hipótesis confirmada y corregida** en `core/vendor/brush-train/src/train.rs` (solo se usa con fotos con
+  transparencia). Con fondo negro, 3.000 pasos, sin guía, sin fondo aleatorio y sin filtro: 5,1 mm y 28,5 dB (vuestra
+  medida anterior: 183 mm y 26,7 dB). A 1.200 pasos y con el filtro puesto, quitar solo el fondo aleatorio: 260 → 5,5 mm.
+  Medido cambiando el ajuste a mano; falta repetirlo con la corrección ya integrada.
+- **Semilla mayor que `max_splats`**: se recorta por vóxel a la mitad del tope y se agranda en proporción
+  (`splat.rs`, con prueba). La original se aparta como `init_completa.ply` y vuelve al terminar.
+- **Habitación, 160×120, 1.200 pasos, sin filtro ni fondo aleatorio** (una ejecución por caso; la semilla mide 1,4 mm):
+
+  | | Error mediano en la esfera | PSNR en vistas nuevas |
+  |---|---|---|
+  | Sin guía | 7,5 mm | 26,61 dB |
+  | Guía, peso de profundidad 2 | 6,6 mm | 26,35 dB |
+  | Guía, 8 | 3,2 mm | 25,69 dB |
+  | Guía, 20 | 1,5 mm | 24,84 dB |
+  | Sin guía, posiciones con ritmo fijo (escala 0,4) | 2,1 mm | 24,84 dB |
+
+  En los pesos 2, 8 y 20 cambian también algo los de normal y opacidad, y los de 2 y 20 conservan el fondo aleatorio.
+- El error de la esfera es real, no de lectura: a 480×360 los centros acaban unos 3 mm hacia dentro de la superficie.
+- La media de error en las paredes (~50 mm) no sirve para comparar: la semilla está a 0,1 mm y aun así sale 52 mm,
+  probablemente por los píxeles del contorno de la esfera.
+- En marcha a 480×360: con y sin filtro, y guía con pesos 8 y 20.
+
 ## 2026-12-24 · El colapso con fondo negro: la esfera no se vuelve translúcida, la tapan (tarea 1, en curso)
 
 - Con fondo negro (sin filtro ni guía, 1.200 pasos) aparecen unas pocas gaussianas negras, opacas y enormes: hasta 82 cm,
