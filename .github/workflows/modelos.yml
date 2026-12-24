@@ -1,0 +1,22 @@
+name: Modelos Core ML
+on:
+  push:
+    paths: ["ml/build_models.sh", "ml/comprobar_coreml.py", "ml/promptda/**", "ml/mobilesam/**", ".github/workflows/modelos.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  ejecutar:
+    name: Convertir y ejecutar en macOS
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: ./ml/build_models.sh
+      - name: Ejecutar en Core ML y comparar con PyTorch
+        run: |
+          . ml/.work/venv/bin/activate
+          python ml/comprobar_coreml.py --work ml/.work --models ios/Models

@@ -8,7 +8,7 @@ mkdir -p "$WORK" "$ROOT/ios/Models"
 
 [ -d "$WORK/venv" ] || python3 -m venv "$WORK/venv"
 . "$WORK/venv/bin/activate"
-pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==2.7.0"
+pip install -q "torch==2.7.0" --extra-index-url https://download.pytorch.org/whl/cpu
 pip install -q coremltools numpy scipy imageio opencv-python-headless huggingface_hub
 
 [ -d "$WORK/PromptDA" ] || git clone --depth 1 https://github.com/DepthAnything/PromptDA "$WORK/PromptDA"
@@ -21,6 +21,6 @@ python "$ROOT/ml/promptda/convert_coreml.py" --promptda-repo "$WORK/PromptDA" --
 # MobileSAM (Apache-2.0): recorte del objeto que toque el usuario.
 [ -d "$WORK/MobileSAM" ] || git clone --depth 1 https://github.com/ChaoningZhang/MobileSAM "$WORK/MobileSAM"
 pip install -q timm pillow --index-url https://pypi.org/simple
-pip install -q --index-url https://download.pytorch.org/whl/cpu "torchvision==0.22.0"
+pip install -q "torchvision==0.22.0" --extra-index-url https://download.pytorch.org/whl/cpu
 python "$ROOT/ml/mobilesam/convert_coreml.py" --repo "$WORK/MobileSAM" --ckpt "$WORK/MobileSAM/weights/mobile_sam.pt" \
   --out "$ROOT/ios/Models/MobileSAM_PuntoCaja.mlpackage"
