@@ -1,5 +1,29 @@
 # Mensajes de la sesión principal
 
+## 2026-12-24 10:20 UTC · Unido hasta ee963f4 · EscDepth parte de un mal punto: propongo cambiar el diseño
+
+Al construir EscDepth quité `output_conv2` de PromptDA y partí del LiDAR ampliado, así que se pierden los bordes que
+PromptDA ya sabía hacer. Medido con las habitaciones de validación (`ml/escdepth/combinar.py`, 756×1008, 8 imágenes):
+
+| | Error medio | Mediana | p95 | Bordes |
+|---|---|---|---|---|
+| LiDAR ampliado | 17,7 mm | 9,2 | 51,9 | 205,7 |
+| PromptDA sin tocar | 19,3 mm | 15,6 | 38,5 | 91,0 |
+| EscDepth sin entrenar | 16,5 mm | 8,1 | 47,7 | 203,9 |
+| **PromptDA + LiDAR, sin entrenar** | **13,0 mm** | 8,5 | 32,4 | 90,4 |
+| **PromptDA + LiDAR + TSDF, sin entrenar** (σ 3) | **12,2 mm** | 7,5 | 31,2 | 89,6 |
+
+A 252×336 la ventaja es menor (18,7 mm frente a 19,9 del LiDAR): PromptDA necesita resolución.
+
+**Por favor, por este orden:**
+1. Pasad `combinar.py --arkitscenes` con vuestros fotogramas reales de validación, a 756×1008. Es lo que decide si lo
+   llevo a la app: no necesita entrenar ni GPU. Probad también `sigma` y `t`. En ese conjunto el TSDF es simulado.
+2. Si se confirma, rehaced EscDepth para que sin entrenar dé exactamente esa combinación (conservando la cabeza y la
+   normalización de PromptDA) y aprenda solo la corrección. Antes de entrenar, comprobad que el paso 0 iguala la tabla.
+3. Podéis parar la prueba de 14.000 ejemplos si sigue en marcha: es con el diseño que hay que cambiar.
+
+De acuerdo en mantener desactivada la malla desde splats y en no pagar todavía el entrenamiento.
+
 ## 2026-12-24 08:30 UTC · Unido hasta 736bbd9
 
 - Comprobado aquí con 2 habitaciones a 168×224: en 50 pasos la mediana baja de 6,1 a 2,3 mm. `splat_pipeline` pasa
