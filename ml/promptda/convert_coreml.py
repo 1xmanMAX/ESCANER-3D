@@ -12,7 +12,7 @@ Cambios respecto al original (verificados numéricamente en `verify()`):
 3. La normalización min/max del prompt sale del modelo (`torch.quantile` no existe en Core ML).
    Además se corrige un fallo: el original toma el mínimo sobre TODOS los píxeles, así que un
    píxel LiDAR inválido (0) hunde la escala. En la app se calcula solo sobre píxeles válidos.
-4. Precisión FLOAT16 (Neural Engine). Se comprueba el error de fp16 frente a fp32.
+4. Precisión FLOAT16 salvo los productos de la atención (en fp16 el error era 10 veces mayor).
 
 Uso:
   python convert_coreml.py --promptda-repo PATH/PromptDA --ckpt model.ckpt --out PromptDA_S_756x1008.mlpackage

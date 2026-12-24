@@ -34,7 +34,8 @@ final class DepthEnhancer {
         }.first
         guard let (kind, url) = found else { return nil }
         let cfg = MLModelConfiguration()
-        cfg.computeUnits = .cpuAndNeuralEngine
+        // La atención va en fp32, que el Neural Engine no hace: dejar que Core ML use también la GPU.
+        cfg.computeUnits = .all
         guard let m = try? MLModel(contentsOf: url, configuration: cfg),
               let p = try? MLMultiArray(shape: [1, kind == .escDepth ? 5 : 1, 192, 256], dataType: .float32) else { return nil }
         self.kind = kind

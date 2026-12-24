@@ -35,9 +35,15 @@ enum Demo {
                 let ray = SIMD3<Float>((Float(p % w) + 0.5 - k.cx) / k.fx, (Float(p / w) + 0.5 - k.cy) / k.fy, 1)
                 let d = x * ray.x + y * ray.y + z * ray.z
                 var t = d.y < 0 ? -eye.y / d.y : Float.infinity
-                let q = eye + d * t
-                var c: SIMD3<Float> = (Int(floor(q.x * 3)) + Int(floor(q.z * 3))) % 2 == 0 ? [205, 200, 190] : [170, 165, 155]
-                if abs(q.x) > 1.5 || abs(q.z) > 1.5 { t = .infinity }
+                var c = SIMD3<Float>.zero
+                if t.isFinite {
+                    let q = eye + d * t
+                    if abs(q.x) > 1.5 || abs(q.z) > 1.5 {
+                        t = .infinity
+                    } else {
+                        c = (Int(floor(q.x * 3)) + Int(floor(q.z * 3))) % 2 == 0 ? [205, 200, 190] : [170, 165, 155]
+                    }
+                }
                 for (lo, hi, col) in boxes {
                     let t0 = (lo - eye) / d, t1 = (hi - eye) / d
                     let near = simd_min(t0, t1).max(), far = simd_max(t0, t1).min()

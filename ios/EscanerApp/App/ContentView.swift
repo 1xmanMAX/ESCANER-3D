@@ -46,7 +46,7 @@ struct ContentView: View {
                     Picker("Resolución de vóxel", selection: $settings.quality) {
                         ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
                     }
-                    Toggle("Profundidad IA (PromptDA, Neural Engine)", isOn: $settings.aiDepth)
+                    Toggle("Profundidad IA (PromptDA)", isOn: $settings.aiDepth)
                 } header: { Text("Calidad") } footer: {
                     Text("PromptDA combina la foto con el LiDAR y da profundidad métrica a 1008×756 (el LiDAR solo da 256×192): bordes y detalles finos mucho más precisos, a menor frecuencia de fusión.")
                 }

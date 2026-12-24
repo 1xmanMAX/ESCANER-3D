@@ -58,7 +58,7 @@ def main():
         inputs=[ct.ImageType(name="image", shape=img.shape, scale=1 / 255.0, color_layout=ct.colorlayout.RGB),
                 ct.TensorType(name="prompt", shape=prm.shape)],
         outputs=[ct.TensorType(name=n) for n in ("log_depth", "confidence", "normal")],
-        minimum_deployment_target=ct.target.iOS17, compute_precision=ct.precision.FLOAT16, convert_to="mlprogram")
+        minimum_deployment_target=ct.target.iOS17, compute_precision=ct.transform.FP16ComputePrecision(op_selector=lambda op: op.op_type != "matmul"), convert_to="mlprogram")
     ml.short_description = "EscDepth: log-profundidad relativa a la mediana del LiDAR, confianza [0,1] y normal (OpenCV)"
     ml.save(a.out)
     print("guardado", a.out)
