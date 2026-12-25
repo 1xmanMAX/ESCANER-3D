@@ -1,13 +1,13 @@
 //! Laboratorio: repite escaneos grabados (`datos-N.escrec`) con muchas configuraciones y dice cuál es mejor sin saber la verdad.
 //!
 //!   cargo run --release --example laboratorio -- ESCANEO [ESCANEO …] [--salida DIR] [--ia DIR] [--fotos N]
-//!       [--config "nombre:voxel=0.005,objeto=1,pose=0.01"]…
+//!       [--config "nombre:voxel=0.005,objeto=1,prior=0.01"]…
 //!   cargo run --release --example laboratorio -- sintetico DIR          graba escenas inventadas
 //!   cargo run --release --example laboratorio -- validar [escena] [deriva mm] [semilla]   compara las notas con el error real
 //!
 //! Un ESCANEO es su carpeta o sus ficheros `.escrec`; los de una misma carpeta con nombre `datos-N` son partes del mismo.
-//! Claves de --config: voxel, objeto, paredes, cerca, pose (0 = sin refinar), conf (baja/media/alta), voladores, borrar, alcance, ia,
-//! alinear_ia, suaviza. **Lo que escribe sale de la casa del usuario: nunca al repositorio.** Explicación en docs/coordinacion/laboratorio.md.
+//! Claves de --config: voxel, objeto, caras (`two_sided`), cerca (`nearer`), refina (0/1), prior, inercia, conf (baja/media/alta),
+//! voladores, borrar, alcance, ia, alinear_ia, suaviza. **Lo que escribe sale de la casa del usuario: nunca al repositorio.** Explicación en docs/coordinacion/laboratorio.md.
 mod sintetico;
 
 use escaner_core::colmap::Photo;
@@ -16,7 +16,7 @@ use escaner_core::glb::jpeg;
 use escaner_core::grabacion::{Grabacion, Lidar, lee_npy};
 use escaner_core::mesh::Mesh;
 use escaner_core::notas::{self, Apartado, NotaForma, NotaLidar, TOPE, Zona};
-use escaner_core::pose_refine::PoseRefiner;
+use escaner_core::pose_refine::{PoseRefiner, RefineOptions};
 use escaner_core::spatial::HashGrid;
 use escaner_core::surface_nets::extract_mesh;
 use escaner_core::textura::{Imagen, Informe, Opciones, lee_jpeg_bytes, poses_alineadas, texturiza};
@@ -34,17 +34,23 @@ struct Config {
     nombre: String,
     voxel: f32,
     fusion: FusionOptions,
-    pose: f32,
+    /// `None` = fundir con la pose de ARKit.
+    pose: Option<RefineOptions>,
     alcance: f32,
     ia: bool,
     alinear_ia: bool,
     suaviza: usize,
 }
 
+/// Ajustes de la app para objetos o para espacios (`esc_refiner_integrate`).
+fn modo(objeto: bool) -> (FusionOptions, RefineOptions) {
+    if objeto { (FusionOptions::object(), RefineOptions::object()) } else { (FusionOptions::default(), RefineOptions::default()) }
+}
+
 impl Config {
     fn nueva(nombre: &str, voxel: f32, objeto: bool) -> Self {
-        let fusion = if objeto { FusionOptions::object() } else { FusionOptions::default() };
-        Self { nombre: nombre.into(), voxel, fusion, pose: 0.0, alcance: 4.0, ia: false, alinear_ia: true, suaviza: 3 }
+        let (fusion, pose) = modo(objeto);
+        Self { nombre: nombre.into(), voxel, fusion, pose: Some(pose), alcance: 4.0, ia: false, alinear_ia: true, suaviza: 3 }
     }
 
     /// `nombre:clave=valor,…` sobre `base`.
@@ -56,10 +62,16 @@ impl Config {
             let n = || v.parse::<f32>().ok().filter(|x| x.is_finite()).ok_or(format!("«{kv}»: número no válido"));
             match k.trim() {
                 "voxel" => c.voxel = n()?,
-                "objeto" => (c.fusion.thin_walls, c.fusion.nearer_wins) = (n()? != 0.0, n()? != 0.0),
-                "paredes" => c.fusion.thin_walls = n()? != 0.0,
-                "cerca" => c.fusion.nearer_wins = n()? != 0.0,
-                "pose" => c.pose = n()?,
+                "objeto" => {
+                    let (f, p) = modo(n()? != 0.0);
+                    (c.fusion.two_sided, c.fusion.nearer) = (f.two_sided, f.nearer);
+                    if let Some(q) = &mut c.pose { q.balance = p.balance }
+                }
+                "caras" => c.fusion.two_sided = n()?,
+                "cerca" => c.fusion.nearer = n()?,
+                "refina" => c.pose = (n()? != 0.0).then(|| modo(c.fusion.two_sided > 0.0).1),
+                "prior" => c.pose.get_or_insert(modo(c.fusion.two_sided > 0.0).1).prior = n()?,
+                "inercia" => c.pose.get_or_insert(modo(c.fusion.two_sided > 0.0).1).inertia = n()?,
                 "voladores" => c.fusion.drop_flying = n()? != 0.0,
                 "borrar" => c.fusion.carve = n()? as u32,
                 "alcance" => c.alcance = n()?,
@@ -82,24 +94,26 @@ fn lista(g: &Grabacion, ia: bool) -> Vec<Config> {
     let voxel = g.inicio.numero("voxel").map_or(0.01, |v| v as f32).clamp(0.001, 0.05);
     // En modo objeto la app no funde más allá de 1,5 m (LiDARScanSession.swift).
     let objeto = g.inicio.si("objeto");
-    let app = Config { alcance: if objeto { 1.5 } else { 4.0 }, ..Config::nueva("app", voxel, objeto) };
+    let mut app = Config { alcance: if objeto { 1.5 } else { 4.0 }, ..Config::nueva("app", voxel, objeto) };
+    if g.inicio.texto("modo") == Some("quick") {
+        app.pose = None; // el escaneo rápido no corrige la pose
+    }
     let con = |s: &str| Config::lee(s, &app).unwrap();
     let mut l = vec![app.clone()];
     l.extend([
         "espacio 10 mm:voxel=0.01,objeto=0", "espacio 5 mm:voxel=0.005,objeto=0", "objeto 5 mm:voxel=0.005,objeto=1", "objeto 3 mm:voxel=0.003,objeto=1",
-        "app + pose 0.1:pose=0.1", "app + pose 0.03:pose=0.03", "app + pose 0.01:pose=0.01", "app + pose 0.003:pose=0.003",
-        "objeto 3 mm + pose 0.01:voxel=0.003,objeto=1,pose=0.01", "espacio 5 mm + pose 0.01:voxel=0.005,objeto=0,pose=0.01",
+        "app sin refinar:refina=0", "app prior 0:prior=0", "app prior 0.03:prior=0.03", "app inercia 0:inercia=0", "app inercia 4:inercia=4",
+        "app una cara:caras=0", "app sin preferir lo cercano:cerca=0",
         "app con voladores:voladores=0", "app sin borrar:borrar=0", "app conf 0.25/0.6/1:conf=0.25/0.6/1", "app solo conf alta:conf=0/0/1",
         "app alcance 4 m:alcance=4", "app alcance 2 m:alcance=2", "app alcance 1 m:alcance=1",
     ].map(con));
     if ia {
-        l.extend(["app + IA:ia=1", "app + IA sin alinear:ia=1,alinear_ia=0", "app + IA + pose 0.01:ia=1,pose=0.01"].map(con));
+        l.extend(["app + IA:ia=1", "app + IA sin alinear:ia=1,alinear_ia=0", "app + IA sin refinar:ia=1,refina=0"].map(con));
     }
-    // La propia app ya es una de las cuatro primeras: no repetirla.
-    let repe = l.iter().skip(1).position(|c| c.voxel == app.voxel && format!("{:?}", c.fusion) == format!("{:?}", app.fusion) && c.pose == 0.0 && c.alcance == app.alcance && !c.ia);
-    if let Some(i) = repe {
-        l[0].nombre = format!("app = {}", l.remove(i + 1).nombre);
-    }
+    // Fuera las que en este modo son la propia app.
+    let igual = |c: &Config| format!("{:?}", Config { nombre: String::new(), ..c.clone() });
+    let de_app = igual(&app);
+    l.retain(|c| c.nombre == "app" || igual(c) != de_app);
     l
 }
 
@@ -144,8 +158,7 @@ struct Resultado {
 fn funde(g: &Grabacion, ia: Option<&Ia>, c: &Config, aparta: bool) -> Resultado {
     let mut v = TsdfVolume::new(TsdfParams { voxel_size: c.voxel, truncation: (4.0 * c.voxel).max(0.015), min_depth: 0.15, max_depth: c.alcance, max_weight: 128.0 });
     v.options = c.fusion;
-    let mut r = PoseRefiner::default();
-    r.options.prior = c.pose;
+    let mut r = PoseRefiner { options: c.pose.unwrap_or_default(), ..Default::default() };
     let (mut correcciones, mut t) = (Vec::with_capacity(g.lidar.len()), 0.0);
     for (i, f) in g.lidar.iter().enumerate() {
         if aparta && i % APARTA == APARTA / 2 {
@@ -163,8 +176,10 @@ fn funde(g: &Grabacion, ia: Option<&Ia>, c: &Config, aparta: bool) -> Resultado 
             depth, width: w, height: h, stride: w, confidence: Some((conf, w)), min_confidence: 1,
             intrinsics: f.k.scaled(w as f32 / f.w as f32, h as f32 / f.h as f32), cam_to_world: f.cam_to_world, color: None,
         };
-        if c.pose > 0.0 {
-            df.cam_to_world = r.refine(&v, &df).0;
+        if c.pose.is_some() {
+            // Como en la app: se compara el LiDAR aunque se funda la red.
+            let l = DepthFrame { depth: &f.depth, width: f.w, height: f.h, stride: f.w, confidence: Some((&f.conf, f.w)), min_confidence: 1, intrinsics: f.k, cam_to_world: f.cam_to_world, color: None };
+            df.cam_to_world = r.refine(&v, &l).0;
         }
         v.integrate(&df);
         t += t0.elapsed().as_secs_f32();
@@ -384,7 +399,7 @@ fn laboratorio(a: &mut Vec<String>) -> Result<(), String> {
 
 /// Lo que la nota sola no cuenta.
 fn avisos(f: &[Fila]) {
-    let app = f.iter().find(|x| x.c.nombre.starts_with("app") && !x.c.nombre.contains('+')).unwrap_or(&f[0]);
+    let app = f.iter().find(|x| x.c.nombre == "app").unwrap_or(&f[0]);
     let m = &f[0];
     if let Some(s) = f.get(1).filter(|s| nota(s) - nota(m) < 0.03 * nota(m)) {
         println!("  aviso: «{}» queda a menos del 3 %: es un empate", s.c.nombre);

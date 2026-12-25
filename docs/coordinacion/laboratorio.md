@@ -50,6 +50,8 @@ LiDAR tampoco mide. Con `--ia` hay además un sesgo: el juez es el LiDAR, así q
 
 ## Comprobación con verdad conocida
 
+> Medida con el núcleo anterior a la unión con la principal. Se está repitiendo con el nuevo modo objeto y el refinado de pose.
+
 Balde (el de `examples/balde.rs`), mesa con objetos, portátil y rincón de una habitación. 200 fotogramas, ruido suave por zonas, parte fija del
 sensor, píxeles voladores, confianza y deriva de 5, 10 o 20 mm. 16 configuraciones en cada caso. «Orden» es la correlación de
 Spearman entre la nota y el error real: 1 = mismo orden. Error real en mm, en los dos sentidos y con el mismo tope.
