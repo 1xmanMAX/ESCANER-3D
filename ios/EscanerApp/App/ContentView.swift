@@ -69,7 +69,7 @@ struct ContentView: View {
                         .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
                     NavigationLink("Prueba de velocidad") { Lazy { SpeedTestView() } }
                     NavigationLink("Ajustes de IA") { Lazy { AISettingsView() } }
-                    NavigationLink("Licencias") { Lazy { LicensesView() } }
+                    NavigationLink("Acerca de y licencias") { Lazy { LicensesView() } }
                     NavigationLink("Escaneos guardados") { Lazy { ScanLibraryView() } }
                 }
             }

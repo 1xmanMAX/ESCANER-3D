@@ -2,6 +2,10 @@ import SwiftUI
 
 /// Proyectos abiertos que lleva la app.
 struct LicensesView: View {
+    static let version: String = {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }()
     private let items = [
         ("PromptDA (Depth Anything)", "Apache-2.0"), ("MobileSAM", "Apache-2.0"), ("Brush", "Apache-2.0"), ("Burn, wgpu, glam, rayon", "MIT / Apache-2.0"),
         ("kornia-apriltag", "Apache-2.0"), ("zune-jpeg", "MIT / Apache-2.0 / Zlib"), ("jpeg-encoder", "MIT / Apache-2.0 e IJG"),
@@ -12,7 +16,23 @@ struct LicensesView: View {
                 // Aviso que exige la licencia IJG.
                 Text("This software is based in part on the work of the Independent JPEG Group.")
             }
+            Section("Textos completos") {
+                ForEach([("Apache-2.0", "Apache-2.0"), ("MIT", "MIT"), ("Todas las bibliotecas de Rust", "Dependencias")], id: \.1) { title, file in
+                    NavigationLink(title) { Lazy { LicenseText(file: file).navigationTitle(title) } }
+                }
+            }
+            Section { LabeledContent("Versión", value: Self.version) }
         }
-        .navigationTitle("Licencias")
+        .navigationTitle("Acerca de y licencias")
+    }
+}
+
+private struct LicenseText: View {
+    let file: String
+    var body: some View {
+        // Por líneas: el listado de bibliotecas es largo.
+        let text = Bundle.main.url(forResource: file, withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "No disponible"
+        List(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { Text($0.element).font(.caption.monospaced()).listRowSeparator(.hidden) }
+            .listStyle(.plain)
     }
 }

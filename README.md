@@ -2,7 +2,10 @@
 
 App de iPhone para escaneo 3D de alta precisión, con procesamiento local en Rust + Metal.
 
-**Modos:** LiDAR (fusión TSDF en tiempo real) · Captura guiada (Object Capture de Apple) ·
+**Descargar:** el `.ipa` está en [Releases](https://github.com/1xmanmax/escaner-3d/releases). No está en la App Store: se instala con
+AltStore, SideStore o Sideloadly y un Apple ID (con uno gratuito hay que renovar la firma cada 7 días). Cambios: [CAMBIOS.md](CAMBIOS.md).
+
+**Modos:** Escaneo rápido (12 s de vídeo → Gaussian Splat) · LiDAR (fusión TSDF en tiempo real, con las fotos sobre el modelo) · Captura guiada (Object Capture de Apple) ·
 Habitación (RoomPlan) · Fotos/Vídeo (fotogrametría en el dispositivo) ·
 LiDAR + Fotos (geometría métrica + fotogramas con pose → Gaussian Splatting entrenado en el iPhone con Brush) · IA (una foto →
 vistas desde varios ángulos con Gemini → reconstrucción).
@@ -18,6 +21,7 @@ core/            Núcleo Rust: TSDF disperso, Surface Nets, nube de puntos, expo
 ios/             App SwiftUI (ARKit, RealityKit, Metal, SceneKit) — proyecto XcodeGen
 scripts/         build-ios.sh → EscanerCore.xcframework
 ml/              Modelos: PromptDA, MobileSAM, EscDepth (propio) y servidor 3D
+pruebas/         Escaneo virtual: error en mm contra modelos 3D conocidos
 docs/            Arquitectura, análisis de ~60 proyectos y marcadores imprimibles
 ```
 

@@ -1,0 +1,32 @@
+# Cambios
+
+## 0.9.0
+
+Primera versión publicada. **Es una beta:** compila, pasa las pruebas y abre todas sus pantallas en el simulador, pero este `.ipa` no se ha
+probado todavía en un iPhone.
+
+**Instalar:** hace falta iOS 17 y, para los modos con LiDAR, un iPhone o iPad Pro. Descarga el `.ipa` y ábrelo con Sideloadly, AltStore o
+SideStore usando tu Apple ID. Después, en el iPhone: Ajustes → General → VPN y gestión de dispositivos → confiar, y Privacidad y seguridad →
+Modo de desarrollador. Con un Apple ID gratuito hay que renovar la firma cada 7 días.
+
+**Escanear**
+- Escaneo rápido: 12 segundos de grabación, aunque sea solo de frente, y se ve cómo mejora la escena.
+- LiDAR en tiempo real, con profundidad por IA (foto + LiDAR) y modelos distintos para objetos y espacios.
+- LiDAR + fotos para Gaussian Splatting, captura guiada de Apple, habitaciones, fotos o vídeo, y generación con IA.
+- Proyectos por secciones y jornadas, puntos de control, marcadores imprimibles y exportación LAS georreferenciada.
+- Consejos al escanear, y recuperación del escaneo si la app se cierra.
+
+**Resultado**
+- Las fotos se pegan solas sobre el modelo.
+- Superficies planas más rectas y archivos más ligeros; se comparte en USDZ y GLB, además de OBJ, PLY y LAS.
+- Medir distancias, áreas y volúmenes; recortar; ver la nube de puntos.
+
+**Respecto a las versiones de prueba**
+- Corregido el bloqueo al entrar en LiDAR y el enfoque que se quedaba fijo al abrir la cámara.
+- Más precisión, menos superficies falsas y menos huecos (docs/coordinacion/precision.md).
+@@AGENTES@@
+
+**Límites conocidos**
+- Las piezas de menos de 5 cm, como patas de silla, salen incompletas. Las pantallas brillantes y lo muy oscuro dejan huecos.
+- Velocidad, calor y memoria sin medir en el iPhone: hay una «Prueba de velocidad» en la app.
+- La generación con IA necesita tu clave de Gemini; el servidor 3D propio es opcional y su motor no se ha probado.

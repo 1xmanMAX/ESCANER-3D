@@ -2,6 +2,10 @@ name: IPA para instalar
 # App completa (entrenador + modelos) sin firmar: AltStore, SideStore o Sideloadly la firman con el Apple ID del usuario.
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Publicar como versión (p. ej. 0.9.0); vacío = solo generar el archivo"
+        default: ""
   push:
     branches: [claude/admiring-babbage-4kjctf] # las demás ramas solo pasan CI: macOS admite pocos a la vez
     paths: [".github/workflows/ipa.yml"]
@@ -11,6 +15,8 @@ permissions:
 jobs:
   ipa:
     runs-on: macos-15
+    permissions:
+      contents: write # solo para publicar la versión
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +38,9 @@ jobs:
       - run: brew install xcodegen
       - name: Compilar y empaquetar
         working-directory: ios
+        env: { VERSION: "${{ inputs.version }}" }
         run: |
+          [ -z "$VERSION" ] || grep -q "MARKETING_VERSION: \"$VERSION\"" project.yml
           xcodegen
           set -o pipefail
           xcodebuild -project Escaner3D.xcodeproj -scheme Escaner3D -configuration Release \
@@ -48,3 +56,14 @@ jobs:
           ls -la Escaner3D.ipa
       - uses: actions/upload-artifact@v4
         with: { name: Escaner3D-ipa, path: ios/Escaner3D.ipa, retention-days: 30 }
+      - name: Publicar la versión
+        if: inputs.version != ''
+        env: { VERSION: "${{ inputs.version }}", GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp ios/Escaner3D.ipa "Escaner3D-$VERSION.ipa"
+          shasum -a 256 "Escaner3D-$VERSION.ipa" | tee "Escaner3D-$VERSION.ipa.sha256"
+          # Las notas son el apartado de esa versión en CAMBIOS.md.
+          awk -v v="## $VERSION" 'index($0, "## ") == 1 { on = (index($0, v) == 1); next } on' CAMBIOS.md > notas.md
+          test -s notas.md
+          gh release create "v$VERSION" "Escaner3D-$VERSION.ipa" "Escaner3D-$VERSION.ipa.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Escáner 3D $VERSION" --notes-file notas.md --prerelease

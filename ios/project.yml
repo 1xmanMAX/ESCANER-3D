@@ -10,6 +10,8 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     MTL_FAST_MATH: YES
+    MARKETING_VERSION: "0.9.0"
+    CURRENT_PROJECT_VERSION: "1"
 targets:
   Escaner3D:
     type: application
@@ -35,10 +37,13 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.escaner3d.app
         OTHER_LDFLAGS: -lc++
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: EscanerApp/Info.plist
       properties:
         CFBundleDisplayName: Escáner 3D
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: Se usa la cámara y el LiDAR para escanear objetos y espacios en 3D.
         NSPhotoLibraryUsageDescription: Para importar vídeos y fotos que reconstruir en 3D.
         NSLocalNetworkUsageDescription: Para conectar con tu servidor de modelos 3D en la red local.
