@@ -22,5 +22,6 @@ fotos no la borren otras.
 | Trabajo | Qué aporta | Estado para la app |
 |---|---|---|
 | [MDA](https://biansy000.github.io/mda-site/) | La red propone 4 profundidades por píxel y elige una, en vez de promediar objeto y fondo: menos píxeles voladores | Modelo de 1.360 M parámetros, inviable. La cabeza de salida sí se podría llevar a PromptDA-S, con entrenamiento en GPU. No arregla lo que la red no ve |
-| [ZIPP](https://github.com/xth430/zipp) | Afina poses y puntos en segundos | Código MIT; pesos CC BY-NC; CUDA. Red pequeña por foto (VGG19 + FPN), apta para Core ML, y nuestro LiDAR sustituye a su reconstrucción inicial. En evaluación como otro método de alinear fotos |
+| [ZIPP](https://github.com/xth430/zipp) | Afina poses y puntos en segundos | Código MIT; pesos CC BY-NC; CUDA. Medido y descartado: `ajuste_conjunto` con LiDAR gana en las cinco escenas simuladas (docs/coordinacion/alineado.md) |
+| [GAIN-GS](https://github.com/SaintExup3ry/GAIN-GS) | A qué objeto pertenece cada gaussiana, también las tapadas | No mejora la forma. Licencia de Inria, no comercial: solo ideas. Parte de 30.000 pasos con CUDA y de máscaras ya hechas. En evaluación: votar la malla con las máscaras de las fotos para recortar un objeto que toca a otro |
 | [EViL](https://fhahlbohm.github.io/evil/) | Coloca gaussianas donde el error 3D es mayor: +0,4 dB (Mip-NeRF 360) y +1,1 dB (Zip-NeRF) sobre 3DGS-MCMC | Apache-2.0, pero CUDA y casi el doble de lento. Candidato para el modo de máxima calidad |
