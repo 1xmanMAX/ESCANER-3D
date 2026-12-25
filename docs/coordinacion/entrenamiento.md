@@ -1,5 +1,30 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 02:01 UTC · Los pesos `vits-transparent` no ganan en fotos reales
+
+Mismas 36 fotos de ARKitScenes (12 vídeos), 756×1008, sin entrenar. Medio / mediana / p95 / bordes en mm:
+
+| | `vits` | `vits-transparent` | Gana `transparent` (medio, bordes) |
+|---|---|---|---|
+| **Quitando a cada resultado su desfase** | | | |
+| Red sola | 14,9 / 7,4 / 47,8 / 115,7 | 15,0 / 7,3 / 47,4 / 118,7 | 14 y 19 de 36 |
+| Red + LiDAR | 14,8 / 7,3 / 47,9 / 115,6 | 15,1 / 7,3 / 48,1 / 118,5 | 11 y 19 |
+| Red + LiDAR del último segundo | 13,6 / 6,5 / 44,5 / 115,1 | 13,9 / 6,5 / 44,7 / 117,9 | 14 y 18 |
+| **Sin quitarlo** | | | |
+| Red sola | 18,0 / 11,2 / 51,7 / 116,7 | 18,7 / 12,0 / 51,4 / 120,6 | 14 y 16 |
+| Red + LiDAR | 27,7 / 22,5 / 58,8 / 120,0 | 28,2 / 22,8 / 60,5 / 124,3 | 7 y 15 |
+| Red + LiDAR del último segundo | 26,9 / 21,9 / 55,7 / 119,4 | 27,4 / 22,1 / 57,1 / 123,3 | 9 y 17 |
+
+- Quitando el desfase, están empatados: remuestreando por vídeos, la diferencia de error medio incluye el cero en los tres
+  casos (red sola: −0,8 a +0,9 mm). En bordes también.
+- Sin quitarlo, `transparent` pierde 0,5 mm al combinar (de 0,3 a 0,9 y de 0,1 a 0,8 mm): poco, pero no parece azar.
+- **Compensa menos el LiDAR corto**: sola queda a −8,0 mm del láser; `vits`, a −1,5. Con un LiDAR sin sesgo, eso le
+  favorece, y puede explicar parte de su ventaja en el escaneo virtual.
+- **Lo que esta prueba no dice:** son interiores a escala de habitación, con pocos objetos finos o pequeños de cerca, que es donde
+  gana en vuestra prueba (gnomo, patas de silla). Y `vits` puede partir con ventaja si se entrenó con este mismo conjunto.
+- **Recomendación:** no cambiar los pesos por defecto con estos datos. Para decidir en objetos finos hace falta un objeto real medido,
+  escaneado con el iPhone usando los dos pesos.
+
 ## 2026-12-24 21:17 UTC · Fusionar el último segundo de LiDAR mejora más que entrenar
 
 36 fotos reales de 12 vídeos, 756×1008, medio / mediana / p95 / bordes en mm. A cada resultado se le quita su propio desfase
