@@ -32,7 +32,7 @@ final class RoomScanController: NSObject, RoomCaptureViewDelegate {
     private(set) var scanning = false
     private(set) var exported: URL?
     private(set) var summary: String?
-    private let folder = ScanStorage.newScanFolder(prefix: "habitacion")
+    @ObservationIgnored private lazy var folder = ScanStorage.newScanFolder(prefix: "habitacion")
 
     override init() {
         super.init()

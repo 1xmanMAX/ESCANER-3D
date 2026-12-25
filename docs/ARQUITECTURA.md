@@ -308,7 +308,7 @@ Capturas propias: activar «Guardar LiDAR para entrenar» y pasar `core/examples
 
 ## Comprobaciones en macOS (GitHub Actions)
 
-- `simulador.yml`: abre 17 pantallas en el simulador con un escaneo sintético (`App/Demo.swift`, solo depuración), guarda
+- `simulador.yml`: abre 20 pantallas en el simulador con un escaneo sintético (`App/Demo.swift`, solo depuración), guarda
   capturas y falla si la app se cierra. No cubre cámara, LiDAR ni ARKit.
 - `modelos.yml`: ejecuta PromptDA y MobileSAM en Core ML y los compara con PyTorch.
 - `ipa.yml` (a mano): app completa sin firmar, para instalar con AltStore, SideStore o Sideloadly.
@@ -318,3 +318,10 @@ Capturas propias: activar «Guardar LiDAR para entrenar» y pasar `core/examples
 Compara en milímetros lo que reconstruye el núcleo con modelos 3D conocidos; resultados en su README. De ahí salen dos pasos
 tras PromptDA (`depth_prep.rs`): `reject_unsupported` quita la profundidad que el LiDAR no respalda y `align_to_lidar` la escala
 al LiDAR en cada foto, solo cuando el usuario ya ha comprobado el LiDAR con la cinta.
+
+## Arranque en el iPhone
+
+- Los modelos Core ML se cargan una sola vez y fuera del hilo principal (`DepthEnhancer.shared`). La cámara no espera: hasta
+  que el modelo está listo se fusiona solo con el LiDAR.
+- Las sesiones de cámara y sus carpetas se crean al aparecer la pantalla, no en el `init` de la vista, que SwiftUI repite.
+- «Prueba de velocidad» mide carga e inferencia en GPU, Neural Engine y automático, y deja puesto el más rápido.

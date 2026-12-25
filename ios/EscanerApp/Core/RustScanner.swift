@@ -126,6 +126,23 @@ final class RustScanner {
         return esc_scanner_integrate(handle, &f)
     }
 
+    /// Segundos por fotograma de 1008×756 al fusionar una pared a 1,5 m con vóxel de 5 mm. Bloqueante.
+    static func benchmark(frames: Int = 5) -> Double? {
+        guard let scanner = RustScanner(voxelSize: 0.005) else { return nil }
+        let (w, h) = (1008, 756)
+        return [Float](repeating: 1.5, count: w * h).withUnsafeBufferPointer { depth in
+            var f = EscDepthFrame()
+            f.depth = depth.baseAddress
+            (f.width, f.height, f.depth_stride) = (UInt32(w), UInt32(h), UInt32(w * 4))
+            f.intrinsics = EscIntrinsics(fx: 761, fy: 761, cx: 504, cy: 378)
+            Pose.setCamToWorld(&f, matrix_identity_float4x4)
+            esc_scanner_integrate(scanner.pointer, &f) // la primera reserva los bloques
+            let t0 = CFAbsoluteTimeGetCurrent()
+            for _ in 0..<frames { esc_scanner_integrate(scanner.pointer, &f) }
+            return (CFAbsoluteTimeGetCurrent() - t0) / Double(frames)
+        }
+    }
+
     func extractMesh(minWeight: Float = 0.5, smoothIterations: UInt32 = 3) -> ScanMesh? {
         guard let raw = esc_scanner_extract_mesh(handle, minWeight, smoothIterations) else { return nil }
         // Motas sueltas de errores de borde. No subir el peso mínimo para esto: a 3 m cada foto pesa 9 veces

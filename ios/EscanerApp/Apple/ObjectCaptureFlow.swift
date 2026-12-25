@@ -15,7 +15,7 @@ struct ObjectCaptureFlowView: View {
 struct ObjectCaptureFlowView: View {
     static var isSupported: Bool { ObjectCaptureSession.isSupported }
     @State private var session: ObjectCaptureSession?
-    @State private var folder = ScanStorage.newScanFolder(prefix: "objectcapture")
+    @State private var folder = ScanStorage.root // la de esta captura se crea en start()
     @State private var reconstructing = false
     @State private var progress = 0.0
     @State private var result: URL?
@@ -88,6 +88,11 @@ struct ObjectCaptureFlowView: View {
         guard ObjectCaptureSession.isSupported else {
             errorText = "Object Capture requiere un iPhone/iPad con LiDAR e iOS 17."
             return
+        }
+        guard session == nil else { return }
+        folder = ScanStorage.newScanFolder(prefix: "objectcapture")
+        for name in ["images", "checkpoint"] {
+            try? FileManager.default.createDirectory(at: folder.appending(path: name, directoryHint: .isDirectory), withIntermediateDirectories: true)
         }
         let s = ObjectCaptureSession()
         var config = ObjectCaptureSession.Configuration()
