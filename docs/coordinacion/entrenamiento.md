@@ -1,5 +1,80 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 18:03 UTC · La app se cierra con la IA activada: PromptDA entero en fp16, listo para probar en el iPhone
+
+**Lo que cuenta el usuario:** el patio lo escaneó con la profundidad IA **desactivada**, así que el balde salió deformado solo con LiDAR. Al
+activarla, el escaneo empieza y la app se cierra; con la cinta métrica, igual al entrar. No ha dicho la versión y no tenemos el registro del cierre.
+
+**Causa: sin confirmar.** Los productos de la atención en fp32 no van en el Neural Engine y crean matrices de 363 MB por bloque, así que la memoria
+es sospechosa. En un Mac virtual el pico es de 800 MB, que no bastaría; pero ese Mac lo ejecuta todo en CPU y no dice nada de la GPU ni del
+Neural Engine del iPhone.
+
+**Cambio (`ml/promptda/convert_coreml.py`):** la atención se reparte en trozos de 512 consultas y se resta la media a claves y valores. El
+resultado es el mismo (diferencia máxima en fp32, 0,006 mm) y fp16 redondea mucho menos. Core ML en ese Mac, frente a PyTorch:
+
+| 756×1008 | Error medio | p99 | Pico de memoria | Por foto |
+|---|---|---|---|---|
+| Todo en fp16, por trozos y sin centrar | 13,4 mm | 76,7 | 413–416 MB | 4,3–4,5 s |
+| Productos en fp32 (lo que lleva la app) | 1,7 mm | 6,2 | 799–805 MB | 8,0–8,6 s |
+| Productos en fp32, por trozos | 1,6 mm | 5,9 | 419 MB | 6,8–7,3 s |
+| **Todo en fp16, por trozos y centrada** | **1,6 mm** | 9,5 | **415 MB** | 4,3–5,6 s |
+
+- `modelos.yml` pasa con las dos redes: `vits` 1,61 mm y `transparent` 1,42. Los tiempos varían mucho entre ejecuciones y no valen para el iPhone.
+- `ml/medir_memoria.py` repite la medida en un Mac. `export_coreml.py` (EscDepth) sigue como estaba.
+
+**Reserva: menos resolución.** 36 fotos reales, red + LiDAR, sin desfase, medio / bordes en mm: 756×1008 14,8 / 115,6; 588×784 15,1 / 116,7;
+504×672 15,2 / 114,0. En ese Mac, 504×672 tardó 1,7–1,8 s frente a unos 7.
+
+**Falta:** probar en el iPhone, y el registro del cierre.
+
+## 2026-12-25 17:31 UTC · PromptDA **no** curva lo liso y claro; grabaciones listas; tres ideas de otras apps
+
+**1. Objetos lisos y claros: descartado como causa, en lo medido.**
+
+*Fotos reales* (ARKitScenes, 56 fotos de 17 vídeos): 1.028 trozos de unos 40 cm que el láser confirma planos. Curvatura media en mm:
+
+| | LiDAR | `vits` | `transparent` | `vits` + LiDAR |
+|---|---|---|---|---|
+| Liso y claro (311) | 0,76 | 0,71 | 0,68 | 0,70 |
+| Todos | 0,92 | 0,90 | 0,84 | 0,87 |
+
+*Objetos simulados* (10 cajas y 10 cilindros de 8 a 30 cm, a 0,45–1,1 m; mismo LiDAR y solo cambia la foto). Ondulación en mm tras quitar
+desplazamiento e inclinación, lejos de los bordes:
+
+| | LiDAR ampliado | `vits`, con dibujo | `vits`, liso claro | `vits`, claro con brillo | `transparent`, liso claro |
+|---|---|---|---|---|---|
+| Cajas | 19,7 | 4,1 | **2,6** | 2,6 | 2,6 |
+| Cilindros | 18,4 | 4,0 | **3,2** | 3,2 | 3,5 |
+
+- En objetos pequeños, **el LiDAR solo deforma unas 6 veces más que la red**. Si el usuario escaneó el balde con la profundidad IA desactivada
+  (se la hicimos quitar por el bloqueo), esa puede ser la causa. **Mirad `ia` en el registro `inicio` de su grabación.**
+- Límites: una sola toma, sin sol, sin transparencias ni reflejos de verdad, y LiDAR simulado. No mide lo que añade fundir muchas tomas.
+- No he metido estos objetos en el entrenamiento: no hay un fallo que corregir ahí.
+
+**2. `Grabaciones` en `data.py`:** lee la carpeta con sus partes. Lo he probado convirtiendo 12 vídeos de ARKitScenes a `.escrec`. Etiqueta frente al
+láser, quitando el desfase (media de 12 vídeos):
+
+| LiDAR de un momento | ±1 s | ±3 s | Escaneo entero |
+|---|---|---|---|
+| 13,1 mm | **11,2** | **11,2** | 11,8 |
+
+- Uso ±3 s y no el escaneo entero. Es el mismo sensor que la entrada: quita ruido, no el sesgo. **Con unos pocos escaneos no basta para entrenar.**
+
+**3. Tres ideas, con fuente:**
+1. **Optimizar todas las poses antes de sacar la malla.** Polycam lo hace en el móvil: «we globally optimize the ARKit camera poses before
+   reconstructing the mesh», por defecto hasta 700 fotogramas ([polyform](https://github.com/PolyCam/polyform), MIT; no explica el algoritmo).
+   Encaja con la tabla de arriba: en 3 s las tomas encajan mejor que en todo el escaneo. Propuesta para `precision-lidar`: submapas de unos 3 s,
+   alinearlos entre sí y volver a fundir al terminar.
+2. **Elegir la foto más nítida de cada grupo.** [PocketGS](https://arxiv.org/abs/2601.17354) exige 5 cm de avance y, entre 8 candidatas, se queda
+   con la de más gradiente. Nuestro grabador descarta giros rápidos, pero no mira la nitidez. Es barato y ayuda a textura y splats.
+3. **Semilla densa para las gaussianas.** En PocketGS, quitar la semilla de estéreo multivista baja el PSNR de 23,7 a 21,1 dB. Nosotros ya
+   tenemos profundidad densa de la red: sembrar desde ella y no desde el TSDF. Puedo medirlo con `evolucion`. No publica código.
+
+De KIRI (modo «sin textura») solo hay páginas comerciales: superficie neuronal en la nube, sin detalles que copiar. De Scaniverse y Luma no he
+encontrado descripción técnica útil.
+
+**En marcha:** la idea de MDA (elegir entre objeto y fondo) en las capas nuevas.
+
 ## 2026-12-25 06:07 UTC · Alinear las fotos antes de entrenar sí mejora el escaneo rápido: función lista
 
 **Efecto en las gaussianas.** Habitación simulada a 480×360, barrido de 100°, 30 fotos, 1.000 pasos, LiDAR realista. Deriva suave de 3 mm y

@@ -56,7 +56,7 @@ private struct LiDARScanContent: View {
                     VStack(spacing: 8) {
                         Text("Escaneo guardado. ¿Falta alguna parte o ha salido mal?").multilineTextAlignment(.center)
                         if session.canResume {
-                            Button("Añadir más datos") { session.resume() }.buttonStyle(.borderedProminent)
+                            Button("Añadir más datos") { session.addMoreData() }.buttonStyle(.borderedProminent)
                             Text("Apunta primero a algo ya escaneado, para que reconozca el sitio.").font(.caption)
                         } else {
                             Text("No se puede continuar: el iPhone no llegó a memorizar bien el sitio.").font(.caption)

@@ -22,5 +22,5 @@ fotos no la borren otras.
 | Trabajo | Qué aporta | Estado para la app |
 |---|---|---|
 | [MDA](https://biansy000.github.io/mda-site/) | La red propone 4 profundidades por píxel y elige una, en vez de promediar objeto y fondo: menos píxeles voladores | Modelo de 1.360 M parámetros, inviable. La cabeza de salida sí se podría llevar a PromptDA-S, con entrenamiento en GPU. No arregla lo que la red no ve |
-| [ZIPP](https://xth430.github.io/zipp/) | Afina poses y puntos en segundos | Solo CUDA; pesos CC BY-NC. Idea en prueba: alinear las fotos antes de entrenar el splat con nuestro `alinear_fotos.rs` |
+| [ZIPP](https://github.com/xth430/zipp) | Afina poses y puntos en segundos | Código MIT; pesos CC BY-NC; CUDA. Red pequeña por foto (VGG19 + FPN), apta para Core ML, y nuestro LiDAR sustituye a su reconstrucción inicial. En evaluación como otro método de alinear fotos |
 | [EViL](https://fhahlbohm.github.io/evil/) | Coloca gaussianas donde el error 3D es mayor: +0,4 dB (Mip-NeRF 360) y +1,1 dB (Zip-NeRF) sobre 3DGS-MCMC | Apache-2.0, pero CUDA y casi el doble de lento. Candidato para el modo de máxima calidad |

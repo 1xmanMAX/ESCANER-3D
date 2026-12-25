@@ -445,7 +445,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     }
 
     /// Tras terminar: seguir sobre el mismo escaneo. ARKit tiene que reconocer antes el sitio; hasta entonces no se funde nada.
-    @MainActor func resume() {
+    @MainActor func addMoreData() {
         guard canResume else { return }
         (worldMap, relocalized, restart, finished) = (resumeMap, false, true, false)
         // Lo hecho con la malla anterior ya no vale. El splat se conserva: cuesta minutos y se puede volver a entrenar.
