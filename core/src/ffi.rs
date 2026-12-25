@@ -162,6 +162,33 @@ pub unsafe extern "C" fn esc_scanner_extract_mesh(s: *const EscScanner, min_weig
     Box::into_raw(Box::new(EscMesh { mesh }))
 }
 
+/// Modo objeto (1): respeta las paredes finas y lo visto de cerca manda sobre lo visto de lejos. 0 = espacios.
+///
+/// # Safety
+/// `s` válido.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_scanner_set_object_mode(s: *mut EscScanner, on: u8) {
+    if let Some(s) = unsafe { s.as_mut() } {
+        s.volume.options = if on != 0 { crate::tsdf::FusionOptions::object() } else { Default::default() };
+    }
+}
+
+/// Malla de lo escaneado hasta ahora a menos de `radius` m de `center`, para enseñarla en directo. `quality` ≠ 0: color de
+/// rojo (poco visto) a verde (bien visto). NULL si no hay nada. Se libera con `esc_mesh_free`.
+///
+/// # Safety
+/// `s` válido y `center` con 3 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_scanner_preview(s: *const EscScanner, center: *const f32, radius: f32, quality: u8, max_blocks: u32) -> *mut EscMesh {
+    let Some(s) = (unsafe { s.as_ref() }) else { return ptr::null_mut() };
+    if center.is_null() {
+        return ptr::null_mut();
+    }
+    let c = glam::Vec3::from_slice(unsafe { slice::from_raw_parts(center, 3) });
+    let mesh = crate::preview::preview(&s.volume, c, radius, quality != 0, max_blocks as usize);
+    if mesh.indices.is_empty() { ptr::null_mut() } else { Box::into_raw(Box::new(EscMesh { mesh })) }
+}
+
 /// # Safety
 /// `m` de `esc_scanner_extract_mesh`.
 #[unsafe(no_mangle)]

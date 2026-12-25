@@ -44,6 +44,9 @@ final class RustScanner {
     /// Para otras funciones del núcleo que solo leen el volumen.
     var pointer: OpaquePointer { handle }
 
+    /// Objeto rodeado de cerca, o espacio (por defecto). Antes de empezar a fundir.
+    func setObjectMode(_ on: Bool) { esc_scanner_set_object_mode(handle, on ? 1 : 0) }
+
     func reset() { esc_scanner_reset(handle) }
     var blockCount: UInt64 { esc_scanner_block_count(handle) }
     var memoryBytes: UInt64 { esc_scanner_memory_bytes(handle) }
@@ -143,6 +146,11 @@ final class RustScanner {
         }
     }
 
+    /// Lo escaneado hasta ahora cerca de `center`. Llamar en la cola de fusión.
+    func preview(center: SIMD3<Float>, radius: Float, quality: Bool) -> ScanMesh? {
+        esc_scanner_preview(handle, [center.x, center.y, center.z], radius, quality ? 1 : 0, 6000).map { ScanMesh(handle: $0) }
+    }
+
     func extractMesh(minWeight: Float = 0.5, smoothIterations: UInt32 = 3) -> ScanMesh? {
         guard let raw = esc_scanner_extract_mesh(handle, minWeight, smoothIterations) else { return nil }
         // Motas sueltas de errores de borde. No subir el peso mínimo para esto: a 3 m cada foto pesa 9 veces
@@ -215,13 +223,14 @@ final class ScanMesh {
 
     /// Copia ligera: lo plano, plano, y con menos triángulos (entre 5 y 9 veces menos con el mismo error en
     /// pruebas/escaneo_virtual). `textured`: no conservar detalle por el color, que lo pondrán las fotos. Bloqueante.
-    func lightened(textured: Bool) -> ScanMesh? {
+    func lightened(textured: Bool, object: Bool) -> ScanMesh? {
         // Con la profundidad IA el ruido es menor: tolerancia automática. Un relieve menor que ella se pierde.
         let planes = EscPlanosParams(tolerancia: ScanSettings.shared.aiDepth ? 0 : 0.006, angulo: 0, lado_minimo: 0)
-        guard let flat = esc_mesh_aplanar(handle, planes, nil) else { return nil }
+        // En objetos no se endereza nada: un balde se quedaba con caras planas.
+        let flat = object ? nil : esc_mesh_aplanar(handle, planes, nil)
         defer { esc_mesh_free(flat) }
         let options = EscLigeraParams(error_max: 0.001, color_max: textured ? -1 : 0, triangulos: 0, angulo_canto: textured ? 0 : 40)
-        return esc_mesh_aligerar(flat, options).map { ScanMesh(handle: $0) }
+        return esc_mesh_aligerar(flat ?? handle, options).map { ScanMesh(handle: $0) }
     }
 
     /// Altura del suelo o de la base: la más repetida en la mitad baja de la malla, no el punto más bajo,

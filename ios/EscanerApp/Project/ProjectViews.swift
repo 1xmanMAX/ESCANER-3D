@@ -400,6 +400,7 @@ struct ProjectScanView: View {
                 } else if !session.advice.isEmpty {
                     Text(session.advice).padding(8).background(.yellow.opacity(0.85), in: Capsule()).foregroundStyle(.black)
                 }
+                LivePreviewView(live: session.live)
                 if !controller.lastNote.isEmpty {
                     Text(controller.lastNote).font(.caption).padding(8)
                         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))

@@ -54,6 +54,12 @@ uint64_t esc_scanner_block_count(const EscScanner *s);
 uint64_t esc_scanner_memory_bytes(const EscScanner *s);
 EscMesh *esc_scanner_extract_mesh(const EscScanner *s, float min_weight, uint32_t smooth_iterations);
 
+// Modo objeto (1): paredes finas, y lo visto de cerca manda sobre lo visto de lejos. 0 = espacios (por defecto).
+void esc_scanner_set_object_mode(EscScanner *s, uint8_t on);
+// Lo escaneado hasta ahora a menos de radius m de center, para enseñarlo en directo. quality != 0: de rojo (poco visto) a
+// verde (bien visto). NULL si no hay nada.
+EscMesh *esc_scanner_preview(const EscScanner *s, const float center[3], float radius, uint8_t quality, uint32_t max_blocks);
+
 void esc_mesh_free(EscMesh *m);
 uint64_t esc_mesh_vertex_count(const EscMesh *m);
 uint64_t esc_mesh_triangle_count(const EscMesh *m);

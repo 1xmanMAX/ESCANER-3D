@@ -122,6 +122,9 @@ struct MeshResultView: View {
                         Label("Entrenar Gaussian Splat (fotos + LiDAR)", systemImage: "sparkles")
                     }
                 }
+                if let data = ScanFolder(url: result.folder).recording {
+                    ShareLink(item: data) { Label("Enviar datos del escaneo (\(ScanStorage.sizeText(data)))", systemImage: "paperplane") }
+                }
                 Section("Otros formatos") {
                     ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in
                         Button(f.label) {
@@ -147,7 +150,7 @@ struct MeshResultView: View {
             texture.cancel() // la que estuviera a medias era de la malla sin editar
             if ScanFolder(url: result.folder).hasDataset { texturedVersion = version; texture.start(mesh: mesh, folder: result.folder) }
             folderSize = await Task.detached { [folder = result.folder] in ScanStorage.sizeText(folder) }.value
-            if ScanSettings.shared.lightModels { let m = mesh; light = await Task.detached { m.lightened(textured: false) }.value }
+            if ScanSettings.shared.lightModels { let (m, object) = (mesh, ScanFolder(url: result.folder).isObject); light = await Task.detached { m.lightened(textured: false, object: object) }.value }
         }
         .onDisappear { texture.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
         .onChange(of: texture.state) { if case .ready = texture.state { look = .photos } }
@@ -182,6 +185,9 @@ struct ScanFolder {
     var hasDataset: Bool { exists("dataset/sparse/0/images.txt") }
     var splat: URL? { exists("splat.ply") ? url.appending(path: "splat.ply") : nil }
     var hasVolume: Bool { exists("tsdf.bin") }
+    /// Escaneado en modo objeto.
+    var isObject: Bool { exists("objeto.txt") }
+    var recording: URL? { exists("datos.escrec") ? url.appending(path: "datos.escrec") : nil }
     /// Quedó a medias (la app se cerró escaneando): hay volumen guardado, pero no malla.
     var interrupted: Bool { hasVolume && !exists("malla.ply") }
 

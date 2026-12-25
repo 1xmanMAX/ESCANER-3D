@@ -46,6 +46,11 @@ struct ContentView: View {
                     .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
                 }
                 Section {
+                    Picker("Qué vas a escanear", selection: $settings.objectMode) {
+                        Text("Objeto").tag(true)
+                        Text("Espacio").tag(false)
+                    }
+                    .pickerStyle(.segmented)
                     Picker("Resolución de vóxel", selection: $settings.quality) {
                         ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
                     }
@@ -60,9 +65,10 @@ struct ContentView: View {
                     Text("PromptDA combina la foto con el LiDAR y da profundidad métrica a 1008×756 (el LiDAR solo da 256×192): bordes y detalles finos mucho más precisos, a menor frecuencia de fusión. «Modelos ligeros» deja planas las superficies planas y reduce mucho el peso de lo que se comparte; pierde relieves de pocos milímetros sobre un plano. El escaneo original se conserva.")
                 }
                 Section {
+                    Toggle("Grabar datos para mejorar la app", isOn: $settings.recordData)
                     Toggle("Guardar LiDAR para entrenar", isOn: $settings.saveTrainingData)
                 } footer: {
-                    Text("Añade el LiDAR original de cada foto al escaneo (unos 0,25 MB por foto). Sirve para entrenar EscDepth, nuestro modelo propio. Nada sale del iPhone.")
+                    Text("«Grabar datos» guarda con cada escaneo lo que mide el sensor y fotos reducidas (hasta 60 MB). Al terminar aparece «Enviar datos del escaneo»: solo salen del iPhone si los compartes, y en las fotos se ve tu casa. «Guardar LiDAR» añade el LiDAR original de cada foto al escaneo (unos 0,25 MB por foto). Sirve para entrenar EscDepth, nuestro modelo propio. Nada sale del iPhone.")
                 }
                 Section {
                     NavigationLink("Comprobar el LiDAR con una cinta métrica") { Lazy { LiDARCheckView() } }
@@ -78,7 +84,7 @@ struct ContentView: View {
                 try? await Task.sleep(for: .milliseconds(300))
                 for mode in ScanMode.allCases where !mode.isAvailable { unavailable.insert(mode); await Task.yield() }
                 // Adelantar la carga del modelo mientras se elige modo.
-                if settings.aiDepth, !unavailable.contains(.lidar) { _ = DepthEnhancer.shared(voxelSize: settings.quality.voxelSize) }
+                if settings.aiDepth, !unavailable.contains(.lidar) { _ = DepthEnhancer.shared(voxelSize: settings.scanVoxel) }
             }
             .navigationDestination(for: ScanMode.self) { mode in
                 switch mode {
@@ -170,6 +176,16 @@ final class ScanSettings {
     var quality: ScanQuality {
         didSet { UserDefaults.standard.set(quality.rawValue, forKey: "quality") }
     }
+    /// Objeto rodeado de cerca (paredes finas, detalle, sin enderezar planos) o espacio.
+    var objectMode: Bool {
+        didSet { UserDefaults.standard.set(objectMode, forKey: "objectMode") }
+    }
+    /// Vóxel que toca: un objeto nunca a más de 5 mm.
+    var scanVoxel: Float { objectMode ? min(quality.voxelSize, 0.005) : quality.voxelSize }
+    /// Grabar el sensor en bruto para poder repetir el escaneo fuera del iPhone.
+    var recordData: Bool {
+        didSet { UserDefaults.standard.set(recordData, forKey: "recordData") }
+    }
     /// Aplanar lo plano y simplificar el modelo que se comparte. El escaneo original se conserva.
     var lightModels: Bool {
         didSet { UserDefaults.standard.set(lightModels, forKey: "lightModels") }
@@ -203,6 +219,8 @@ final class ScanSettings {
         aiFollowsLidar = UserDefaults.standard.object(forKey: "aiFollowsLidar") as? Bool ?? (UserDefaults.standard.double(forKey: "aiOffset") == 0)
         aiOffset = UserDefaults.standard.double(forKey: "aiOffset")
         saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
+        objectMode = UserDefaults.standard.object(forKey: "objectMode") as? Bool ?? true
+        recordData = UserDefaults.standard.object(forKey: "recordData") as? Bool ?? true
         lightModels = UserDefaults.standard.object(forKey: "lightModels") as? Bool ?? true
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all
         aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic

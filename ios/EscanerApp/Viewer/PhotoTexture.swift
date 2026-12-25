@@ -58,7 +58,7 @@ final class PhotoTexture {
         var options = EscTexturaOpciones()
         // Un atlas de 8192 aprovecha las fotos de 12 MP, pero puede ocupar 0,9 GB mientras se pinta.
         if os_proc_available_memory() > 3_000_000_000 { (options.max_lado, options.detalle) = (8192, 0.5) }
-        let mesh = ScanSettings.shared.lightModels ? mesh.lightened(textured: true) ?? mesh : mesh
+        let mesh = ScanSettings.shared.lightModels ? mesh.lightened(textured: true, object: ScanFolder(url: folder).isObject) ?? mesh : mesh
         var info = EscTexturaInforme(), error = [CChar](repeating: 0, count: 512)
         let glb = folder.appending(path: "modelo_fotos.glb")
         let code = withExtendedLifetime((mesh, progress)) {

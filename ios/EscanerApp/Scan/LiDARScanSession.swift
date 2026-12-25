@@ -58,9 +58,15 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     @ObservationIgnored private var exposureLocked = false
     @ObservationIgnored private var frameNumber = 0
 
+    @ObservationIgnored private var recording: ScanRecording?
+    /// Suma de tiempos (s) y fotogramas, para la grabación. En la cola de fusión.
+    @ObservationIgnored private var cost = (ai: 0.0, aiCount: 0, fusion: 0.0, count: 0)
+    /// Reconstrucción en directo, para la miniatura.
+    @ObservationIgnored let live = LiveReconstruction()
+
     /// `folder` nil = escaneo suelto en Documents/Scans. `worldMap`: mapa de una jornada anterior
     /// para continuar en el mismo sistema de coordenadas.
-    init(voxelSize: Float, recordKeyframes: Bool, photos: Photos = .dense, folder: URL? = nil, worldMap: ARWorldMap? = nil) {
+    init(voxelSize: Float, recordKeyframes: Bool, photos: Photos = .dense, object: Bool = false, folder: URL? = nil, worldMap: ARWorldMap? = nil) {
         self.folder = folder ?? ScanStorage.newScanFolder(prefix: photos == .quick ? "rapido" : photos == .sparse ? "lidar" : "hibrido")
         self.recordKeyframes = recordKeyframes
         self.photos = photos
@@ -68,7 +74,12 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         self.worldMap = worldMap
         relocalized = worldMap == nil
         scanner = RustScanner(voxelSize: voxelSize)
+        scanner?.setObjectMode(object)
         super.init()
+        if object { try? Data("Modo objeto\n".utf8).write(to: self.folder.appending(path: "objeto.txt")) }
+        if ScanSettings.shared.recordData, folder == nil {
+            recording = ScanRecording(folder: self.folder, mode: "\(photos)", voxel: voxelSize, object: object, ai: ScanSettings.shared.aiDepth && photos != .quick)
+        }
         if recordKeyframes { recorder = newRecorder(self.folder) }
         arSession.delegate = self
     }
@@ -220,6 +231,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         if frame.worldMappingStatus != mappingStatus { mappingStatus = frame.worldMappingStatus }
+        live.follow(frame)
         let (turn, steady) = motion(frame)
         guard isScanning, relocalized else { return }
         updateAdvice(frame, turn, steady)
@@ -246,15 +258,22 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             guard let self else { return }
             guard let scanner = self.scanner else { return DispatchQueue.main.async { self.busy = false } }
             var ai: Double?
+            self.recording?.lidar(frame, turn: turn, fused: true)
+            let t0 = CACurrentMediaTime()
             if useAI, let enhancer = self.enhancer, let hd = enhancer.enhance(frame, scene: scanner) {
                 scanner.integrate(frame, enhanced: hd)
                 ai = enhancer.lastSeconds
+                self.cost.ai += enhancer.lastSeconds
+                self.cost.aiCount += 1
             } else {
                 scanner.integrate(frame)
             }
+            self.cost.fusion += CACurrentMediaTime() - t0
+            self.cost.count += 1
             let found = self.markers.observe(frame).map { _ in self.markers.solve().count }
             var added = false
             if let rec = self.recorder, !self.highResPending, rec.shouldCapture(frame, speed: turn) {
+                self.recording?.photo(frame)
                 if self.highResAvailable {
                     self.highResPending = true
                     DispatchQueue.main.async { self.captureHighRes(fallback: frame) }
@@ -263,6 +282,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 }
             }
             self.autosave(scanner)
+            self.live.update(scanner)
             let blocks = scanner.blockCount
             let mem = Double(scanner.memoryBytes) / 1_048_576
             DispatchQueue.main.async {
@@ -397,7 +417,9 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             queue.async { [self] in
                 let mesh = saveCurrent(smoothIterations: smoothIterations)
                 // Liberar ya el volumen: lo que viene después (fotos, splats) necesita la memoria.
-                (scanner, recorder, enhancer) = (nil, nil, nil)
+                recording?.finish(aiMilliseconds: cost.ai / Double(max(cost.aiCount, 1)) * 1000,
+                                  fusionMilliseconds: (cost.fusion - cost.ai) / Double(max(cost.count, 1)) * 1000)
+                (scanner, recorder, enhancer, recording) = (nil, nil, nil, nil)
                 cont.resume(returning: (mesh, folder))
             }
         }

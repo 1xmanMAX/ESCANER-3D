@@ -25,6 +25,8 @@ pub struct Block {
     /// Peso propio del color ×32: solo cuenta observaciones que aportaron color (con el peso del
     /// TSDF, las que no traen color arrastrarían la media hacia el negro).
     color_weight: [u8; BLOCK_VOXELS],
+    /// Desde qué distancia se ha visto mejor cada vóxel de la banda, en pasos de 2 cm (0 = sin dato). No se guarda en disco.
+    near: [u8; BLOCK_VOXELS],
 }
 
 pub(crate) const WEIGHT_SCALE: f32 = 256.0;
@@ -38,6 +40,7 @@ impl Block {
             weight: [0; BLOCK_VOXELS],
             color: [0; BLOCK_VOXELS],
             color_weight: [0; BLOCK_VOXELS],
+            near: [0; BLOCK_VOXELS],
         })
     }
     #[inline]
@@ -113,18 +116,30 @@ pub struct FusionOptions {
     /// Quitar del LiDAR los «píxeles voladores»: en un borde, su interpolación da profundidades a medio camino entre el
     /// objeto y el fondo. Solo a la resolución del sensor (ancho ≤ 320); la red no los hace así.
     pub drop_flying: bool,
+    /// Para objetos: lo que hay detrás de la superficie pierde peso hasta 0 a media truncación. Sin esto, en una pared fina
+    /// (un balde) lo visto por fuera y por dentro se anulan. En habitaciones quita cobertura (docs/coordinacion/precision.md).
+    pub thin_walls: bool,
+    /// Para objetos: una pasada bastante más cercana sustituye a la lejana, y una lejana apenas toca lo ya visto de cerca.
+    pub nearer_wins: bool,
 }
 
 impl FusionOptions {
     /// La fusión original: solo confianza y distancia.
-    pub const PLAIN: Self = Self { confidence_weight: [0.25, 0.6, 1.0], carve: 0, drop_flying: false };
+    pub const PLAIN: Self = Self { confidence_weight: [0.25, 0.6, 1.0], carve: 0, drop_flying: false, thin_walls: false, nearer_wins: false };
+}
+
+impl FusionOptions {
+    /// Un objeto rodeado de cerca, con vóxel de 5 mm o menos (examples/balde.rs).
+    pub fn object() -> Self {
+        Self { thin_walls: true, nearer_wins: true, ..Self::default() }
+    }
 }
 
 impl Default for FusionOptions {
     fn default() -> Self {
         // La confianza media falla unas 4 veces más que la alta. Bajar además el peso de los cantos y de lo rasante no mejoró
         // nada en los vídeos de comprobación.
-        Self { confidence_weight: [0.03, 0.1, 1.0], carve: 8, drop_flying: true }
+        Self { confidence_weight: [0.03, 0.1, 1.0], carve: 8, drop_flying: true, thin_walls: false, nearer_wins: false }
     }
 }
 
@@ -232,7 +247,7 @@ impl TsdfVolume {
         }
 
         // 2) Actualización paralela por bloque: proyección de cada vóxel al mapa de profundidad.
-        let update = Update::new(f, &px, world_to_cam, p, opt.carve as f32);
+        let update = Update::new(f, &px, world_to_cam, p, &opt);
         // Solo los bloques con trabajo: rayon reparte por igual lo que recibe.
         let mut work: Vec<(&mut Block, IVec3, bool)> = self
             .blocks
@@ -444,13 +459,16 @@ struct Update<'a> {
     far: f32,
     max_weight: f32,
     carve: f32,
+    /// Distancia tras la superficie a la que el peso llega a 0 (infinito = no se atenúa).
+    fade: f32,
+    nearer_wins: bool,
     color: Option<ColorImage<'a>>,
     /// Píxel de profundidad → píxel de color.
     color_scale: (f32, f32),
 }
 
 impl<'a> Update<'a> {
-    fn new(f: &DepthFrame<'a>, px: &'a [WeighedPixel], world_to_cam: Mat4, p: TsdfParams, carve: f32) -> Self {
+    fn new(f: &DepthFrame<'a>, px: &'a [WeighedPixel], world_to_cam: Mat4, p: TsdfParams, o: &FusionOptions) -> Self {
         let (cw, ch) = f.color.map_or((0, 0), |c| c.size());
         let step = |i: usize| (world_to_cam.x_axis * (i % 8) as f32 + world_to_cam.y_axis * (i / 8) as f32) * p.voxel_size;
         Self {
@@ -465,7 +483,9 @@ impl<'a> Update<'a> {
             near: p.min_depth.max(1.1e-6),
             far: p.max_depth + p.truncation,
             max_weight: p.max_weight.min(255.0),
-            carve,
+            carve: o.carve as f32,
+            fade: if o.thin_walls { p.truncation * 0.5 } else { f32::INFINITY },
+            nearer_wins: o.nearer_wins,
             color: f.color,
             color_scale: (cw as f32 / f.width as f32, ch as f32 / f.height as f32),
         }
@@ -479,7 +499,7 @@ impl<'a> Update<'a> {
         let [ox, oy, oz] = &self.offset;
         let Intrinsics { fx, fy, cx, cy } = self.intrinsics;
         let (near, far, (fw, fh), width) = (self.near, self.far, self.size, self.width);
-        let (truncation, max_weight, carve) = (self.truncation, self.max_weight, self.carve);
+        let (truncation, max_weight, carve, fade) = (self.truncation, self.max_weight, self.carve, self.fade);
         for z in 0..BLOCK as usize {
             let c = first + down * z as f32;
             let (mut zc, mut u, mut v, mut at) = ([0f32; LANES], [0f32; LANES], [0f32; LANES], [0u32; LANES]);
@@ -516,11 +536,31 @@ impl<'a> Update<'a> {
                     seen &= (t[i] >= 1.0) & (weight[i] != 0);
                     w[i] *= carve;
                 }
-                w[i] = if seen { w[i] } else { 0.0 };
+                let behind = (1.0 + sdf.min(0.0) / fade).max(0.0);
+                w[i] = if seen { w[i] * behind } else { 0.0 };
                 any |= seen as u32;
             }
             if any == 0 {
                 continue;
+            }
+            if !CARVE && self.nearer_wins {
+                let near: &mut [u8; LANES] = (&mut blk.near[li..li + LANES]).try_into().unwrap();
+                for i in 0..LANES {
+                    if w[i] <= 0.0 || t[i] >= 1.0 {
+                        continue;
+                    }
+                    let (z, best) = (zc[i], near[i] as f32 * 0.02);
+                    let w0 = weight[i] as f32 / WEIGHT_SCALE;
+                    if best > 0.0 && z < 0.6 * best {
+                        // Mucho más cerca que nunca: lo anterior cuenta como 8 fotogramas de estos, no más.
+                        weight[i] = (w0.min(8.0 * w[i]) * WEIGHT_SCALE) as u16;
+                    } else if best > 0.0 && z * 0.6 > best && w0 > 4.0 {
+                        w[i] *= (best / z).powi(4);
+                    }
+                    if best == 0.0 || z < best {
+                        near[i] = (z * 50.0).ceil().clamp(1.0, 255.0) as u8;
+                    }
+                }
             }
             // Media ponderada de la distancia. Con máscaras y no con `if`: si no, el compilador deja este bucle sin vectorizar.
             for i in 0..LANES {

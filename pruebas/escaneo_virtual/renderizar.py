@@ -1,5 +1,5 @@
 """«Hace las fotos» de un modelo 3D con Blender, como un iPhone que lo rodea.
-  python renderizar.py <modelo.gltf | pieza> <salida> --distancia 1.3 [--fotos 48]   (pip install bpy, Python 3.13)
+  python renderizar.py <modelo.gltf | pieza | balde> <salida> --distancia 1.3 [--fotos 48]   (pip install bpy, Python 3.13)
 Escribe foto_NNN.png, prof_NNN.npy (metros, exacta), camaras.npz y verdad.npz (malla original; y vertical, en metros)."""
 import argparse
 import math
@@ -47,6 +47,17 @@ if a.modelo == "pieza":
     cut.hide_render = True; cut.hide_set(True)
     mats = [material(f"m{i}", c, tuple(0.6 * v for v in c), 25) for i, c in enumerate([(0.8, 0.25, 0.1), (0.15, 0.45, 0.75), (0.8, 0.7, 0.2), (0.2, 0.6, 0.3)])]
     for o, m in zip(parts, mats): o.data.materials.append(m)
+elif a.modelo == "balde":
+    # Balde liso y claro: Ø30 cm arriba, Ø22 abajo, 28 de alto, pared de 4 mm, borde y asa. Curvo y sin textura.
+    prof = [(0.0, 0.0), (0.11, 0.0), (0.15, 0.28), (0.158, 0.28), (0.158, 0.27), (0.1535, 0.27), (0.1535, 0.28), (0.146, 0.28), (0.106, 0.004), (0.0, 0.004)]
+    n = 160
+    vs = [(r * math.cos(2 * math.pi * j / n), r * math.sin(2 * math.pi * j / n), z) for r, z in prof for j in range(n)]
+    fs = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(len(prof) - 1) for j in range(n)]
+    me = bpy.data.meshes.new("balde"); me.from_pydata(vs, [], fs); body = bpy.data.objects.new("balde", me); sc.collection.objects.link(body)
+    bpy.ops.mesh.primitive_torus_add(major_radius=0.155, minor_radius=0.004, location=(0, 0, 0.275), rotation=(math.radians(25), 0, 0)); handle = bpy.context.object
+    parts = [body, handle]; white = bpy.data.materials.new("blanco"); white.use_nodes = True
+    q = next(x for x in white.node_tree.nodes if x.type == "BSDF_PRINCIPLED"); q.inputs["Base Color"].default_value = (0.85, 0.86, 0.88, 1); q.inputs["Roughness"].default_value = 0.35
+    for o in parts: o.data.materials.append(white)
 else:
     before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=a.modelo)
     parts = [o for o in set(bpy.data.objects) - before if o.type == "MESH"]
