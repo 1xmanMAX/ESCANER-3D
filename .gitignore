@@ -8,3 +8,6 @@ DerivedData/
 Secrets.xcconfig
 ios/Models/
 .claude/worktrees/
+# Escaneos de usuarios: el repositorio es público
+*.escrec
+laboratorio_salida/
