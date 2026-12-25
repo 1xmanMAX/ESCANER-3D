@@ -67,7 +67,7 @@ struct ContentView: View {
                         .font(.callout)
                     }
                     if !Diagnostics.reports.isEmpty {
-                        ShareLink(items: Diagnostics.reports) { Label("Enviar informes de cierre", systemImage: "paperplane") }
+                        ShareLink(items: Diagnostics.reports) { Label("Enviar informe de la IA", systemImage: "paperplane") }
                     }
                     if settings.aiDepth {
                         Picker("Modelo de profundidad", selection: $settings.aiModel) {
@@ -257,7 +257,8 @@ final class ScanSettings {
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all
         aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic
         aiCrashed = UserDefaults.standard.bool(forKey: "aiCrashed")
-        aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true
+        // Apagada hasta comprobarla en un iPhone: en la primera prueba la app se cerraba al activarla.
+        aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? false
         quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard
     }
 }
