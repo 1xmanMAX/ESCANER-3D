@@ -3,5 +3,6 @@ module EscanerCore {
     header "textura.h"
     header "escaner_malla.h"
     header "escaner_precision.h"
+    header "ajuste.h"
     export *
 }
