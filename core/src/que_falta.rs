@@ -127,6 +127,7 @@ impl Missing {
             let own: Vec<Elem> = ids.iter().map(|&i| elems[i as usize]).collect();
             let area = own.len() as f32 * spacing * spacing;
             let (backs, seen) = from_outside(&own, spacing, floor);
+            let lost = lost.max(backs.iter().map(|z| z.0).sum());
             zones.extend(backs);
             // Por un hueco de un balde se ve la pared de enfrente, que mira hacia fuera y parece buena: cuenta también lo rodeado.
             self.covered = seen.min(area / (area + lost));
@@ -572,9 +573,12 @@ fn from_outside(own: &[Elem], spacing: f32, floor: f32) -> (Vec<(f32, Zone)>, f3
             continue;
         }
         let area = *per_view.iter().max().unwrap() as f32 * px * px;
-        if 2.0 * (area / std::f32::consts::PI).sqrt() < MIN_SIZE {
+        let size = 2.0 * (area / std::f32::consts::PI).sqrt();
+        if size < MIN_SIZE {
             continue;
         }
+        // El contorno, que se dibuja con 2×2 píxeles, tapa alrededor de uno por cada lado.
+        let area = area * (1.0 + 2.0 * px / size).powi(2);
         let center = g.iter().map(|&i| gone[i as usize].0).sum::<Vec3>() / g.len() as f32;
         let normal = per_view.iter().zip(&dirs).map(|(&n, d)| *d * n as f32).sum::<Vec3>();
         out.push(zone(center, normal, area, floor, Reason::Missing));
@@ -675,10 +679,9 @@ mod tests {
         let g = gaps(&m);
         assert!(!g.is_empty() && g[0].center[0] > 0.1 && g[0].normal[0] > 0.5 && g[0].eye[0] > 0.4 && g[0].eye[1] > 0.05, "{g:?}");
         let before = m.covered;
-        assert!(before < 0.95);
         scan(&mut v, 0..16, |_| false);
         m.update(&v, None, &O);
-        assert!(gaps(&m).is_empty() && m.covered > before, "{:?}", m.zones);
+        assert!(gaps(&m).is_empty() && m.covered > before + 0.04, "{:?}", m.zones);
     }
 
     /// Poco a poco y con límite de trabajo se llega a lo mismo que de una vez.

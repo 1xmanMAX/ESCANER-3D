@@ -19,13 +19,14 @@ la parte cubierta y los bloques pendientes. Una vez por segundo, en la cola de f
 | Huecos reales de más de 5 cm encontrados | 21 de 22 |
 | Avisos de «falta» sin nada real cerca | 1 de 33 (un parche de 5 cm que sí quité, casi tapado al fundir) |
 | Avisos de «falta» en los 9 escaneos enteros | 0 |
-| Tiempo por llamada (4 núcleos) | mediana 8,3 ms, p95 12,3, peor 16,7 |
+| Tiempo por llamada (4 núcleos) | mediana 8,0 ms, p95 12,3, peor 16,8 |
 
 - El que no ve: la taza sin un lado, a 5 mm y con 5 mm de deriva. **Por debajo de 4 cm no avisa nunca**, y en una taza eso es medio objeto.
 - El tiempo cumple los 10 ms en mediana, no siempre. Bajar `max_blocks` lo recorta a cambio de tardar más llamadas en ponerse al día.
-- **El porcentaje es orientativo.** Balde sin un lado: 84 % frente a 81 % real; caja sin un lado: 62–64 % frente a 74 % a 5 mm, y 92 % frente a 75 % a 1 cm.
+- **El porcentaje es orientativo**, con hasta 12 puntos de error en estas pruebas. Balde sin un lado: 84–89 % frente a 81–83 % real; caja sin un
+  lado: 62–64 % frente a 74 % a 5 mm, y 79 % frente a 75 % a 1 cm.
   Es −1 si no hay un objeto separado de las paredes. No cuenta la base.
-- El tamaño de un lado entero puede quedarse corto; el centro y desde dónde mirar sí apuntan al sitio.
+- El tamaño también es aproximado, sobre todo a 1 cm; el centro y desde dónde mirar sí apuntan al sitio.
 - Los motivos «lejos» y «refilón» se deducen de la cámara en cada llamada, sin comprobar si algo tapa la zona. **No he medido sus aciertos**, solo
   que salen de 0 a 4 por escaneo.
 - En una habitación solo se buscan huecos rodeados de superficie, y no está medido.
