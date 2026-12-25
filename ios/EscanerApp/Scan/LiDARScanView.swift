@@ -52,6 +52,19 @@ private struct LiDARScanContent: View {
                 }
                 .padding(10)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                if session.finished, !finishing {
+                    VStack(spacing: 8) {
+                        Text("Escaneo guardado. ¿Falta alguna parte o ha salido mal?").multilineTextAlignment(.center)
+                        if session.canResume {
+                            Button("Añadir más datos") { session.resume() }.buttonStyle(.borderedProminent)
+                            Text("Apunta primero a algo ya escaneado, para que reconozca el sitio.").font(.caption)
+                        } else {
+                            Text("No se puede continuar: el iPhone no llegó a memorizar bien el sitio.").font(.caption)
+                        }
+                    }
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                } else {
                 HStack(spacing: 24) {
                     Button(session.isScanning ? "Pausa" : "Continuar") {
                         session.isScanning ? session.pause() : session.start()
@@ -69,6 +82,7 @@ private struct LiDARScanContent: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(finishing || session.framesIntegrated == 0)
+                }
                 }
             }
             .padding(.bottom, 30)

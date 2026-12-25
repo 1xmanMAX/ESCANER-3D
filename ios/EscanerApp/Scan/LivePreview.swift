@@ -1,4 +1,5 @@
 import ARKit
+import EscanerCore
 import SceneKit
 import SwiftUI
 
@@ -10,7 +11,8 @@ final class LiveReconstruction {
     /// Color por calidad (rojo = poco visto) o real.
     @MainActor var showQuality = true { didSet { setOptions() } }
 
-    private let mesh = SCNNode()
+    private var nodes: [SIMD3<Int32>: SCNNode] = [:] // hilo principal
+    private let preview = esc_preview_new()
     // Compartido entre el hilo principal y la cola de fusión.
     private let lock = NSLock()
     private var center: SIMD3<Float>?
@@ -22,8 +24,9 @@ final class LiveReconstruction {
         camera.camera?.zNear = 0.02
         camera.camera?.zFar = 12
         scene.rootNode.addChildNode(camera)
-        scene.rootNode.addChildNode(mesh)
     }
+
+    deinit { esc_preview_free(preview) }
 
     @MainActor private func setOptions() {
         lock.lock()
@@ -49,22 +52,64 @@ final class LiveReconstruction {
         lock.unlock()
     }
 
-    /// En la cola de fusión, tras fundir un fotograma.
+    /// En la cola de fusión, tras fundir un fotograma. Solo rehace los trozos que han cambiado (3–4 ms en un ordenador).
     func update(_ scanner: RustScanner) {
         let now = CACurrentMediaTime()
         lock.lock()
         let (c, q, due) = (center, quality, now >= next)
+        if due { next = now + 0.2 }
         lock.unlock()
-        guard due, let c, let m = scanner.preview(center: c, radius: 2, quality: q) else { return }
-        let geometry = MeshViewer.geometry(m)
-        geometry.firstMaterial?.lightingModel = .lambert
-        // Que nunca ocupe más de una quinta parte del tiempo de la fusión.
-        let cost = CACurrentMediaTime() - now
-        lock.lock()
-        next = now + max(0.7, cost * 5)
-        lock.unlock()
-        DispatchQueue.main.async { self.mesh.geometry = geometry }
+        guard due, let c else { return }
+        var options = EscPreviewOptions(center: (c.x, c.y, c.z), max_triangles: 150_000, max_groups: 32, min_weight: 0.5, quality: q ? 1 : 0)
+        var changes = EscPreviewChanges()
+        guard esc_preview_update(preview, scanner.pointer, &options, &changes) == 0, changes.updated + changes.removed > 0 else { return }
+        var gone: [SIMD3<Int32>] = [], new: [(SIMD3<Int32>, SCNGeometry)] = []
+        for i in 0..<changes.removed {
+            var k: [Int32] = [0, 0, 0]
+            if esc_preview_removed(preview, i, &k) == 0 { gone.append(SIMD3(k[0], k[1], k[2])) }
+        }
+        for i in 0..<changes.updated {
+            var g = EscPreviewGroup()
+            guard esc_preview_group(preview, i, &g) == 0 else { continue }
+            let key = SIMD3(g.key.0, g.key.1, g.key.2)
+            if let geometry = Self.geometry(g) { new.append((key, geometry)) } else { gone.append(key) }
+        }
+        DispatchQueue.main.async { [self] in
+            for k in gone { nodes.removeValue(forKey: k)?.removeFromParentNode() }
+            for (k, geometry) in new {
+                if let node = nodes[k] { node.geometry = geometry; continue }
+                let node = SCNNode(geometry: geometry)
+                nodes[k] = node
+                scene.rootNode.addChildNode(node)
+            }
+        }
     }
+
+    private static let material: SCNMaterial = {
+        let m = SCNMaterial()
+        m.lightingModel = .lambert
+        m.isDoubleSided = true
+        return m
+    }()
+
+    /// Copia el trozo: sus punteros solo valen hasta la siguiente actualización.
+    private static func geometry(_ g: EscPreviewGroup) -> SCNGeometry? {
+        let n = Int(g.vertices), t = Int(g.triangles)
+        guard n > 0, t > 0, let p = g.positions, let nr = g.normals, let c = g.colors, let ix = g.indices else { return nil }
+        func source(_ d: UnsafePointer<Float>, _ semantic: SCNGeometrySource.Semantic) -> SCNGeometrySource {
+            SCNGeometrySource(data: Data(bytes: d, count: n * 12), semantic: semantic, vectorCount: n, usesFloatComponents: true,
+                              componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
+        }
+        // SceneKit espera el color en lineal; con bytes sin convertir sale lavado.
+        let linear = (0..<n * 3).map { srgb[Int(c[$0])] }
+        let colors = linear.withUnsafeBufferPointer { source($0.baseAddress!, .color) }
+        let element = SCNGeometryElement(data: Data(bytes: ix, count: t * 12), primitiveType: .triangles, primitiveCount: t, bytesPerIndex: 4)
+        let geometry = SCNGeometry(sources: [source(p, .vertex), source(nr, .normal), colors], elements: [element])
+        geometry.materials = [material]
+        return geometry
+    }
+
+    private static let srgb: [Float] = (0..<256).map { let v = Float($0) / 255; return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
 
     /// Sin cámara (simulador y pruebas).
     func show(_ scanner: RustScanner, from eye: SIMD3<Float>, to target: SIMD3<Float>) {
