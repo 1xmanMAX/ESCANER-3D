@@ -55,8 +55,9 @@ struct ContentView: View {
                             ForEach(AIDepthModel.allCases) { Text($0.label).tag($0) }
                         }
                     }
+                    Toggle("Modelos ligeros y planos rectos", isOn: $settings.lightModels)
                 } header: { Text("Calidad") } footer: {
-                    Text("PromptDA combina la foto con el LiDAR y da profundidad métrica a 1008×756 (el LiDAR solo da 256×192): bordes y detalles finos mucho más precisos, a menor frecuencia de fusión.")
+                    Text("PromptDA combina la foto con el LiDAR y da profundidad métrica a 1008×756 (el LiDAR solo da 256×192): bordes y detalles finos mucho más precisos, a menor frecuencia de fusión. «Modelos ligeros» deja planas las superficies planas y reduce mucho el peso de lo que se comparte; pierde relieves de pocos milímetros sobre un plano. El escaneo original se conserva.")
                 }
                 Section {
                     Toggle("Guardar LiDAR para entrenar", isOn: $settings.saveTrainingData)
@@ -169,6 +170,10 @@ final class ScanSettings {
     var quality: ScanQuality {
         didSet { UserDefaults.standard.set(quality.rawValue, forKey: "quality") }
     }
+    /// Aplanar lo plano y simplificar el modelo que se comparte. El escaneo original se conserva.
+    var lightModels: Bool {
+        didSet { UserDefaults.standard.set(lightModels, forKey: "lightModels") }
+    }
     var aiUnits: AIUnits {
         didSet { UserDefaults.standard.set(aiUnits.rawValue, forKey: "aiUnits") }
     }
@@ -197,6 +202,7 @@ final class ScanSettings {
         aiFollowsLidar = UserDefaults.standard.bool(forKey: "aiFollowsLidar")
         aiOffset = UserDefaults.standard.double(forKey: "aiOffset")
         saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
+        lightModels = UserDefaults.standard.object(forKey: "lightModels") as? Bool ?? true
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all
         aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic
         aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true

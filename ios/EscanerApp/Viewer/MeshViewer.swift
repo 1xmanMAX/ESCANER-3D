@@ -64,6 +64,8 @@ struct MeshResultView: View {
     private enum Look { case photos, mesh, points }
     @State private var look = Look.mesh
     @State private var texture = PhotoTexture()
+    /// Versión aplanada y simplificada de `mesh`: la que se enseña y se exporta si está activada.
+    @State private var light: ScanMesh?
     @State private var sharing = false
 
     init(result: ScanResult, project: ProjectController? = nil) {
@@ -77,7 +79,7 @@ struct MeshResultView: View {
             if look == .photos, case .ready(let url) = texture.state {
                 TexturedViewer(url: url).id(version)
             } else {
-                MeshViewer(mesh: mesh, points: look == .points).id("\(version)-\(look)")
+                MeshViewer(mesh: look == .mesh ? output : mesh, points: look == .points).id("\(version)-\(look)-\(light == nil)")
             }
             Picker("Vista", selection: $look) {
                 if case .ready = texture.state { Text("Con fotos").tag(Look.photos) }
@@ -87,11 +89,11 @@ struct MeshResultView: View {
             .pickerStyle(.segmented)
             .padding(8)
             List {
-                Text("\(mesh.vertexCount) vértices · \(mesh.triangleCount) triángulos" + (version > 0 ? " · editada" : ""))
+                Text("\(output.triangleCount) triángulos" + (light == nil ? "" : " (de \(mesh.triangleCount))") + (version > 0 ? " · editada" : ""))
                 if ScanFolder(url: result.folder).hasDataset { textureRow }
                 Button {
                     sharing = true
-                    let (m, url) = (mesh, result.folder.appending(path: "modelo_3d.usdz"))
+                    let (m, url) = (output, result.folder.appending(path: "modelo_3d.usdz"))
                     Task {
                         let ok = await Task.detached { () -> Bool in
                             let scene = SCNScene()
@@ -121,7 +123,7 @@ struct MeshResultView: View {
                     ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in
                         Button(f.label) {
                             let url = result.folder.appending(path: "export_\(f.rawValue).\(f.ext)")
-                            if (try? mesh.export(to: url, format: f)) != nil { exported = [url] }
+                            if (try? (f == .meshOBJ || f == .meshPLY ? output : mesh).export(to: url, format: f)) != nil { exported = [url] }
                         }
                     }
                     Button("Nube LAS (coordenadas locales)") {
@@ -137,10 +139,14 @@ struct MeshResultView: View {
         .task(id: version) {
             // Con fotos es como se aprecia el detalle: se hace solo. Tras editar la malla hay que repetirlo.
             look = look == .photos ? .mesh : look
+            light = nil
             if ScanFolder(url: result.folder).hasDataset { texture.start(mesh: mesh, folder: result.folder) }
+            if ScanSettings.shared.lightModels { let m = mesh; light = await Task.detached { m.lightened(textured: false) }.value }
         }
         .onChange(of: texture.state) { if case .ready = texture.state { look = .photos } }
     }
+
+    private var output: ScanMesh { light ?? mesh }
 
     @ViewBuilder private var textureRow: some View {
         switch texture.state {

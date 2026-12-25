@@ -32,7 +32,9 @@ pub mod raycast;
 pub mod project_fuse;
 pub mod object;
 pub mod plane_check;
+pub mod planos;
 pub mod pointcloud;
+pub mod simplificar;
 pub mod spatial;
 #[cfg(feature = "splat")]
 pub mod splat;
@@ -44,3 +46,4 @@ pub mod surface_nets;
 pub mod textura;
 pub mod textura_ffi;
 pub mod tsdf;
+pub mod tsdf_compacto;

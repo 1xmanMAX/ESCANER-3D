@@ -213,6 +213,17 @@ final class ScanMesh {
         return esc_mesh_remove_loose(handle, fraction, 0, &n).map { (ScanMesh(handle: $0), Int(n)) }
     }
 
+    /// Copia ligera: lo plano, plano, y con menos triángulos (entre 5 y 9 veces menos con el mismo error en
+    /// pruebas/escaneo_virtual). `textured`: no conservar detalle por el color, que lo pondrán las fotos. Bloqueante.
+    func lightened(textured: Bool) -> ScanMesh? {
+        // Con la profundidad IA el ruido es menor: tolerancia automática. Un relieve menor que ella se pierde.
+        let planes = EscPlanosParams(tolerancia: ScanSettings.shared.aiDepth ? 0 : 0.006, angulo: 0, lado_minimo: 0)
+        guard let flat = esc_mesh_aplanar(handle, planes, nil) else { return nil }
+        defer { esc_mesh_free(flat) }
+        let options = EscLigeraParams(error_max: 0.001, color_max: textured ? -1 : 0, triangulos: 0, angulo_canto: textured ? 0 : 40)
+        return esc_mesh_aligerar(flat, options).map { ScanMesh(handle: $0) }
+    }
+
     /// Altura del suelo o de la base: la más repetida en la mitad baja de la malla, no el punto más bajo,
     /// que suele ser ruido.
     var baseHeight: Float {

@@ -21,6 +21,14 @@ from lidar_sim import LidarParams, simulate_lidar
 f32, u32, u8p, f32p = C.c_float, C.c_uint32, C.POINTER(C.c_uint8), C.POINTER(C.c_float)
 
 
+class Planos(C.Structure):
+    _fields_ = [(n, f32) for n in ("tolerancia", "angulo", "lado")]
+
+
+class Ligera(C.Structure):
+    _fields_ = [("error", f32), ("color", f32), ("triangulos", u32), ("canto", f32)]
+
+
 class Params(C.Structure):
     _fields_ = [(n, f32) for n in ("voxel", "trunc", "min_depth", "max_depth", "max_weight")]
 
@@ -39,7 +47,7 @@ def core(path):
     for name, res, args in [("scanner_new", P, [Params]), ("scanner_integrate", C.c_int64, [P, C.POINTER(Frame)]), ("scanner_free", None, [P]),
                             ("scanner_extract_mesh", P, [P, f32, u32]), ("mesh_vertex_count", C.c_uint64, [P]), ("mesh_triangle_count", C.c_uint64, [P]),
                             ("mesh_positions", f32p, [P]), ("mesh_indices", C.POINTER(u32), [P]), ("mesh_colors", u8p, [P]), ("mesh_free", None, [P]),
-                            ("mesh_remove_loose", P, [P, f32, u32, C.POINTER(u32)]), ("mesh_export", C.c_int32, [P, C.c_char_p, u32]),
+                            ("mesh_remove_loose", P, [P, f32, u32, C.POINTER(u32)]), ("mesh_aplanar", P, [P, Planos, C.POINTER(u32)]), ("mesh_aligerar", P, [P, Ligera]), ("mesh_export", C.c_int32, [P, C.c_char_p, u32]),
                             ("prompt_prepare", C.c_int32, [f32p, u32, u32, u32, u8p, u32, C.c_uint8, f32p, f32p, f32p]),
                             ("depth_reject_unsupported", C.c_uint64, [f32p, u32, u32, f32p, u32, u32, u32, u8p, u32, C.c_uint8, u32]),
                             ("depth_align", f32, [f32p, u32, u32, f32p, u32, u32, u32, u8p, u32, f32])]:
@@ -63,6 +71,9 @@ def scan(L, frames, k, voxel, out):
         assert L.esc_scanner_integrate(s, C.byref(f)) > 0
     m = L.esc_scanner_extract_mesh(s, PESO, 3)
     clean = L.esc_mesh_remove_loose(m, 0, MOTAS, None); L.esc_mesh_free(m); m = clean
+    if PLANO >= 0:
+        flat = L.esc_mesh_aplanar(m, Planos(PLANO, 0, 0), None); L.esc_mesh_free(m)
+        m = L.esc_mesh_aligerar(flat, Ligera(0.001, -1, 0, 0)); L.esc_mesh_free(flat)
     nv, nt = L.esc_mesh_vertex_count(m), L.esc_mesh_triangle_count(m)
     v = np.ctypeslib.as_array(L.esc_mesh_positions(m), (nv, 3)).copy(); t = np.ctypeslib.as_array(L.esc_mesh_indices(m), (nt, 3)).astype(int)
     c = np.ctypeslib.as_array(L.esc_mesh_colors(m), (nv, 3)).copy()
@@ -90,8 +101,8 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument("captura"); ap.add_argument("--voxel", type=float, required=True); ap.add_argument("--nucleo", required=True)
 ap.add_argument("--promptda-repo"); ap.add_argument("--ckpt"); ap.add_argument("--deriva", type=float, default=3.0)
 ap.add_argument("--sin-filtro", action="store_true", help="además, PromptDA sin quitar lo que el LiDAR no respalda"); ap.add_argument("--motas", type=int, default=150, help="quitar trozos con menos triángulos"); ap.add_argument("--radio", type=int, default=1)
-ap.add_argument("--peso", type=float, default=0.5, help="peso mínimo para sacar superficie"); ap.add_argument("--modo", help="solo los modos que empiecen así")
-a = ap.parse_args(); PESO, MOTAS = a.peso, a.motas
+ap.add_argument("--peso", type=float, default=0.5, help="peso mínimo para sacar superficie"); ap.add_argument("--aplanar", type=float, default=-1, help="aplanar con esta tolerancia (m; 0 = automática) y aligerar"); ap.add_argument("--modo", help="solo los modos que empiecen así")
+a = ap.parse_args(); PESO, MOTAS, PLANO = a.peso, a.motas, a.aplanar
 D, L, rng = Path(a.captura), core(a.nucleo), np.random.default_rng(0)
 cams = np.load(D / "camaras.npz"); poses, k = cams["cam_a_mundo"], cams["k"].astype(np.float64); n = len(poses)
 depths = [np.load(D / f"prof_{i:03}.npy") for i in range(n)]
@@ -160,5 +171,5 @@ for name, frames in modes.items():
     e = np.full(len(v), 0.1); e[near] = tree.query(v[near], workers=-1)[0]; np.savez(D / f"malla_{name.split()[0]}.npz", v=v, t=t, c=c, e=e)
     r = res[name]
     print(f"{D.name:9s} {name:30s} medio {r['error_medio']:5.2f} mm  mediana {r['error_mediano']:5.2f}  p95 {r['p95']:6.2f}  cubierto a 5 mm {r['cubierto_5mm']:5.1f} %, a 1 cm {r['cubierto_1cm']:5.1f} %  "
-          f"medidas {r['medidas_cm']} reales {r['reales_cm']}", flush=True)
+          f"medidas {r['medidas_cm']} reales {r['reales_cm']}  triángulos {len(t)}", flush=True)
 (D / "resultado.json").write_text(json.dumps(res, ensure_ascii=False, indent=1, default=float))

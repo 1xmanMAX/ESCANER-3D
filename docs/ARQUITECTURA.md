@@ -325,3 +325,12 @@ al LiDAR en cada foto, solo cuando el usuario ya ha comprobado el LiDAR con la c
   que el modelo está listo se fusiona solo con el LiDAR.
 - Las sesiones de cámara y sus carpetas se crean al aparecer la pantalla, no en el `init` de la vista, que SwiftUI repite.
 - «Prueba de velocidad» mide carga e inferencia en GPU, Neural Engine y automático, y deja puesto el más rápido.
+
+## Del escaneo al modelo que se comparte
+
+1. `malla.ply`: el escaneo tal cual (lo usan el ICP, la semilla de los splats y las medidas). No se toca.
+2. `ScanMesh.lightened`: aplana lo plano y simplifica (`planos.rs`, `simplificar.rs`; docs/coordinacion/malla.md). Se puede desactivar.
+3. `PhotoTexture`: pega las fotos sobre esa malla (`textura.rs`; docs/coordinacion/textura.md) y escribe `modelo_fotos.usdz` y `.glb`.
+
+El modo LiDAR guarda pocas fotos, a máxima resolución, solo para esto. «Escaneo rápido» no usa malla: 12 s de vídeo con poses y
+un splat de 1.500 pasos que se enseña mientras mejora.

@@ -1,0 +1,582 @@
+//! Aplanar lo que es plano: detecta las zonas planas de la malla dentro del ruido del LiDAR, lleva sus vértices al plano
+//! ajustado y afila el canto donde se cortan dos planos (el TSDF lo deja romo en uno o dos vóxeles).
+//!
+//! Crecimiento de regiones sobre la malla (posición y normal) con reajuste del plano. Una esfera o un cilindro también dan
+//! zonas que caben en la tolerancia; se reconocen porque su separación al plano es una curva de segundo grado casi perfecta y
+//! la superficie sigue más allá sin doblarse. El error del LiDAR en un plano, en cambio, ondula.
+
+use crate::linalg::symmetric_eigen3;
+use crate::mesh::Mesh;
+use glam::{DVec3, Mat3, Vec3};
+use rayon::prelude::*;
+use std::collections::VecDeque;
+
+const NADA: u32 = u32::MAX;
+/// Parte de la separación al plano que explica una forma de segundo grado. Medido: 0,77 o más en esferas y cilindros de 8 cm a
+/// 4 m de radio con ruido; 0,56 o menos en planos escaneados.
+const MAX_CURVA: f64 = 0.67;
+/// Fracción del contorno en la que la superficie sigue lisa fuera de la zona.
+const MAX_CONTORNO_LISO: f32 = 0.35;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ParamsPlanos {
+    /// Separación máxima al plano, en metros. 0 = automática: 4 mm o 0,6 aristas medias. Un relieve menor que esto se
+    /// pierde. Con LiDAR sin fotos conviene 0,006.
+    pub tolerancia: f32,
+    /// Giro máximo de la normal dentro de una zona, en grados. 0 = 12: más dejaría pasar escalones de 5 mm, que el TSDF convierte en rampas.
+    pub angulo: f32,
+    /// Lado mínimo de una zona plana, en metros. 0 = 4 cm o 6 aristas.
+    pub lado_minimo: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Plano {
+    /// Puntos con `normal · p = d`.
+    pub normal: Vec3,
+    pub d: f32,
+    pub area: f32,
+    /// Separación RMS de los vértices antes de aplanar (m).
+    pub rms: f32,
+}
+
+impl Plano {
+    #[inline]
+    fn dist(&self, p: Vec3) -> f32 {
+        self.normal.dot(p) - self.d
+    }
+    #[inline]
+    fn proyectar(&self, p: Vec3) -> Vec3 {
+        p - self.normal * self.dist(p)
+    }
+}
+
+/// Vecinos de cada vértice, en un solo vector.
+struct Vecinos {
+    inicio: Vec<u32>,
+    lista: Vec<u32>,
+}
+
+impl Vecinos {
+    fn new(m: &Mesh) -> Self {
+        let n = m.positions.len();
+        let mut pares: Vec<u64> = Vec::with_capacity(m.indices.len() * 2);
+        for t in m.indices.chunks_exact(3) {
+            for k in 0..3 {
+                let (a, b) = (t[k] as u64, t[(k + 1) % 3] as u64);
+                pares.push(a << 32 | b);
+                pares.push(b << 32 | a);
+            }
+        }
+        pares.par_sort_unstable();
+        pares.dedup();
+        let mut inicio = vec![0u32; n + 1];
+        for p in &pares {
+            inicio[(p >> 32) as usize + 1] += 1;
+        }
+        for i in 0..n {
+            inicio[i + 1] += inicio[i];
+        }
+        Self { inicio, lista: pares.into_iter().map(|p| p as u32).collect() }
+    }
+    #[inline]
+    fn de(&self, i: usize) -> &[u32] {
+        &self.lista[self.inicio[i] as usize..self.inicio[i + 1] as usize]
+    }
+}
+
+pub(crate) fn arista_media(m: &Mesh) -> f32 {
+    let paso = (m.indices.len() / 3 / 20_000).max(1);
+    let (mut s, mut n) = (0.0f64, 0u32);
+    for t in m.indices.chunks_exact(3).step_by(paso) {
+        s += Vec3::from(m.positions[t[0] as usize]).distance(Vec3::from(m.positions[t[1] as usize])) as f64;
+        n += 1;
+    }
+    (s / n.max(1) as f64) as f32
+}
+
+/// Momentos para reajustar el plano sin recorrer la zona entera. Relativos a `o` para no perder precisión.
+#[derive(Clone, Copy)]
+struct Momentos {
+    o: Vec3,
+    w: f64,
+    s: DVec3,
+    c: [f64; 6],
+}
+
+impl Momentos {
+    fn new(o: Vec3) -> Self {
+        Self { o, w: 0.0, s: DVec3::ZERO, c: [0.0; 6] }
+    }
+    fn mas(&mut self, p: Vec3, w: f32) {
+        let (q, w) = ((p - self.o).as_dvec3(), w as f64);
+        self.w += w;
+        self.s += q * w;
+        for (c, v) in self.c.iter_mut().zip([q.x * q.x, q.x * q.y, q.x * q.z, q.y * q.y, q.y * q.z, q.z * q.z]) {
+            *c += v * w;
+        }
+    }
+    /// Plano (normal del lado de `hacia`), RMS y los dos anchos de la zona como si fuera un rectángulo uniforme.
+    fn plano(&self, hacia: Vec3) -> (Plano, f32, f32) {
+        let m = self.s / self.w;
+        let e = |k: usize, a: f64, b: f64| (self.c[k] / self.w - a * b) as f32;
+        let (xx, xy, xz, yy, yz, zz) = (e(0, m.x, m.x), e(1, m.x, m.y), e(2, m.x, m.z), e(3, m.y, m.y), e(4, m.y, m.z), e(5, m.z, m.z));
+        let (l, v) = symmetric_eigen3(Mat3::from_cols(Vec3::new(xx, xy, xz), Vec3::new(xy, yy, yz), Vec3::new(xz, yz, zz)));
+        let mut n = v.col(0).normalize_or(hacia);
+        if n.dot(hacia) < 0.0 {
+            n = -n;
+        }
+        let lado = |x: f32| (12.0 * x.max(0.0)).sqrt();
+        (Plano { normal: n, d: n.dot(self.o + m.as_vec3()), area: self.w as f32, rms: l.x.max(0.0).sqrt() }, lado(l.y), lado(l.z))
+    }
+}
+
+struct Contexto<'a> {
+    pos: &'a [Vec3],
+    nor: Vec<Vec3>,
+    area: Vec<f32>,
+    vec: Vecinos,
+    arista: f32,
+    tol: f32,
+    cos: f32,
+    lado: f32,
+}
+
+/// Zonas planas y, por vértice, a cuál pertenece (`u32::MAX` = a ninguna).
+pub fn detectar(mesh: &Mesh, p: ParamsPlanos) -> (Vec<Plano>, Vec<u32>) {
+    let pos: Vec<Vec3> = mesh.positions.iter().map(|p| Vec3::from(*p)).collect();
+    if mesh.indices.is_empty() {
+        return (Vec::new(), vec![NADA; pos.len()]);
+    }
+    let c = contexto(mesh, &pos, p);
+    detectar_en(&c)
+}
+
+fn contexto<'a>(mesh: &Mesh, pos: &'a [Vec3], p: ParamsPlanos) -> Contexto<'a> {
+    let arista = arista_media(mesh).max(1e-6);
+    let o = |v: f32, d: f32| if v > 0.0 { v } else { d };
+    let vec = Vecinos::new(mesh);
+    let mut nor = vec![Vec3::ZERO; pos.len()];
+    let mut area = vec![0f32; pos.len()];
+    for t in mesh.indices.chunks_exact(3) {
+        let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
+        let n = (pos[b] - pos[a]).cross(pos[c] - pos[a]) * 0.5;
+        for i in [a, b, c] {
+            nor[i] += n;
+            area[i] += n.length() / 3.0;
+        }
+    }
+    nor.par_iter_mut().for_each(|n| *n = n.normalize_or_zero());
+    // Normales alisadas en ~1 cm sin mezclar los dos lados de un canto: el ruido fino no debe romper la zona.
+    for _ in 0..((0.01 / arista).round() as usize).clamp(1, 5) {
+        nor = (0..pos.len()).into_par_iter().map(|i| {
+            let n = nor[i];
+            vec.de(i).iter().fold(n, |s, &j| {
+                let m = nor[j as usize];
+                s + m * (n.dot(m) - 0.6).max(0.0)
+            }).normalize_or(n)
+        }).collect();
+    }
+    Contexto {
+        pos, nor, area, vec, arista,
+        tol: o(p.tolerancia, (0.6 * arista).max(0.004)),
+        cos: o(p.angulo, 12.0).to_radians().cos(),
+        lado: o(p.lado_minimo, (6.0 * arista).max(0.04)),
+    }
+}
+
+fn detectar_en(c: &Contexto) -> (Vec<Plano>, Vec<u32>) {
+    let n = c.pos.len();
+    // Semillas: primero donde la normal menos cambia.
+    let curva: Vec<f32> = (0..n).into_par_iter().map(|i| {
+        let v = c.vec.de(i);
+        if v.len() < 4 { 9.0 } else { v.iter().map(|&j| 1.0 - c.nor[i].dot(c.nor[j as usize])).sum::<f32>() / v.len() as f32 }
+    }).collect();
+    let mut orden: Vec<u32> = (0..n as u32).filter(|&i| curva[i as usize] < 0.05).collect();
+    orden.par_sort_unstable_by(|&a, &b| curva[a as usize].total_cmp(&curva[b as usize]).then(a.cmp(&b)));
+
+    let mut zona = vec![NADA; n];
+    let mut visto = Marcas { v: vec![0; n], vuelta: 0 };
+    let mut planos: Vec<Plano> = Vec::new();
+    let mut momentos: Vec<Momentos> = Vec::new();
+    // Primero se tantean todas las zonas y luego se reparten los vértices de la mayor a la menor: así un trozo de la mesa
+    // encontrado antes no le quita sitio a la mesa entera. La segunda vuelta recoge lo que quedó libre.
+    for _ in 0..2 {
+        let mut probado = vec![false; n];
+        let mut candidatas: Vec<(f32, usize, Plano)> = Vec::new();
+        for &s in &orden {
+            let s = s as usize;
+            if zona[s] != NADA || probado[s] {
+                continue;
+            }
+            let semilla = Plano { normal: c.nor[s], d: c.nor[s].dot(c.pos[s]), area: 0.0, rms: 0.0 };
+            let r = crecer(c, s, semilla, 2, |i| probado[i] || zona[i] != NADA, &mut visto);
+            probado[s] = true;
+            for &i in &r.dentro {
+                probado[i as usize] = true;
+            }
+            if r.grande(c) {
+                candidatas.push((r.plano.area, s, r.plano));
+            }
+        }
+        candidatas.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, s, p) in candidatas {
+            if zona[s] != NADA {
+                continue;
+            }
+            let r = crecer(c, s, p, 6, |i| zona[i] != NADA, &mut visto);
+            if !r.grande(c) {
+                continue;
+            }
+            // Curvo si una forma de segundo grado explica la separación, salvo que la zona acabe en cantos. Y una tira
+            // estrecha que sigue lisa por casi todos lados es un trozo del redondeo junto a un canto.
+            let (r2, liso) = (curvatura(c, &r.dentro, &r.plano), contorno_liso(c, &r.dentro, &visto, &r.plano));
+            if r2 > MAX_CURVA && liso > MAX_CONTORNO_LISO || liso > 0.7 && r.lados.0 < 2.5 * c.lado {
+                continue;
+            }
+            for &i in &r.dentro {
+                zona[i as usize] = planos.len() as u32;
+            }
+            planos.push(r.plano);
+            momentos.push(r.momentos);
+        }
+    }
+    unir_coplanares(c, planos, momentos, zona)
+}
+
+/// Vértices tocados en la última pasada, sin tener que borrar la lista cada vez.
+struct Marcas {
+    v: Vec<u32>,
+    vuelta: u32,
+}
+
+struct Zona {
+    plano: Plano,
+    dentro: Vec<u32>,
+    momentos: Momentos,
+    lados: (f32, f32),
+}
+
+impl Zona {
+    fn grande(&self, c: &Contexto) -> bool {
+        self.dentro.len() >= 12 && self.lados.0 >= c.lado && self.lados.1 >= c.lado && self.plano.area >= 0.6 * c.lado * c.lado
+    }
+}
+
+/// Crece desde `s` por los vértices libres que caben en el plano. Sin plano de partida (área 0), la primera pasada lo reajusta
+/// sobre la marcha; luego repite con el plano ya bueno mientras la zona siga ganando sitio.
+fn crecer(c: &Contexto, s: usize, mut pl: Plano, pasadas: usize, ocupado: impl Fn(usize) -> bool, visto: &mut Marcas) -> Zona {
+    let (mut dentro, mut cola) = (Vec::new(), VecDeque::new());
+    let (mut mom, mut lados) = (Momentos::new(c.pos[s]), (0.0, 0.0));
+    let ajustar = pl.area == 0.0;
+    for pasada in 0..pasadas {
+        visto.vuelta += 1;
+        mom = Momentos::new(c.pos[s]);
+        dentro.clear();
+        cola.push_back(s as u32);
+        visto.v[s] = visto.vuelta;
+        let mut proximo = 24;
+        while let Some(i) = cola.pop_front() {
+            let i = i as usize;
+            dentro.push(i as u32);
+            mom.mas(c.pos[i], c.area[i]);
+            if ajustar && pasada == 0 && dentro.len() == proximo {
+                proximo = proximo * 3 / 2;
+                pl = mom.plano(pl.normal).0;
+            }
+            for &j in c.vec.de(i) {
+                let j = j as usize;
+                if visto.v[j] != visto.vuelta && !ocupado(j) && c.nor[j].dot(pl.normal) > c.cos && pl.dist(c.pos[j]).abs() < c.tol {
+                    visto.v[j] = visto.vuelta;
+                    cola.push_back(j as u32);
+                }
+            }
+        }
+        if dentro.len() < 12 {
+            break;
+        }
+        let r = mom.plano(pl.normal);
+        let antes = pl.area;
+        pl = r.0;
+        lados = (r.1, r.2);
+        if pasada > 0 && pl.area < 1.01 * antes {
+            break;
+        }
+    }
+    Zona { plano: pl, dentro, momentos: mom, lados }
+}
+
+/// Qué parte de la separación al plano explica una forma de segundo grado (0–1). En un trozo de esfera o de cilindro, casi
+/// toda; en un plano medido con LiDAR, poca: el error ondula.
+fn curvatura(c: &Contexto, dentro: &[u32], pl: &Plano) -> f64 {
+    let (u, v) = pl.normal.any_orthonormal_pair();
+    let o = c.pos[dentro[0] as usize];
+    let escala = pl.area.sqrt().max(1e-6);
+    let (mut a, mut b, mut total) = ([[0f64; 6]; 6], [0f64; 6], 0f64);
+    for &i in dentro {
+        let (q, w) = ((c.pos[i as usize] - o) / escala, c.area[i as usize] as f64);
+        let (x, y, z) = (q.dot(u) as f64, q.dot(v) as f64, pl.dist(c.pos[i as usize]) as f64);
+        let f = [1.0, x, y, x * x, x * y, y * y];
+        for r in 0..6 {
+            for k in 0..6 {
+                a[r][k] += w * f[r] * f[k];
+            }
+            b[r] += w * f[r] * z;
+        }
+        total += w * z * z;
+    }
+    // Gauss con pivote; lo explicado por el ajuste es b·x.
+    let rhs = b;
+    for i in 0..6 {
+        let p = (i..6).max_by(|&x, &y| a[x][i].abs().total_cmp(&a[y][i].abs())).unwrap();
+        a.swap(i, p);
+        b.swap(i, p);
+        if a[i][i].abs() < 1e-14 {
+            return 0.0;
+        }
+        for r in 0..6 {
+            if r != i {
+                let k = a[r][i] / a[i][i];
+                for j in i..6 {
+                    a[r][j] -= k * a[i][j];
+                }
+                b[r] -= k * b[i];
+            }
+        }
+    }
+    let explicado: f64 = (0..6).map(|i| b[i] / a[i][i] * rhs[i]).sum();
+    (explicado / total.max(1e-30)).clamp(0.0, 1.0)
+}
+
+/// Fracción del contorno en la que la superficie sigue fuera de la zona sin doblarse. Se mira unas aristas más allá, porque
+/// el canto fundido por el TSDF es una curva pequeña.
+fn contorno_liso(c: &Contexto, dentro: &[u32], visto: &Marcas, pl: &Plano) -> f32 {
+    let (mut total, mut liso) = (0u32, 0u32);
+    let pasos = ((0.012 / c.arista).round() as usize).clamp(3, 6);
+    for &i in dentro {
+        let i = i as usize;
+        let fuera = |k: usize| visto.v[k] != visto.vuelta;
+        let Some(&j) = c.vec.de(i).iter().find(|&&j| fuera(j as usize)) else {
+            continue;
+        };
+        total += 1;
+        // Camina alejándose del vértice del contorno.
+        let (mut j, mut ok) = (j as usize, true);
+        for _ in 1..pasos {
+            let d = c.pos[j].distance_squared(c.pos[i]);
+            let sig = c.vec.de(j).iter().map(|&k| k as usize).filter(|&k| fuera(k)).max_by(|&a, &b| c.pos[a].distance_squared(c.pos[i]).total_cmp(&c.pos[b].distance_squared(c.pos[i])));
+            match sig {
+                Some(k) if c.pos[k].distance_squared(c.pos[i]) > d => j = k,
+                _ => {
+                    ok = false; // se acaba la malla: un borde, no una curva
+                    break;
+                }
+            }
+        }
+        // 45°: más allá se considera otro lado del canto.
+        if ok && c.nor[j].dot(pl.normal) > 0.707 {
+            liso += 1;
+        }
+    }
+    liso as f32 / total.max(1) as f32
+}
+
+/// La mesa partida en trozos por lo que tiene encima vuelve a ser un solo plano.
+fn unir_coplanares(c: &Contexto, planos: Vec<Plano>, mut mom: Vec<Momentos>, mut zona: Vec<u32>) -> (Vec<Plano>, Vec<u32>) {
+    let mut orden: Vec<usize> = (0..planos.len()).collect();
+    orden.sort_by(|&a, &b| planos[b].area.total_cmp(&planos[a].area));
+    let mut destino: Vec<u32> = vec![NADA; planos.len()];
+    let mut fin: Vec<(Plano, Momentos)> = Vec::new();
+    for k in orden {
+        let (p, centro) = (planos[k], mom[k].o + (mom[k].s / mom[k].w).as_vec3());
+        // El plano grande manda: el centro y el giro del pequeño deben caber en un tercio de la tolerancia.
+        let igual = fin.iter().position(|(g, _)| {
+            let giro = g.normal.cross(p.normal).length();
+            g.normal.dot(p.normal) > 0.99 && g.dist(centro).abs() < c.tol / 3.0 && giro * p.area.sqrt() * 0.5 < c.tol / 3.0
+        });
+        if let Some(i) = igual {
+            // Los momentos llevan distinto origen: se suma el trozo como su centro con su peso.
+            fin[i].1.mas(centro, p.area);
+            fin[i].0.area += p.area;
+            fin[i].0.rms = fin[i].0.rms.max(p.rms);
+            destino[k] = i as u32;
+        } else {
+            destino[k] = fin.len() as u32;
+            mom[k].w = mom[k].w.max(1e-12);
+            fin.push((p, mom[k]));
+        }
+    }
+    zona.par_iter_mut().for_each(|z| {
+        if *z != NADA {
+            *z = destino[*z as usize];
+        }
+    });
+    let salida = fin.into_iter().map(|(p, m)| {
+        let (q, _, _) = m.plano(p.normal);
+        Plano { rms: p.rms, area: p.area, ..q }
+    }).collect();
+    (salida, zona)
+}
+
+/// Punto de corte de dos o tres planos más cercano a `p`.
+fn corte(pl: &[&Plano], p: Vec3) -> Option<Vec3> {
+    match pl {
+        [a, b] => {
+            let (u, v) = (a.dist(p), b.dist(p));
+            let k = a.normal.dot(b.normal);
+            let det = 1.0 - k * k;
+            // Menos de 25° entre planos: el corte cae lejos y no es un canto.
+            (det > 0.18).then(|| p - a.normal * ((u - k * v) / det) - b.normal * ((v - k * u) / det))
+        }
+        [a, b, c] => {
+            let m = Mat3::from_cols(a.normal, b.normal, c.normal).transpose();
+            (m.determinant().abs() > 0.25).then(|| m.inverse() * Vec3::new(a.d, b.d, c.d))
+        }
+        _ => None,
+    }
+}
+
+/// Aplana la malla y afila los cantos entre planos. Devuelve los planos encontrados.
+pub fn aplanar(mesh: &mut Mesh, params: ParamsPlanos) -> Vec<Plano> {
+    let pos: Vec<Vec3> = mesh.positions.iter().map(|p| Vec3::from(*p)).collect();
+    if mesh.indices.is_empty() {
+        return Vec::new();
+    }
+    let c = contexto(mesh, &pos, params);
+    let (planos, zona) = detectar_en(&c);
+    if planos.is_empty() {
+        return planos;
+    }
+    // Planos a menos de 3 aristas de cada vértice (como mucho 3).
+    let mut cerca: Vec<[u32; 3]> = zona.par_iter().map(|&z| [z, NADA, NADA]).collect();
+    for _ in 0..3 {
+        cerca = (0..pos.len()).into_par_iter().map(|i| {
+            let mut r = cerca[i];
+            for &j in c.vec.de(i) {
+                for z in cerca[j as usize] {
+                    if z != NADA && !r.contains(&z) && let Some(h) = r.iter_mut().find(|x| **x == NADA) {
+                        *h = z;
+                    }
+                }
+            }
+            r
+        }).collect();
+    }
+    // Cuánto puede moverse un vértice: la tolerancia, o lo que el TSDF redondea un canto.
+    let max_mov = c.tol.max(1.5 * c.arista);
+    // (posición nueva, planos en los que queda)
+    let mut nuevo: Vec<(Vec3, [u32; 3])> = (0..pos.len()).into_par_iter().map(|i| {
+        let (p, z) = (pos[i], zona[i]);
+        let mut cand: Vec<u32> = cerca[i].into_iter().filter(|&k| k != NADA && planos[k as usize].dist(p).abs() < max_mov).collect();
+        cand.sort_by(|&a, &b| planos[a as usize].dist(p).abs().total_cmp(&planos[b as usize].dist(p).abs()));
+        // Si ya está casi en el canto o en la esquina, va a él.
+        for n in [3usize, 2] {
+            if cand.len() >= n {
+                let refs: Vec<&Plano> = cand[..n].iter().map(|&k| &planos[k as usize]).collect();
+                if let Some(q) = corte(&refs, p) && q.distance(p) < 0.8 * c.arista {
+                    let mut s = [NADA; 3];
+                    s[..n].copy_from_slice(&cand[..n]);
+                    return (q, s);
+                }
+            }
+        }
+        if z != NADA {
+            return (planos[z as usize].proyectar(p), [z, NADA, NADA]);
+        }
+        match cand.first() {
+            // Suelto entre dos planos: resto de un canto romo. Junto a uno solo: ruido, salvo que mire a otro lado.
+            Some(&k) if cand.len() > 1 || (planos[k as usize].dist(p).abs() < c.tol && c.nor[i].dot(planos[k as usize].normal) > 0.8) => {
+                (planos[k as usize].proyectar(p), [k, NADA, NADA])
+            }
+            _ => (p, [NADA; 3]),
+        }
+    }).collect();
+
+    // Aristas que saltan de un plano a otro sin pasar por el canto: el extremo más cercano se lleva a él.
+    for i in 0..pos.len() {
+        for &j in c.vec.de(i) {
+            let j = j as usize;
+            let (a, b) = (nuevo[i].1, nuevo[j].1);
+            if j < i || a[0] == NADA || b[0] == NADA || a.iter().any(|k| *k != NADA && b.contains(k)) {
+                continue;
+            }
+            let par = [&planos[a[0] as usize], &planos[b[0] as usize]];
+            let mov = |k: usize| corte(&par, nuevo[k].0).filter(|q| q.distance(pos[k]) < max_mov).map(|q| (q, q.distance(nuevo[k].0)));
+            let (qi, qj) = (mov(i).filter(|_| a[1] == NADA), mov(j).filter(|_| b[1] == NADA));
+            let en_i = match (qi, qj) {
+                (Some(x), Some(y)) => x.1 <= y.1,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                _ => continue,
+            };
+            let (k, q) = if en_i { (i, qi) } else { (j, qj) };
+            if let Some((q, _)) = q {
+                nuevo[k] = (q, [a[0], b[0], NADA]);
+            }
+        }
+    }
+
+    // Deshacer lo que da la vuelta a un triángulo.
+    let normal = |t: &[u32], f: &dyn Fn(usize) -> Vec3| {
+        let [a, b, c] = [f(t[0] as usize), f(t[1] as usize), f(t[2] as usize)];
+        (b - a).cross(c - a)
+    };
+    for vuelta in 0..4 {
+        let mut mal: Vec<u32> = mesh.indices.par_chunks_exact(3).flat_map_iter(|t| {
+            let (v, n) = (normal(t, &|i| pos[i]), normal(t, &|i| nuevo[i].0));
+            let gira = v.dot(n) < 0.0 && n.length() > 0.05 * v.length();
+            t.iter().copied().filter(move |_| gira)
+        }).collect();
+        if mal.is_empty() {
+            break;
+        }
+        mal.sort_unstable();
+        mal.dedup();
+        for i in mal {
+            let i = i as usize;
+            let z = zona[i];
+            // Primero se renuncia al canto; si no basta, al plano.
+            nuevo[i] = if vuelta < 2 && z != NADA { (planos[z as usize].proyectar(pos[i]), [z, NADA, NADA]) } else if z == NADA || vuelta == 3 { (pos[i], [NADA; 3]) } else { nuevo[i] };
+        }
+    }
+    mesh.positions = nuevo.into_iter().map(|(p, _)| p.to_array()).collect();
+    mesh.recompute_normals();
+    planos
+}
+
+/// Copia de la malla con las zonas planas aplanadas y los cantos entre ellas afilados. `planos` (puede ser NULL) recibe
+/// cuántas se encontraron. Se libera con `esc_mesh_free`.
+///
+/// # Safety
+/// `m` válido; `planos` NULL o válido.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_aplanar(m: *const crate::ffi::EscMesh, params: ParamsPlanos, planos: *mut u32) -> *mut crate::ffi::EscMesh {
+    let Some(mut mesh) = (unsafe { leer(m) }) else { return std::ptr::null_mut() };
+    let n = aplanar(&mut mesh, params).len();
+    if let Some(p) = unsafe { planos.as_mut() } {
+        *p = n as u32;
+    }
+    entregar(&mesh)
+}
+
+/// # Safety
+/// `m` nulo o válido.
+pub(crate) unsafe fn leer(m: *const crate::ffi::EscMesh) -> Option<Mesh> {
+    use crate::ffi::*;
+    let (v, t) = unsafe { (esc_mesh_vertex_count(m) as usize, esc_mesh_triangle_count(m) as usize) };
+    if v == 0 || t == 0 {
+        return None;
+    }
+    unsafe {
+        Some(Mesh {
+            positions: std::slice::from_raw_parts(esc_mesh_positions(m).cast::<[f32; 3]>(), v).to_vec(),
+            normals: Vec::new(),
+            colors: std::slice::from_raw_parts(esc_mesh_colors(m).cast::<[u8; 3]>(), v).to_vec(),
+            indices: std::slice::from_raw_parts(esc_mesh_indices(m), t * 3).to_vec(),
+        })
+    }
+}
+
+pub(crate) fn entregar(m: &Mesh) -> *mut crate::ffi::EscMesh {
+    unsafe { crate::ffi::esc_mesh_new(m.positions.as_ptr().cast(), m.colors.as_ptr().cast(), m.vertex_count() as u32, m.indices.as_ptr(), m.triangle_count() as u32) }
+}
