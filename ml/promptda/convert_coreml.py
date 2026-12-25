@@ -12,7 +12,9 @@ Cambios respecto al original (verificados numéricamente en `verify()`):
 3. La normalización min/max del prompt sale del modelo (`torch.quantile` no existe en Core ML).
    Además se corrige un fallo: el original toma el mínimo sobre TODOS los píxeles, así que un
    píxel LiDAR inválido (0) hunde la escala. En la app se calcula solo sobre píxeles válidos.
-4. Precisión FLOAT16 salvo los productos de la atención (en fp16 el error era 10 veces mayor).
+4. Atención por trozos (`attend`): el mismo cálculo sin crear de golpe matrices de 6 × 3889 × 3889, que en fp32 son
+   363 MB cada una y se repiten en los 12 bloques.
+5. Precisión FLOAT16 salvo los productos de la atención (en fp16 el error era 10 veces mayor).
 
 Uso:
   python convert_coreml.py --promptda-repo PATH/PromptDA --ckpt model.ckpt --out PromptDA_S_756x1008.mlpackage
@@ -39,16 +41,33 @@ def load_promptda(repo: Path, ckpt: Path, encoder: str = "vits"):
     return model
 
 
+def attend(blk, chunk: int):
+    """Atención de un bloque repartiendo las consultas en trozos de `chunk`: mismo resultado, matrices más pequeñas."""
+    a = blk.attn
+
+    def forward(x, attn_bias=None):
+        b, n, c = x.shape
+        q, k, v = a.qkv(x).reshape(b, n, 3, a.num_heads, c // a.num_heads).permute(2, 0, 3, 1, 4).unbind(0)
+        k = k.transpose(-2, -1)
+        out = [(((q[:, :, i : i + chunk] * a.scale) @ k).softmax(-1)) @ v for i in range(0, n, chunk)]
+        return a.proj(torch.cat(out, 2).transpose(1, 2).reshape(b, n, c))
+
+    a.forward = forward
+
+
 class PromptDACoreML(nn.Module):
     """PromptDA con tamaño fijo, normalizaciones fuera del grafo dinámico y salida normalizada [0,1]."""
 
-    def __init__(self, m, height: int, width: int):
+    def __init__(self, m, height: int, width: int, chunk: int = 0):
         super().__init__()
         assert height % PATCH == 0 and width % PATCH == 0, "H y W deben ser múltiplos de 14"
         self.m = m
         self.h, self.w = height, width
         self.ph, self.pw = height // PATCH, width // PATCH
         vit = m.pretrained
+        if chunk:
+            for blk in vit.blocks:
+                attend(blk, chunk)
         with torch.no_grad():
             dim = vit.pos_embed.shape[-1]
             dummy = torch.zeros(1, 1 + self.ph * self.pw, dim)
@@ -152,7 +171,7 @@ def verify(m, wrapped, image, prompt):
     return ref
 
 
-def convert(wrapped, h, w, out: Path, name: str):
+def convert(wrapped, h, w, out: Path, name: str, fp16: bool = False):
     import coremltools as ct
 
     ex_img = torch.rand(1, 3, h, w)
@@ -172,7 +191,7 @@ def convert(wrapped, h, w, out: Path, name: str):
         minimum_deployment_target=ct.target.iOS17,
         # Los productos de la atención en fp32: en fp16 la profundidad salía 13 mm corta de media (75 en
         # el p99) frente a PyTorch; así, 1.4 y 5 (medido en macOS, ml/comprobar_coreml.py).
-        compute_precision=ct.transform.FP16ComputePrecision(op_selector=lambda op: op.op_type != "matmul"),
+        compute_precision=ct.transform.FP16ComputePrecision(op_selector=lambda op: fp16 or op.op_type != "matmul"),
     )
     ml.author = "PromptDA (Lin et al., CVPR 2025) — conversión ESCANER-3D"
     ml.license = "Apache-2.0"
@@ -194,6 +213,8 @@ def main():
     ap.add_argument("--width", type=int, default=1008)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--name", default="PromptDA-Small")
+    ap.add_argument("--chunk", type=int, default=512, help="consultas por trozo en la atención; 0 = todas a la vez")
+    ap.add_argument("--fp16", action="store_true", help="también la atención en fp16 (menos preciso)")
     ap.add_argument("--skip-verify", action="store_true")
     ap.add_argument("--skip-convert", action="store_true")
     a = ap.parse_args()
@@ -204,11 +225,11 @@ def main():
     # El original se evalúa antes de parchear el embedding posicional.
     import copy
     original = copy.deepcopy(m)
-    wrapped = PromptDACoreML(m, a.height, a.width).eval()
+    wrapped = PromptDACoreML(m, a.height, a.width, a.chunk).eval()
     if not a.skip_verify:
         verify(original, wrapped, image, prompt)
     if not a.skip_convert:
-        convert(wrapped, a.height, a.width, a.out, a.name)
+        convert(wrapped, a.height, a.width, a.out, a.name, a.fp16)
 
 
 if __name__ == "__main__":
