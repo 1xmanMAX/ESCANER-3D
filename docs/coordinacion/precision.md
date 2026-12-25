@@ -16,6 +16,8 @@ pasa de 2 mm; desde ahí se corrige siempre. La inercia sube de 1 a 2. Error med
 - Un umbral de 3 mm con inercia 2 no empeora nunca, pero tampoco corrige hasta pasar de 6 mm: el modelo se va desviando con la pose y la medida
   no lo ve. Por eso no lo he elegido.
 - `inercia` 4 sin umbral: balde 1,07 / 1,17 / 1,23 / 1,76 y caja 0,62 / 0,71 / 0,92 / 2,09. Igual sin deriva y peor con más.
+- **Con un salto de ARKit de 2 cm** el umbral cubre algo menos: caras al 78–84 % en vez de 84–86 % (2 semillas; sin refinar, 70 %). El error medio
+  queda en 1,1–1,8 mm frente a 11 sin refinar. Sigue sin haber un detector de saltos.
 - **En habitaciones no cambia nada** (3 vídeos de ajuste, ±0,1 mm), así que el modo espacio sigue como estaba.
 
 **2. `tsdf.bin` guarda la cara y la cercanía de cada vóxel.** Van en una sección al final, comprimida, solo si se escaneó en modo objeto. La cabecera y
