@@ -8,6 +8,7 @@
 use crate::camera::Intrinsics;
 use crate::mesh::Mesh;
 use crate::spatial::HashGrid;
+use crate::tsdf::TsdfVolume;
 use glam::{Mat4, Vec3};
 use rayon::prelude::*;
 use std::cmp::Reverse;
@@ -25,6 +26,8 @@ pub struct View<'a> {
     pub height: usize,
     pub intrinsics: Intrinsics,
     pub cam_to_world: Mat4,
+    /// Lo que haya delante aunque no esté en la malla (p. ej. si ya se recortó).
+    pub volume: Option<&'a TsdfVolume>,
 }
 
 /// Voto de una foto: vértice, dentro o fuera, peso, y si cae lejos del contorno de la máscara.
@@ -44,6 +47,8 @@ pub struct Cut {
     /// Vértices que decidieron las fotos (el resto se completó).
     pub decided: usize,
     pub photos_used: usize,
+    /// Cuánto coinciden de media las fotos usadas con las demás (0–1).
+    pub agreement: f32,
 }
 
 impl Cutter {
@@ -78,6 +83,7 @@ impl Cutter {
         let s = (320.0 / v.width as f32).min(1.0);
         let (dw, dh) = ((v.width as f32 * s).ceil() as usize, (v.height as f32 * s).ceil() as usize);
         let depth = rasterize(&self.mesh, &cam, k.scaled(s, s), dw, dh);
+        let hidden = v.volume.map(|vol| (crate::raycast::raycast(vol, k.scaled(s, s), v.cam_to_world, dw, dh, 0.5).depth, 3.0 * vol.params.voxel_size));
         // Cerca del contorno la máscara no es de fiar: 0,8 % del ancho.
         let band = (v.width as f32 * 0.008).round().max(1.0) as usize;
         let sure = away_from_border(v.mask, v.width, v.height, band);
@@ -101,6 +107,12 @@ impl Cutter {
             if cam[i].z > z + tol {
                 return None;
             }
+            if let Some((d, t)) = &hidden {
+                let d = d[((y * s) as usize).min(dh - 1) * dw + ((x * s) as usize).min(dw - 1)];
+                if d > 0.0 && cam[i].z > d + tol.max(*t) {
+                    return None;
+                }
+            }
             let px = y as usize * v.width + x as usize;
             // Peso: de frente y de cerca. En la banda del contorno, casi nada, pero algo: un asa es toda contorno.
             Some((i as u32, v.mask[px] != 0, cos / (0.3 + l * l) * if sure[px] { 1.0 } else { 0.1 }, sure[px]))
@@ -121,6 +133,7 @@ impl Cutter {
         // Consenso: se vota, se mide cuánto coincide cada foto con el resultado, y se repite sin las que no.
         let mut trust = vec![1.0f32; self.views.len()];
         let mut sum: Vec<[f32; 2]> = Vec::new();
+        let mut score = 0.0;
         for _ in 0..6 {
             sum = vec![[0.0; 2]; n];
             for (v, t) in self.views.iter().zip(&trust).filter(|x| *x.1 > 0.0) {
@@ -146,6 +159,8 @@ impl Cutter {
                 if any > 0.0 { both / any } else { 1.0 }
             }).collect();
             // Con pocas fotos, dos buenas comparten poco (una ve el interior y otra no): lo que cuenta es quedarse atrás.
+            let used = |x: &(&f32, &f32)| *x.1 > 0.0;
+            score = agreement.iter().zip(&trust).filter(used).map(|x| x.0).sum::<f32>() / trust.iter().filter(|t| **t > 0.0).count().max(1) as f32;
             let mut sorted = agreement.clone();
             sorted.sort_by(f32::total_cmp);
             let limit = MIN_AGREEMENT.min(0.6 * sorted[sorted.len() / 2]);
@@ -195,12 +210,16 @@ impl Cutter {
                 }
             }
         }
-        Some(Cut { inside, decided, photos_used: trust.iter().filter(|t| **t > 0.0).count() })
+        Some(Cut { inside, decided, photos_used: trust.iter().filter(|t| **t > 0.0).count(), agreement: score })
     }
 
     /// Lo que no decidió ninguna foto toma la etiqueta del vértice decidido más cercano por la malla. Doblar hacia dentro cuesta
     /// caro: donde un objeto se apoya en otro hay un rincón.
     fn fill(&self, label: &mut [i8], bend: f32) {
+        self.fill_by(label, |i, j| self.step(i, j, bend));
+    }
+
+    fn fill_by(&self, label: &mut [i8], cost: impl Fn(usize, usize) -> f32) {
         let mut best = vec![f32::MAX; label.len()];
         let mut queue = BinaryHeap::new();
         for i in 0..label.len() {
@@ -218,7 +237,7 @@ impl Cutter {
             }
             for &j in &self.adjacency[i] {
                 let j = j as usize;
-                let c = d + self.step(i, j, bend);
+                let c = d + cost(i, j);
                 if c < best[j] {
                     best[j] = c;
                     label[j] = label[i];
@@ -236,27 +255,47 @@ impl Cutter {
         l * (1.0 + penalty * (bend - 0.1).clamp(0.0, 1.0))
     }
 
-    /// Primer recorte sin máscaras, para poder pedirlas: el suelo y las paredes (planos que llegan lejos del toque) se quitan, y
-    /// queda el trozo tocado. No separa el objeto de otro objeto en el que se apoya.
-    pub fn rough(&self, tap: Vec3) -> Option<Cut> {
-        let (planes, zone) = crate::planos::detectar(&self.mesh, crate::planos::ParamsPlanos { tolerancia: 0.006, ..Default::default() });
-        let seed = (0..self.pos.len()).min_by(|&a, &b| self.pos[a].distance_squared(tap).total_cmp(&self.pos[b].distance_squared(tap)))?;
-        let mut reach = vec![0f32; planes.len()];
-        for (p, z) in self.pos.iter().zip(&zone).filter(|x| *x.1 != u32::MAX) {
-            reach[*z as usize] = reach[*z as usize].max(p.distance(tap));
+    /// Suelo y paredes: trozos planos y seguidos que llegan a más de 40 cm del toque, con el rincón redondeado que forman.
+    fn background(&self, tap: Vec3) -> Vec<bool> {
+        let n = self.pos.len();
+        let (_, zone) = crate::planos::detectar(&self.mesh, crate::planos::ParamsPlanos { tolerancia: 0.006, ..Default::default() });
+        let mut blocked = vec![false; n];
+        let mut seen = vec![false; n];
+        for s in 0..n {
+            if seen[s] || zone[s] == u32::MAX {
+                continue;
+            }
+            // Por trozos: dos caras de cosas distintas pueden caer por casualidad en el mismo plano.
+            let mut part = vec![s as u32];
+            seen[s] = true;
+            let (mut k, mut reach) = (0, 0f32);
+            while k < part.len() {
+                let i = part[k] as usize;
+                reach = reach.max(self.pos[i].distance(tap));
+                for &j in &self.adjacency[i] {
+                    if !seen[j as usize] && zone[j as usize] == zone[s] {
+                        seen[j as usize] = true;
+                        part.push(j);
+                    }
+                }
+                k += 1;
+            }
+            if reach > 0.4 && part.len() as f32 * self.edge * self.edge > 0.05 {
+                part.iter().for_each(|&i| blocked[i as usize] = true);
+            }
         }
-        let far = |z: u32| z != u32::MAX && reach[z as usize] > 0.4 && planes[z as usize].area > 0.05;
-        if far(zone[seed]) {
-            return None;
-        }
-        // Desde el toque, por la malla, sin pisar esos planos ni el rincón redondeado que forman (2 aristas).
-        let mut blocked: Vec<bool> = zone.iter().map(|z| far(*z)).collect();
         for _ in 0..2 {
-            blocked = (0..blocked.len()).into_par_iter().map(|i| blocked[i] || self.adjacency[i].iter().any(|&j| blocked[j as usize])).collect();
+            blocked = (0..n).into_par_iter().map(|i| blocked[i] || self.adjacency[i].iter().any(|&j| blocked[j as usize])).collect();
         }
-        if blocked[seed] {
-            return None;
-        }
+        blocked
+    }
+
+    fn nearest(&self, p: Vec3) -> Option<usize> {
+        (0..self.pos.len()).min_by(|&a, &b| self.pos[a].distance_squared(p).total_cmp(&self.pos[b].distance_squared(p)))
+    }
+
+    /// Lo que se alcanza desde `seed` por la malla sin pisar lo bloqueado.
+    fn flood(&self, seed: usize, blocked: &[bool]) -> Vec<bool> {
         let mut inside = vec![false; self.pos.len()];
         let mut stack = vec![seed];
         inside[seed] = true;
@@ -269,8 +308,133 @@ impl Cutter {
                 }
             }
         }
+        inside
+    }
+
+    /// Recorte sin máscaras: todo lo unido al punto tocado menos el suelo y las paredes. No separa objetos que se tocan.
+    pub fn rough(&self, tap: Vec3) -> Option<Cut> {
+        let (seed, blocked) = (self.nearest(tap)?, self.background(tap));
+        if blocked[seed] {
+            return None;
+        }
+        let mut inside = self.flood(seed, &blocked);
         self.tidy(&mut inside, &vec![false; self.pos.len()], Some(tap))?;
-        Some(Cut { inside, decided: 0, photos_used: 0 })
+        Some(Cut { inside, decided: 0, photos_used: 0, agreement: 0.0 })
+    }
+
+    /// Vértices en un rincón, que es donde un objeto toca a otro.
+    fn corners(&self, wanted: impl Fn(usize) -> bool + Sync) -> Vec<bool> {
+        // Rincón: a 1–2 cm, parte de la superficie se ha girado hacia dentro. Se mira a los vecinos en el espacio y no por la malla,
+        // que en una pared más fina que el vóxel está agujereada y une las dos caras. Esa distancia no depende del vóxel.
+        let reach = 0.02f32.max(2.2 * self.edge);
+        let grid = HashGrid::new(&self.pos, reach);
+        let nor: Vec<Vec3> = self.mesh.normals.iter().map(|n| Vec3::from(*n)).collect();
+        // En una pared agujereada las normales de los agujeros miran a cualquier sitio: no cuentan.
+        let clean: Vec<bool> = (0..nor.len()).into_par_iter().map(|i| {
+            self.adjacency[i].iter().fold(nor[i], |s, &j| s + nor[j as usize]).length() > 0.7 * (1 + self.adjacency[i].len()) as f32
+        }).collect();
+        let mut concave: Vec<bool> = (0..nor.len()).into_par_iter().with_min_len(256).map(|i| {
+            if !wanted(i) || !clean[i] {
+                return false;
+            }
+            let (mut inward, mut all) = (0, 0);
+            grid.for_each_within(&self.pos, self.pos[i], reach, |j, d2| {
+                let (j, l) = (j as usize, d2.sqrt());
+                if l > 0.5 * reach {
+                    let d = self.pos[j] - self.pos[i];
+                    // Del otro lado de la pared no cuenta.
+                    let front = clean[j] && nor[j].dot(nor[i]) > -0.3;
+                    all += front as u32;
+                    inward += (front && (nor[i] - nor[j]).dot(d) > 0.45 * l) as u32;
+                }
+            });
+            inward * 7 > all
+        }).collect();
+        // Un rincón es una franja: los grupos de menos de 4 cm son ruido. Y lo que queda, algo más ancho, para que no haya puentes.
+        let mut seen = vec![false; concave.len()];
+        for i in 0..concave.len() {
+            if !concave[i] || seen[i] {
+                continue;
+            }
+            let (mut part, mut k) = (vec![i as u32], 0);
+            seen[i] = true;
+            let (mut lo, mut hi) = (self.pos[i], self.pos[i]);
+            while k < part.len() {
+                let p = part[k] as usize;
+                (lo, hi) = (lo.min(self.pos[p]), hi.max(self.pos[p]));
+                for &j in &self.adjacency[p] {
+                    if concave[j as usize] && !seen[j as usize] {
+                        seen[j as usize] = true;
+                        part.push(j);
+                    }
+                }
+                k += 1;
+            }
+            if lo.distance(hi) < 0.04 {
+                part.iter().for_each(|&p| concave[p as usize] = false);
+            }
+        }
+        for _ in 0..2 {
+            concave = (0..concave.len()).into_par_iter().map(|i| concave[i] || self.adjacency[i].iter().any(|&j| concave[j as usize])).collect();
+        }
+        concave
+    }
+
+    /// Semilla para pedir las máscaras: un trozo que seguro es del objeto tocado, aunque no sea entero. Crece desde el toque por la
+    /// malla hasta la distancia del primer rincón, suelo o pared: pararse solo en ellos no basta, porque por un contacto pequeño
+    /// siempre queda algún puente.
+    pub fn seed(&self, tap: Vec3, max_radius: f32) -> Option<Cut> {
+        let (seed, blocked) = (self.nearest(tap)?, self.background(tap));
+        if blocked[seed] {
+            return None;
+        }
+        let corner = self.corners(|i| !blocked[i] && self.pos[i].distance(tap) < max_radius);
+        Some(Cut { inside: self.grow(seed, max_radius, |i| blocked[i] || corner[i]), decided: 0, photos_used: 0, agreement: 0.0 })
+    }
+
+    /// Lo que queda más cerca de `seed`, por la malla, que el primer vértice que cumple `stop`. Como poco, 3 cm.
+    fn grow(&self, seed: usize, max: f32, stop: impl Fn(usize) -> bool) -> Vec<bool> {
+        let least = 0.03f32.max(4.0 * self.edge);
+        let mut best = vec![f32::MAX; self.pos.len()];
+        let mut queue = BinaryHeap::from([Reverse((0u64, seed as u32))]);
+        best[seed] = 0.0;
+        let mut inside = vec![false; self.pos.len()];
+        let mut limit = max;
+        while let Some(Reverse((d, i))) = queue.pop() {
+            let (i, d) = (i as usize, d as f32 * 1e-6);
+            if inside[i] || d > limit {
+                continue;
+            }
+            if stop(i) && d > 2.5 * self.edge {
+                limit = limit.min(d.max(least));
+                continue;
+            }
+            inside[i] = true;
+            for &j in &self.adjacency[i] {
+                let j = j as usize;
+                let c = d + self.pos[i].distance(self.pos[j]);
+                if c < best[j] {
+                    best[j] = c;
+                    queue.push(Reverse(((c * 1e6) as u64, j as u32)));
+                }
+            }
+        }
+        inside
+    }
+
+    /// Reparte lo recortado entre el toque bueno y los toques en «esto no». Primero, lo que seguro es de cada uno; el resto es
+    /// del más cercano por la malla, y pisar un rincón equivale a dar un rodeo de metro y medio.
+    pub fn exclude(&self, cut: &mut Cut, tap: Vec3, not: &[Vec3]) {
+        let corner = self.corners(|i| cut.inside[i]);
+        let stop = |i: usize| corner[i] || !cut.inside[i];
+        let mut label: Vec<i8> = vec![-1; self.pos.len()];
+        for (p, l) in not.iter().map(|p| (*p, 0i8)).chain([(tap, 1)]) {
+            if let Some(s) = self.nearest(p) {
+                self.grow(s, f32::MAX, stop).iter().zip(&mut label).filter(|x| *x.0).for_each(|x| *x.1 = l);
+            }
+        }
+        self.fill_by(&mut label, |i, j| self.pos[i].distance(self.pos[j]) + if !cut.inside[j] { 1e3 } else if corner[j] { 1.5 } else { 0.0 });
+        cut.inside.iter_mut().zip(&label).for_each(|(k, l)| *k &= *l != 0);
     }
 
     /// Quita islas de un lado y de otro, y deja el objeto tocado.
@@ -414,6 +578,37 @@ fn away_from_border(mask: &[u8], w: usize, h: usize, r: usize) -> Vec<bool> {
     }).collect()
 }
 
+/// Lee una máscara PNG en gris (primer canal, si tiene más).
+fn read_mask(path: &std::path::Path) -> Option<(Vec<u8>, usize, usize)> {
+    let mut d = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
+    d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut r = d.read_info().ok()?;
+    let mut buf = vec![0; r.output_buffer_size()?];
+    let info = r.next_frame(&mut buf).ok()?;
+    let (w, h, c) = (info.width as usize, info.height as usize, info.color_type.samples());
+    let line = info.line_size;
+    let out = (0..w * h).map(|i| buf[i / w * line + i % w * c]).collect();
+    Some((out, w, h))
+}
+
+/// Recorta con todas las máscaras de `masks` (mismo nombre que la foto, `.png`). Las que faltan o están vacías no votan.
+pub fn cut_with_masks(cutter: &mut Cutter, volume: Option<&TsdfVolume>, tap: Vec3, dataset: &std::path::Path, masks: &std::path::Path, not: &[Vec3]) -> Option<Cut> {
+    let photos = crate::colmap::read_photos(dataset).ok()?;
+    for p in &photos {
+        let name = std::path::Path::new(&p.name);
+        let Some((mask, w, h)) = read_mask(&masks.join(name).with_extension("png")) else { continue };
+        // Bordes suaves del PNG: a partir de la mitad.
+        let mask: Vec<u8> = mask.into_iter().map(|m| (m > 127) as u8).collect();
+        let intrinsics = p.intrinsics.scaled(w as f32 / p.width as f32, h as f32 / p.height as f32);
+        cutter.add(&View { mask: &mask, width: w, height: h, intrinsics, cam_to_world: p.cam_to_world, volume });
+    }
+    let mut cut = cutter.solve(Some(tap))?;
+    if !not.is_empty() {
+        cutter.exclude(&mut cut, tap, not);
+    }
+    (cut.inside.iter().filter(|x| **x).count() >= 20).then_some(cut)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,7 +671,7 @@ mod tests {
                 if wrong.contains(&i) {
                     k.iter_mut().for_each(|x| *x = 1 - *x);
                 }
-                assert!(c.add(&View { mask: &k, width: W, height: H, intrinsics: K, cam_to_world: pose(i) }));
+                assert!(c.add(&View { mask: &k, width: W, height: H, intrinsics: K, cam_to_world: pose(i), volume: None }));
             }
             let cut = c.solve(Some(tap)).unwrap();
             assert_eq!(cut.photos_used, 10 - wrong.len());
@@ -491,17 +686,66 @@ mod tests {
         assert!(run(&[3, 7]) > 0.85, "{}", run(&[3, 7]));
     }
 
+    /// Lo que hace la pantalla: máscaras PNG en disco, alguna vacía y alguna sin guardar.
+    #[test]
+    fn cuts_from_png_masks_on_disk() {
+        let (m, own) = scene();
+        let dir = std::env::temp_dir().join(format!("escaner_objeto_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sparse/0")).unwrap();
+        std::fs::create_dir_all(dir.join("masks_objeto")).unwrap();
+        std::fs::write(dir.join("sparse/0/cameras.txt"), "1 PINHOLE 640 480 520 520 320 240\n").unwrap();
+        let mut images = String::new();
+        for i in 0..10 {
+            let (_, q, t) = pose(i).inverse().to_scale_rotation_translation();
+            images += &format!("{} {} {} {} {} {} {} {} 1 {i:05}.jpg\n\n", i + 1, q.w, q.x, q.y, q.z, t.x, t.y, t.z);
+            if i == 4 {
+                continue;
+            }
+            let k: Vec<u8> = mask(&m, &own, pose(i)).iter().map(|x| if i == 7 { 0 } else { x * 255 }).collect();
+            let mut e = png::Encoder::new(std::fs::File::create(dir.join(format!("masks_objeto/{i:05}.png"))).unwrap(), W as u32, H as u32);
+            e.set_color(png::ColorType::Grayscale);
+            e.write_header().unwrap().write_image_data(&k).unwrap();
+        }
+        std::fs::write(dir.join("sparse/0/images.txt"), images).unwrap();
+        let c = |s: &std::path::Path| std::ffi::CString::new(s.to_str().unwrap()).unwrap();
+        let (ds, ms) = (c(&dir), c(&dir.join("masks_objeto")));
+        let scene = crate::planos::entregar(&m);
+        let (mut keep, mut used, mut agreement) = (vec![9u8; m.positions.len()], 0u32, 0f32);
+        let tap = [0.0f32, 0.15, 0.0];
+        unsafe {
+            let out = esc_object_cut(scene, std::ptr::null(), tap.as_ptr(), ds.as_ptr(), ms.as_ptr(), std::ptr::null(), 0, keep.as_mut_ptr(), &mut used, &mut agreement);
+            assert!(!out.is_null());
+            crate::ffi::esc_mesh_free(out);
+            let none = std::ffi::CString::new("/no/existe").unwrap();
+            assert!(esc_object_cut(scene, std::ptr::null(), tap.as_ptr(), ds.as_ptr(), none.as_ptr(), std::ptr::null(), 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()).is_null());
+            crate::ffi::esc_mesh_free(scene);
+        }
+        assert_eq!(used, 8);
+        assert!(agreement > 0.6, "{agreement}");
+        let keep: Vec<bool> = keep.iter().map(|k| *k == 1).collect();
+        assert!(iou(&keep, &own) > 0.85, "{}", iou(&keep, &own));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn nothing_to_cut() {
         let (m, _) = scene();
         let mut c = Cutter::new(m);
         assert!(c.solve(None).is_none());
-        assert!(!c.add(&View { mask: &[0; W * H], width: W, height: H, intrinsics: K, cam_to_world: pose(0) }));
-        assert!(!c.add(&View { mask: &[1; 10], width: W, height: H, intrinsics: K, cam_to_world: pose(0) }));
+        assert!(!c.add(&View { mask: &[0; W * H], width: W, height: H, intrinsics: K, cam_to_world: pose(0), volume: None }));
+        assert!(!c.add(&View { mask: &[1; 10], width: W, height: H, intrinsics: K, cam_to_world: pose(0), volume: None }));
         // En el suelo no hay objeto; las dos cajas pegadas salen juntas sin máscaras.
         assert!(c.rough(Vec3::new(-0.4, 0.0, 0.4)).is_none());
         let both = c.rough(Vec3::new(0.0, 0.15, 0.0)).unwrap();
         assert!(both.inside.iter().filter(|x| **x).count() > 400);
+        // La semilla se queda en la caja tocada, y un toque en «esto no» separa las dos.
+        let own = scene().1;
+        let seed = c.seed(Vec3::new(0.0, 0.15, 0.0), 1.0).unwrap();
+        assert!(seed.inside.iter().zip(&own).all(|(s, o)| !s || *o) && seed.inside.iter().filter(|x| **x).count() > 100);
+        assert!(c.seed(Vec3::new(-0.4, 0.0, 0.4), 1.0).is_none());
+        let mut only = both;
+        c.exclude(&mut only, Vec3::new(0.0, 0.15, 0.0), &[Vec3::new(0.2, 0.1, 0.0)]);
+        assert!(iou(&only.inside, &own) > 0.78, "{}", iou(&only.inside, &own));
     }
 }
 
@@ -582,6 +826,7 @@ pub unsafe extern "C" fn esc_recorte_mascara(r: *mut EscRecorte, dataset: *const
         height: h,
         intrinsics: p.intrinsics.scaled(w as f32 / p.width as f32, h as f32 / p.height as f32),
         cam_to_world: p.cam_to_world,
+        volume: None,
     };
     r.cutter.add(&view) as i32
 }
@@ -645,4 +890,59 @@ pub unsafe extern "C" fn esc_recorte_splats(r: *const EscRecorte, input: *const 
         Ok(keep.len() as i64)
     };
     run().unwrap_or(-1)
+}
+
+// ───────────────────────────── Lo que usa la pantalla (include/objeto.h) ─────────────────────────────
+
+/// Semilla para pedir las máscaras: trozo que seguro es del objeto tocado. NULL si se toca suelo o pared.
+///
+/// # Safety
+/// `scene` válido; `tap` con 3 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_object_seed(scene: *const EscMesh, tap: *const f32, voxel_size: f32, max_radius: f32) -> *mut EscMesh {
+    let (Some(tap), Some(mut mesh)) = (unsafe { point(tap) }, unsafe { crate::planos::leer(scene) }) else { return std::ptr::null_mut() };
+    if !(voxel_size > 0.0) || !(max_radius > 0.0) {
+        return std::ptr::null_mut();
+    }
+    mesh.recompute_normals();
+    let c = Cutter::new(mesh);
+    c.seed(tap, max_radius).map(|s| c.mesh(&s)).filter(|m| !m.indices.is_empty()).map_or(std::ptr::null_mut(), |m| crate::planos::entregar(&m))
+}
+
+/// Objeto recortado con las máscaras PNG de `masks_dir`. Ver `include/objeto.h`. NULL si no hay votos suficientes.
+///
+/// # Safety
+/// `scene` válido; `volume` válido o NULL; `tap` con 3 floats; `exclude` con 3×`exclude_count`, o NULL; `keep`, si no es NULL, con
+/// un byte por vértice de `scene`; rutas UTF-8 con NUL.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn esc_object_cut(
+    scene: *const EscMesh, volume: *const crate::ffi::EscScanner, tap: *const f32, dataset_dir: *const c_char, masks_dir: *const c_char,
+    exclude: *const f32, exclude_count: u32, keep: *mut u8, photos_used: *mut u32, agreement: *mut f32,
+) -> *mut EscMesh {
+    let (Some(tap), Some(dataset), Some(masks), Some(mut mesh)) =
+        (unsafe { point(tap) }, unsafe { text(dataset_dir) }, unsafe { text(masks_dir) }, unsafe { crate::planos::leer(scene) })
+    else {
+        return std::ptr::null_mut();
+    };
+    let not: Vec<Vec3> = if exclude.is_null() { Vec::new() } else { (0..exclude_count as usize).filter_map(|i| unsafe { point(exclude.add(3 * i)) }).collect() };
+    mesh.recompute_normals();
+    let mut c = Cutter::new(mesh);
+    let volume = unsafe { volume.as_ref() }.map(|s| &s.volume);
+    let Some(cut) = cut_with_masks(&mut c, volume, tap, std::path::Path::new(dataset), std::path::Path::new(masks), &not) else { return std::ptr::null_mut() };
+    let out = c.mesh(&cut);
+    if out.indices.is_empty() {
+        return std::ptr::null_mut();
+    }
+    if !keep.is_null() {
+        let labels: Vec<u8> = cut.inside.iter().map(|k| *k as u8).collect();
+        unsafe { std::ptr::copy_nonoverlapping(labels.as_ptr(), keep, labels.len()) };
+    }
+    if let Some(p) = unsafe { photos_used.as_mut() } {
+        *p = cut.photos_used as u32;
+    }
+    if let Some(a) = unsafe { agreement.as_mut() } {
+        *a = cut.agreement;
+    }
+    crate::planos::entregar(&out)
 }
