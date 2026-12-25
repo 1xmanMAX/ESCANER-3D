@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.9.1 (sin publicar)
+
+- Escaneo rápido y Gaussian Splatting más nítidos: antes de entrenar se alinean las fotos entre sí. En simulación, con una deriva de 3 mm,
+  recupera entre 1,3 y 1,9 dB de los 3 que se pierden. Añade unos segundos.
+
 ## 0.9.0
 
 Primera versión publicada. **Es una beta:** compila, pasa las pruebas y abre todas sus pantallas en el simulador, pero este `.ipa` no se ha

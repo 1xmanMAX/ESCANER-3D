@@ -54,7 +54,15 @@ final class SplatTrainer {
 
     var fraction: Double { progress.total == 0 ? 0 : Double(progress.iter) / Double(progress.total) }
 
+    /// Avance del alineado previo de las fotos; nil si no está en ello.
+    private(set) var aligning: Double?
+
     var stageText: String {
+        if let aligning { return "Alineando las fotos… \(Int(aligning * 100)) %" }
+        return stageName
+    }
+
+    private var stageName: String {
         switch progress.stage {
         case 0: "Inicializando GPU y cargando fotos…"
         case 1: "Dataset cargado"
@@ -83,6 +91,10 @@ final class SplatTrainer {
         let voxel = max(0.002, ScanSettings.shared.quality.voxelSize / 2)
 
         Self.queue.async { [weak self] in
+            guard !job.cancelled else { return Self.deliver(self, job, .cancelled) }
+            // ARKit se desvía unos milímetros a lo largo del recorrido, y eso emborrona el splat.
+            Self.align(scanFolder, job) { v in Task { @MainActor in if let self, self.job === job { self.aligning = v } } }
+            defer { Self.restorePoses(scanFolder) }
             guard !job.cancelled else { return Self.deliver(self, job, .cancelled) }
             let box = Unmanaged.passRetained(ProgressBox { p in
                 if job.cancelled { esc_splat_cancel() }
@@ -139,6 +151,32 @@ final class SplatTrainer {
             trainer.fineMesh = fine
             trainer.state = final
         }
+    }
+
+    /// Corrige las poses para que las fotos coincidan entre sí sobre la malla. Si falla, se entrena con las de ARKit.
+    private nonisolated static func align(_ folder: URL, _ job: Job, _ report: @escaping (Double?) -> Void) {
+        let mesh = folder.appending(path: "malla.ply")
+        guard FileManager.default.fileExists(atPath: mesh.path) else { return }
+        final class Context { let job: Job, report: (Double?) -> Void; init(_ j: Job, _ r: @escaping (Double?) -> Void) { (job, report) = (j, r) } }
+        let context = Context(job, report)
+        report(0)
+        withExtendedLifetime(context) {
+            _ = folder.appending(path: "dataset").path.withCString { d in mesh.path.withCString { m in
+                esc_fotos_alinear(d, m, { v, user in
+                    let c = Unmanaged<Context>.fromOpaque(user!).takeUnretainedValue()
+                    c.report(Double(v))
+                    return c.job.cancelled ? 0 : 1
+                }, Unmanaged.passUnretained(context).toOpaque(), nil, nil, 0)
+            } }
+        }
+        report(nil)
+    }
+
+    /// Las poses alineadas mejoran la imagen, no la medida: al acabar se dejan las de ARKit, que son las de la malla y la textura.
+    private nonisolated static func restorePoses(_ folder: URL) {
+        let sparse = folder.appending(path: "dataset/sparse/0"), original = sparse.appending(path: "images_arkit.txt")
+        guard let data = try? Data(contentsOf: original), (try? data.write(to: sparse.appending(path: "images.txt"), options: .atomic)) != nil else { return }
+        try? FileManager.default.removeItem(at: original)
     }
 
     /// El entrenamiento para en el siguiente paso.
