@@ -1,4 +1,5 @@
 module EscanerCore {
     header "escaner_core.h"
+    header "escaner_malla.h"
     export *
 }

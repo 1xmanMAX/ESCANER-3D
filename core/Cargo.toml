@@ -7,6 +7,7 @@ edition = "2024"
 glam = "0.33"  # misma versión que Brush: comparten tipos
 rayon = "1.12.0"
 rustc-hash = "2.1.5"
+miniz_oxide = "0.8"  # deflate en Rust puro (MIT/Apache-2.0/Zlib): TSDF comprimido
 # Detector AprilTag en Rust puro (Apache-2.0, proyecto Kornia).
 kornia-apriltag = "0.2"
 kornia-image = "0.2"

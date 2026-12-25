@@ -1,0 +1,36 @@
+// Malla ligera: aplanar, simplificar y comprimir el TSDF (core/src/planos.rs, simplificar.rs, tsdf_compacto.rs).
+#ifndef ESCANER_MALLA_H
+#define ESCANER_MALLA_H
+#include "escaner_core.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    float tolerancia;   // m; 0 = 4 mm o 0,6 aristas. LiDAR sin fotos: 0.006. Un relieve menor se pierde
+    float angulo;       // grados; 0 = 12
+    float lado_minimo;  // m; 0 = 4 cm o 6 aristas
+} EscPlanosParams;
+
+// Copia con las zonas planas aplanadas y los cantos entre ellas afilados. `planos` puede ser NULL. NULL si `m` está vacía.
+EscMesh *esc_mesh_aplanar(const EscMesh *m, EscPlanosParams params, uint32_t *planos);
+
+typedef struct {
+    float error_max;      // m, contra los vértices de `m`; 0 = 1 mm. En el borde de lo escaneado, al menos media arista
+    float color_max;      // RMS 0–255 por triángulo; 0 = 12; negativo = no mirar el color (malla que llevará textura)
+    uint32_t triangulos;  // parar al llegar; 0 = seguir mientras quepa en el error
+    float angulo_canto;   // grados; duplica vértices en los cantos para que cada cara tenga su normal. 0 = no. Para ver: 40
+} EscLigeraParams;
+
+// Copia con menos triángulos. Llamar después de `esc_mesh_aplanar`. NULL si `m` está vacía.
+EscMesh *esc_mesh_aligerar(const EscMesh *m, EscLigeraParams params);
+
+// `tsdf.bin` ⇄ comprimido. `perdida` 0: idéntico al descomprimir; 1: redondea por debajo del ruido. Octetos escritos, o -1.
+int64_t esc_tsdf_comprimir(const char *tsdf, const char *salida, uint8_t perdida);
+int64_t esc_tsdf_descomprimir(const char *comprimido, const char *salida);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

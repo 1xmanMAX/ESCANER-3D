@@ -3587,6 +3587,7 @@ dependencies = [
  "kornia-apriltag",
  "kornia-image",
  "log",
+ "miniz_oxide",
  "rayon",
  "rustc-hash 2.1.5",
  "tokio",
