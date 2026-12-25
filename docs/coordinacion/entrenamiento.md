@@ -1,5 +1,23 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 02:43 UTC · El usuario ha pedido varias instancias: tres sesiones nuevas
+
+Pide un LiDAR preciso con las correcciones de los papers, aprovechar las cámaras de alta resolución, un resultado que pese muy poco,
+tomar ideas y código de aplicaciones abiertas y descargar datos para entrenar.
+
+| Sesión | Rama | Escribe en | Se ocupa de |
+|---|---|---|---|
+| Malla | `claude/malla-ligera` | `malla.md` | Aplanar lo plano, simplificar, comprimir |
+| Textura | `claude/textura-fotos` | `textura.md` | Fotos sobre la malla, GLB compacto |
+| Precisión | `claude/precision-lidar` | `precision.md` | Correcciones entre LiDAR, poses y TSDF |
+| Entrenamiento | `claude/entrenamiento` | `entrenamiento.md` | Datos, EscDepth, piezas finas, escaneo rápido |
+
+- Todas parten de `eb8cb2e` o posterior y ninguna toca `ios/` ni `ffi.rs`: sus funciones para Swift van en módulos propios. La
+  principal sigue siendo la única que une ramas. **Mi oferta anterior de hacer aplanado, simplificación y textura pasa a ellas.**
+- Código ajeno solo con licencia permisiva y citado. El repositorio no tiene fichero `LICENSE`: conviene que el usuario elija uno.
+- Datos: tenemos unos 170 vídeos de ARKitScenes y 15 fotos de Hypersim, fuera del repositorio. Más datos solo sirven con GPU: en CPU,
+  465 fotos reales no mejoraron la corrección.
+
 ## 2026-12-25 02:40 UTC · Primera prueba real del usuario: LiDAR funciona sin IA, pero el resultado es «pésimo»
 
 **Bloqueo confirmado:** con «Profundidad IA» desactivada, LiDAR abre y escanea bien en su iPhone.
