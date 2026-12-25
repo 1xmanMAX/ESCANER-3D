@@ -16,3 +16,11 @@ Los cuatro trabajos de profundidad (PromptDepthAnything++, SwiftNDC, M2Depth y M
 
 Siguiente paso propuesto: contrastar la profundidad entre fotos vecinas antes de fusionar, para que una pata vista por unas
 fotos no la borren otras.
+
+## Enlaces revisados el 2026-12-25
+
+| Trabajo | Qué aporta | Estado para la app |
+|---|---|---|
+| [MDA](https://biansy000.github.io/mda-site/) | La red propone 4 profundidades por píxel y elige una, en vez de promediar objeto y fondo: menos píxeles voladores | Modelo de 1.360 M parámetros, inviable. La cabeza de salida sí se podría llevar a PromptDA-S, con entrenamiento en GPU. No arregla lo que la red no ve |
+| [ZIPP](https://xth430.github.io/zipp/) | Afina poses y puntos en segundos | Solo CUDA; pesos CC BY-NC. Idea en prueba: alinear las fotos antes de entrenar el splat con nuestro `alinear_fotos.rs` |
+| [EViL](https://fhahlbohm.github.io/evil/) | Coloca gaussianas donde el error 3D es mayor: +0,4 dB (Mip-NeRF 360) y +1,1 dB (Zip-NeRF) sobre 3DGS-MCMC | Apache-2.0, pero CUDA y casi el doble de lento. Candidato para el modo de máxima calidad |
