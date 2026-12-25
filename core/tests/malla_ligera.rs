@@ -228,3 +228,56 @@ fn tsdf_comprimido_ida_y_vuelta() {
     assert!(descomprimir(&roto).is_err());
     let _ = std::fs::remove_file(ruta);
 }
+
+/// Tubo (o cono: un balde) o esfera, con vértices cada `paso` y ruido como el del LiDAR.
+fn redondo(r0: f32, r1: f32, alto: f32, paso: f32, esfera: bool, semilla: f32) -> Mesh {
+    let (n, k) = ((std::f32::consts::TAU * r0.max(r1) / paso) as usize, (alto / paso) as usize);
+    let mut m = Mesh::default();
+    let azar = |i: usize| ((i as f32 * 12.9898 + semilla).sin() * 43758.547).fract() - 0.5;
+    for j in 0..=k {
+        for i in 0..n {
+            let (a, t) = (i as f32 / n as f32 * std::f32::consts::TAU, j as f32 / k as f32);
+            let lat = (t - 0.5) * 2.4;
+            let (r, z) = if esfera { (r0 * lat.cos(), r0 * lat.sin()) } else { (r0 + (r1 - r0) * t, alto * t) };
+            let d = Vec3::new(a.cos(), a.sin(), 0.0);
+            let e = 1.5 * ruido(a * r0.max(r1) + semilla, z) + 0.0012 * azar(j * n + i);
+            let q = if esfera { Vec3::new(d.x * r, d.y * r, z) * (1.0 + e / r0) } else { d * (r + e) + Vec3::Z * z };
+            m.positions.push(q.to_array());
+            m.colors.push([200; 3]);
+        }
+    }
+    for j in 0..k as u32 {
+        for i in 0..n as u32 {
+            let (a, b, u) = (j * n as u32 + i, j * n as u32 + (i + 1) % n as u32, n as u32);
+            m.indices.extend([a, b, b + u, a, b + u, a + u]);
+        }
+    }
+    m.recompute_normals();
+    m
+}
+
+/// Un balde salía con caras planas: el ruido tapaba la curva en las posiciones, pero no en las normales.
+#[test]
+fn baldes_cilindros_y_esferas_siguen_redondos() {
+    let mut mal = Vec::new();
+    for paso in [0.005, 0.01] {
+        for (nombre, r0, r1, alto, esfera) in [
+            ("balde", 0.11, 0.15, 0.28, false), ("cilindro 8 cm", 0.08, 0.08, 0.3, false), ("cilindro 15 cm", 0.15, 0.15, 0.4, false),
+            ("cilindro 30 cm", 0.3, 0.3, 0.5, false), ("cilindro 1 m", 1.0, 1.0, 0.8, false),
+            ("esfera 8 cm", 0.08, 0.08, 0.19, true), ("esfera 30 cm", 0.3, 0.3, 0.72, true), ("esfera 1 m", 1.0, 1.0, 2.4, true),
+        ] {
+            for tolerancia in [0.0, 0.006] {
+                for semilla in [0.0, 1.7, 3.1] {
+                    let mut m = redondo(r0, r1, alto, paso, esfera, semilla);
+                    let antes = m.positions.clone();
+                    aplanar(&mut m, ParamsPlanos { tolerancia, ..Default::default() });
+                    let movidos = antes.iter().zip(&m.positions).filter(|(a, b)| a != b).count();
+                    if movidos > 0 {
+                        mal.push(format!("{nombre} a {} mm, tolerancia {tolerancia}: {} %", paso * 1e3, 100 * movidos / antes.len()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(mal.is_empty(), "{mal:#?}");
+}

@@ -10,7 +10,7 @@ use crate::tsdf::{local_index, Block, TsdfVolume, BLOCK, WEIGHT_SCALE};
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
-const CORNERS: [IVec3; 8] = [
+pub(crate) const CORNERS: [IVec3; 8] = [
     IVec3::new(0, 0, 0),
     IVec3::new(1, 0, 0),
     IVec3::new(0, 1, 0),
@@ -27,8 +27,8 @@ const EDGES: [(usize, usize); 12] = [
 ];
 
 /// Vecindario 2x2x2 de bloques para leer vóxeles en coordenadas locales 0..=8 sin hash.
-struct Neighborhood<'a> {
-    blocks: [Option<&'a Block>; 8],
+pub(crate) struct Neighborhood<'a> {
+    pub(crate) blocks: [Option<&'a Block>; 8],
 }
 
 impl<'a> Neighborhood<'a> {
@@ -53,17 +53,17 @@ impl<'a> Neighborhood<'a> {
 }
 
 /// Un bit por vóxel de un bloque: `[z]`, bit `x + 8·y`.
-type Bits = [u64; BLOCK as usize];
+pub(crate) type Bits = [u64; BLOCK as usize];
 
 /// Vóxeles de un bloque con peso suficiente, y cuáles tienen distancia positiva.
 #[derive(Clone, Copy)]
-struct Signs {
-    seen: Bits,
-    positive: Bits,
+pub(crate) struct Signs {
+    pub(crate) seen: Bits,
+    pub(crate) positive: Bits,
 }
 
 impl Signs {
-    fn new(b: &Block, min_weight: u32) -> Self {
+    pub(crate) fn new(b: &Block, min_weight: u32) -> Self {
         let mut s = Self { seen: [0; 8], positive: [0; 8] };
         for row in 0..64 {
             let w: &[u16; 8] = b.weight[row * 8..][..8].try_into().unwrap();
@@ -81,18 +81,18 @@ impl Signs {
 }
 
 /// Celdas con vértice de un bloque y el primer índice que les toca en la malla.
-struct Cells {
-    block: u32,
-    first: u32,
+pub(crate) struct Cells {
+    pub(crate) block: u32,
+    pub(crate) first: u32,
     has: Bits,
     /// Celdas cuya arista +x, +y, +z desde la esquina mínima cruza la superficie.
-    cross: [Bits; 3],
+    pub(crate) cross: [Bits; 3],
 }
 
 impl Cells {
     /// Índice en la malla del vértice de la celda local (0..=7).
     #[inline]
-    fn vertex(&self, l: IVec3) -> Option<u32> {
+    pub(crate) fn vertex(&self, l: IVec3) -> Option<u32> {
         let bit = 1u64 << (l.x + l.y * 8);
         let z = l.z as usize;
         if self.has[z] & bit == 0 {
@@ -101,11 +101,11 @@ impl Cells {
         let before: u32 = self.has[..z].iter().map(|m| m.count_ones()).sum();
         Some(self.first + before + (self.has[z] & (bit - 1)).count_ones())
     }
-    fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.has.iter().map(|m| m.count_ones() as usize).sum()
     }
     /// Celdas con vértice, en el orden de sus índices.
-    fn each(&self) -> impl Iterator<Item = IVec3> + '_ {
+    pub(crate) fn each(&self) -> impl Iterator<Item = IVec3> + '_ {
         (0..8).flat_map(|z| {
             let mut left = self.has[z as usize];
             std::iter::from_fn(move || {
@@ -220,7 +220,7 @@ fn extract(vol: &TsdfVolume, min_weight: f32, owns: impl Fn(IVec3) -> bool + Syn
     (mesh, cells)
 }
 
-const AXES: [IVec3; 3] = [IVec3::X, IVec3::Y, IVec3::Z];
+pub(crate) const AXES: [IVec3; 3] = [IVec3::X, IVec3::Y, IVec3::Z];
 
 /// Celdas del bloque `i` con sus 8 esquinas observadas y de distinto signo.
 fn find_cells(vol: &TsdfVolume, signs: &[Signs], i: usize) -> Option<Cells> {
@@ -230,7 +230,11 @@ fn find_cells(vol: &TsdfVolume, signs: &[Signs], i: usize) -> Option<Cells> {
         return None;
     }
     let b = vol.coords[i];
-    let near: [Option<&Signs>; 8] = std::array::from_fn(|k| if k == 0 { Some(own) } else { vol.index.get(&(b + CORNERS[k])).map(|&j| &signs[j as usize]) });
+    cells_of(i as u32, std::array::from_fn(|k| if k == 0 { Some(own) } else { vol.index.get(&(b + CORNERS[k])).map(|&j| &signs[j as usize]) }))
+}
+
+/// Igual, con el bloque y sus vecinos hacia +x, +y, +z (en el orden de `CORNERS`) ya buscados.
+pub(crate) fn cells_of(block: u32, near: [Option<&Signs>; 8]) -> Option<Cells> {
     // Filas de 9 vóxeles: las 8 propias y la primera del vecino.
     let (mut seen, mut positive) = ([[0u32; 9]; 9], [[0u32; 9]; 9]);
     for z in 0..9 {
@@ -241,7 +245,7 @@ fn find_cells(vol: &TsdfVolume, signs: &[Signs], i: usize) -> Option<Cells> {
             positive[z][y] = row(near[k], |s| &s.positive) | (row(near[k + 1], |s| &s.positive) & 1) << 8;
         }
     }
-    let mut c = Cells { block: i as u32, first: 0, has: [0; 8], cross: [[0; 8]; 3] };
+    let mut c = Cells { block, first: 0, has: [0; 8], cross: [[0; 8]; 3] };
     for z in 0..8 {
         for y in 0..8 {
             let four = |m: &[[u32; 9]; 9]| [m[z][y], m[z][y + 1], m[z + 1][y], m[z + 1][y + 1]];
@@ -260,7 +264,7 @@ fn find_cells(vol: &TsdfVolume, signs: &[Signs], i: usize) -> Option<Cells> {
 }
 
 /// Posición dentro de la celda (en vóxeles), normal y color del vértice de la celda local `l`.
-fn vertex(nb: &Neighborhood, l: IVec3) -> (Vec3, Vec3, [u8; 3]) {
+pub(crate) fn vertex(nb: &Neighborhood, l: IVec3) -> (Vec3, Vec3, [u8; 3]) {
     let mut vals = [0f32; 8];
     let mut c = [0f32; 3];
     for (k, o) in CORNERS.iter().enumerate() {
