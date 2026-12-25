@@ -1,5 +1,32 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 18:03 UTC · La app se cierra con la IA activada: PromptDA entero en fp16, listo para probar en el iPhone
+
+**Lo que cuenta el usuario:** el patio lo escaneó con la profundidad IA **desactivada**, así que el balde salió deformado solo con LiDAR. Al
+activarla, el escaneo empieza y la app se cierra; con la cinta métrica, igual al entrar. No ha dicho la versión y no tenemos el registro del cierre.
+
+**Causa: sin confirmar.** Los productos de la atención en fp32 no van en el Neural Engine y crean matrices de 363 MB por bloque, así que la memoria
+es sospechosa. En un Mac virtual el pico es de 800 MB, que no bastaría; pero ese Mac lo ejecuta todo en CPU y no dice nada de la GPU ni del
+Neural Engine del iPhone.
+
+**Cambio (`ml/promptda/convert_coreml.py`):** la atención se reparte en trozos de 512 consultas y se resta la media a claves y valores. El
+resultado es el mismo (diferencia máxima en fp32, 0,006 mm) y fp16 redondea mucho menos. Core ML en ese Mac, frente a PyTorch:
+
+| 756×1008 | Error medio | p99 | Pico de memoria | Por foto |
+|---|---|---|---|---|
+| Todo en fp16, por trozos y sin centrar | 13,4 mm | 76,7 | 413–416 MB | 4,3–4,5 s |
+| Productos en fp32 (lo que lleva la app) | 1,7 mm | 6,2 | 799–805 MB | 8,0–8,6 s |
+| Productos en fp32, por trozos | 1,6 mm | 5,9 | 419 MB | 6,8–7,3 s |
+| **Todo en fp16, por trozos y centrada** | **1,6 mm** | 9,5 | **415 MB** | 4,3–5,6 s |
+
+- `modelos.yml` pasa con las dos redes: `vits` 1,61 mm y `transparent` 1,42. Los tiempos varían mucho entre ejecuciones y no valen para el iPhone.
+- `ml/medir_memoria.py` repite la medida en un Mac. `export_coreml.py` (EscDepth) sigue como estaba.
+
+**Reserva: menos resolución.** 36 fotos reales, red + LiDAR, sin desfase, medio / bordes en mm: 756×1008 14,8 / 115,6; 588×784 15,1 / 116,7;
+504×672 15,2 / 114,0. En ese Mac, 504×672 tardó 1,7–1,8 s frente a unos 7.
+
+**Falta:** probar en el iPhone, y el registro del cierre.
+
 ## 2026-12-25 17:31 UTC · PromptDA **no** curva lo liso y claro; grabaciones listas; tres ideas de otras apps
 
 **1. Objetos lisos y claros: descartado como causa, en lo medido.**
