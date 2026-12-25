@@ -77,6 +77,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         scanner = RustScanner(voxelSize: voxelSize, maxDepth: object ? 1.5 : 4)
         super.init()
         scanner?.setObjectMode(object)
+        // Con las pocas fotos del escaneo rápido no compensa (docs/coordinacion/precision.md).
+        if photos != .quick, ScanSettings.shared.refinePoses { scanner?.refinePoses() }
         if object { try? Data("Modo objeto\n".utf8).write(to: self.folder.appending(path: "objeto.txt")) }
         if ScanSettings.shared.recordData, folder == nil {
             recording = ScanRecording(folder: self.folder, mode: "\(photos)", voxel: voxelSize, object: object, ai: ScanSettings.shared.aiDepth && photos != .quick)
@@ -178,7 +180,10 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         let turn = 2 * acos(min(1, abs(simd_dot(simd_quatf(pose).vector, simd_quatf(p.pose).vector)))) / dt
         let speed = simd_distance(pose.columns.3, p.pose.columns.3) / dt
         // 3 m/s no los da una mano: es ARKit corrigiendo su mapa de golpe.
-        if speed > 3 { holdUntil = t + 0.5 }
+        if speed > 3 {
+            holdUntil = t + 0.5
+            queue.async { [weak self] in self?.scanner?.forgetCorrection() }
+        }
         return (turn, t >= holdUntil && turn < 1.5 && speed < 1)
     }
 
@@ -271,7 +276,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             }
             self.cost.fusion += CACurrentMediaTime() - t0
             self.cost.count += 1
-            let found = self.markers.observe(frame).map { _ in self.markers.solve().count }
+            let found = self.markers.observe(frame, correction: scanner.correction).map { _ in self.markers.solve().count }
             var added = false
             if let rec = self.recorder, !self.highResPending, rec.shouldCapture(frame, speed: turn) {
                 self.recording?.photo(frame)
@@ -279,7 +284,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                     self.highResPending = true
                     DispatchQueue.main.async { self.captureHighRes(fallback: frame) }
                 } else {
-                    added = rec.add(frame)
+                    added = rec.add(frame, correction: scanner.correction)
                 }
             }
             self.autosave(scanner)
@@ -321,7 +326,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             guard let self else { return }
             let frame = hr ?? fallback
             self.queue.async {
-                let added = self.recorder?.add(frame) ?? false
+                let added = self.recorder?.add(frame, correction: self.scanner?.correction ?? matrix_identity_float4x4) ?? false
                 self.highResPending = false
                 if added { DispatchQueue.main.async { self.keyframeCount += 1 } }
             }

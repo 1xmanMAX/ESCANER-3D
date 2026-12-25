@@ -65,6 +65,7 @@ struct ContentView: View {
                     Text("PromptDA combina la foto con el LiDAR y da profundidad métrica a 1008×756 (el LiDAR solo da 256×192): bordes y detalles finos mucho más precisos, a menor frecuencia de fusión. «Modelos ligeros» deja planas las superficies planas y reduce mucho el peso de lo que se comparte; pierde relieves de pocos milímetros sobre un plano. El escaneo original se conserva.")
                 }
                 Section {
+                    Toggle("Corregir la posición mientras escaneo", isOn: $settings.refinePoses)
                     Toggle("Grabar datos para mejorar la app", isOn: $settings.recordData)
                     Toggle("Guardar LiDAR para entrenar", isOn: $settings.saveTrainingData)
                 } footer: {
@@ -182,6 +183,10 @@ final class ScanSettings {
     }
     /// Vóxel que toca: un objeto nunca a más de 5 mm.
     var scanVoxel: Float { objectMode ? min(quality.voxelSize, 0.005) : quality.voxelSize }
+    /// Corregir la deriva de ARKit contra lo ya escaneado.
+    var refinePoses: Bool {
+        didSet { UserDefaults.standard.set(refinePoses, forKey: "refinePoses") }
+    }
     /// Grabar el sensor en bruto para poder repetir el escaneo fuera del iPhone.
     var recordData: Bool {
         didSet { UserDefaults.standard.set(recordData, forKey: "recordData") }
@@ -220,6 +225,7 @@ final class ScanSettings {
         aiOffset = UserDefaults.standard.double(forKey: "aiOffset")
         saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
         objectMode = UserDefaults.standard.object(forKey: "objectMode") as? Bool ?? true
+        refinePoses = UserDefaults.standard.object(forKey: "refinePoses") as? Bool ?? true
         recordData = UserDefaults.standard.object(forKey: "recordData") as? Bool ?? true
         lightModels = UserDefaults.standard.object(forKey: "lightModels") as? Bool ?? true
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all

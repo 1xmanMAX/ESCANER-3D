@@ -108,7 +108,7 @@ final class DepthEnhancer {
         case .escDepth:
             let size = frame.camera.imageResolution
             let k = frame.camera.intrinsics.scaled(sx: 256 / Float(size.width), sy: 192 / Float(size.height))
-            let pose = Pose.arkitToOpenCV(frame.camera.transform).columnMajor
+            let pose = Pose.arkitToOpenCV((scene?.correction ?? matrix_identity_float4x4) * frame.camera.transform).columnMajor
             ok = esc_escdepth_prepare(depthPointer, 256, 192, depthRow, confPointer, confRow, scene?.pointer, k, pose, input, &lo)
         }
         if let conf { CVPixelBufferUnlockBaseAddress(conf, .readOnly) }

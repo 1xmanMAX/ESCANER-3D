@@ -71,7 +71,8 @@ final class KeyframeRecorder {
 
     /// Guarda el frame (normal o de alta resolución) con su pose e intrínsecos.
     /// false si no hay hueco (las anteriores aún se están escribiendo): se volverá a intentar con otro fotograma.
-    @discardableResult func add(_ frame: ARFrame) -> Bool {
+    /// `correction`: la de la malla, para que las fotos casen con ella.
+    @discardableResult func add(_ frame: ARFrame, correction: simd_float4x4 = matrix_identity_float4x4) -> Bool {
         guard keyframes.count < maxKeyframes, slots.wait(timeout: .now()) == .success else { return false }
         let pose = frame.camera.transform
         lastPose = pose
@@ -79,7 +80,7 @@ final class KeyframeRecorder {
         let res = frame.camera.imageResolution
         let k = frame.camera.intrinsics
         keyframes.append(Keyframe(
-            name: name, camToWorld: Pose.arkitToOpenCV(pose),
+            name: name, camToWorld: Pose.arkitToOpenCV(correction * pose),
             fx: k.columns.0.x, fy: k.columns.1.y, cx: k.columns.2.x, cy: k.columns.2.y,
             width: Int(res.width), height: Int(res.height)))
 
