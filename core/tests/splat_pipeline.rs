@@ -250,7 +250,7 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     let k = Intrinsics { fx: 140.0, fy: 140.0, cx: W as f32 / 2.0, cy: H as f32 / 2.0 };
     let _ = std::fs::remove_dir_all(&root);
     let ds = root.join("dataset");
-    // SEMILLA=app|distancia: malla y semilla del escaneo rápido (vóxel de 5 mm; 8 mm fijos, o 4 mm y luego según la distancia),
+    // SEMILLA=app|distancia: malla y semilla del escaneo rápido (vóxel de 5 mm; 8 mm fijos, o INICIO=4 mm y luego según la distancia),
     // agrandadas para que ocupen aquí los mismos píxeles que en la app (focal de 420 px en vez de 720).
     const RAPIDO: f32 = 720.0 / 420.0;
     let rapido = std::env::var("SEMILLA").ok();
@@ -289,7 +289,7 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     seed.normals.extend(walls.normals);
     seed.colors.extend(walls.colors);
     if let Some(r) = &rapido {
-        seed = lidar.remove_statistical_outliers(16, 2.0).voxel_downsample(if r == "app" { 0.008 } else { 0.004 } * RAPIDO);
+        seed = lidar.remove_statistical_outliers(16, 2.0).voxel_downsample(if r == "app" { 0.008 } else { std::env::var("INICIO").map_or(0.004, |v| v.parse::<f32>().unwrap() / 1000.0) } * RAPIDO);
     }
     seed.write_gaussian_init_ply(ds.join("init.ply"), 0.6).unwrap();
     vol.save(&root.join("tsdf.bin")).unwrap();

@@ -31,6 +31,8 @@ pub struct TrainOptions {
     /// Separación de la semilla en píxeles de entrenamiento, vista desde la foto más cercana: fina en lo cercano y gruesa en
     /// el fondo. 0 = la semilla tal cual. Más densa llega antes a la misma calidad, pero cada paso cuesta más.
     pub seed_pixels: f32,
+    /// Con `seed_pixels` = 0, separación fija de la semilla en metros (0 = la semilla tal cual).
+    pub seed_cell: f32,
     /// TSDF del escaneo LiDAR: guía de profundidad y normales (None = solo fotos).
     pub surface_tsdf: Option<PathBuf>,
 }
@@ -44,7 +46,9 @@ impl TrainOptions {
             2 => (15_000, 1600, 1_500_000, 3), // alta
             _ => (30_000, 1920, 3_000_000, 3), // máxima (como el 3DGS original)
         };
-        Self { total_steps, max_resolution, max_splats, sh_degree, refine_every: 200, export_every: 0, export_dir, seed_pixels: 0.0, surface_tsdf: None }
+        // La separación según la distancia solo está medida en entrenamientos cortos; los largos siguen con 8 mm fijos.
+        let (seed_pixels, seed_cell) = if level == 0 { (4.0, 0.0) } else { (0.0, 0.008) };
+        Self { total_steps, max_resolution, max_splats, sh_degree, refine_every: 200, export_every: 0, export_dir, seed_pixels, seed_cell, surface_tsdf: None }
     }
 }
 
@@ -88,7 +92,7 @@ pub fn train(
         Some(p) => Some(crate::splat_geometry::enable_guide(p, 0.5).map_err(|e| format!("TSDF: {e}"))?),
         None => None,
     };
-    let _seed = thin_seed(dataset, opts.max_splats as usize, opts.seed_pixels, opts.max_resolution).map_err(|e| format!("semilla: {e}"))?;
+    let _seed = thin_seed(dataset, opts.max_splats as usize, opts.seed_pixels, opts.seed_cell, opts.max_resolution).map_err(|e| format!("semilla: {e}"))?;
     let o = opts.clone();
     let export_dir = o.export_dir.to_string_lossy().into_owned();
 
@@ -194,7 +198,7 @@ impl Drop for SeedGuard {
 /// Aligera la semilla antes de entrenar: una gaussiana cada `pixels` píxeles vista desde la foto más cercana, agrandada para
 /// tapar lo mismo. Si aun así pasa de `max_splats`, Brush se quedaría con 1 de cada 2 (o 3…) sin agrandarlas y la superficie
 /// quedaría con agujeros: se separan más, hasta la mitad del tope, para dejar sitio a densificar.
-fn thin_seed(dataset: &Path, max_splats: usize, pixels: f32, max_resolution: u32) -> std::io::Result<Option<SeedGuard>> {
+fn thin_seed(dataset: &Path, max_splats: usize, pixels: f32, cell: f32, max_resolution: u32) -> std::io::Result<Option<SeedGuard>> {
     let g = SeedGuard { full: dataset.join("init_completa.ply"), seed: dataset.join("init.ply") };
     if g.full.exists() {
         std::fs::rename(&g.full, &g.seed)?; // un entrenamiento anterior se cortó a medias
@@ -206,10 +210,14 @@ fn thin_seed(dataset: &Path, max_splats: usize, pixels: f32, max_resolution: u32
     }
     let ply = PlyVertices::read(&g.seed)?;
     let photos = if pixels > 0.0 { crate::colmap::read_photos(dataset).unwrap_or_default() } else { Vec::new() };
-    if ply.count <= max_splats && photos.is_empty() {
+    if ply.count <= max_splats && photos.is_empty() && cell <= 0.0 {
         return Ok(None);
     }
-    let cells = if photos.is_empty() { Vec::new() } else { seed_spacing(&ply.positions()?, &photos, pixels, max_resolution) };
+    let cells = match (photos.is_empty(), cell > 0.0) {
+        (false, _) => seed_spacing(&ply.positions()?, &photos, pixels, max_resolution),
+        (true, true) => vec![cell; ply.count],
+        (true, false) => Vec::new(),
+    };
     let thin = thin_splats(&ply, &cells, if ply.count > max_splats { max_splats / 2 } else { ply.count })?;
     if thin.count == ply.count {
         return Ok(None);
@@ -316,9 +324,9 @@ mod tests {
             pc.normals.push(glam::Vec3::Z);
         }
         pc.write_gaussian_init_ply(dir.join("init.ply"), 0.6).unwrap();
-        assert!(thin_seed(&dir, 10_000, 4.0, 960).unwrap().is_none());
+        assert!(thin_seed(&dir, 10_000, 4.0, 0.0, 960).unwrap().is_none());
         let before = PlyVertices::read(dir.join("init.ply")).unwrap();
-        let guard = thin_seed(&dir, 9_000, 4.0, 960).unwrap().unwrap();
+        let guard = thin_seed(&dir, 9_000, 4.0, 0.0, 960).unwrap().unwrap();
         let thin = PlyVertices::read(dir.join("init.ply")).unwrap();
         assert!(thin.count <= 4_500 && thin.count > 1_000, "{}", thin.count);
         // Área total cubierta: la misma.
@@ -326,7 +334,7 @@ mod tests {
         assert!((area(&thin) / area(&before) - 1.0).abs() < 0.1, "{} {}", area(&thin), area(&before));
         // Cortado a medias (la app se cierra): la siguiente vez parte de la original.
         std::mem::forget(guard);
-        drop(thin_seed(&dir, 9_000, 4.0, 960).unwrap().unwrap());
+        drop(thin_seed(&dir, 9_000, 4.0, 0.0, 960).unwrap().unwrap());
         assert_eq!(PlyVertices::read(dir.join("init.ply")).unwrap().count, 10_000);
         assert!(!dir.join("init_completa.ply").exists());
     }
@@ -347,7 +355,7 @@ mod tests {
             }
         }
         pc.write_gaussian_init_ply(dir.join("init.ply"), 0.6).unwrap();
-        let guard = thin_seed(&dir, 300_000, 4.0, 960).unwrap().unwrap();
+        let guard = thin_seed(&dir, 300_000, 4.0, 0.0, 960).unwrap().unwrap();
         let thin = PlyVertices::read(dir.join("init.ply")).unwrap();
         let near = thin.positions().unwrap().iter().filter(|p| p.z < 1.0).count();
         // Focal de entrenamiento 720: 4 px son 2,8 mm a 0,5 m (se quedan todos) y 16,7 mm a 3 m (uno de cada ~17).
@@ -356,5 +364,10 @@ mod tests {
         assert!((3_500..8_000).contains(&far), "{far}");
         drop(guard);
         assert_eq!(PlyVertices::read(dir.join("init.ply")).unwrap().count, 100_000);
+        // Calidades largas: 8 mm en todas partes, uno de cada ~4.
+        let guard = thin_seed(&dir, 800_000, 0.0, 0.008, 1280).unwrap().unwrap();
+        let n = PlyVertices::read(dir.join("init.ply")).unwrap().count;
+        assert!((20_000..33_000).contains(&n), "{n}");
+        drop(guard);
     }
 }

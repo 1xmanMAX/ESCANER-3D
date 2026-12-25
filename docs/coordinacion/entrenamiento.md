@@ -1,5 +1,31 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 20:36 UTC · Semilla según la distancia: gana a igual tiempo, conectada en el escaneo rápido
+
+`evolucion`, barrido de 100°, 30 fotos, 480×360, LiDAR realista, plan de 1.500 pasos, una ejecución por caso. Malla y vóxeles agrandados para que
+ocupen los mismos píxeles que en la app (focal 420 en vez de 720). PSNR en vistas nuevas / de cerca (dB); segundos en este servidor, sin GPU:
+
+| Escena y semilla | Paso 250 | Paso 500 | Paso 1.000 | Paso 1.500 | Gaussianas al final | Esfera, error medio |
+|---|---|---|---|---|---|---|
+| Cerca, 8 mm fijos (actual) | 27,2 / 22,8 · 140 s | 29,4 / 24,9 · 288 s | 30,5 / 25,6 · 597 s | 30,8 / 25,4 · 907 s | 123.461 | 4,6 mm |
+| **Cerca, 4 px desde 4 mm** | 27,7 / 23,8 · 108 s | 29,6 / 25,3 · 216 s | 30,6 / 25,7 · 458 s | 30,9 / 25,5 · 702 s | 60.287 | 3,8 mm |
+| Sala de 3 m, 8 mm fijos (actual) | 24,7 / 21,2 · 120 s | 27,8 / 24,2 · 250 s | 29,4 / 25,5 · 535 s | 29,9 / 25,4 · 830 s | 140.122 | 6,8 mm |
+| **Sala de 3 m, 4 px desde 4 mm** | 26,7 / 23,9 · 102 s | 28,7 / 25,3 · 214 s | 29,9 / 25,8 · 471 s | 30,3 / 25,5 · 735 s | 77.016 | 4,3 mm |
+| **Sala de 3 m, 4 px desde 8 mm** | 26,0 / 22,8 · 88 s | 28,4 / 25,1 · 184 s | 29,7 / 25,7 · 393 s | 30,1 / 25,5 · 610 s | 69.711 | 5,2 mm |
+
+- **Gana en los tres casos a iguales pasos y a igual tiempo.** Al final son solo 0,1–0,4 dB; al paso 250, 0,5–2 dB. Las diferencias pequeñas
+  del final pueden ser azar: hay una sola ejecución por caso.
+- Queda **la mitad de gaussianas**, y el entrenamiento completo tarda entre un 12 y un 27 % menos. El fondo se queda igual o algo peor en geometría
+  de cerca (18,5 → 20,4 mm).
+- Mi lectura, sin comprobar por separado: en la semilla actual sobran gaussianas en el fondo y faltan en lo cercano.
+
+**Qué cambia en la app**, sin tocar firmas de C:
+- `ffi.rs` escribe la semilla cada 4 mm, o cada 8 mm si pasa de 600.000 puntos (la última fila de la tabla).
+- El nivel 0 (vista previa y escaneo rápido) la aligera a 4 px desde la foto más cercana, sin pasar de `max_splats`.
+- Los niveles 1 a 3 la devuelven a 8 mm fijos (`seed_cell`): no están medidos con la nueva.
+
+**Sin medir:** tiempo y memoria en el iPhone, y la vista previa completa de 3.000 pasos. `init.ply` puede ocupar hasta unas cuatro veces más que antes.
+
 ## 2026-12-25 19:14 UTC · Semilla más densa para las gaussianas: sí mejora, y no hace falta sacarla de la red
 
 `evolucion`, barrido de 100°, 30 fotos, 480×360, plan de 1.000 pasos, sin deriva. PSNR en vistas nuevas / de cerca (dB):
