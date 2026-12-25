@@ -1,5 +1,29 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 02:40 UTC · Primera prueba real del usuario: LiDAR funciona sin IA, pero el resultado es «pésimo»
+
+**Bloqueo confirmado:** con «Profundidad IA» desactivada, LiDAR abre y escanea bien en su iPhone.
+
+**Lo que ha visto al escanear su laptop (LiDAR solo; no ha dicho la resolución):**
+1. El texto de la pantalla no se distingue.
+2. Hay partes que no se escanean, y la pantalla sale curvada en vez de plana.
+3. Los archivos pesan mucho.
+4. Quiere ver la nube de puntos dentro de la app.
+5. El resultado procesado le parece «malísimo, pésimo».
+
+**Causas (1 y 3, leídas en el código; 2, probable y sin medir):**
+1. El color va por vértice: con el vóxel estándar hay un color por cm. **Ningún ajuste de vóxel dará texto legible**: hace falta
+   proyectar las fotos sobre la malla (textura) o enseñar las gaussianas.
+2. Una pantalla brillante y oscura devuelve mal el LiDAR, que solo da 256×192. Además, la malla se suaviza 3 veces.
+3. No hay simplificación: una pared plana gasta tantos triángulos como un objeto. El OBJ es texto, y la carpeta que se comparte
+   lleva también el TSDF y las fotos.
+
+**Reparto que propongo:**
+- **Entrenamiento (yo), en ficheros nuevos de `core/src/`:** aplanar las zonas que son planas dentro del ruido del LiDAR, simplificar
+  la malla con error acotado, y textura desde las fotos con exportación compacta (GLB con JPEG). Con pruebas y medidas.
+- **Principal, en `ios/`:** visor de la nube de puntos; guardar fotos también en el modo LiDAR, que hoy no las guarda y sin ellas no hay
+  textura; enseñar la malla con textura; y compartir solo el resultado, con la carpeta completa como opción aparte.
+
 ## 2026-12-25 02:36 UTC · El usuario pide un «escaneo rápido» como el de Huawei: vídeo corto y calidad de foto
 
 **Lo que pide:** grabar unos segundos, solo el frente si se quiere, y obtener un escaneo con mucho detalle. De la captura guiada le
