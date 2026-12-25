@@ -10,7 +10,7 @@ final class PhotoTexture {
     private(set) var note = ""
     private var job: Progress?
 
-    static func url(_ folder: URL) -> URL { folder.appending(path: "modelo_fotos.usdz") }
+    nonisolated static func url(_ folder: URL) -> URL { folder.appending(path: "modelo_fotos.usdz") }
 
     func start(mesh: ScanMesh, folder: URL) {
         if case .running = state { return }
