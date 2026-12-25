@@ -66,6 +66,16 @@ final class LiveReconstruction {
         DispatchQueue.main.async { self.mesh.geometry = geometry }
     }
 
+    /// Sin cámara (simulador y pruebas).
+    func show(_ scanner: RustScanner, from eye: SIMD3<Float>, to target: SIMD3<Float>) {
+        camera.simdPosition = eye
+        camera.simdLook(at: target)
+        lock.lock()
+        center = target
+        lock.unlock()
+        update(scanner)
+    }
+
     /// Profundidad en el centro de la imagen.
     private static func centerDepth(_ frame: ARFrame) -> Float? {
         guard let map = frame.sceneDepth?.depthMap else { return nil }
@@ -121,3 +131,24 @@ private struct LiveSceneView: UIViewRepresentable {
     }
     func updateUIView(_ uiView: SCNView, context: Context) {}
 }
+
+#if DEBUG
+/// La miniatura con la escena sintética.
+struct MiniatureDemo: View {
+    @State private var live = LiveReconstruction()
+    var body: some View {
+        VStack {
+            Spacer()
+            LivePreviewView(live: live)
+        }
+        .background(.gray)
+        .onAppear {
+            let scanner = Demo.scan()
+            guard let mesh = scanner.extractMesh() else { return }
+            let (lo, hi) = mesh.bounds()
+            let c = (lo + hi) / 2
+            live.show(scanner, from: c + SIMD3(0.5, 0.6, 0.9), to: c)
+        }
+    }
+}
+#endif

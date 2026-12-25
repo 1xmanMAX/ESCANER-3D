@@ -6,9 +6,15 @@ import UIKit
 /// Graba lo que llega del sensor para repetir el escaneo fuera del iPhone con otra configuración. Formato en
 /// docs/coordinacion/grabaciones.md. Nada sale del iPhone si el usuario no lo comparte.
 final class ScanRecording {
-    static func url(_ folder: URL) -> URL { folder.appending(path: "datos.escrec") }
+    /// Por partes, para que cada una se pueda adjuntar en un mensaje.
+    static func parts(_ folder: URL) -> [URL] {
+        (1...maxParts).map { folder.appending(path: "datos-\($0).escrec") }.filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
 
-    private let file: FileHandle
+    private let folder: URL
+    private var file: FileHandle
+    private var part = 1
+    private let header: Data
     private let queue = DispatchQueue(label: "escaner.grabacion", qos: .utility, autoreleaseFrequency: .workItem)
     /// Pocos a la vez: cada foto pendiente retiene un búfer de la cámara.
     private let slots = DispatchSemaphore(value: 3)
@@ -17,19 +23,34 @@ final class ScanRecording {
     private var frames = 0
     private var bytes = 0
     private let started = Date()
-    /// Para que se pueda mandar: al llegar aquí deja de grabar.
-    private let maxBytes = 60_000_000
+    private static let partBytes = 24_000_000
+    private static let maxParts = 5
 
     init?(folder: URL, mode: String, voxel: Float, object: Bool, ai: Bool) {
-        let url = Self.url(folder)
-        guard FileManager.default.createFile(atPath: url.path, contents: Data("ESCREC1\n".utf8)), let f = try? FileHandle(forWritingTo: url) else { return nil }
-        file = f
-        _ = try? file.seekToEnd()
         var info = utsname()
         uname(&info)
         let device = withUnsafeBytes(of: &info.machine) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
-        append(["tipo": "inicio", "app": LicensesView.version, "modelo": device, "ios": ProcessInfo.processInfo.operatingSystemVersionString,
-                "modo": mode, "voxel": voxel, "objeto": object, "ia": ai, "fecha": ISO8601DateFormatter().string(from: started)], Data())
+        let start: [String: Any] = ["tipo": "inicio", "app": LicensesView.version, "modelo": device, "ios": ProcessInfo.processInfo.operatingSystemVersionString,
+                "modo": mode, "voxel": voxel, "objeto": object, "ia": ai, "fecha": ISO8601DateFormatter().string(from: started)]
+        guard let head = Self.record(start, Data()), let f = Self.open(folder, part: 1, header: head) else { return nil }
+        (self.folder, header, file, bytes) = (folder, head, f, head.count)
+    }
+
+    private static func open(_ folder: URL, part: Int, header: Data) -> FileHandle? {
+        let url = folder.appending(path: "datos-\(part).escrec")
+        guard FileManager.default.createFile(atPath: url.path, contents: Data("ESCREC1\n".utf8) + header), let f = try? FileHandle(forWritingTo: url) else { return nil }
+        _ = try? f.seekToEnd()
+        return f
+    }
+
+    private static func record(_ json: [String: Any], _ blob: Data) -> Data? {
+        guard let head = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        var out = Data()
+        for part in [head, blob] {
+            withUnsafeBytes(of: UInt32(part.count).littleEndian) { out.append(contentsOf: $0) }
+            out.append(part)
+        }
+        return out
     }
 
     /// En la cola de fusión. `fused`: si la app fundió este fotograma.
@@ -97,11 +118,12 @@ final class ScanRecording {
     }
 
     private func append(_ json: [String: Any], _ blob: Data) {
-        guard bytes + blob.count < maxBytes || blob.isEmpty, let head = try? JSONSerialization.data(withJSONObject: json) else { return }
-        var out = Data()
-        for part in [head, blob] {
-            withUnsafeBytes(of: UInt32(part.count).littleEndian) { out.append(contentsOf: $0) }
-            out.append(part)
+        guard let out = Self.record(json, blob) else { return }
+        if bytes + out.count > Self.partBytes, !blob.isEmpty {
+            // Al llenar la última parte deja de grabar.
+            guard part < Self.maxParts, let next = Self.open(folder, part: part + 1, header: header) else { return }
+            try? file.close()
+            (file, part, bytes) = (next, part + 1, header.count)
         }
         bytes += out.count
         try? file.write(contentsOf: out)
