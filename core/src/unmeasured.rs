@@ -10,18 +10,19 @@ use crate::tsdf::{DepthFrame, TsdfVolume};
 /// Marca con 1 en `mask` (anchura × altura del fotograma) los píxeles sin medida fiable que el escaneo tampoco tiene ya
 /// por haberlos visto desde otro sitio. `f.cam_to_world` es la pose con la que se funde. Devuelve la parte marcada de la imagen (0–1).
 ///
-/// Los cantos no cuentan: siempre tienen confianza baja y se resuelven al moverse. Tampoco lo que está fuera de alcance.
+/// Los cantos no cuentan: siempre tienen confianza baja y se resuelven al moverse. Tampoco lo que está fuera de
+/// alcance ni lo que viene sin profundidad (0), que puede ser el cielo o una ventana.
 pub fn mark(vol: &TsdfVolume, f: &DepthFrame, min_weight: f32, mask: &mut [u8]) -> f32 {
     let (w, h) = (f.width, f.height);
     mask[..w * h].fill(0);
     let raw = |u: usize, v: usize| f.depth[v * f.stride + u];
-    let good = |u: usize, v: usize| raw(u, v) > 0.0 && f.confidence.is_none_or(|(c, cs)| c[v * cs + u] >= f.min_confidence.max(1));
+    let low = |u: usize, v: usize| f.confidence.is_some_and(|(c, cs)| c[v * cs + u] < f.min_confidence.max(1));
     let seen = raycast(vol, f.intrinsics, f.cam_to_world, w, h, min_weight);
     let mut missing = vec![false; w * h];
     for v in 0..h {
         for u in 0..w {
             let d = raw(u, v);
-            missing[v * w + u] = !good(u, v) && !(d > vol.params.max_depth) && seen.depth[v * w + u] <= 0.0;
+            missing[v * w + u] = low(u, v) && d > 0.0 && d <= vol.params.max_depth && seen.depth[v * w + u] <= 0.0;
         }
     }
     // Solo manchas: el píxel y todo lo que tiene a menos de `r` píxeles LiDAR, sin saltos de profundidad.
@@ -32,7 +33,7 @@ pub fn mark(vol: &TsdfVolume, f: &DepthFrame, min_weight: f32, mask: &mut [u8]) 
             let solid = (v - r..=v + r).step_by(r).all(|y| {
                 (u - r..=u + r).step_by(r).all(|x| {
                     let (a, b) = (raw(u, v), raw(x, y));
-                    missing[y * w + x] && !(a > 0.0 && b > 0.0 && (a - b).abs() > 0.06 * a)
+                    missing[y * w + x] && (a - b).abs() <= 0.06 * a
                 })
             });
             if solid {

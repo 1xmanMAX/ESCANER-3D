@@ -118,10 +118,10 @@ fn solve(rows: &[([f32; 6], f32)], w: &[f32]) -> [f64; 6] {
     std::array::from_fn(|i| a[i][6] / a[i][i])
 }
 
-/// [medio, p95, % por encima de 2 cm] lejos de cantos y medio en cantos, en mm; y % del láser cubierto (a menos de 5 cm).
+/// [medio, p95, % por encima de 2 cm] lejos de cantos y medio en cantos, en mm; y % del láser cubierto a menos de 1 y 2 cm.
 /// También el error de cada píxel (NaN = sin dato), para comparar dos variantes en los mismos.
 /// `shape`: quita antes el movimiento rígido que mejor encaja modelo y láser; queda solo la deformación.
-fn compare(vol: &TsdfVolume, e: &Shot, pose: Mat4, shape: bool) -> Option<([f64; 5], Vec<f32>)> {
+fn compare(vol: &TsdfVolume, e: &Shot, pose: Mat4, shape: bool) -> Option<([f64; 6], Vec<f32>)> {
     let mut pose = pose;
     let mut offset = 0.0;
     for it in 0.. {
@@ -169,18 +169,19 @@ fn compare(vol: &TsdfVolume, e: &Shot, pose: Mat4, shape: bool) -> Option<([f64;
             let m = z.len() / 2;
             offset = *z.select_nth_unstable_by(m, f32::total_cmp).1;
         }
-        let (mut flat, mut edges, mut near) = (vec![], vec![], 0);
+        let (mut flat, mut edges, mut near) = (vec![], vec![], [0; 2]);
         let mut each = vec![f32::NAN; W * H];
         for (i, n, r) in &hit {
             let r = 1e3 * (r - offset * n.dot(ray(*i))).abs() as f64;
             each[*i] = r as f32;
-            near += usize::from(r < 50.0);
+            near[0] += usize::from(r < 10.0);
+            near[1] += usize::from(r < 20.0);
             if edge(*i) { edges.push(r) } else { flat.push(r) }
         }
         let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
         flat.sort_by(f64::total_cmp);
         let bad = flat.iter().filter(|r| **r > 20.0).count() as f64 / flat.len() as f64;
-        return Some(([mean(&flat), flat[flat.len() * 95 / 100], 100.0 * bad, mean(&edges), 100.0 * near as f64 / known.len() as f64], each));
+        return Some(([mean(&flat), flat[flat.len() * 95 / 100], 100.0 * bad, mean(&edges), 100.0 * near[0] as f64 / known.len() as f64, 100.0 * near[1] as f64 / known.len() as f64], each));
     }
     None
 }
@@ -220,7 +221,7 @@ fn main() {
     let mut sums = vec![vec![]; variants.len()];
     for id in videos {
         let (frames, laser) = load(&root.join(id), evals);
-        let mut base: Vec<Option<([f64; 5], Vec<f32>)>> = vec![];
+        let mut base: Vec<Option<([f64; 6], Vec<f32>)>> = vec![];
         for (v, name) in variants.iter().enumerate() {
             let mut min = 1;
             let (mut vol, mut refiner) = configure(name, voxel, &mut min);
@@ -247,7 +248,7 @@ fn main() {
                 }
             }
             let last: Vec<_> = laser.par_iter().zip(&fixes).map(|(e, f)| compare(&vol, e, *f * e.pose, true)).collect();
-            let mean = |v: &[Option<([f64; 5], Vec<f32>)>]| -> [f64; 5] { let ok: Vec<_> = v.iter().flatten().collect(); std::array::from_fn(|k| ok.iter().map(|x| x.0[k]).sum::<f64>() / ok.len().max(1) as f64) };
+            let mean = |v: &[Option<([f64; 6], Vec<f32>)>]| -> [f64; 6] { let ok: Vec<_> = v.iter().flatten().collect(); std::array::from_fn(|k| ok.iter().map(|x| x.0[k]).sum::<f64>() / ok.len().max(1) as f64) };
             let (l, s, n) = (mean(&live), mean(&last), frames.len() as f64);
             let all: Vec<_> = live.into_iter().chain(last).collect();
             if v == 0 {
@@ -270,10 +271,10 @@ fn main() {
             sums[v].push(row);
         }
     }
-    println!("vóxel {voxel} m, {} vídeos, {evals} fotos cada uno. mm: medio, p95, % > 2 cm, medio en cantos, % cubierto\n{:44}| al escanear (sin desfase)           | malla final (solo forma)            | ms fundir, pose | en los mismos píxeles", sums[0].len(), "");
+    println!("vóxel {voxel} m, {} vídeos, {evals} fotos cada uno. mm: medio, p95, % > 2 cm, medio en cantos, % del láser cubierto a 1 y a 2 cm\n{:44}| al escanear (sin desfase)           | malla final (solo forma)            | ms fundir, pose | en los mismos píxeles", sums[0].len(), "");
     for (name, s) in variants.iter().zip(&sums) {
         let m = |k: usize| s.iter().map(|r| r[k]).sum::<f64>() / s.len() as f64;
         let wins = |k: usize| s.iter().filter(|a| a[k] < -0.005).count();
-        println!("{name:44}|{} |{} |{:5.1} {:4.1} | {:+6.2} {:+6.2} mejor en {} y {}", (0..5).map(|k| format!("{:7.2}", m(k))).collect::<String>(), (5..10).map(|k| format!("{:7.2}", m(k))).collect::<String>(), m(10), m(11), m(12), m(13), wins(12), wins(13));
+        println!("{name:44}|{} |{} |{:5.1} {:4.1} | {:+6.2} {:+6.2} mejor en {} y {}", (0..6).map(|k| format!("{:7.2}", m(k))).collect::<String>(), (6..12).map(|k| format!("{:7.2}", m(k))).collect::<String>(), m(12), m(13), m(14), m(15), wins(14), wins(15));
     }
 }

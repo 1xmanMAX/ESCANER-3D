@@ -14,7 +14,7 @@ use std::ptr;
 use std::slice;
 
 pub struct EscScanner {
-    volume: TsdfVolume,
+    pub(crate) volume: TsdfVolume,
 }
 
 pub struct EscMesh {
