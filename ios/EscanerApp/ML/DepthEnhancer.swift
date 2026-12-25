@@ -55,7 +55,11 @@ final class DepthEnhancer {
         guard let kind = kind(voxelSize: voxelSize) else { return nil }
         let units = ScanSettings.shared.aiUnits, key = "\(kind.rawValue)-\(units.rawValue)"
         if let loading, loading.key == key { return loading.task }
-        let task = Task.detached(priority: .userInitiated) { DepthEnhancer(kind: kind, units: units.coreML) }
+        let task = Task.detached(priority: .userInitiated) {
+            Diagnostics.aiRunning(true)
+            defer { Diagnostics.aiRunning(false) }
+            return DepthEnhancer(kind: kind, units: units.coreML)
+        }
         loading = (key, task)
         return task
     }
@@ -86,7 +90,11 @@ final class DepthEnhancer {
         lock.lock()
         defer { lock.unlock() }
         let t0 = CFAbsoluteTimeGetCurrent()
-        defer { lastSeconds = CFAbsoluteTimeGetCurrent() - t0 }
+        Diagnostics.aiRunning(true)
+        defer {
+            lastSeconds = CFAbsoluteTimeGetCurrent() - t0
+            Diagnostics.aiRunning(false)
+        }
         guard let depthData = frame.sceneDepth ?? frame.smoothedSceneDepth, let rgb = photo(frame) else { return nil }
         let depth = depthData.depthMap
         guard CVPixelBufferGetWidth(depth) == 256, CVPixelBufferGetHeight(depth) == 192 else { return nil }

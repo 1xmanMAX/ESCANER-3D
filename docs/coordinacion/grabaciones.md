@@ -11,7 +11,7 @@ Si la app se cierra a medias, el último registro puede estar cortado: ignorarlo
 | `tipo` | Campos del JSON | Datos |
 |---|---|---|
 | `inicio` | `app`, `modelo`, `ios`, `modo`, `voxel`, `objeto`, `ia`, `fecha` | – |
-| `lidar` | `t` (s), `pose` (16 números, por columnas, cámara→mundo de ARKit, y arriba, cámara mirando a −z), `k` (`fx fy cx cy` a la resolución del LiDAR), `w`, `h`, `fundido` (si la app lo usó), `turno` (rad/s) | DEFLATE sin cabecera (`zlib.decompress(b, -15)`): `w·h` u16 LE en milímetros (0 = sin dato) y luego `w·h` u8 de confianza (0–2) |
+| `lidar` | `t` (s), `pose` (16 números, por columnas, cámara→mundo de ARKit, y arriba, cámara mirando a −z), `k` (`fx fy cx cy` a la resolución del LiDAR), `w`, `h`, `fundido` (si la app lo usó), `turno` (rad/s), `libre_mb` (memoria que iOS aún deja usar) | DEFLATE sin cabecera (`zlib.decompress(b, -15)`): `w·h` u16 LE en milímetros (0 = sin dato) y luego `w·h` u8 de confianza (0–2) |
 | `foto` | `t`, `pose`, `k` (a la resolución guardada), `w`, `h`, `exposicion` (s) | JPEG, lado mayor 1008 |
 | `fin` | `segundos`, `fotogramas`, `ms_ia`, `ms_fusion` | – |
 
