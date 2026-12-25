@@ -10,6 +10,8 @@
 //! Convención de cámara: OpenCV (x derecha, y abajo, z hacia delante).
 //! Las poses de ARKit (y arriba, z hacia atrás) se convierten en Swift.
 
+pub mod ajuste_conjunto;
+pub mod ajuste_ffi;
 pub mod alinear_fotos;
 pub mod atlas;
 pub mod camera;
