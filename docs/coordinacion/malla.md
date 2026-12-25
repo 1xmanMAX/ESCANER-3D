@@ -1,5 +1,49 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-25 21:11 UTC · «Quedarse solo con el objeto»: votar con las máscaras sube de 50 a 97–100 % cuando el objeto toca otro
+
+Datos simulados, máscaras simuladas; nada en un iPhone ni con MobileSAM. Se repite con `examples/recorte.rs` (1,5 min). Código en
+`core/src/recorte.rs`, cabecera `core/include/recorte.h` (ya en `module.modulemap`). De GAIN-GS solo se han tomado ideas; no se ha copiado código.
+
+**Los fallos eran reales.** Intersección / unión (IoU) en 3D contra la verdad, en %, ponderada por área; 24 fotos salvo la última columna:
+
+| Escena | Vóxel | Actual (`object::segment`) | Nuevo, sin máscaras | Máscaras perfectas | Bordes corridos 5 px | 20 % de fotos mal | Las dos cosas | Las dos, 8 fotos |
+|---|---|---|---|---|---|---|---|---|
+| Balde solo | 5 mm | 98,0 | 99,3 | 99,9 | 99,9 | 99,9 | 99,9 | 99,7 |
+| | 10 mm | 96,0 | 98,5 | 99,9 | 99,9 | 99,9 | 99,9 | 99,5 |
+| Balde pegado a la pared | 5 mm | **nada** | 97,2 | 94,4 | 94,2 | 94,7 | 94,3 | 95,7 |
+| | 10 mm | **nada** | 96,1 | 98,3 | 98,4 | 98,2 | 97,7 | 97,9 |
+| Balde tocando una caja | 5 mm | **51,7** (los une) | **0** | 97,9 | 97,9 | 98,0 | 98,0 | 95,9 |
+| | 10 mm | **51,5** (los une) | 74,0 | 97,4 | 97,3 | 97,5 | 97,2 | 95,7 |
+| Taza sobre un libro | 5 mm | **50,1** (los une) | 46,4 | 99,7 | 99,7 | 99,8 | 99,7 | 99,3 |
+| | 10 mm | **65,2** (los une) | 47,9 | 99,8 | 97,7 | 99,4 | 97,0 | 97,8 |
+| Balde con asa | 5 mm | 98,1 | 99,4 | 99,6 | 98,8 | 99,5 | 98,5 | 97,8 |
+| | 10 mm | 96,2 | 98,4 | 97,6 | 97,4 | 97,6 | 97,3 | 97,1 |
+
+Fotos «mal»: máscara invertida, corrida 80 px, media foto, engordada 60 px o un tercio de la foto. Quedan 19 fotos de 24, y con la caja 18: ahí descarta también una buena.
+Tiempo con 24 fotos: 0,1–0,4 s a 1 cm y 0,4–1,0 s a 5 mm (600.000 triángulos), en 4 núcleos.
+
+**Cómo funciona.** Cada foto vota los vértices que ve según la profundidad de la malla, con más peso de frente y de cerca y casi nada en el contorno.
+Se descartan las fotos que no están de acuerdo con las demás, sin contar su propio voto. Lo no visto toma la etiqueta más cercana por la malla, y cruzar
+un rincón cuesta hasta 30 veces más. **No hace falta red por escena.** El recorte sin máscaras quita suelo y paredes (planos que llegan a más de 40 cm).
+
+**Uso** (después de tocar el objeto):
+1. `esc_recorte_new(malla completa)` y `esc_recorte_aproximado(r, tap)`. En lugar de `esc_object_segment`, o solo cuando devuelva NULL.
+2. Con esa malla, `esc_object_prompts` y MobileSAM como ahora; cada máscara, además de guardarse, a `esc_recorte_mascara(r, dataset, nombre, …)`.
+3. `esc_recorte_resolver(r, tap, &info)` da la malla recortada; `esc_recorte_splats(r, entrada, salida, 0.03)`, las gaussianas;
+   `esc_recorte_puntos`, la etiqueta de puntos sueltos.
+4. Opcional: repetir 2 y 3 con la malla del paso 3, que da cajas mejores.
+
+**Recomendación: conectarlo para el balde junto a la pared, donde hoy no sale nada. Para objetos que se tocan, comprobar antes una cosa:**
+- **La tabla supone que MobileSAM acierta en la mayoría de las fotos, y ahí es donde puede fallar.** Si el primer recorte une el balde y la caja, la caja
+  que se le pasa a MobileSAM abarca los dos, y puede devolver los dos en todas las fotos. Un error que se repite no lo arregla ninguna votación.
+  Habría que pedirle esas máscaras con el punto tocado sin caja, o con una caja más pequeña. No lo he podido medir aquí.
+
+**Otros límites:**
+- Junto a la pared, a 5 mm, votar (94 %) queda algo por debajo del recorte sin máscaras (97 %): falta parte de lo que la pared no deja ver.
+- El recorte sin máscaras no separa objetos que se tocan; con la caja a 5 mm falla del todo (0 %).
+- Sin gaussianas reales no he medido `esc_recorte_splats`: usa la misma etiqueta que la malla, y lo que esté a más de `reach` se descarta.
+
 ## 2026-12-25 18:33 UTC · «Qué falta»: 21 de 22 huecos encontrados y ninguna falsa alarma en objetos enteros
 
 Datos simulados (balde, caja y taza sobre un suelo, 5 y 10 mm, con ruido y deriva); nada en un iPhone. Se repite con

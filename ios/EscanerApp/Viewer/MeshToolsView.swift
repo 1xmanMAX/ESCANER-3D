@@ -6,7 +6,7 @@ import simd
 /// Medir (distancias, áreas, volúmenes) y recortar la malla. Sus coordenadas están en metros, con y vertical.
 struct MeshToolsView: View {
     enum Tool: String, CaseIterable, Identifiable {
-        case distance, area, volume, crop
+        case distance, area, volume, crop, object
         var id: String { rawValue }
         var label: String {
             switch self {
@@ -14,6 +14,7 @@ struct MeshToolsView: View {
             case .area: "Área"
             case .volume: "Volumen"
             case .crop: "Recortar"
+            case .object: "Objeto"
             }
         }
     }
@@ -23,6 +24,8 @@ struct MeshToolsView: View {
     let folder: URL
     @State var tool = Tool.distance
     @State var points: [SIMD3<Float>] = []
+    /// Para la captura de pantalla de las pruebas: toque simulado al abrir.
+    var pickAtStart: SIMD3<Float>?
     @State private var history: [ScanMesh] = []
     @State private var note = ""
     // Caja de recorte: giro y límites como fracción de la malla en los ejes de la caja.
@@ -33,11 +36,17 @@ struct MeshToolsView: View {
     // Volumen: altura de la base y resultado.
     @State private var base: Float = 0
     @State private var volume = EscVolume()
+    // Quedarse solo con un objeto: lo que se ha encontrado al tocarlo.
+    @State private var picked: ScanMesh?
+    @State private var searching = false
+    @State private var pickedAt: SIMD3<Float>?
+    @State private var excluded: [SIMD3<Float>] = []
+    @State private var progress = 0.0
 
     var body: some View {
         VStack(spacing: 0) {
             ToolSceneView(mesh: mesh, points: shownPoints, closed: tool == .area, box: tool == .crop ? box : nil,
-                          plane: tool == .volume ? (base, bounds.lo, bounds.hi) : nil, onTap: tap)
+                          plane: tool == .volume ? (base, bounds.lo, bounds.hi) : nil, highlight: tool == .object ? picked : nil, onTap: tap)
                 .id(history.count)
                 .overlay(alignment: .top) {
                     Text(hint).font(.caption).multilineTextAlignment(.center).padding(6).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10)).padding(8)
@@ -49,6 +58,7 @@ struct MeshToolsView: View {
                 case .area: areaPanel
                 case .volume: volumePanel
                 case .crop: cropPanel
+                case .object: objectPanel
                 }
                 if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
             }
@@ -56,8 +66,8 @@ struct MeshToolsView: View {
         }
         .navigationTitle("Medir y recortar")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { refreshBounds(); base = mesh.baseHeight; updateVolume() }
-        .onChange(of: tool) { note = ""; if tool == .volume { updateVolume() } }
+        .onAppear { refreshBounds(); base = mesh.baseHeight; updateVolume(); if let pickAtStart, picked == nil { pick(pickAtStart) } }
+        .onChange(of: tool) { note = ""; picked = nil; excluded = []; if tool == .volume { updateVolume() } }
         .onChange(of: yaw) { refreshBounds() }
     }
 
@@ -67,6 +77,7 @@ struct MeshToolsView: View {
         case .area: "Toca las esquinas de la superficie, en orden"
         case .volume: "Toca el suelo o la base desde la que medir"
         case .crop: "Ajusta la caja; lo de fuera se puede quitar"
+        case .object: picked == nil ? "Toca el objeto con el que te quieres quedar" : usesPhotos ? "En naranja, lo que se conservará. Si sobra algo, tócalo." : "En naranja, lo que se conservará"
         }
     }
 
@@ -77,7 +88,59 @@ struct MeshToolsView: View {
         case .distance, .area: points.append(p)
         case .volume: base = p.y; updateVolume()
         case .crop: break
+        case .object:
+            // Con algo ya elegido, otro toque dice «esto no».
+            if picked != nil, let at = pickedAt, usesPhotos { excluded.append(p); pick(at) } else { pick(p) }
         }
+    }
+
+    /// Separa el objeto tocado de lo que lo sostiene.
+    private func pick(_ p: SIMD3<Float>) {
+        guard !searching else { return }
+        searching = true
+        note = ""
+        (pickedAt, progress) = (p, 0)
+        let (exclude, withPhotos, folder) = (excluded, usesPhotos, folder)
+        let (m, voxel) = (mesh, ScanFolder(url: folder).isObject ? 0.005 : ScanSettings.shared.quality.voxelSize)
+        Task {
+            let found = await Task.detached { () -> ScanMesh? in
+                if withPhotos, let scan = RustScanner.load(folder.appending(path: "tsdf.bin"), voxelSize: 0),
+                   let o = try? ObjectSegmenter.voted(in: m, tap: p, exclude: exclude, scan: scan, dataset: folder.appending(path: "dataset"),
+                                                      progress: { v in Task { @MainActor in progress = v } }) { return o }
+                return ObjectSegmenter.byShape(in: m, tap: p, voxel: voxel)
+            }.value
+            searching = false
+            picked = found
+            if found == nil { note = "No lo distingo de lo que toca. Prueba a tocar más arriba, o usa «Recortar»." }
+        }
+    }
+
+    private var usesPhotos: Bool { ObjectSegmenter.isAvailable && ScanFolder(url: folder).hasDataset && ScanFolder(url: folder).hasVolume }
+
+    @ViewBuilder private var objectPanel: some View {
+        if searching {
+            if progress > 0 { ProgressView("Mirando las fotos…", value: progress) } else { ProgressView("Buscando el objeto…") }
+        } else if let picked {
+            HStack {
+                Button("Elegir otro") { self.picked = nil; excluded = [] }.buttonStyle(.bordered)
+                Button("Quedarme solo con esto") {
+                    self.picked = nil
+                    excluded = []
+                    apply(picked)
+                    note = "Hecho. El escaneo original se conserva."
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        if !history.isEmpty, picked == nil { undoButton }
+    }
+
+    private var undoButton: some View {
+        Button("Deshacer") {
+            mesh = history.removeLast()
+            finishEdit()
+        }
+        .font(.callout)
     }
 
     private var pointButtons: some View {
@@ -144,11 +207,7 @@ struct MeshToolsView: View {
                 note = n == 0 ? "No hay trozos sueltos" : "Quitados \(n) trozos sueltos"
             }
             Spacer()
-            Button("Deshacer") {
-                mesh = history.removeLast()
-                finishEdit()
-            }
-            .disabled(history.isEmpty)
+            undoButton.disabled(history.isEmpty)
         }
         .font(.callout)
     }
@@ -212,6 +271,8 @@ struct ToolSceneView: UIViewRepresentable {
     let closed: Bool
     let box: (center: SIMD3<Float>, half: SIMD3<Float>, yaw: Float)?
     let plane: (y: Float, lo: SIMD3<Float>, hi: SIMD3<Float>)?
+    /// Se enseña en naranja y lo demás, apagado.
+    var highlight: ScanMesh?
     let onTap: (SIMD3<Float>) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onTap: onTap) }
@@ -236,6 +297,21 @@ struct ToolSceneView: UIViewRepresentable {
     func updateUIView(_ view: SCNView, context: Context) {
         let c = context.coordinator
         c.onTap = onTap
+        if c.highlighted !== highlight {
+            c.highlighted = highlight
+            c.highlightNode?.removeFromParentNode()
+            c.highlightNode = highlight.map { m in
+                let g = MeshViewer.geometry(m)
+                g.firstMaterial?.multiply.contents = UIColor(red: 1, green: 0.75, blue: 0.4, alpha: 1)
+                g.firstMaterial?.emission.contents = UIColor(red: 0.45, green: 0.2, blue: 0, alpha: 1)
+                g.firstMaterial?.readsFromDepthBuffer = true
+                let n = SCNNode(geometry: g)
+                n.renderingOrder = 1
+                view.scene?.rootNode.addChildNode(n)
+                return n
+            }
+            view.scene?.rootNode.childNode(withName: "mesh", recursively: false)?.opacity = highlight == nil ? 1 : 0.25
+        }
         c.overlay.childNodes.forEach { $0.removeFromParentNode() }
         let r = CGFloat(c.scale) * 0.004
         for p in points { c.overlay.addChildNode(c.node(SCNSphere(radius: r * 1.8), .systemRed, at: p)) }
@@ -260,6 +336,8 @@ struct ToolSceneView: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         var onTap: (SIMD3<Float>) -> Void
+        var highlighted: ScanMesh?
+        var highlightNode: SCNNode?
         var scale: Float = 1
         let overlay = SCNNode()
         init(onTap: @escaping (SIMD3<Float>) -> Void) { self.onTap = onTap }

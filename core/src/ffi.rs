@@ -250,8 +250,12 @@ pub unsafe extern "C" fn esc_mesh_export(m: *const EscMesh, path: *const c_char,
             if format == 2 {
                 pc.write_ply(path)
             } else {
-                // Brush densifica por su cuenta: basta una semilla de ~8 mm.
-                pc.voxel_downsample(0.008).write_gaussian_init_ply(path, 0.6)
+                // Al entrenar se aligera según la distancia (splat::thin_seed); en escaneos grandes, 8 mm desde el principio.
+                let mut seed = pc.voxel_downsample(0.004);
+                if seed.len() > 600_000 {
+                    seed = pc.voxel_downsample(0.008);
+                }
+                seed.write_gaussian_init_ply(path, 0.6)
             }
         }
         _ => return -1,

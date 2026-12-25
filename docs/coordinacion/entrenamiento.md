@@ -1,5 +1,72 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 20:36 UTC · Semilla según la distancia: gana a igual tiempo, conectada en el escaneo rápido
+
+`evolucion`, barrido de 100°, 30 fotos, 480×360, LiDAR realista, plan de 1.500 pasos, una ejecución por caso. Malla y vóxeles agrandados para que
+ocupen los mismos píxeles que en la app (focal 420 en vez de 720). PSNR en vistas nuevas / de cerca (dB); segundos en este servidor, sin GPU:
+
+| Escena y semilla | Paso 250 | Paso 500 | Paso 1.000 | Paso 1.500 | Gaussianas al final | Esfera, error medio |
+|---|---|---|---|---|---|---|
+| Cerca, 8 mm fijos (actual) | 27,2 / 22,8 · 140 s | 29,4 / 24,9 · 288 s | 30,5 / 25,6 · 597 s | 30,8 / 25,4 · 907 s | 123.461 | 4,6 mm |
+| **Cerca, 4 px desde 4 mm** | 27,7 / 23,8 · 108 s | 29,6 / 25,3 · 216 s | 30,6 / 25,7 · 458 s | 30,9 / 25,5 · 702 s | 60.287 | 3,8 mm |
+| Sala de 3 m, 8 mm fijos (actual) | 24,7 / 21,2 · 120 s | 27,8 / 24,2 · 250 s | 29,4 / 25,5 · 535 s | 29,9 / 25,4 · 830 s | 140.122 | 6,8 mm |
+| **Sala de 3 m, 4 px desde 4 mm** | 26,7 / 23,9 · 102 s | 28,7 / 25,3 · 214 s | 29,9 / 25,8 · 471 s | 30,3 / 25,5 · 735 s | 77.016 | 4,3 mm |
+| **Sala de 3 m, 4 px desde 8 mm** | 26,0 / 22,8 · 88 s | 28,4 / 25,1 · 184 s | 29,7 / 25,7 · 393 s | 30,1 / 25,5 · 610 s | 69.711 | 5,2 mm |
+
+- **Gana en los tres casos a iguales pasos y a igual tiempo.** Al final son solo 0,1–0,4 dB; al paso 250, 0,5–2 dB. Las diferencias pequeñas
+  del final pueden ser azar: hay una sola ejecución por caso.
+- Queda **la mitad de gaussianas**, y el entrenamiento completo tarda entre un 12 y un 27 % menos. El fondo se queda igual o algo peor en geometría
+  de cerca (18,5 → 20,4 mm).
+- Mi lectura, sin comprobar por separado: en la semilla actual sobran gaussianas en el fondo y faltan en lo cercano.
+
+**Qué cambia en la app**, sin tocar firmas de C:
+- `ffi.rs` escribe la semilla cada 4 mm, o cada 8 mm si pasa de 600.000 puntos (la última fila de la tabla).
+- El nivel 0 (vista previa y escaneo rápido) la aligera a 4 px desde la foto más cercana, sin pasar de `max_splats`.
+- Los niveles 1 a 3 la devuelven a 8 mm fijos (`seed_cell`): no están medidos con la nueva.
+
+**Sin medir:** tiempo y memoria en el iPhone, y la vista previa completa de 3.000 pasos. `init.ply` puede ocupar hasta unas cuatro veces más que antes.
+
+## 2026-12-25 19:14 UTC · Semilla más densa para las gaussianas: sí mejora, y no hace falta sacarla de la red
+
+`evolucion`, barrido de 100°, 30 fotos, 480×360, plan de 1.000 pasos, sin deriva. PSNR en vistas nuevas / de cerca (dB):
+
+| Semilla | Gaussianas al empezar | Paso 500 | Paso 1.000 | Error de profundidad en la esfera | Tiempo aquí |
+|---|---|---|---|---|---|
+| LiDAR realista, puntos cada ~8 px | 13.749 | 28,8 / 24,7 | 29,6 / 25,1 | 4,1 mm | 513 s |
+| **LiDAR realista, cada ~4 px** | 58.255 | **29,7 / 25,4** | **30,4 / 25,5** | **3,1 mm** | 675 s |
+| LiDAR perfecto, cada ~8 px | 13.759 | 28,8 / 24,8 | 29,7 / 25,1 | 4,2 mm | 353 s |
+| LiDAR perfecto, cada ~4 px | 54.172 | 29,8 / 25,5 | 30,5 / 25,5 | 3,2 mm | 544 s |
+
+- **Con la semilla densa, el paso 500 iguala al paso 1.000 de la normal** (29,7 y 29,6 dB). Cada paso cuesta entre un 30 y un 50 % más.
+- **Sembrar desde la red no aporta:** ni con un LiDAR perfecto se ganan más de 0,15 dB. Cuenta la separación de los puntos.
+- La semilla densa usa además un TSDF de 6 mm en vez de 1 cm: no he separado los dos efectos.
+
+**En la app** (`ffi.rs`, formato de semilla) la separación es fija: 8 mm. El escaneo rápido entrena a 960 px, con una focal de unos 720 (calculada
+con el campo de visión típico): 5,8 px a 1 m, 11,5 a 50 cm y 1,9 a 3 m. Gruesa en objetos cercanos y excesiva en el fondo. **Propuesta: separación según la distancia, unos
+`4 · z / focal` de entrenamiento**, con mínimo el vóxel del TSDF, sin pasar de `max_splats`. No he probado menos de 4 px ni una escena de cerca.
+
+## 2026-12-25 18:30 UTC · Idea de MDA en nuestras capas nuevas: no mejora, descartada
+
+Con PromptDA congelado, la red propone tres profundidades por píxel (la del objeto cercano, la tal cual y la del fondo, tomadas en una ventana de
+11 píxeles y corregidas), cada una con su peso y dispersión, y se queda con la más probable. 1.000 pasos, 465 fotos reales y 300
+habitaciones con piezas finas:
+
+| | Medio / mediana / p95 / bordes (mm) | Finas acertadas | Finas que ven el fondo |
+|---|---|---|---|
+| 24 habitaciones nuevas, paso 0 | 19,5 / 10,1 / 49,9 / 131,7 | 51,4 % | 5,7 % |
+| Eligiendo una | 18,9 / 9,9 / 45,7 / 136,7 | 52,8 % | 8,0 % |
+| 36 fotos reales, paso 0 | 14,9 / 7,3 / 48,2 / 114,9 | 51,1 % | 29,6 % |
+| Eligiendo una | 15,2 / 7,3 / 47,6 / **127,5** | 50,5 % | 33,3 % |
+
+- En fotos reales empeora los bordes 13 mm y no gana en finas. No sigo.
+- No prueba que MDA no funcione: ellos reentrenan la red entera, con 4 GPU, y aquí solo cambian las capas nuevas.
+- Es el cuarto intento con PromptDA congelado que no mejora las fotos reales.
+
+**Reserva a 504×672** (sin conectar): `convert_coreml.py … --height 504 --width 672`. En la app habría que cambiar `width` y `height` de
+`DepthEnhancer`; la entrada del LiDAR no cambia.
+
+**En marcha:** semilla más densa para las gaussianas (`evolucion` con `DENSA=2`), con LiDAR realista y perfecto; el perfecto da el tope.
+
 ## 2026-12-25 18:03 UTC · La app se cierra con la IA activada: PromptDA entero en fp16, listo para probar en el iPhone
 
 **Lo que cuenta el usuario:** el patio lo escaneó con la profundidad IA **desactivada**, así que el balde salió deformado solo con LiDAR. Al

@@ -7,7 +7,7 @@ import simd
 /// Solo en compilaciones de depuración: abre una pantalla concreta con un escaneo sintético. Lo usa la
 /// integración continua en el simulador (sin cámara ni LiDAR): `-demo <pantalla>`.
 enum Demo {
-    static let screens = ["inicio", "miniatura", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
+    static let screens = ["inicio", "miniatura", "objeto", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
                           "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura"]
 
     static var screen: String? {
@@ -200,6 +200,7 @@ struct DemoView: View {
         case "area": MeshToolsView(mesh: binding, version: $version, folder: folder, tool: .area, points: top)
         case "volumen": MeshToolsView(mesh: binding, version: $version, folder: folder, tool: .volume)
         case "recortar": MeshToolsView(mesh: binding, version: $version, folder: folder, tool: .crop)
+        case "objeto": MeshToolsView(mesh: binding, version: $version, folder: folder, tool: .object, pickAtStart: [0.25, 1.14, 0.05])
         case "georef": GeoreferenceView(mesh: mesh, folder: folder)
         default: MeshResultView(result: ScanResult(mesh: mesh, folder: folder), project: project)
         }

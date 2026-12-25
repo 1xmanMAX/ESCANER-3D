@@ -1,9 +1,18 @@
 # Cambios
 
+## Siguiente (sin publicar)
+
+- **Quedarse solo con un objeto:** en «Medir y recortar», pestaña «Objeto», se toca y las fotos votan qué partes son suyas, aunque toque la pared u
+  otra cosa. Si sobra algo, se toca y se quita. Se puede deshacer. En escenas simuladas con recortes simulados, un balde pegado a la pared pasa de no
+  reconocerse a un 94 % de acierto, y uno que toca una caja, de 52 a 98 %.
+- Escaneo rápido y vista previa: la escena se ve mejor antes y usa la mitad de gaussianas (simulado, sin medir en un iPhone).
+
 ## 0.9.3 (sin publicar)
 
 - **«Qué falta»** en modo objeto: marca en rojo los huecos en la miniatura y dice hacia dónde moverse. En baldes, cajas y tazas simulados encuentra
   21 de 22 huecos de más de 5 cm, con 1 aviso falso de 33. No ve huecos de menos de 4 cm.
+- **Fotos mejor colocadas** sobre el modelo y antes de crear las escenas con calidad de foto. El método anterior podía empeorarlas en escenas con poco
+  dibujo (pieza simulada: de 2,9 a 12,4 mm). El nuevo mejora las cinco escenas simuladas: de 2,4–5,1 mm a 0,8–1,9 mm.
 - La posición solo se corrige a partir de 2 mm de desvío: sin desvío empeora menos (balde simulado, de 1,3 a 1,1 mm).
 - Un escaneo de objeto guardado conserva las dos caras de las paredes finas, y al añadir datos se mantiene la corrección de posición.
 
