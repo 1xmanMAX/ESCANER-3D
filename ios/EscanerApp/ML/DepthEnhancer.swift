@@ -11,7 +11,7 @@ final class DepthEnhancer {
     struct Output {
         let depth: [Float]       // metros, fila a fila
         let width: Int, height: Int
-        /// 0 baja, 1 media, 2 alta por píxel (solo EscDepth).
+        /// 0 baja, 1 media, 2 alta por píxel.
         var confidence: [UInt8]?
     }
 
@@ -132,9 +132,19 @@ final class DepthEnhancer {
                 _ = esc_depth_align(&d, UInt32(width), UInt32(height), depthPointer, 256, 192, depthRow, confPointer, confRow,
                                     Float(ScanSettings.shared.lidarOffset))
             }
+            // La confianza del LiDAR, ampliada: donde el sensor mide mal, la red también acierta menos.
+            var sure: [UInt8]?
+            if let confPointer {
+                var big = [UInt8](repeating: 0, count: width * height)
+                for y in 0..<height {
+                    let row = confPointer + y * 192 / height * Int(confRow)
+                    for x in 0..<width { big[y * width + x] = row[x * 256 / width] }
+                }
+                sure = big
+            }
             if let conf { CVPixelBufferUnlockBaseAddress(conf, .readOnly) }
             CVPixelBufferUnlockBaseAddress(depth, .readOnly)
-            return Output(depth: d, width: width, height: height)
+            return Output(depth: d, width: width, height: height, confidence: sure)
         case .escDepth:
             guard var d = plane(result, "log_depth"), let c = plane(result, "confidence") else { return nil }
             for i in d.indices { d[i] = exp(d[i] + lo) }

@@ -23,6 +23,14 @@ python comparar.py capturas/pieza --foto 3
 | + pesos «transparent» (la app los usa para objetos) | 1,99 | **5,89** | 1,67 | **4,64** |
 | Profundidad y poses perfectas (límite del núcleo) | 0,34 | 0,70 | 0,63 | 1,43 |
 
+Con la fusión de docs/coordinacion/precision.md (2026-12-25), error medio en mm y superficie cubierta a 1 cm:
+
+| | Pieza | Gnomo | Elefante | Silla en habitación | Silla al aire libre |
+|---|---|---|---|---|---|
+| LiDAR solo | 2,13 · 98 % | 4,75 · 95 % | 1,83 · 100 % | 6,12 · 50 % | 6,27 · 56 % |
+| PromptDA alineado | 1,59 · 100 % | 4,50 · 94 % | 1,67 · 100 % | 4,49 · 69 % | **6,34** · 72 % |
+| **+ confianza del LiDAR (la app)** | **1,56 · 100 %** | **3,93 · 96 %** | 1,76 · 100 % | **4,35 · 76 %** | 7,45 · 71 % |
+
 - «Alineado al LiDAR» exige hacer antes «Comprobar el LiDAR con una cinta métrica»: aquí el LiDAR simulado no tiene error
   constante; el real puede tenerlo.
 - Con los pesos «transparent» el gnomo pasa de cubrir a 5 mm el 40 al 75 %, y la silla a 1 cm del 63 al 70 %. Se afinaron con un

@@ -148,6 +148,9 @@ if a.promptda_repo:
         scales.append(L.esc_depth_align(ptr(d, f32), d.shape[1], d.shape[0], ptr(l, f32), 256, 192, 1024, ptr(c, C.c_uint8), 256, 0.0)); fixed.append(d)
     print(f"escala de la red al LiDAR: mediana {np.median(scales):.4f}", flush=True)
     modes["PromptDA_calibrado"] = [(d, None, p, T) for d, p, T in zip(fixed, photos, arkit)]
+    # Con la confianza del LiDAR ampliada: lo que el sensor mide mal pesa menos también en la red.
+    big = [np.asarray(Image.fromarray(np.asarray(c, np.uint8)).resize((d.shape[1], d.shape[0]), 0)) for d, (l, c) in zip(fixed, lidar)]
+    modes["PromptDA_confianza"] = [(d, c, p, T) for d, c, p, T in zip(fixed, big, photos, arkit)]
 modes["Profundidad y poses perfectas"] = [(d, None, p, T) for d, p, T in zip(depths, photos, poses)]
 
 gt = np.load(D / "verdad.npz")["triangulos"].astype(np.float64)
