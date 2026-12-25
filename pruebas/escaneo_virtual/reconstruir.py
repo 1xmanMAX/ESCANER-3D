@@ -61,6 +61,7 @@ ptr = lambda a, t: a.ctypes.data_as(C.POINTER(t))
 def scan(L, frames, k, voxel, out):
     """Igual que RustScanner.swift: mismos parámetros, y malla con 3 suavizados."""
     s = L.esc_scanner_new(Params(voxel, max(4 * voxel, 0.015), 0.15, 4.0, 128))
+    if a.objeto: L.esc_scanner_set_object_mode(s, 1)
     for depth, conf, rgb, T in frames:
         h, w = depth.shape; depth = np.ascontiguousarray(depth, np.float32); sx = w / rgb.shape[1]
         bgra = np.ascontiguousarray(np.dstack([rgb[..., ::-1], np.full(rgb.shape[:2], 255, np.uint8)]))
@@ -101,7 +102,7 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument("captura"); ap.add_argument("--voxel", type=float, required=True); ap.add_argument("--nucleo", required=True)
 ap.add_argument("--promptda-repo"); ap.add_argument("--ckpt"); ap.add_argument("--deriva", type=float, default=3.0)
 ap.add_argument("--sin-filtro", action="store_true", help="además, PromptDA sin quitar lo que el LiDAR no respalda"); ap.add_argument("--motas", type=int, default=150, help="quitar trozos con menos triángulos"); ap.add_argument("--radio", type=int, default=1)
-ap.add_argument("--peso", type=float, default=0.5, help="peso mínimo para sacar superficie"); ap.add_argument("--aplanar", type=float, default=-1, help="aplanar con esta tolerancia (m; 0 = automática) y aligerar"); ap.add_argument("--modo", help="solo los modos que empiecen así")
+ap.add_argument("--peso", type=float, default=0.5, help="peso mínimo para sacar superficie"); ap.add_argument("--aplanar", type=float, default=-1, help="aplanar con esta tolerancia (m; 0 = automática) y aligerar"); ap.add_argument("--objeto", action="store_true", help="modo objeto de la app"); ap.add_argument("--modo", help="solo los modos que empiecen así")
 a = ap.parse_args(); PESO, MOTAS, PLANO = a.peso, a.motas, a.aplanar
 D, L, rng = Path(a.captura), core(a.nucleo), np.random.default_rng(0)
 cams = np.load(D / "camaras.npz"); poses, k = cams["cam_a_mundo"], cams["k"].astype(np.float64); n = len(poses)
