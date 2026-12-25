@@ -17,9 +17,9 @@ pub const BLOCK_VOXELS: usize = (BLOCK * BLOCK * BLOCK) as usize;
 /// LiDAR: distancia 1/32767 de la truncación (1 µm con 4 cm), color 10 bits por canal.
 #[derive(Clone)]
 pub struct Block {
-    tsdf: [i16; BLOCK_VOXELS],
+    pub(crate) tsdf: [i16; BLOCK_VOXELS],
     /// Peso ×256.
-    weight: [u16; BLOCK_VOXELS],
+    pub(crate) weight: [u16; BLOCK_VOXELS],
     /// RGB 10:10:10.
     color: [u32; BLOCK_VOXELS],
     /// Peso propio del color ×32: solo cuenta observaciones que aportaron color (con el peso del
@@ -27,7 +27,7 @@ pub struct Block {
     color_weight: [u8; BLOCK_VOXELS],
 }
 
-const WEIGHT_SCALE: f32 = 256.0;
+pub(crate) const WEIGHT_SCALE: f32 = 256.0;
 const COLOR_WEIGHT_SCALE: f32 = 32.0;
 const COLOR_SCALE: f32 = 1023.0 / 255.0;
 
@@ -190,50 +190,24 @@ impl TsdfVolume {
         let p = self.params;
         let opt = self.options;
         let px = weigh(f, self.depth_offset, (p.min_depth, p.max_depth), &opt);
-        let at = |u: usize, v: usize| px[v * f.width + u];
-        let inv_block = 1.0 / self.block_size_m();
         let world_to_cam = f.cam_to_world.inverse();
 
-        // 1) Reserva de bloques: recorre cada píxel válido y marca los bloques en la banda ±truncación.
-        let rows: Vec<FxHashSet<IVec3>> = (0..f.height)
-            .into_par_iter()
-            .map(|v| {
-                let mut set = FxHashSet::default();
-                for u in 0..f.width {
-                    let WeighedPixel { depth: d, weight } = at(u, v);
-                    if weight <= 0.0 {
-                        continue;
-                    }
-                    let pc = f.intrinsics.unproject(u as f32 + 0.5, v as f32 + 0.5, d);
-                    let steps = ((2.0 * p.truncation) / (self.block_size_m() * 0.5)).ceil().max(1.0) as i32;
-                    for s in 0..=steps {
-                        let z = d - p.truncation + 2.0 * p.truncation * (s as f32 / steps as f32);
-                        if z <= 0.0 {
-                            continue;
-                        }
-                        let pw = f.cam_to_world.transform_point3(pc * (z / d));
-                        set.insert((pw * inv_block).floor().as_ivec3());
-                    }
-                }
-                set
-            })
-            .collect();
-        let mut touched: Vec<bool> = Vec::new();
-        let mut any = false;
-        for set in rows {
-            for b in set {
-                let i = self.get_or_alloc(b);
-                if touched.len() <= i {
-                    touched.resize(i + 1, false);
-                }
-                touched[i] = true;
-                any = true;
-            }
+        // 1) Reserva de bloques: los que caen en la banda ±truncación de algún píxel válido.
+        let mut touched = vec![false; self.blocks.len()];
+        let bands = self.band_blocks(f, &px);
+        for i in bands.iter().flat_map(|b| &b.0) {
+            touched[*i as usize] = true;
         }
-        if !any {
+        for b in bands.into_iter().flat_map(|b| b.1) {
+            let i = self.get_or_alloc(b);
+            if touched.len() <= i {
+                touched.resize(i + 1, false);
+            }
+            touched[i] = true;
+        }
+        if !touched.contains(&true) {
             return 0;
         }
-        touched.resize(self.blocks.len(), false);
         // Bloques por delante de la medida: todo el bloque es espacio vacío para esta cámara.
         let mut through = vec![false; if opt.carve > 0 { self.blocks.len() } else { 0 }];
         if opt.carve > 0 {
@@ -248,73 +222,91 @@ impl TsdfVolume {
                 }
                 let Some((u, v)) = f.intrinsics.project(c) else { continue };
                 if u >= 0.0 && v >= 0.0 && (u as usize) < f.width && (v as usize) < f.height {
-                    let q = at(u as usize, v as usize);
+                    let q = px[v as usize * f.width + u as usize];
                     through[i] = q.weight > 0.0 && q.depth - c.z > margin;
                 }
             }
         }
 
         // 2) Actualización paralela por bloque: proyección de cada vóxel al mapa de profundidad.
-        let vs = p.voxel_size;
-        let coords = &self.coords;
-        let updated = self
+        let update = Update::new(f, &px, world_to_cam, p, opt.carve as f32);
+        // Solo los bloques con trabajo: rayon reparte por igual lo que recibe.
+        let mut work: Vec<(&mut Block, IVec3, bool)> = self
             .blocks
-            .par_iter_mut()
+            .iter_mut()
+            .zip(&self.coords)
             .enumerate()
-            .filter(|(i, _)| touched[*i] || through.get(*i) == Some(&true))
-            .map(|(i, blk)| {
-                let origin = coords[i] * BLOCK;
+            .filter_map(|(i, (blk, &c))| {
                 let carving = !touched[i];
-                for z in 0..BLOCK {
-                    for y in 0..BLOCK {
-                        for x in 0..BLOCK {
-                            let g = origin + IVec3::new(x, y, z);
-                            let pw = (g.as_vec3() + Vec3::splat(0.5)) * vs;
-                            let pc = world_to_cam.transform_point3(pw);
-                            if pc.z < p.min_depth || pc.z > p.max_depth + p.truncation {
-                                continue;
+                (!carving || through.get(i) == Some(&true)).then_some((&mut **blk, c, carving))
+            })
+            .collect();
+        work.par_iter_mut().with_min_len(8).for_each(|(blk, c, carving)| {
+            if *carving { update.block::<true>(blk, *c) } else { update.block::<false>(blk, *c) }
+        });
+        self.frames_integrated += 1;
+        work.len()
+    }
+
+    /// Bloques en la banda ±truncación de los píxeles válidos, por franjas de filas: índices de los ya reservados y coordenadas
+    /// de los que faltan, siempre en el mismo orden y con alguna repetición.
+    ///
+    /// Se miran todos los píxeles: saltarse filas o columnas (nvblox y Open3D miran una de cada 4) deja sin reservar bloques
+    /// que la superficie solo roza. Lo caro era el hash por muestra, y casi todas repiten el bloque del píxel anterior.
+    fn band_blocks(&self, f: &DepthFrame, px: &[WeighedPixel]) -> Vec<(Vec<u32>, Vec<IVec3>)> {
+        let tr = self.params.truncation;
+        let inv_block = 1.0 / self.block_size_m();
+        let steps = ((2.0 * tr) / (self.block_size_m() * 0.5)).ceil().max(1.0) as i32;
+        let offsets: Vec<f32> = (0..=steps).map(|s| -tr + 2.0 * tr * (s as f32 / steps as f32)).collect();
+        // En unidades de bloque: posición de la cámara y rayo de cada píxel por metro de z.
+        let eye = f.cam_to_world.w_axis.truncate() * inv_block;
+        let right = f.cam_to_world.x_axis.truncate() * inv_block / f.intrinsics.fx;
+        let down = f.cam_to_world.y_axis.truncate() * inv_block / f.intrinsics.fy;
+        let front = f.cam_to_world.z_axis.truncate() * inv_block;
+        const ROWS: usize = 16;
+        let w = f.width;
+        px.par_chunks(w * ROWS)
+            .enumerate()
+            .map(|(band, rows)| {
+                let (mut known, mut new) = (Vec::new(), Vec::new());
+                // Bloques vistos hace poco, uno por cada resto de sus coordenadas: la fila de arriba suele repetirlos todos.
+                let mut recent = vec![IVec3::MAX; 4096];
+                let mut last = vec![IVec3::MAX; offsets.len()];
+                // Profundidad de la fila (negativa donde no vale) y bloque de cada píxel.
+                let mut d = vec![0f32; w];
+                let (mut bx, mut by, mut bz) = (vec![0i32; w], vec![0i32; w], vec![0i32; w]);
+                for (r, row) in rows.chunks_exact(w).enumerate() {
+                    for (d, q) in d.iter_mut().zip(row) {
+                        *d = if q.weight > 0.0 { q.depth } else { -1e9 };
+                    }
+                    let base = front + down * ((band * ROWS + r) as f32 + 0.5 - f.intrinsics.cy) + right * (0.5 - f.intrinsics.cx);
+                    for (&offset, last) in offsets.iter().zip(&mut last) {
+                        let axis = |out: &mut [i32], eye: f32, base: f32, right: f32| {
+                            for (u, (out, d)) in out.iter_mut().zip(&d).enumerate() {
+                                *out = floor_i32(eye + (base + right * u as i32 as f32) * (d + offset));
                             }
-                            let Some((uf, vf)) = f.intrinsics.project(pc) else { continue };
-                            if uf < 0.0 || vf < 0.0 {
-                                continue;
-                            }
-                            let (ui, vi) = (uf as usize, vf as usize);
-                            if ui >= f.width || vi >= f.height {
-                                continue;
-                            }
-                            let q = at(ui, vi);
-                            if q.weight <= 0.0 {
-                                continue;
-                            }
-                            let sdf = q.depth - pc.z;
-                            if sdf < -p.truncation {
-                                continue; // detrás de la superficie, no observado
-                            }
-                            let t = (sdf / p.truncation).min(1.0);
-                            let mut wi = q.weight;
-                            let li = local_index(x, y, z);
-                            if carving {
-                                if t < 1.0 || blk.weight[li] == 0 {
-                                    continue;
+                        };
+                        axis(&mut bx, eye.x, base.x, right.x);
+                        axis(&mut by, eye.y, base.y, right.y);
+                        axis(&mut bz, eye.z, base.z, right.z);
+                        for (((&x, &y), &z), &d) in bx.iter().zip(&by).zip(&bz).zip(&d) {
+                            if ((x ^ last.x) | (y ^ last.y) | (z ^ last.z)) != 0 && d + offset > 0.0 {
+                                *last = IVec3::new(x, y, z);
+                                let slot = &mut recent[((x & 15) | (y & 15) << 4 | (z & 15) << 8) as usize];
+                                if *slot != *last {
+                                    *slot = *last;
+                                    match self.index.get(last) {
+                                        Some(&i) => known.push(i),
+                                        None => new.push(*last),
+                                    }
                                 }
-                                wi *= opt.carve as f32;
-                            }
-                            blk.fuse(li, t, wi, p.max_weight);
-                            if t.abs() < 1.0
-                                && let Some(img) = &f.color
-                                && let Some(rgb) = img.sample_normalized(uf / f.width as f32, vf / f.height as f32)
-                            {
-                                // Más peso al color cerca de la superficie (menos mezcla con el fondo).
-                                blk.fuse_color(li, rgb, wi * (1.0 - t.abs()));
                             }
                         }
                     }
                 }
-                1usize
+                (known, new)
             })
-            .sum();
-        self.frames_integrated += 1;
-        updated
+            .collect()
     }
 
     /// Valor (tsdf, peso) del vóxel global `g`.
@@ -405,6 +397,192 @@ impl TsdfVolume {
     }
 }
 
+/// Vóxeles que se tratan a la vez: una capa z del bloque. Con bucles simples de 64 el compilador usa NEON / SSE; con filas de 8
+/// los desenrolla antes y casi todo queda escalar.
+pub(crate) const LANES: usize = (BLOCK * BLOCK) as usize;
+type Lanes = [f32; LANES];
+
+/// `x as i32` que el compilador puede vectorizar en todas partes.
+#[inline(always)]
+fn trunc_i32(x: f32) -> i32 {
+    // En ARM el recorte de `as` va en la propia instrucción; en x86 obliga a ir de uno en uno.
+    #[cfg(target_arch = "aarch64")]
+    return x as i32;
+    // SAFETY: tras `max` y `min` siempre es finito y cabe en un i32 (`max` descarta los NaN).
+    #[cfg(not(target_arch = "aarch64"))]
+    return unsafe { x.max(-2e9).min(2e9).to_int_unchecked() };
+}
+
+#[inline(always)]
+fn floor_i32(x: f32) -> i32 {
+    let t = trunc_i32(x);
+    t - (t as f32 > x) as i32
+}
+
+/// Redondeo al más cercano con las mitades hacia fuera, como `f32::round`, que sin SSE4.1 es una llamada por valor.
+#[inline(always)]
+fn round_i32(x: f32) -> i32 {
+    trunc_i32(x + 0.499_999_97f32.copysign(x))
+}
+
+/// Lo que comparten todos los bloques al fundir un fotograma.
+struct Update<'a> {
+    px: &'a [WeighedPixel],
+    width: u32,
+    /// Ancho y alto del mapa de profundidad.
+    size: (f32, f32),
+    intrinsics: Intrinsics,
+    world_to_cam: Mat4,
+    /// Lo que hay que sumar a la posición (de cámara) del primer vóxel de una capa para llegar a cada uno de los demás.
+    offset: [Lanes; 3],
+    voxel: f32,
+    truncation: f32,
+    near: f32,
+    far: f32,
+    max_weight: f32,
+    carve: f32,
+    color: Option<ColorImage<'a>>,
+    /// Píxel de profundidad → píxel de color.
+    color_scale: (f32, f32),
+}
+
+impl<'a> Update<'a> {
+    fn new(f: &DepthFrame<'a>, px: &'a [WeighedPixel], world_to_cam: Mat4, p: TsdfParams, carve: f32) -> Self {
+        let (cw, ch) = f.color.map_or((0, 0), |c| c.size());
+        let step = |i: usize| (world_to_cam.x_axis * (i % 8) as f32 + world_to_cam.y_axis * (i / 8) as f32) * p.voxel_size;
+        Self {
+            px,
+            offset: std::array::from_fn(|k| std::array::from_fn(|i| step(i)[k])),
+            width: f.width as u32,
+            size: (f.width as f32, f.height as f32),
+            intrinsics: f.intrinsics,
+            world_to_cam,
+            voxel: p.voxel_size,
+            truncation: p.truncation,
+            near: p.min_depth.max(1.1e-6),
+            far: p.max_depth + p.truncation,
+            max_weight: p.max_weight.min(255.0),
+            carve,
+            color: f.color,
+            color_scale: (cw as f32 / f.width as f32, ch as f32 / f.height as f32),
+        }
+    }
+
+    /// Funde el fotograma en un bloque, por capas. `CARVE`: solo refuerza el vacío donde ya había algo.
+    #[inline(never)]
+    fn block<const CARVE: bool>(&self, blk: &mut Block, coord: IVec3) {
+        let first = self.world_to_cam.transform_point3(((coord * BLOCK).as_vec3() + 0.5) * self.voxel);
+        let down = self.world_to_cam.z_axis.truncate() * self.voxel;
+        let [ox, oy, oz] = &self.offset;
+        let Intrinsics { fx, fy, cx, cy } = self.intrinsics;
+        let (near, far, (fw, fh), width) = (self.near, self.far, self.size, self.width);
+        let (truncation, max_weight, carve) = (self.truncation, self.max_weight, self.carve);
+        for z in 0..BLOCK as usize {
+            let c = first + down * z as f32;
+            let (mut zc, mut u, mut v, mut at) = ([0f32; LANES], [0f32; LANES], [0f32; LANES], [0u32; LANES]);
+            for i in 0..LANES {
+                zc[i] = c.z + oz[i];
+                let inv = 1.0 / zc[i];
+                u[i] = fx * (c.x + ox[i]) * inv + cx;
+                v[i] = fy * (c.y + oy[i]) * inv + cy;
+            }
+            for i in 0..LANES {
+                let inside = (zc[i] >= near) & (zc[i] <= far) & (u[i] >= 0.0) & (v[i] >= 0.0) & (u[i] < fw) & (v[i] < fh);
+                let j = (trunc_i32(v[i]) as u32).wrapping_mul(width).wrapping_add(trunc_i32(u[i]) as u32);
+                at[i] = if inside { j } else { u32::MAX };
+            }
+            let (mut depth, mut w) = ([0f32; LANES], [0f32; LANES]);
+            for i in 0..LANES {
+                // Fuera de la imagen: peso 0, como un píxel sin medida.
+                let q = self.px.get(at[i] as usize).copied().unwrap_or_default();
+                (depth[i], w[i]) = (q.depth, q.weight);
+            }
+
+            let li = z * LANES;
+            let tsdf: &mut [i16; LANES] = (&mut blk.tsdf[li..li + LANES]).try_into().unwrap();
+            let weight: &mut [u16; LANES] = (&mut blk.weight[li..li + LANES]).try_into().unwrap();
+            // Peso con el que entra cada vóxel; 0 = no se toca.
+            let mut t = [0f32; LANES];
+            let mut any = 0u32;
+            for i in 0..LANES {
+                let sdf = depth[i] - zc[i];
+                t[i] = (sdf / truncation).min(1.0);
+                // Por detrás de la superficie no se ha observado nada.
+                let mut seen = (w[i] > 0.0) & (sdf >= -truncation);
+                if CARVE {
+                    seen &= (t[i] >= 1.0) & (weight[i] != 0);
+                    w[i] *= carve;
+                }
+                w[i] = if seen { w[i] } else { 0.0 };
+                any |= seen as u32;
+            }
+            if any == 0 {
+                continue;
+            }
+            // Media ponderada de la distancia. Con máscaras y no con `if`: si no, el compilador deja este bucle sin vectorizar.
+            for i in 0..LANES {
+                let w0 = weight[i] as f32 / WEIGHT_SCALE;
+                let wn = w0 + w[i];
+                let mean = round_i32((tsdf[i] as f32 * w0 + t[i] * w[i] * 32767.0) / wn);
+                let nw = round_i32(wn.min(max_weight) * WEIGHT_SCALE).max(1);
+                let seen = -((w[i] > 0.0) as i32);
+                tsdf[i] = ((mean & seen) | (tsdf[i] as i32 & !seen)) as i16;
+                weight[i] = ((nw & seen) | (weight[i] as i32 & !seen)) as u16;
+            }
+            if !CARVE && let Some(img) = &self.color {
+                self.colors(blk, li, img, &t, &u, &v, &w);
+            }
+        }
+    }
+
+    /// Color de los vóxeles de una capa que caen dentro de la banda.
+    #[allow(clippy::too_many_arguments)]
+    fn colors(&self, blk: &mut Block, li: usize, img: &ColorImage, t: &Lanes, u: &Lanes, v: &Lanes, w: &Lanes) {
+        // Peso del color de cada vóxel; 0 = sin color. Más cerca de la superficie (menos mezcla con el fondo).
+        let mut wi = [0f32; LANES];
+        let (mut x, mut y) = ([0u32; LANES], [0u32; LANES]);
+        let mut any = 0u32;
+        let ((sx, sy), (iw, ih)) = (self.color_scale, img.size());
+        let (right, bottom) = (iw as i32 - 1, ih as i32 - 1);
+        if right < 0 || bottom < 0 {
+            return;
+        }
+        for i in 0..LANES {
+            wi[i] = (w[i] * (1.0 - t[i].abs())).max(0.0);
+            let near = -((wi[i] > 0.0) as i32);
+            x[i] = (trunc_i32(u[i] * sx).min(right) & near) as u32;
+            y[i] = (trunc_i32(v[i] * sy).min(bottom) & near) as u32;
+            any |= near as u32;
+        }
+        if any == 0 {
+            return;
+        }
+        let mut rgb = [[0f32; LANES]; 3];
+        img.sample_lanes(&x, &y, &mut rgb);
+        let color: &mut [u32; LANES] = (&mut blk.color[li..li + LANES]).try_into().unwrap();
+        let color_weight: &mut [u8; LANES] = (&mut blk.color_weight[li..li + LANES]).try_into().unwrap();
+        let (mut w0, mut inv, mut mixed) = ([0f32; LANES], [0f32; LANES], [0u32; LANES]);
+        for i in 0..LANES {
+            w0[i] = color_weight[i] as f32 / COLOR_WEIGHT_SCALE;
+            inv[i] = 1.0 / (w0[i] + wi[i]);
+        }
+        for (c, channel) in rgb.iter().enumerate() {
+            let shift = 10 * c as u32;
+            for i in 0..LANES {
+                let old = (color[i] >> shift & 1023) as i32 as f32;
+                let new = (old * w0[i] + channel[i] * COLOR_SCALE * wi[i]) * inv[i];
+                mixed[i] |= (round_i32(new).clamp(0, 1023) as u32) << shift;
+            }
+        }
+        for i in 0..LANES {
+            let near = -((wi[i] > 0.0) as i32);
+            let wn = round_i32((w0[i] + wi[i]) * COLOR_WEIGHT_SCALE).clamp(1, 255);
+            color[i] = (mixed[i] & near as u32) | (color[i] & !near as u32);
+            color_weight[i] = ((wn & near) | (color_weight[i] as i32 & !near)) as u8;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct WeighedPixel {
     pub depth: f32,
@@ -415,51 +593,93 @@ pub(crate) struct WeighedPixel {
 /// Profundidad utilizable y peso de cada píxel, una vez por fotograma.
 pub(crate) fn weigh(f: &DepthFrame, offset: f32, (near, far): (f32, f32), o: &FusionOptions) -> Vec<WeighedPixel> {
     let (w, h) = (f.width, f.height);
-    let raw = |u: usize, v: usize| {
-        let d = f.depth[v * f.stride + u] + offset;
-        if d.is_finite() && d > offset && d >= near && d <= far { d } else { 0.0 }
-    };
     let mut out = vec![WeighedPixel::default(); w * h];
-    out.par_chunks_mut(w).enumerate().for_each(|(v, row)| {
-        for (u, px) in row.iter_mut().enumerate() {
-            let d = raw(u, v);
-            if d <= 0.0 {
-                continue;
+    // Sin ramas: el compilador trata varios píxeles a la vez.
+    let pixel = |d: f32, weight: f32| {
+        let d = d + offset;
+        let ok = (d > offset) & (d >= near) & (d <= far) & (d < f32::INFINITY) & (weight > 0.0);
+        // El ruido del LiDAR crece con el cuadrado de la distancia.
+        let weight = weight / (1.0 + d * d);
+        WeighedPixel { depth: if ok { d } else { 0.0 }, weight: if ok { weight } else { 0.0 } }
+    };
+    let [low, medium, high] = o.confidence_weight;
+    let min = f.min_confidence;
+    out.par_chunks_mut(w).enumerate().with_min_len(8).for_each(|(v, row)| {
+        let depth = &f.depth[v * f.stride..][..w];
+        if let Some((c, cs)) = f.confidence {
+            for ((px, d), c) in row.iter_mut().zip(depth).zip(&c[v * cs..][..w]) {
+                let weight = if *c == 0 { low } else if *c == 1 { medium } else { high };
+                *px = pixel(*d, if *c >= min { weight } else { 0.0 });
             }
-            let conf = f.confidence.map_or(2, |(c, cs)| c[v * cs + u]);
-            if conf < f.min_confidence {
-                continue;
-            }
-            // El ruido del LiDAR crece con el cuadrado de la distancia.
-            let weight = o.confidence_weight[(conf as usize).min(2)] / (1.0 + d * d);
-            *px = WeighedPixel { depth: d, weight };
+        } else if min <= 2 {
+            row.iter_mut().zip(depth).for_each(|(px, d)| *px = pixel(*d, high));
         }
     });
     out
 }
 
-/// Lectura de vóxeles que recuerda el último bloque (casi todos los accesos seguidos son al mismo).
+/// Lectura de vóxeles que recuerda los últimos bloques: casi todos los accesos seguidos son al mismo, y cerca de una cara
+/// van saltando entre dos, cuatro u ocho. También recuerda los que no existen.
 pub(crate) struct NearBlock<'a> {
     vol: &'a TsdfVolume,
     coord: IVec3,
     block: Option<&'a Block>,
+    /// Un hueco por cada resto de las coordenadas entre `RECENT`.
+    recent: Box<[(IVec3, Option<&'a Block>); (RECENT * RECENT * RECENT) as usize]>,
 }
+
+const RECENT: i32 = 4;
 
 impl<'a> NearBlock<'a> {
     pub(crate) fn new(vol: &'a TsdfVolume) -> Self {
-        Self { vol, coord: IVec3::MAX, block: None }
+        Self { vol, coord: IVec3::MAX, block: None, recent: Box::new([(IVec3::MAX, None); (RECENT * RECENT * RECENT) as usize]) }
     }
     /// ¿Está reservado el bloque `b`?
+    #[inline]
     pub(crate) fn has(&mut self, b: IVec3) -> bool {
         if b != self.coord {
+            let m = RECENT - 1;
+            let slot = &mut self.recent[((b.x & m) + (b.y & m) * RECENT + (b.z & m) * RECENT * RECENT) as usize];
+            if slot.0 != b {
+                *slot = (b, self.vol.index.get(&b).map(|&i| &*self.vol.blocks[i as usize]));
+            }
             self.coord = b;
-            self.block = self.vol.index.get(&b).map(|&i| &*self.vol.blocks[i as usize]);
+            self.block = slot.1;
         }
         self.block.is_some()
     }
+    /// Distancia de los 8 vóxeles con esquina mínima `g` (x va más rápido), si todos pesan al menos `min_weight`.
+    #[inline]
+    pub(crate) fn cube(&mut self, g: IVec3, min_weight: f32) -> Option<[f32; 8]> {
+        let mut out = [0f32; 8];
+        let l = g & (BLOCK - 1);
+        if l.max_element() < BLOCK - 1 {
+            // Dentro de un solo bloque: sin buscar cada vóxel.
+            self.has(g >> 3);
+            let b = self.block?;
+            let base = local_index(l.x, l.y, l.z);
+            for (k, out) in out.iter_mut().enumerate() {
+                let i = base + (k & 1) + (k >> 1 & 1) * BLOCK as usize + (k >> 2) * (BLOCK * BLOCK) as usize;
+                if b.weight[i] == 0 || b.weight(i) < min_weight {
+                    return None;
+                }
+                *out = b.tsdf(i);
+            }
+            return Some(out);
+        }
+        for (k, out) in out.iter_mut().enumerate() {
+            let k = k as i32;
+            let (d, w) = self.get(g + IVec3::new(k & 1, k >> 1 & 1, k >> 2))?;
+            if w < min_weight {
+                return None;
+            }
+            *out = d;
+        }
+        Some(out)
+    }
     fn locate(&mut self, g: IVec3) -> (Option<&Block>, usize) {
-        self.has(g.div_euclid(IVec3::splat(BLOCK)));
-        let l = g.rem_euclid(IVec3::splat(BLOCK));
+        self.has(g >> 3);
+        let l = g & (BLOCK - 1);
         (self.block, local_index(l.x, l.y, l.z))
     }
     /// (distancia, peso) si el vóxel tiene observaciones.
@@ -594,5 +814,100 @@ mod tests {
         };
         let (before, left) = (ghosts(FusionOptions::PLAIN), ghosts(FusionOptions::default()));
         assert!(before > 2000 && left == 0, "{before} {left}");
+    }
+
+    /// `integrate` escrito vóxel a vóxel, sin trucos: la referencia de la versión rápida. `carve` = 1.
+    fn integrate_plainly(vol: &mut TsdfVolume, f: &DepthFrame) {
+        let p = vol.params;
+        let px = weigh(f, 0.0, (p.min_depth, p.max_depth), &vol.options);
+        let (size, w2c) = (vol.block_size_m(), f.cam_to_world.inverse());
+        let steps = ((2.0 * p.truncation) / (size * 0.5)).ceil() as i32;
+        let mut touched = FxHashSet::default();
+        for (i, q) in px.iter().enumerate().filter(|(_, q)| q.weight > 0.0) {
+            let pc = f.intrinsics.unproject((i % f.width) as f32 + 0.5, (i / f.width) as f32 + 0.5, q.depth);
+            for s in 0..=steps {
+                let z = q.depth - p.truncation + 2.0 * p.truncation * (s as f32 / steps as f32);
+                let b = (f.cam_to_world.transform_point3(pc * (z / q.depth)) / size).floor().as_ivec3();
+                vol.get_or_alloc(b);
+                touched.insert(b);
+            }
+        }
+        let pixel = |c: Vec3| {
+            let (u, v) = f.intrinsics.project(c)?;
+            (u >= 0.0 && v >= 0.0 && u < f.width as f32 && v < f.height as f32).then(|| (u, v, px[v as usize * f.width + u as usize]))
+        };
+        for (blk, coord) in vol.blocks.iter_mut().zip(&vol.coords) {
+            let carving = !touched.contains(coord);
+            let c = w2c.transform_point3((coord.as_vec3() + 0.5) * size);
+            let empty = c.z >= p.min_depth && c.z <= p.max_depth && pixel(c).is_some_and(|q| q.2.weight > 0.0 && q.2.depth - c.z > p.truncation + size * 0.87);
+            if carving && !empty {
+                continue;
+            }
+            for i in 0..BLOCK_VOXELS {
+                let l = IVec3::new(i as i32 & 7, i as i32 >> 3 & 7, i as i32 >> 6);
+                let c = w2c.transform_point3(((*coord * BLOCK + l).as_vec3() + 0.5) * p.voxel_size);
+                if c.z < p.min_depth || c.z > p.max_depth + p.truncation {
+                    continue;
+                }
+                let Some((u, v, q)) = pixel(c) else { continue };
+                let t = ((q.depth - c.z) / p.truncation).min(1.0);
+                if q.weight <= 0.0 || t < -1.0 || (carving && (t < 1.0 || blk.weight[i] == 0)) {
+                    continue;
+                }
+                blk.fuse(i, t, q.weight, p.max_weight);
+                if let Some(rgb) = f.color.filter(|_| t.abs() < 1.0).and_then(|c| c.sample_normalized(u / f.width as f32, v / f.height as f32)) {
+                    blk.fuse_color(i, rgb, q.weight * (1.0 - t.abs()));
+                }
+            }
+        }
+        vol.frames_integrated += 1;
+    }
+
+    #[test]
+    fn fast_integration_matches_the_plain_one() {
+        const W: usize = 256;
+        let luma: Vec<u8> = (0..512 * 384).map(|i| (40 + (i % 512) / 4 + (i / 512) / 5) as u8).collect();
+        let cbcr: Vec<u8> = (0..512 * 192).map(|i| if i % 2 == 0 { 110 } else { 150 }).collect();
+        let bgra: Vec<u8> = (0..512 * 384).flat_map(|i| [(i % 512 / 3) as u8, 90, (i / 512 / 2) as u8, 255]).collect();
+        let new = || {
+            let mut v = TsdfVolume::new(TsdfParams::default());
+            v.options.carve = 1;
+            v
+        };
+        let (mut fast, mut plain) = (new(), new());
+        for n in 0..6 {
+            // Una pared ondulada con un bulto que en los últimos fotogramas ya no está, huecos y confianza variable.
+            let depth: Vec<f32> = (0..W * 192)
+                .map(|i| {
+                    let (x, y) = ((i % W) as f32, (i / W) as f32);
+                    let wall = 1.6 + 0.08 * (x * 0.05).sin() + 0.002 * y;
+                    if i % 131 == 0 { 0.0 } else if n < 3 && (x - 120.0).hypot(y - 90.0) < 30.0 { wall - 0.5 } else { wall }
+                })
+                .collect();
+            let conf: Vec<u8> = (0..W * 192).map(|i| (2 - (i / 37 % 9 == 0) as usize - (i / 53 % 11 == 0) as usize) as u8).collect();
+            let mut f = frame(&depth, Some(&conf));
+            f.cam_to_world = Mat4::from_rotation_y(0.05 * n as f32) * Mat4::from_translation(Vec3::new(0.03 * n as f32, 0.01, 0.0));
+            f.color = Some(if n % 2 == 0 {
+                ColorImage::YCbCr420 { y: &luma, y_stride: 512, cbcr: &cbcr, cbcr_stride: 512, width: 512, height: 384 }
+            } else {
+                ColorImage::Bgra8 { data: &bgra, stride: 2048, width: 512, height: 384 }
+            });
+            fast.integrate(&f);
+            integrate_plainly(&mut plain, &f);
+        }
+        assert!(fast.blocks.len() > 500);
+        assert!(fast.coords.iter().all(|c| plain.index.contains_key(c)) && fast.coords.len() == plain.coords.len());
+        let (mut observed, mut border) = (0, 0);
+        for (a, c) in fast.blocks.iter().zip(&fast.coords) {
+            let b = &plain.blocks[plain.index[c] as usize];
+            for i in 0..BLOCK_VOXELS {
+                observed += (b.weight[i] > 0) as usize;
+                let far = |x: i32, y: i32, most: i32| (x - y).abs() > most;
+                let color = (0..3).any(|k| (a.color(i)[k] - b.color(i)[k]).abs() > 1.0);
+                // Quien cae justo entre dos píxeles puede leer el de al lado: solo unos pocos.
+                border += (far(a.tsdf[i] as i32, b.tsdf[i] as i32, 4) || far(a.weight[i] as i32, b.weight[i] as i32, 4) || far(a.color_weight[i] as i32, b.color_weight[i] as i32, 4) || color) as usize;
+            }
+        }
+        assert!(observed > 100_000 && border * 2000 < observed, "{border} de {observed}");
     }
 }

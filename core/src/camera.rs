@@ -34,6 +34,16 @@ impl Intrinsics {
     }
 }
 
+/// BT.601 full range, con el croma ya centrado en 0.
+#[inline(always)]
+fn ycbcr_to_rgb(yy: f32, cb: f32, cr: f32) -> [f32; 3] {
+    [
+        (yy + 1.402 * cr).clamp(0.0, 255.0),
+        (yy - 0.344_136 * cb - 0.714_136 * cr).clamp(0.0, 255.0),
+        (yy + 1.772 * cb).clamp(0.0, 255.0),
+    ]
+}
+
 /// Imagen de color prestada. Su campo de visión debe coincidir con el del mapa de
 /// profundidad (como en ARKit: `sceneDepth` está alineado con `capturedImage`).
 #[derive(Clone, Copy)]
@@ -71,6 +81,37 @@ impl ColorImage<'_> {
         Some(self.pixel(x, y))
     }
 
+    /// Como `sample_normalized` para muchos píxeles (ya dentro de la imagen) a la vez.
+    #[inline(always)]
+    pub(crate) fn sample_lanes<const N: usize>(&self, x: &[u32; N], y: &[u32; N], rgb: &mut [[f32; N]; 3]) {
+        match *self {
+            ColorImage::YCbCr420 { y: luma, y_stride, cbcr, cbcr_stride, .. } => {
+                // Tres pasos para que solo la lectura de memoria vaya de uno en uno.
+                let (mut at, mut chroma) = ([0u32; N], [0u32; N]);
+                for i in 0..N {
+                    at[i] = y[i].wrapping_mul(y_stride as u32).wrapping_add(x[i]);
+                    chroma[i] = (y[i] / 2).wrapping_mul(cbcr_stride as u32).wrapping_add(x[i] & !1);
+                }
+                let mut ycc = [0u32; N];
+                for i in 0..N {
+                    let c = chroma[i] as usize;
+                    let [cb, cr] = *cbcr[c..c + 2].as_array().unwrap();
+                    ycc[i] = u32::from_le_bytes([luma[at[i] as usize], cb, cr, 0]);
+                }
+                let [r, g, b] = rgb;
+                for i in 0..N {
+                    let part = |k: u32| (ycc[i] >> k & 255) as i32 as f32;
+                    [r[i], g[i], b[i]] = ycbcr_to_rgb(part(0), part(8) - 128.0, part(16) - 128.0);
+                }
+            }
+            ColorImage::Bgra8 { .. } => {
+                for i in 0..N {
+                    [rgb[0][i], rgb[1][i], rgb[2][i]] = self.pixel(x[i] as usize, y[i] as usize);
+                }
+            }
+        }
+    }
+
     #[inline]
     fn pixel(&self, x: usize, y: usize) -> [f32; 3] {
         match *self {
@@ -79,12 +120,7 @@ impl ColorImage<'_> {
                 let ci = (y / 2) * cbcr_stride + (x / 2) * 2;
                 let cb = cbcr[ci] as f32 - 128.0;
                 let cr = cbcr[ci + 1] as f32 - 128.0;
-                // BT.601 full range.
-                [
-                    (yy + 1.402 * cr).clamp(0.0, 255.0),
-                    (yy - 0.344_136 * cb - 0.714_136 * cr).clamp(0.0, 255.0),
-                    (yy + 1.772 * cb).clamp(0.0, 255.0),
-                ]
+                ycbcr_to_rgb(yy, cb, cr)
             }
             ColorImage::Bgra8 { data, stride, .. } => {
                 let i = y * stride + x * 4;
