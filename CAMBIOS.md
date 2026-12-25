@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.9.3 (sin publicar)
+
+- **«Qué falta»** en modo objeto: marca en rojo los huecos en la miniatura y dice hacia dónde moverse. En baldes, cajas y tazas simulados encuentra
+  21 de 22 huecos de más de 5 cm, con 1 aviso falso de 33. No ve huecos de menos de 4 cm.
+- La posición solo se corrige a partir de 2 mm de desvío: sin desvío empeora menos (balde simulado, de 1,3 a 1,1 mm).
+- Un escaneo de objeto guardado conserva las dos caras de las paredes finas, y al añadir datos se mantiene la corrección de posición.
+
 ## 0.9.2 (sin publicar)
 
 Sale de una prueba real en un iPhone 18 Pro Max: un balde salía deformado y las superficies lisas, curvadas.

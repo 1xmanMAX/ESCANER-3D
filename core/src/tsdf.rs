@@ -25,9 +25,9 @@ pub struct Block {
     /// Peso propio del color ×32: solo cuenta observaciones que aportaron color (con el peso del
     /// TSDF, las que no traen color arrastrarían la media hacia el negro).
     color_weight: [u8; BLOCK_VOXELS],
-    /// Desde qué distancia se ha visto mejor cada vóxel de la banda, en pasos de 2 cm (0 = sin dato). No se guarda en disco.
+    /// Desde qué distancia se ha visto mejor cada vóxel de la banda, en pasos de 2 cm (0 = sin dato).
     near: [u8; BLOCK_VOXELS],
-    /// Hacia dónde mira la superficie de la que habla cada vóxel de la banda (`face_code`; 0 = sin dato). No se guarda en disco.
+    /// Hacia dónde mira la superficie de la que habla cada vóxel de la banda (`face_code`; 0 = sin dato).
     face: [u8; BLOCK_VOXELS],
 }
 
@@ -878,11 +878,17 @@ impl<'a> NearBlock<'a> {
 // ───────────────────────────── Persistencia (secciones en disco) ─────────────────────────────
 
 const MAGIC: &[u8; 8] = b"ESCTSDF2";
+/// Sección opcional detrás de los bloques. Una versión que no la conozca lee los bloques y no llega hasta ella.
+pub(crate) const FACES_MAGIC: &[u8; 8] = b"ESCCARAS";
+/// Bloques que se comprimen juntos en esa sección.
+const FACES_CHUNK: usize = 256;
 
 impl TsdfVolume {
     /// Guarda el volumen (bloques con peso > 0) en formato binario little-endian.
     /// Cabecera: magic, 5×f32 de parámetros, u64 frames, u32 bloques; luego por bloque
     /// 3×i32 coordenada + distancia i16, peso u16, color u32 y peso de color u8 (512 de cada uno).
+    /// En modo objeto sigue `FACES_MAGIC`, u32 trozos, u32 octetos de cada trozo y los trozos (deflate): `face` y `near` de los
+    /// bloques, en el mismo orden. Sin ellos, al seguir escaneando se mezclarían las dos caras de una pared fina.
     ///
     /// Escribe aparte y renombra: si la app se cierra a medias queda intacto el guardado anterior.
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
@@ -903,7 +909,7 @@ impl TsdfVolume {
         let used: Vec<usize> = (0..self.blocks.len()).filter(|&i| self.blocks[i].weight.iter().any(|&x| x > 0)).collect();
         w.write_all(&(used.len() as u32).to_le_bytes())?;
         let mut buf = Vec::with_capacity(std::mem::size_of::<Block>() + 12);
-        for i in used {
+        for &i in &used {
             buf.clear();
             let (b, c) = (&self.blocks[i], self.coords[i]);
             for v in c.to_array() {
@@ -914,6 +920,23 @@ impl TsdfVolume {
             b.color.iter().for_each(|v| buf.extend_from_slice(&v.to_le_bytes()));
             buf.extend_from_slice(&b.color_weight);
             w.write_all(&buf)?;
+        }
+        if used.iter().any(|&i| self.blocks[i].face.iter().chain(&self.blocks[i].near).any(|&x| x > 0)) {
+            let chunks: Vec<Vec<u8>> = used
+                .par_chunks(FACES_CHUNK)
+                .map(|c| {
+                    let plain: Vec<u8> = c.iter().flat_map(|&i| self.blocks[i].face).chain(c.iter().flat_map(|&i| self.blocks[i].near)).collect();
+                    miniz_oxide::deflate::compress_to_vec(&plain, 1)
+                })
+                .collect();
+            w.write_all(FACES_MAGIC)?;
+            w.write_all(&(chunks.len() as u32).to_le_bytes())?;
+            for c in &chunks {
+                w.write_all(&(c.len() as u32).to_le_bytes())?;
+            }
+            for c in &chunks {
+                w.write_all(c)?;
+            }
         }
         w.flush()
     }
@@ -964,7 +987,44 @@ impl TsdfVolume {
             }
             b.color_weight.copy_from_slice(&buf[12 + 8 * N..]);
         }
+        let mut rest = Vec::new();
+        r.read_to_end(&mut rest)?;
+        // Si falta o está dañada, el escaneo vale igual: solo no se sabe de qué cara es cada vóxel.
+        let _ = vol.read_faces(&rest, n);
         Ok(vol)
+    }
+
+    /// `None` si la sección no está o no cuadra con los `n` bloques leídos; entonces no cambia nada.
+    fn read_faces(&mut self, bytes: &[u8], n: usize) -> Option<()> {
+        let u32_at = |b: &[u8], i: usize| Some(u32::from_le_bytes(b.get(4 * i..4 * i + 4)?.try_into().ok()?) as usize);
+        let bytes = bytes.strip_prefix(FACES_MAGIC)?;
+        let count = n.div_ceil(FACES_CHUNK);
+        if u32_at(bytes, 0)? != count || self.blocks.len() != n {
+            return None;
+        }
+        let mut data = bytes.get(4 + 4 * count..)?;
+        let mut chunks = Vec::with_capacity(count);
+        for c in 0..count {
+            let (chunk, rest) = data.split_at_checked(u32_at(bytes, 1 + c)?)?;
+            chunks.push(chunk);
+            data = rest;
+        }
+        let plain: Vec<Vec<u8>> = chunks
+            .par_iter()
+            .enumerate()
+            .map(|(c, z)| {
+                let size = 2 * BLOCK_VOXELS * FACES_CHUNK.min(n - c * FACES_CHUNK);
+                miniz_oxide::inflate::decompress_to_vec_with_limit(z, size).ok().filter(|p| p.len() == size)
+            })
+            .collect::<Option<_>>()?;
+        for (blocks, p) in self.blocks.chunks_mut(FACES_CHUNK).zip(&plain) {
+            let (face, near) = p.split_at(p.len() / 2);
+            for (b, (f, z)) in blocks.iter_mut().zip(face.chunks_exact(BLOCK_VOXELS).zip(near.chunks_exact(BLOCK_VOXELS))) {
+                b.face.copy_from_slice(f);
+                b.near.copy_from_slice(z);
+            }
+        }
+        Some(())
     }
 }
 
@@ -1099,5 +1159,56 @@ mod tests {
             }
         }
         assert!(observed > 100_000 && border * 2000 < observed, "{border} de {observed}");
+    }
+
+    /// Tablero de 2 mm visto `n` veces por delante o por detrás.
+    fn look_at_board(vol: &mut TsdfVolume, back: bool, n: usize) {
+        let depth = vec![0.6f32; 256 * 192];
+        let pose = if back { Mat4::from_rotation_translation(glam::Quat::from_rotation_y(std::f32::consts::PI), Vec3::Z * 1.202) } else { Mat4::IDENTITY };
+        (0..n).for_each(|_| _ = vol.integrate(&DepthFrame { cam_to_world: pose, ..frame(&depth, None) }));
+    }
+
+    #[test]
+    fn a_reopened_scan_keeps_both_faces_apart() {
+        let path = std::env::temp_dir().join(format!("escaner_caras_{}.bin", std::process::id()));
+        let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.005, truncation: 0.02, max_weight: 128.0, ..Default::default() });
+        vol.options = FusionOptions::object();
+        look_at_board(&mut vol, false, 20);
+        vol.save(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let mut back = TsdfVolume::load(&path).unwrap();
+        for (a, c) in vol.blocks.iter().zip(&vol.coords) {
+            if a.weight.iter().any(|w| *w > 0) {
+                let b = &back.blocks[back.index[c] as usize];
+                assert!(a.tsdf == b.tsdf && a.weight == b.weight && a.face == b.face && a.near == b.near);
+            }
+        }
+        // Seguir después de reabrir da lo mismo que no haber cerrado.
+        back.options = FusionOptions::object();
+        look_at_board(&mut vol, true, 60);
+        look_at_board(&mut back, true, 60);
+        let faces = |v: &TsdfVolume| [-1.0, 1.0].map(|s| {
+            let m = extract_mesh(v, 0.5);
+            m.positions.iter().zip(&m.normals).filter(|(p, n)| p[0].abs() < 0.2 && p[1].abs() < 0.15 && n[2] * s > 0.7).count()
+        });
+        assert_eq!(faces(&vol), faces(&back));
+        assert!(faces(&back).iter().all(|n| *n > 4000), "{:?}", faces(&back));
+
+        // El mismo fichero comprimido y descomprimido; sin la sección (versiones anteriores); y con ella rota.
+        let z = crate::tsdf_compacto::comprimir(&bytes, false).unwrap();
+        assert!(crate::tsdf_compacto::descomprimir(&z).unwrap() == bytes);
+        let at = bytes.windows(8).position(|w| w == FACES_MAGIC).unwrap();
+        for old in [bytes[..at].to_vec(), bytes[..bytes.len() - 9].to_vec()] {
+            std::fs::write(&path, &old).unwrap();
+            let v = TsdfVolume::load(&path).unwrap();
+            assert!(v.blocks.len() == back.blocks.len().min(v.blocks.len()) && v.blocks.iter().all(|b| b.face.iter().all(|f| *f == 0)));
+            assert!(!v.blocks.is_empty());
+        }
+        // En modo espacio el fichero no cambia.
+        let mut space = TsdfVolume::new(TsdfParams::default());
+        look_at_board(&mut space, false, 5);
+        space.save(&path).unwrap();
+        assert!(!std::fs::read(&path).unwrap().windows(8).any(|w| w == FACES_MAGIC));
+        std::fs::remove_file(&path).unwrap();
     }
 }

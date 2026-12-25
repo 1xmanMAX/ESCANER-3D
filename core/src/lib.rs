@@ -32,6 +32,7 @@ pub mod markers;
 pub mod mesh;
 pub mod pose_refine;
 pub mod posegraph;
+pub mod que_falta;
 pub mod raycast;
 pub mod precision_ffi;
 pub mod preview;
