@@ -29,8 +29,12 @@ Con la fusión de docs/coordinacion/precision.md (2026-12-25), error medio en mm
 |---|---|---|---|---|---|
 | LiDAR solo | 2,13 · 98 % | 4,75 · 95 % | 1,83 · 100 % | 6,12 · 50 % | 6,27 · 56 % |
 | PromptDA alineado | 1,59 · 100 % | 4,50 · 94 % | 1,67 · 100 % | 4,49 · 69 % | **6,34** · 72 % |
-| **+ confianza del LiDAR (la app)** | **1,56 · 100 %** | **3,93 · 96 %** | 1,76 · 100 % | **4,35 · 76 %** | 7,45 · 71 % |
+| + confianza del LiDAR | 1,56 · 100 % | 3,93 · 96 % | 1,76 · 100 % | 4,35 · 76 % | 7,45 · 71 % |
+| **0.9.0: + sin píxeles voladores, LiDAR solo** | 2,12 · 98 % | 4,39 · 95 % | 1,85 · 100 % | 5,20 · 60 % | 5,91 · 63 % |
+| **0.9.0: foto + LiDAR** | **1,55 · 100 %** | **3,92 · 96 %** | 1,77 · 100 % | **4,30 · 76 %** | 7,44 · 71 % |
 
+- Candidato sin incluir: rescatar profundidad de la red cuando al menos 3 de 8 fotos vecinas la apoyan y más del doble de las que ven a
+  través. Sube las patas de la silla del 57 al 73 % a 1 cm, pero está medido sin la confianza del LiDAR y no en la app.
 - «Alineado al LiDAR» exige hacer antes «Comprobar el LiDAR con una cinta métrica»: aquí el LiDAR simulado no tiene error
   constante; el real puede tenerlo.
 - Con los pesos «transparent» el gnomo pasa de cubrir a 5 mm el 40 al 75 %, y la silla a 1 cm del 63 al 70 %. Se afinaron con un

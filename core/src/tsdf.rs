@@ -110,18 +110,21 @@ pub struct FusionOptions {
     /// Borrar superficie falsa donde el LiDAR ve a través de ella: cada fotograma repasa uno de cada `carve` bloques ya
     /// reservados que quedan delante de lo medido (0 = nunca: solo se actualiza lo cercano a la medida).
     pub carve: u32,
+    /// Quitar del LiDAR los «píxeles voladores»: en un borde, su interpolación da profundidades a medio camino entre el
+    /// objeto y el fondo. Solo a la resolución del sensor (ancho ≤ 320); la red no los hace así.
+    pub drop_flying: bool,
 }
 
 impl FusionOptions {
     /// La fusión original: solo confianza y distancia.
-    pub const PLAIN: Self = Self { confidence_weight: [0.25, 0.6, 1.0], carve: 0 };
+    pub const PLAIN: Self = Self { confidence_weight: [0.25, 0.6, 1.0], carve: 0, drop_flying: false };
 }
 
 impl Default for FusionOptions {
     fn default() -> Self {
         // La confianza media falla unas 4 veces más que la alta. Bajar además el peso de los cantos y de lo rasante no mejoró
         // nada en los vídeos de comprobación.
-        Self { confidence_weight: [0.03, 0.1, 1.0], carve: 8 }
+        Self { confidence_weight: [0.03, 0.1, 1.0], carve: 8, drop_flying: true }
     }
 }
 
@@ -614,8 +617,30 @@ pub(crate) fn weigh(f: &DepthFrame, offset: f32, (near, far): (f32, f32), o: &Fu
         } else if min <= 2 {
             row.iter_mut().zip(depth).for_each(|(px, d)| *px = pixel(*d, high));
         }
+        if o.drop_flying && w <= 320 {
+            for (u, px) in row.iter_mut().enumerate() {
+                if px.weight > 0.0 && flying(f, u, v) {
+                    *px = WeighedPixel::default();
+                }
+            }
+        }
     });
     out
+}
+
+/// ¿Está a medio camino entre dos superficies de su entorno de 3×3? Lo de delante no se toca, así que las piezas finas siguen.
+/// Medido en pruebas/escaneo_virtual: mejora cuatro de cinco objetos y empata en el quinto.
+fn flying(f: &DepthFrame, u: usize, v: usize) -> bool {
+    let (mut lo, mut hi) = (f32::MAX, 0.0f32);
+    for y in v.saturating_sub(1)..(v + 2).min(f.height) {
+        for d in &f.depth[y * f.stride + u.saturating_sub(1)..y * f.stride + (u + 2).min(f.width)] {
+            if *d > 0.0 && d.is_finite() {
+                (lo, hi) = (lo.min(*d), hi.max(*d));
+            }
+        }
+    }
+    let at = (f.depth[v * f.stride + u] - lo) / (hi - lo).max(1e-6);
+    hi - lo > 0.05 * lo.max(0.1) && at > 0.25 && at < 0.75
 }
 
 /// Lectura de vóxeles que recuerda los últimos bloques: casi todos los accesos seguidos son al mismo, y cerca de una cara
@@ -796,6 +821,15 @@ mod tests {
 
     fn frame<'a>(depth: &'a [f32], conf: Option<&'a [u8]>) -> DepthFrame<'a> {
         DepthFrame { depth, width: 256, height: 192, stride: 256, confidence: conf.map(|c| (c, 256)), min_confidence: 1, intrinsics: K, cam_to_world: Mat4::IDENTITY, color: None }
+    }
+
+    #[test]
+    fn flying_pixels_are_dropped_but_thin_parts_stay() {
+        // Listón de 2 píxeles a 1 m, fondo a 2 m, y a su derecha un píxel interpolado a 1,5 m.
+        let depth: Vec<f32> = (0..256 * 192).map(|i| match i % 256 { 100 | 101 => 1.0, 102 => 1.5, _ => 2.0 }).collect();
+        let w = |o| weigh(&frame(&depth, None), 0.0, (0.1, 5.0), &o)[90 * 256 + 99..90 * 256 + 104].iter().map(|p| p.weight > 0.0).collect::<Vec<_>>();
+        assert_eq!(w(FusionOptions::default()), [true, true, true, false, true]);
+        assert_eq!(w(FusionOptions::PLAIN), [true; 5]);
     }
 
     #[test]

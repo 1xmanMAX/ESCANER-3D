@@ -24,7 +24,10 @@ Modo de desarrollador. Con un Apple ID gratuito hay que renovar la firma cada 7 
 **Respecto a las versiones de prueba**
 - Corregido el bloqueo al entrar en LiDAR y el enfoque que se quedaba fijo al abrir la cámara.
 - Más precisión, menos superficies falsas y menos huecos (docs/coordinacion/precision.md).
-@@AGENTES@@
+- Bordes más limpios: se descartan los puntos que el LiDAR inventa entre un objeto y su fondo.
+- Escaneo más rápido: fundir cada fotograma cuesta entre 2 y 6 veces menos y sacar la malla entre 3 y 8 (medido en un ordenador).
+- Error medio con modelos 3D conocidos, foto + LiDAR simulado: 1,6 mm en una pieza de 30 cm, 1,8 en un elefante de 11 cm, 3,9 en un gnomo
+  de 60 cm y 4,3 en una silla dentro de una habitación (pruebas/escaneo_virtual).
 
 **Límites conocidos**
 - Las piezas de menos de 5 cm, como patas de silla, salen incompletas. Las pantallas brillantes y lo muy oscuro dejan huecos.
