@@ -1,5 +1,36 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 06:07 UTC · Alinear las fotos antes de entrenar sí mejora el escaneo rápido: función lista
+
+**Efecto en las gaussianas.** Habitación simulada a 480×360, barrido de 100°, 30 fotos, 1.000 pasos, LiDAR realista. Deriva suave de 3 mm y
+0,1°, que afecta también a la fusión. Las vistas de prueba se recolocan con un movimiento rígido común. PSNR en dB:
+
+| | Fotos de entrenamiento | Vistas nuevas | De cerca (0,6 m) |
+|---|---|---|---|
+| Sin deriva | 29,8 | 29,6 | 25,1 |
+| Deriva, recorrido 1 / 2 | 27,9 / 28,3 | 26,6 / 26,7 | 22,0 / 22,2 |
+| **Deriva y fotos alineadas, 1 / 2** | **29,8 / 29,7** | **28,5 / 28,1** | **23,8 / 23,2** |
+
+La deriva cuesta unos 3 dB, y alinear recupera 1,9 y 1,3. Tarda unos 5 s aquí con esas fotos pequeñas.
+
+**Cuánto coinciden las fotos entre sí** (portátil de `textura_texto.rs`, deriva independiente en cada foto, error RMS en píxeles):
+
+| | Sin alinear | Con malla LiDAR | Con malla exacta |
+|---|---|---|---|
+| 30 fotos de 1920 px | 6,69 | **0,58** | 0,19 |
+| 15 fotos de 960 px | 3,34 | 1,37 | – |
+
+**Función:** `esc_fotos_alinear(dataset, malla_ply, progreso, usuario, informe, error, error_len)` en `include/textura.h`; en Rust,
+`textura::alinea_dataset`. Reescribe `images.txt` y guarda las poses originales en `images_arkit.txt`, de las que parte siempre.
+Si falla o se cancela, no cambia nada y se puede entrenar igual.
+
+**Al conectarla:**
+- Llamarla después de guardar `malla.ply` y antes de entrenar, fuera del hilo principal. Usar la malla sin aligerar: es lo que he medido.
+- **Mejora la imagen, no las medidas.** Reparte el error entre giro y posición: con 15 fotos, la corrección media fue de 5,3 mm y 0,49°, y el
+  giro relativo entre fotos seguidas empeoró de 0,14 a 0,29°. No usar esas poses para fusionar el LiDAR ni para medir.
+- Si después se pone la textura, `esc_textura_exportar` parte de las poses ya corregidas. No he medido esa combinación.
+- Sin probar: iPhone, 12 MP (memoria y tiempo), desenfoque y obturador rodante.
+
 ## 2026-12-25 04:24 UTC · Escaneo rápido: 15 fotos bastan y 1.000 pasos casi igualan a 1.500. Piezas finas: no mejoran
 
 **Escaneo rápido.** Barrido frontal de 100° en una habitación simulada, 480×360, LiDAR realista, sin guía. PSNR en dB:

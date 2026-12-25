@@ -34,6 +34,17 @@ int32_t esc_textura_exportar(const char *dataset, const float *posiciones, const
                              const char *glb, const char *usdz, EscTexturaProgreso progreso, void *usuario,
                              EscTexturaInforme *informe, char *error, size_t error_len);
 
+typedef struct {
+    uint32_t fotos;
+    float correccion_mm, correccion_grados;  // corrección media
+} EscFotosAlineadas;
+
+// Corrige la deriva de las poses de `dataset`/sparse/0/images.txt con las fotos y la malla PLY. Llamar ANTES de entrenar
+// gaussianas, fuera del hilo principal. Guarda las originales en images_arkit.txt y siempre parte de ellas.
+// 0 = bien, 1 = cancelado, -1 = error con mensaje; en los dos últimos casos las poses no cambian: se puede entrenar igual.
+int32_t esc_fotos_alinear(const char *dataset, const char *malla_ply, EscTexturaProgreso progreso, void *usuario,
+                          EscFotosAlineadas *informe, char *error, size_t error_len);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,7 +1,7 @@
 //! API C de la textura. Ver `include/textura.h`.
 
 use crate::mesh::Mesh;
-use crate::textura::{Opciones, exporta};
+use crate::textura::{Opciones, alinea_dataset, exporta};
 use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
 use std::slice;
@@ -44,6 +44,61 @@ unsafe fn texto<'a>(p: *const c_char) -> Option<&'a str> {
     if p.is_null() { None } else { unsafe { CStr::from_ptr(p) }.to_str().ok() }
 }
 
+/// Copia el mensaje y da el código: 1 si es «cancelado», -1 si no.
+unsafe fn avisa_error(m: &str, error: *mut c_char, error_len: usize) -> i32 {
+    if !error.is_null() && error_len > 0 {
+        let mut n = m.len().min(error_len - 1);
+        while !m.is_char_boundary(n) {
+            n -= 1;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(m.as_ptr(), error as *mut u8, n);
+            *error.add(n) = 0;
+        }
+    }
+    if m == "cancelado" { 1 } else { -1 }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct EscFotosAlineadas {
+    pub fotos: u32,
+    pub correccion_mm: f32,
+    pub correccion_grados: f32,
+}
+
+/// Corrige la deriva de las poses de `dataset` contra la malla `malla_ply`, antes de entrenar gaussianas. Bloqueante.
+/// 0 = bien, 1 = cancelado, -1 = error; en los dos últimos casos las poses no cambian.
+///
+/// # Safety
+/// `dataset` y `malla_ply` son UTF-8 acabado en cero; `informe` y `error` pueden ser NULL; `error` tiene `error_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_fotos_alinear(
+    dataset: *const c_char, malla_ply: *const c_char, progreso: EscTexturaProgreso, usuario: *mut c_void,
+    informe: *mut EscFotosAlineadas, error: *mut c_char, error_len: usize,
+) -> i32 {
+    let falla = |m: &str| unsafe { avisa_error(m, error, error_len) };
+    let (Some(d), Some(p)) = (unsafe { (texto(dataset), texto(malla_ply)) }) else { return falla("argumentos no válidos") };
+    let us = Usuario(usuario);
+    let avisa = move |x: f32| {
+        let us = us;
+        progreso.is_none_or(|f| unsafe { f(x, us.0) } != 0)
+    };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let malla = Mesh::read_ply(p).map_err(|e| format!("malla: {e}"))?;
+        alinea_dataset(Path::new(d), &malla, &avisa)
+    })) {
+        Ok(Ok((fotos, correccion_mm, correccion_grados))) => {
+            if let Some(o) = unsafe { informe.as_mut() } {
+                *o = EscFotosAlineadas { fotos: fotos as u32, correccion_mm, correccion_grados };
+            }
+            0
+        }
+        Ok(Err(e)) => falla(&e),
+        Err(_) => falla("fallo interno al alinear las fotos"),
+    }
+}
+
 /// Pega las fotos de `dataset` a la malla y escribe GLB y/o USDZ. Bloqueante.
 /// 0 = bien, 1 = cancelado, -1 = error (mensaje en `error`).
 ///
@@ -68,19 +123,7 @@ pub unsafe extern "C" fn esc_textura_exportar(
     error: *mut c_char,
     error_len: usize,
 ) -> i32 {
-    let falla = |m: &str| {
-        if !error.is_null() && error_len > 0 {
-            let mut n = m.len().min(error_len - 1);
-            while !m.is_char_boundary(n) {
-                n -= 1;
-            }
-            unsafe {
-                std::ptr::copy_nonoverlapping(m.as_ptr(), error as *mut u8, n);
-                *error.add(n) = 0;
-            }
-        }
-        if m == "cancelado" { 1 } else { -1 }
-    };
+    let falla = |m: &str| unsafe { avisa_error(m, error, error_len) };
     let (g, u) = unsafe { (texto(glb), texto(usdz)) };
     let Some(d) = (unsafe { texto(dataset) }) else { return falla("falta el dataset") };
     if posiciones.is_null() || indices.is_null() || (g.is_none() && u.is_none()) {

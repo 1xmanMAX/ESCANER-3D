@@ -739,6 +739,53 @@ pub fn poses_alineadas(
     if progreso(1.0) { Ok(out) } else { Err("cancelado".into()) }
 }
 
+/// Corrige las poses de `sparse/0/images.txt` con las fotos y la malla, antes de entrenar gaussianas: con la deriva de
+/// ARKit (3 mm y 0,1°, simulada) recupera 1,3–1,9 dB de los 3 que se pierden. La primera vez guarda las originales en
+/// `images_arkit.txt` y siempre parte de ellas, así que repetirlo no acumula cambios.
+/// Devuelve el número de fotos y la corrección media en mm y grados.
+pub fn alinea_dataset(dataset: &Path, malla: &Mesh, progreso: &(dyn Fn(f32) -> bool + Sync)) -> Result<(usize, f32, f32), String> {
+    let dir = dataset.join("sparse/0");
+    let (actual, original) = (dir.join("images.txt"), dir.join("images_arkit.txt"));
+    let e = |e: std::io::Error| format!("images.txt: {e}");
+    let escribe = |destino: &Path, texto: &str| {
+        let t = dir.join("images.tmp"); // si se corta a medias, queda el fichero anterior
+        std::fs::write(&t, texto).and_then(|_| std::fs::rename(&t, destino)).map_err(e)
+    };
+    let texto = std::fs::read_to_string(if original.is_file() { &original } else { &actual }).map_err(e)?;
+    let fotos: Vec<Photo> = crate::colmap::read_photos_from(dataset, &texto)?
+        .into_iter().filter(|f| dataset.join("images").join(&f.name).is_file()).collect();
+    let nuevas = poses_alineadas(malla, &fotos, &|i| lee_jpeg(&dataset.join("images").join(&fotos[i].name)), progreso)?;
+    let (mut mm, mut grados, mut por_nombre) = (0.0, 0.0, rustc_hash::FxHashMap::default());
+    for (f, p) in fotos.iter().zip(&nuevas) {
+        let m = f.cam_to_world.inverse();
+        let (d, g) = diferencia(p, &Pose { r: Mat3::from_mat4(m), t: m.w_axis.truncate() });
+        if !d.is_finite() || !g.is_finite() {
+            return Err("el alineado no ha dado poses válidas".into());
+        }
+        mm += d * 1000.0 / fotos.len() as f32;
+        grados += g.to_degrees() / fotos.len() as f32;
+        por_nombre.insert(f.name.as_str(), p);
+    }
+    let mut out = String::new();
+    for l in texto.lines() {
+        let c: Vec<&str> = l.split_whitespace().collect();
+        let pose = if l.starts_with('#') || c.len() < 10 { None } else { por_nombre.get(c[9..].join(" ").as_str()) };
+        match pose {
+            Some(p) => {
+                let q = glam::Quat::from_mat3(&p.r).normalize();
+                out += &format!("{} {} {} {} {} {} {} {} {}", c[0], q.w, q.x, q.y, q.z, p.t.x, p.t.y, p.t.z, c[8..].join(" "));
+            }
+            None => out += l,
+        }
+        out.push('\n');
+    }
+    if !original.is_file() {
+        escribe(&original, &texto)?;
+    }
+    escribe(&actual, &out)?;
+    Ok((fotos.len(), mm, grados))
+}
+
 /// Texturiza `malla` con las fotos. `lee(i)` devuelve la foto `i` completa (se llama dos veces por foto).
 /// `progreso` recibe 0..1 y devuelve `false` para cancelar.
 pub fn texturiza(

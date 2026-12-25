@@ -16,9 +16,14 @@ pub struct Photo {
 }
 
 pub fn read_photos(dataset: &Path) -> Result<Vec<Photo>, String> {
-    let read = |n: &str| std::fs::read_to_string(dataset.join("sparse/0").join(n)).map_err(|e| format!("{n}: {e}"));
+    let images = std::fs::read_to_string(dataset.join("sparse/0/images.txt")).map_err(|e| format!("images.txt: {e}"))?;
+    read_photos_from(dataset, &images)
+}
+
+/// Igual, con el contenido de `images.txt` ya leído.
+pub fn read_photos_from(dataset: &Path, images: &str) -> Result<Vec<Photo>, String> {
     let nums = |f: &[&str]| -> Option<Vec<f32>> { f.iter().map(|x| x.parse().ok()).collect() };
-    let (cameras, images) = (read("cameras.txt")?, read("images.txt")?);
+    let cameras = std::fs::read_to_string(dataset.join("sparse/0/cameras.txt")).map_err(|e| format!("cameras.txt: {e}"))?;
     let mut cams: FxHashMap<&str, Vec<f32>> = FxHashMap::default();
     for l in cameras.lines().filter(|l| !l.starts_with('#')) {
         let f: Vec<&str> = l.split_whitespace().collect();

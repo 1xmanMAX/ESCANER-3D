@@ -563,6 +563,67 @@ fn medir() {
 }
 
 /// Dataset en disco → C → GLB y USDZ, con deriva: el texto de 4 mm debe leerse, y sin fotos no.
+/// Píxeles (RMS) en que no coinciden las fotos: cada punto se coloca donde mejor encaja con lo que ven todas. Es lo que
+/// emborrona unas gaussianas, y no depende del marco común ni de que la malla sea exacta.
+fn desacuerdo(reales: &[Mat4], fotos: &[Photo], m: &Mesh) -> f32 {
+    let (mut suma, mut cuenta) = (0.0, 0);
+    for p in m.positions.iter().step_by((m.positions.len() / 2000).max(1)).map(|p| Vec3::from(*p)) {
+        let vistas: Vec<(Mat4, Vec2, f32)> = reales.iter().zip(fotos).filter_map(|(r, f)| {
+            let c = r.inverse().transform_point3(p);
+            let k = f.intrinsics;
+            let uv = Vec2::new(c.x / c.z * k.fx, c.y / c.z * k.fy);
+            let dentro = c.z > 0.1 && uv.x.abs() < f.width as f32 / 2.0 && uv.y.abs() < f.height as f32 / 2.0;
+            dentro.then(|| (f.cam_to_world.inverse(), uv, k.fx))
+        }).collect();
+        if vistas.len() < 3 {
+            continue;
+        }
+        let mut x = p;
+        let mut error = 0.0;
+        for _ in 0..5 {
+            let (mut a, mut b) = (glam::Mat3::ZERO, Vec3::ZERO);
+            error = 0.0;
+            for (w2c, uv, f) in &vistas {
+                let c = w2c.transform_point3(x);
+                let r = glam::Mat3::from_mat4(*w2c).transpose();
+                let e = Vec2::new(c.x, c.y) / c.z * *f - *uv;
+                for (j, e) in [(r * Vec3::new(1.0, 0.0, -c.x / c.z) * (f / c.z), e.x), (r * Vec3::new(0.0, 1.0, -c.y / c.z) * (f / c.z), e.y)] {
+                    a += glam::Mat3::from_cols(j * j.x, j * j.y, j * j.z);
+                    b -= j * e;
+                }
+                error += e.length_squared();
+            }
+            x += a.inverse() * b;
+        }
+        suma += error;
+        cuenta += vistas.len();
+    }
+    (suma / cuenta as f32).sqrt()
+}
+
+/// Lo mismo con lo que hace la app: más fotos y más resolución.
+#[test]
+#[ignore = "medición larga"]
+fn medir_desacuerdo() {
+    let e = Escena::nueva();
+    let (n, w): (usize, usize) = (env("FOTOS", "30").parse().unwrap(), env("ANCHO", "1920").parse().unwrap());
+    let dir = std::env::temp_dir().join(format!("escaner_desacuerdo_{}", std::process::id()));
+    fotos(&e, &dir, n, w);
+    let (m, f) = (malla_lidar(&e, n, 3.0, 0.1, 5.0, 0.01), dataset(n, w, 3.0, 0.1));
+    let reales: Vec<Mat4> = (0..n).map(|i| camara(i, n, false)).collect();
+    let antes = desacuerdo(&reales, &f, &m);
+    for (nombre, malla) in [("LiDAR", &m), ("exacta", &malla_exacta(&e))] {
+        let p = escaner_core::textura::poses_alineadas(malla, &f, &|i| lee_jpeg(&dir.join(&f[i].name)), &|_| true).unwrap();
+        let g: Vec<Photo> = f.iter().zip(&p).map(|(f, p)| {
+            let mut c = Mat4::from_mat3(p.r);
+            c.w_axis = p.t.extend(1.0);
+            Photo { cam_to_world: c.inverse(), ..f.clone() }
+        }).collect();
+        println!("{n} fotos de {w}, malla {nombre}: desacuerdo {antes:.2} → {:.2} px", desacuerdo(&reales, &g, &m));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn texto_legible_con_deriva() {
     use escaner_core::textura_ffi::{EscTexturaInforme, EscTexturaOpciones, esc_textura_exportar};
@@ -608,5 +669,29 @@ fn texto_legible_con_deriva() {
     let sin = lee_pantalla(&e, &Modelo::Vertice(&m));
     assert!(minima(&con) <= 4.0, "{con:?}");
     assert!(minima(&sin) > 12.0, "{sin:?}");
+
+    // Alinear el dataset antes de entrenar: giro relativo entre fotos seguidas, que no depende del marco común.
+    use escaner_core::textura_ffi::{EscFotosAlineadas, esc_fotos_alinear};
+    m.write_ply(dir.join("malla.ply")).unwrap();
+    let ply = c(dir.join("malla.ply"));
+    let lee = |x: &str| std::fs::read_to_string(dir.join("sparse/0").join(x)).unwrap();
+    let reales: Vec<Mat4> = (0..n).map(|i| camara(i, n, false)).collect();
+    let desacuerdo = || desacuerdo(&reales, &escaner_core::colmap::read_photos(&dir).unwrap(), &m);
+    let mut al = EscFotosAlineadas::default();
+    let alinea = |ply: &CString, progreso, al: &mut EscFotosAlineadas| unsafe {
+        esc_fotos_alinear(d.as_ptr(), ply.as_ptr(), progreso, std::ptr::null_mut(), al, std::ptr::null_mut(), 0)
+    };
+    let (original, antes) = (lee("images.txt"), desacuerdo());
+    assert_eq!((alinea(&ply, Some(para), &mut al), alinea(&glb, None, &mut al)), (1, -1));
+    assert_eq!(lee("images.txt"), original);
+    assert_eq!(alinea(&ply, None, &mut al), 0);
+    let (corregido, despues) = (lee("images.txt"), desacuerdo());
+    println!("desacuerdo entre fotos: {antes:.2} → {despues:.2} px; corrección {:.2} mm, {:.3}°", al.correccion_mm, al.correccion_grados);
+    assert!(al.fotos == n as u32 && despues < 0.7 * antes, "{antes} → {despues}");
+    assert_eq!((lee("images_arkit.txt"), corregido.lines().count()), (original.clone(), original.lines().count()));
+    // Repetir parte otra vez de las originales.
+    assert_eq!(alinea(&ply, None, &mut al), 0);
+    assert_eq!(lee("images_arkit.txt"), original);
+    assert!((desacuerdo() - despues).abs() < 0.05);
     std::fs::remove_dir_all(dir).unwrap();
 }
