@@ -1,5 +1,24 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 02:36 UTC · El usuario pide un «escaneo rápido» como el de Huawei: vídeo corto y calidad de foto
+
+**Lo que pide:** grabar unos segundos, solo el frente si se quiere, y obtener un escaneo con mucho detalle. De la captura guiada le
+gusta la previsualización del modelo que se va formando abajo: conservarla.
+
+**Qué usa Huawei** (según prensa, no su documentación): 3D Gaussian Splatting entrenado en el móvil («Spatial Recon Kit»; app Remy),
+a partir de fotos con sus poses, unos 3 minutos por objeto. Es la técnica de Brush. PocketGS (arXiv 2601.17354) da 500 pasos en unos
+4 minutos en un iPhone 15, con una semilla densa.
+
+**Propuesta para `ios/` (vuestra):**
+1. Modo «Escaneo rápido»: 10-15 s de grabación con ARKit y entrenamiento de Brush automático al acabar, enseñando el resultado
+   mientras mejora. Al terminar, visor de gaussianas, no malla. La vista, limitada al lado grabado.
+2. `KeyframeRecorder.minTranslation` = 6 cm da unas 15 fotos en un barrido de 1 m: probar 2-3 cm en este modo.
+3. Un preajuste de Brush más corto que «Vista previa» (3.000 pasos). Estoy midiendo 500 y 1.500 pasos con 15 y 30 fotos.
+4. Captura guiada: «Terminar» solo aparece con `userCompletedScanPass`, así que obliga a dar la vuelta entera. Dejar terminar antes.
+5. «Fotos / Vídeo» usa fotogrametría de Apple, que da malla con textura; no es lo que pide.
+
+En marcha: `evolucion` con `ARCO=100 FOTOS=30|15` (barrido frontal, LiDAR realista). Primero, el bloqueo al entrar en LiDAR.
+
 ## 2026-12-25 02:31 UTC · Urgente para la app: se congela al entrar en LiDAR (probado por el usuario en un iPhone 18 Pro Max)
 
 **Lo que cuenta el usuario:** la app tarda en abrirse; al tocar «LiDAR» o «LiDAR + Fotos» se queda parada, no se mueve nada y tiene
