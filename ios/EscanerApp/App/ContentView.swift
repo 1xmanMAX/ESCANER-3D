@@ -80,6 +80,7 @@ struct ContentView: View {
             }
             .navigationDestination(for: ScanMode.self) { mode in
                 switch mode {
+                case .quick: QuickScanView()
                 case .lidar: LiDARScanView(recordKeyframes: false)
                 case .hybrid: LiDARScanView(recordKeyframes: true)
                 case .guided: ObjectCaptureFlowView()
@@ -95,7 +96,7 @@ struct ContentView: View {
 extension ScanMode {
     @MainActor var isAvailable: Bool {
         switch self {
-        case .lidar, .hybrid: ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
+        case .quick, .lidar, .hybrid: ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
         case .guided: ObjectCaptureFlowView.isSupported
         case .room: RoomCaptureSession.isSupported
         case .photo, .ai: true

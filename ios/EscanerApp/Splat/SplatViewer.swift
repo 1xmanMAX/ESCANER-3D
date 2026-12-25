@@ -3,6 +3,56 @@ import MetalKit
 import SwiftUI
 import simd
 
+/// Punto de vista del visor. Se conserva al cambiar de archivo mientras el splat mejora.
+final class SplatCamera {
+    var yaw: Float = 0, pitch: Float = 0.3
+    var distance: Float?, target: SIMD3<Float>?
+    /// Dirección desde la que se grabó y cuánto se puede girar a cada lado; nil = vuelta entera.
+    var limit: (yaw: Float, range: Float)?
+
+    init() {}
+
+    /// Desde donde se hicieron las fotos, mirando a donde más coinciden sus ejes.
+    init?(dataset: URL) {
+        guard let text = try? String(contentsOf: dataset.appending(path: "sparse/0/images.txt"), encoding: .utf8) else { return nil }
+        var cams: [(eye: SIMD3<Float>, dir: SIMD3<Float>)] = []
+        for line in text.split(separator: "\n") where !line.hasPrefix("#") {
+            let f = line.split(separator: " ")
+            guard f.count >= 10 else { continue }
+            let v = f[1...7].compactMap { Float($0) }
+            guard v.count == 7 else { continue }
+            let inv = simd_quatf(ix: v[1], iy: v[2], iz: v[3], r: v[0]).inverse // COLMAP: mundo → cámara
+            cams.append((-inv.act(SIMD3(v[4], v[5], v[6])), inv.act(SIMD3(0, 0, 1))))
+        }
+        guard cams.count >= 3 else { return nil }
+        let eye = cams.map(\.eye).reduce(.zero, +) / Float(cams.count)
+        let dir = simd_normalize(cams.map(\.dir).reduce(.zero, +))
+        // Punto más cercano a todos los ejes: Σ(I − d dᵀ)(x − c) = 0.
+        var a = simd_float3x3(0), b = SIMD3<Float>.zero
+        for c in cams {
+            let m = matrix_identity_float3x3 - simd_float3x3(columns: (c.dir * c.dir.x, c.dir * c.dir.y, c.dir * c.dir.z))
+            a += m
+            b += m * c.eye
+        }
+        var t = eye + dir * 0.6
+        if abs(a.determinant) > 1e-4 {
+            let x = a.inverse * b
+            if simd_dot(x - eye, dir) > 0.15, simd_distance(x, eye) < 4 { t = x }
+        }
+        let back = eye - t, d = simd_length(back)
+        guard d > 0.01 else { return nil }
+        (target, distance) = (t, d)
+        yaw = atan2(back.x, back.z)
+        pitch = asin(max(-1, min(1, back.y / d)))
+        let angles = cams.map { c -> Float in
+            let a = atan2(c.eye.x - t.x, c.eye.z - t.z) - yaw
+            return abs(atan2(sin(a), cos(a)))
+        }
+        let spread = angles.max() ?? 0
+        if spread < 2.2 { limit = (yaw, spread + 0.25) } // un poco más allá de lo grabado
+    }
+}
+
 /// Renderizador Metal de Gaussian Splats. El orden de profundidad se calcula en Rust (radix sort)
 /// en segundo plano y se sube a la GPU cuando la cámara cambia.
 final class SplatRenderer: NSObject, MTKViewDelegate {
@@ -21,6 +71,21 @@ final class SplatRenderer: NSObject, MTKViewDelegate {
     var pitch: Float = 0.3
     var distance: Float
     var target: SIMD3<Float>
+    private var camera: SplatCamera?
+
+    /// Coloca la vista en `c` y la mantiene al día con los gestos.
+    func follow(_ c: SplatCamera) {
+        (yaw, pitch) = (c.yaw, c.pitch)
+        distance = c.distance ?? distance
+        target = c.target ?? target
+        camera = c
+    }
+
+    func gestureEnded() {
+        guard let camera else { return }
+        if let l = camera.limit { yaw = min(l.yaw + l.range, max(l.yaw - l.range, yaw)) }
+        (camera.yaw, camera.pitch, camera.distance, camera.target) = (yaw, pitch, distance, target)
+    }
 
     private let scene: OpaquePointer
     private let device: MTLDevice
@@ -163,6 +228,9 @@ final class SplatRenderer: NSObject, MTKViewDelegate {
 struct SplatMetalView: UIViewRepresentable {
     let url: URL
     @Binding var error: String?
+    var camera: SplatCamera?
+    /// Menos fotogramas mientras se entrena: comparten la GPU.
+    var fps = 60
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -171,9 +239,10 @@ struct SplatMetalView: UIViewRepresentable {
         view.device = MTLCreateSystemDefaultDevice()
         view.colorPixelFormat = .bgra8Unorm
         view.clearColor = MTLClearColor(red: 0.08, green: 0.08, blue: 0.1, alpha: 1)
-        view.preferredFramesPerSecond = 60
+        view.preferredFramesPerSecond = fps
         if let d = view.device, let r = SplatRenderer(url: url, device: d) {
             context.coordinator.renderer = r
+            if let camera { r.follow(camera) }
             view.delegate = r
         } else {
             DispatchQueue.main.async { error = "No se pudo cargar el splat" }
@@ -198,6 +267,7 @@ struct SplatMetalView: UIViewRepresentable {
             let t = g.translation(in: v)
             r.yaw -= Float(t.x) * 0.008
             r.pitch = min(1.5, max(-1.5, r.pitch + Float(t.y) * 0.008))
+            r.gestureEnded()
             g.setTranslation(.zero, in: v)
         }
 
@@ -205,6 +275,7 @@ struct SplatMetalView: UIViewRepresentable {
             guard let r = renderer else { return }
             if g.state == .began { startDistance = r.distance }
             r.distance = max(r.radius * 0.05, startDistance / Float(g.scale))
+            r.gestureEnded()
         }
 
         @objc func move(_ g: UIPanGestureRecognizer) {
@@ -215,6 +286,7 @@ struct SplatMetalView: UIViewRepresentable {
             let up = simd_cross(right, f)
             let k = r.distance * 0.0015
             r.target += (-right * Float(t.x) + up * Float(t.y)) * k
+            r.gestureEnded()
             g.setTranslation(.zero, in: v)
         }
     }
@@ -223,8 +295,14 @@ struct SplatMetalView: UIViewRepresentable {
 struct SplatViewerScreen: View {
     let url: URL
     @State private var error: String?
+    @State private var camera: SplatCamera?
+    @State private var ready = false
     var body: some View {
-        SplatMetalView(url: url, error: $error)
+        ZStack { if ready { SplatMetalView(url: url, error: $error, camera: camera) } }
+            .onAppear {
+                camera = SplatCamera(dataset: url.deletingLastPathComponent().appending(path: "dataset"))
+                ready = true
+            }
             .ignoresSafeArea(edges: .bottom)
             .overlay { if let error { Text(error).padding().background(.thinMaterial, in: Capsule()) } }
             .navigationTitle(url.deletingPathExtension().lastPathComponent)

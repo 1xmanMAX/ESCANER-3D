@@ -4,6 +4,7 @@ import SwiftUI
 /// Visor 3D de la malla de Rust con SceneKit (Metal por debajo).
 struct MeshViewer: UIViewRepresentable {
     let mesh: ScanMesh
+    var points = false
 
     func makeUIView(context: Context) -> SCNView {
         let view = SCNView()
@@ -12,14 +13,14 @@ struct MeshViewer: UIViewRepresentable {
         view.autoenablesDefaultLighting = true
         view.backgroundColor = .systemBackground
         view.antialiasingMode = .multisampling4X
-        let node = SCNNode(geometry: Self.geometry(mesh))
+        let node = SCNNode(geometry: Self.geometry(mesh, points: points))
         view.scene?.rootNode.addChildNode(node)
         return view
     }
 
     func updateUIView(_ uiView: SCNView, context: Context) {}
 
-    static func geometry(_ m: ScanMesh) -> SCNGeometry {
+    static func geometry(_ m: ScanMesh, points: Bool = false) -> SCNGeometry {
         let n = m.vertexCount
         let pos = SCNGeometrySource(data: Data(buffer: m.positions), semantic: .vertex, vectorCount: n,
             usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
@@ -33,11 +34,19 @@ struct MeshViewer: UIViewRepresentable {
         let rgb = m.colors.map { linear[Int($0)] }
         let col = SCNGeometrySource(data: rgb.withUnsafeBufferPointer { Data(buffer: $0) }, semantic: .color, vectorCount: n,
             usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
-        let el = SCNGeometryElement(data: Data(buffer: m.indices), primitiveType: .triangles,
-            primitiveCount: m.triangleCount, bytesPerIndex: 4)
+        let el: SCNGeometryElement
+        if points {
+            el = SCNGeometryElement(data: (0..<UInt32(n)).map { $0 }.withUnsafeBufferPointer { Data(buffer: $0) },
+                                    primitiveType: .point, primitiveCount: n, bytesPerIndex: 4)
+            el.pointSize = 6
+            el.minimumPointScreenSpaceRadius = 1.5
+            el.maximumPointScreenSpaceRadius = 6
+        } else {
+            el = SCNGeometryElement(data: Data(buffer: m.indices), primitiveType: .triangles, primitiveCount: m.triangleCount, bytesPerIndex: 4)
+        }
         let g = SCNGeometry(sources: [pos, nrm, col], elements: [el])
         let mat = SCNMaterial()
-        mat.lightingModel = .physicallyBased
+        mat.lightingModel = points ? .constant : .physicallyBased
         mat.roughness.contents = 0.8
         mat.isDoubleSided = true
         g.materials = [mat]
@@ -52,6 +61,8 @@ struct MeshResultView: View {
     @State private var mesh: ScanMesh
     @State private var version = 0
     @State private var exported: [URL] = []
+    @State private var showPoints = false
+    @State private var sharing = false
 
     init(result: ScanResult, project: ProjectController? = nil) {
         self.result = result
@@ -61,9 +72,32 @@ struct MeshResultView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MeshViewer(mesh: mesh).id(version)
+            MeshViewer(mesh: mesh, points: showPoints).id("\(version)-\(showPoints)")
+            Picker("Vista", selection: $showPoints) {
+                Text("Malla").tag(false)
+                Text("Nube de puntos").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .padding(8)
             List {
                 Text("\(mesh.vertexCount) vértices · \(mesh.triangleCount) triángulos" + (version > 0 ? " · editada" : ""))
+                Button {
+                    sharing = true
+                    let (m, url) = (mesh, result.folder.appending(path: "modelo_3d.usdz"))
+                    Task {
+                        let ok = await Task.detached { () -> Bool in
+                            let scene = SCNScene()
+                            scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(m)))
+                            return scene.write(to: url, options: nil, delegate: nil, progressHandler: nil)
+                        }.value
+                        sharing = false
+                        if ok { exported = [url] }
+                    }
+                } label: {
+                    HStack { Label("Preparar el modelo para compartir", systemImage: "square.and.arrow.up"); if sharing { Spacer(); ProgressView() } }
+                }
+                .disabled(sharing)
+                if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent) (\(ScanStorage.sizeText(url)))", item: url) }
                 NavigationLink { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) } label: {
                     Label("Medir y recortar", systemImage: "ruler")
                 }
@@ -75,25 +109,18 @@ struct MeshResultView: View {
                         Label("Entrenar Gaussian Splat (fotos + LiDAR)", systemImage: "sparkles")
                     }
                 }
-                Section("Exportar") {
+                Section("Otros formatos") {
                     ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in
                         Button(f.label) {
                             let url = result.folder.appending(path: "export_\(f.rawValue).\(f.ext)")
                             if (try? mesh.export(to: url, format: f)) != nil { exported = [url] }
                         }
                     }
-                    Button("USDZ (AR Quick Look)") {
-                        let url = result.folder.appending(path: "malla.usdz")
-                        let scene = SCNScene()
-                        scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(mesh)))
-                        if scene.write(to: url, options: nil, delegate: nil, progressHandler: nil) { exported = [url] }
-                    }
                     Button("Nube LAS (coordenadas locales)") {
                         let url = result.folder.appending(path: "nube_local.las")
                         if (try? mesh.exportLAS(to: url, transform: nil, epsgHorizontal: 0, epsgVertical: 0)) != nil { exported = [url] }
                     }
-                    if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent)", item: url) }
-                    ShareLink("Compartir carpeta del escaneo", item: result.folder)
+                    ShareLink("Todos los datos: fotos, volumen… (\(ScanStorage.sizeText(result.folder)))", item: result.folder)
                 }
             }
             .frame(maxHeight: 340)
@@ -131,6 +158,8 @@ struct ScanLibraryView: View {
     @State private var opening: URL?
     @State private var opened: ScanResult?
     @State private var failed = false
+    @State private var sizes: [URL: String] = [:]
+    @State private var deleting: URL?
     var body: some View {
         List(scans, id: \.self) { url in
             let f = ScanFolder(url: url)
@@ -160,13 +189,25 @@ struct ScanLibraryView: View {
                         SplatTrainView(scanFolder: url)
                     }
                 }
-                ShareLink(item: url) { Label("Compartir carpeta", systemImage: "square.and.arrow.up") }
+                ShareLink(item: url) { Label("Compartir todos los datos", systemImage: "square.and.arrow.up") }
+                LabeledContent("Ocupa", value: sizes[url] ?? "…")
+                Button("Borrar", systemImage: "trash", role: .destructive) { deleting = url }
             }
         }
         .overlay { if scans.isEmpty { ContentUnavailableView("Sin escaneos", systemImage: "cube.transparent") } }
         .navigationTitle("Escaneos")
         .navigationDestination(item: $opened) { MeshResultView(result: $0) }
         .alert("No se pudo abrir el escaneo", isPresented: $failed) {} message: { Text("El archivo está dañado o no tiene superficie.") }
+        .task(id: scans) {
+            for url in scans where sizes[url] == nil { sizes[url] = await Task.detached { ScanStorage.sizeText(url) }.value }
+        }
+        .confirmationDialog("¿Borrar este escaneo con sus fotos? No se puede deshacer.", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { url in
+            Button("Borrar \(url.lastPathComponent)", role: .destructive) {
+                try? FileManager.default.removeItem(at: url)
+                scans = ScanStorage.allScans()
+            }
+        }
         .refreshable { scans = ScanStorage.allScans() }
     }
 }

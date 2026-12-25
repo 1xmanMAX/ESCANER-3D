@@ -33,26 +33,48 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     private(set) var aiStatus = ""
     private(set) var folder: URL
     let recordKeyframes: Bool
+    let photos: Photos
+
+    /// Cuántas fotos guardar durante el escaneo.
+    enum Photos {
+        /// Muchas y a máxima resolución, para splats.
+        case dense
+        /// Pocas y a máxima resolución, para dar textura a la malla sin llenar el teléfono.
+        case sparse
+        /// Barrido corto: muy juntas, a resolución de vídeo y sin red de profundidad.
+        case quick
+    }
     let voxelSize: Float
     private var worldMap: ARWorldMap?
 
     /// `folder` nil = escaneo suelto en Documents/Scans. `worldMap`: mapa de una jornada anterior
     /// para continuar en el mismo sistema de coordenadas.
-    init(voxelSize: Float, recordKeyframes: Bool, folder: URL? = nil, worldMap: ARWorldMap? = nil) {
-        self.folder = folder ?? ScanStorage.newScanFolder(prefix: recordKeyframes ? "hibrido" : "lidar")
+    init(voxelSize: Float, recordKeyframes: Bool, photos: Photos = .dense, folder: URL? = nil, worldMap: ARWorldMap? = nil) {
+        self.folder = folder ?? ScanStorage.newScanFolder(prefix: photos == .quick ? "rapido" : photos == .sparse ? "lidar" : "hibrido")
         self.recordKeyframes = recordKeyframes
+        self.photos = photos
         self.voxelSize = voxelSize
         self.worldMap = worldMap
         relocalized = worldMap == nil
         scanner = RustScanner(voxelSize: voxelSize)
         super.init()
-        if recordKeyframes { recorder = KeyframeRecorder(folder: self.folder.appending(path: "dataset", directoryHint: .isDirectory)) }
+        if recordKeyframes { recorder = newRecorder(self.folder) }
         arSession.delegate = self
+    }
+
+    private func newRecorder(_ folder: URL) -> KeyframeRecorder {
+        let r = KeyframeRecorder(folder: folder.appending(path: "dataset", directoryHint: .isDirectory))
+        switch photos {
+        case .dense: break
+        case .sparse: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.12, 0.3, 120)
+        case .quick: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.025, 0.06, 60)
+        }
+        return r
     }
 
     /// Desde el hilo principal, al aparecer la pantalla.
     @MainActor private func loadAI() {
-        guard aiStatus.isEmpty, ScanSettings.shared.aiDepth, let loading = DepthEnhancer.shared(voxelSize: voxelSize) else { return }
+        guard aiStatus.isEmpty, photos != .quick, ScanSettings.shared.aiDepth, let loading = DepthEnhancer.shared(voxelSize: voxelSize) else { return }
         aiStatus = "Preparando la profundidad IA… ya puedes escanear"
         Task { [weak self] in
             let ready = await loading.value
@@ -86,6 +108,11 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         if firstRun, let worldMap { config.initialWorldMap = worldMap }
         arSession.run(config, options: firstRun ? [.resetTracking, .removeExistingAnchors] : [])
         if firstRun { CameraLock.unlock(); CameraLock.lockAfterAutoAdjust() }
+        isScanning = true
+    }
+
+    /// Tras `pause()`: seguir sin reiniciar el seguimiento.
+    func resume() {
         isScanning = true
     }
 
@@ -159,7 +186,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     }
 
     private var highResAvailable: Bool {
-        recorder != nil && ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing != nil
+        recorder != nil && photos != .quick && ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing != nil
     }
     private var highResPending = false
 
@@ -209,7 +236,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 if let next {
                     scanner?.reset()
                     markers.reset()
-                    recorder = recordKeyframes ? KeyframeRecorder(folder: next.appending(path: "dataset", directoryHint: .isDirectory)) : nil
+                    recorder = recordKeyframes ? newRecorder(next) : nil
                     DispatchQueue.main.sync {
                         folder = next
                         framesIntegrated = 0
