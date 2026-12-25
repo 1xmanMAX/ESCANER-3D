@@ -13,6 +13,8 @@ ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("modelo"); ap.add_argument("salida"); ap.add_argument("--distancia", type=float, required=True)
 ap.add_argument("--habitacion", action="store_true", help="cuatro paredes a 2 m, en vez de cielo abierto")
 ap.add_argument("--fotos", type=int, default=48); ap.add_argument("--muestras", type=int, default=12)
+ap.add_argument("--alto", type=float, help="escalar el modelo a esta altura (m)"); ap.add_argument("--solo", help="solo la pieza con este nombre")
+ap.add_argument("--opaco", action="store_true", help="quitar la transparencia")
 a = ap.parse_args()
 out = Path(a.salida); out.mkdir(parents=True, exist_ok=True)
 W, H, F = 1008, 756, 761.0  # cámara principal del iPhone, a la resolución que usa la app con PromptDA
@@ -60,7 +62,18 @@ elif a.modelo == "balde":
     for o in parts: o.data.materials.append(white)
 else:
     before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=a.modelo)
-    parts = [o for o in set(bpy.data.objects) - before if o.type == "MESH"]
+    new = set(bpy.data.objects) - before
+    for o in [o for o in new if a.solo and o.type == "MESH" and o.name != a.solo]: new.discard(o); bpy.data.objects.remove(o)
+    parts = [o for o in new if o.type == "MESH"]
+    for m in {m for o in parts for m in o.data.materials if a.opaco and m}:
+        for b in (x for x in m.node_tree.nodes if x.type == "BSDF_PRINCIPLED"):
+            for k in ("Transmission Weight", "Alpha"):
+                for l in list(b.inputs[k].links): m.node_tree.links.remove(l)
+                b.inputs[k].default_value = 0.0 if k.startswith("T") else 1.0
+    # Todo colgado de un vacío: se mueve y se escala de una vez, tenga la jerarquía que tenga.
+    root = bpy.data.objects.new("raiz", None); sc.collection.objects.link(root); bpy.context.view_layer.update()
+    for o in new:
+        if o.parent is None: o.parent = root
 bpy.context.view_layer.update()
 
 
@@ -73,6 +86,8 @@ def triangles():
     return np.concatenate(tris)
 
 
+if a.alto:
+    z = triangles().reshape(-1, 3)[:, 2]; root.scale = (a.alto / np.ptp(z),) * 3; bpy.context.view_layer.update()
 t = triangles(); lo, hi = t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)
 shift = Vector((-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
 for o in {(o if o.parent is None else next(p for p in [o.parent] if p)) for o in parts}: o.location += shift
