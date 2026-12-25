@@ -21,14 +21,28 @@ pub struct RefineOptions {
     /// Fuerza con la que se tira hacia la pose de ARKit (0 = ninguna). Sin ella, el error por zonas del LiDAR empuja siempre un
     /// poco y la corrección se acumula sin límite.
     pub prior: f32,
+    /// Resistencia a cambiar la corrección de un fotograma al siguiente: promedia el ruido de cada foto sin impedir, como `prior`,
+    /// que la corrección llegue a donde tiene que llegar.
+    pub inertia: f32,
+    /// Reparto entre orientaciones, de 0 (cada punto cuenta igual) a 1 (cada orientación cuenta igual). Un objeto sobre una mesa ocupa
+    /// un pequeño porcentaje de la imagen, y sin esto la mesa, que no dice nada de los desplazamientos de lado, lo tapa
+    /// (Rusinkiewicz y Levoy, «Efficient Variants of the ICP Algorithm», 3DIM 2001).
+    pub balance: f32,
     /// Tope de la corrección acumulada respecto a ARKit; más allá se desconfía y no se corrige.
     pub max_translation: f32,
     pub max_rotation_deg: f32,
 }
 
+impl RefineOptions {
+    /// Un objeto rodeado de cerca (examples/balde.rs).
+    pub fn object() -> Self {
+        Self { balance: 1.0, ..Self::default() }
+    }
+}
+
 impl Default for RefineOptions {
     fn default() -> Self {
-        Self { points: 3000, iterations: 6, min_overlap: 0.4, min_observability: 0.01, prior: 0.1, max_translation: 0.10, max_rotation_deg: 4.0 }
+        Self { points: 3000, iterations: 6, min_overlap: 0.4, min_observability: 0.01, prior: 0.003, inertia: 1.0, balance: 0.0, max_translation: 0.10, max_rotation_deg: 4.0 }
     }
 }
 
@@ -104,6 +118,21 @@ fn distance(near: &mut NearBlock, p: Vec3, voxel: f32, truncation: f32) -> Optio
     (n > 1e-6).then(|| (mix(y[0], y[1], f.z) * truncation / scale, g / n))
 }
 
+/// Distancia a la cara que mira a la cámara, que está hacia `view`.
+///
+/// Un punto que con el ruido cae detrás de la superficie puede no tener ahí distancia guardada o
+/// estar más cerca de la otra cara de una pared fina. Descartarlo dejaría solo los que caen delante, y todos empujarían la pose
+/// hacia el mismo lado: se busca desde más cerca de la cámara y se descuenta lo andado.
+fn facing_surface(near: &mut NearBlock, q: Vec3, view: Vec3, voxel: f32, truncation: f32) -> Option<(f32, Vec3)> {
+    let steps = (truncation / voxel) as i32;
+    (0..=steps).find_map(|k| {
+        let back = k as f32 * voxel;
+        let (d, n) = distance(near, q + view * back, voxel, truncation)?;
+        let cos = n.dot(view);
+        (cos > 0.2).then_some((d - back * cos, n))
+    })
+}
+
 struct Step {
     h: [[f64; 6]; 6],
     g: [f64; 6],
@@ -116,7 +145,7 @@ fn align(vol: &TsdfVolume, f: &DepthFrame, start: Mat4, correction: Mat4, o: &Re
     let (vs, tr) = (vol.params.voxel_size, vol.params.truncation);
     let px = weigh(f, vol.depth_offset, (vol.params.min_depth, vol.params.max_depth), &vol.options);
     let step = ((f.width * f.height) as f32 / o.points as f32).sqrt().max(1.0) as usize;
-    let pts: Vec<(Vec3, f32)> = (step / 2..f.height)
+    let mut pts: Vec<(Vec3, f32)> = (step / 2..f.height)
         .step_by(step)
         .flat_map(|v| (step / 2..f.width).step_by(step).map(move |u| (u, v)))
         .filter_map(|(u, v)| {
@@ -130,6 +159,27 @@ fn align(vol: &TsdfVolume, f: &DepthFrame, start: Mat4, correction: Mat4, o: &Re
     // Giros alrededor del centro de los puntos y en metros, para que las seis incógnitas sean comparables.
     let centre = pts.iter().map(|p| p.0).sum::<Vec3>() / pts.len() as f32;
     let radius = (pts.iter().map(|p| p.0.distance_squared(centre)).sum::<f32>() / pts.len() as f32).sqrt().max(0.05);
+    let eye = start.w_axis.truncate();
+    if o.balance > 0.0 {
+        // Cuántos puntos hay de cada orientación (26 direcciones); los que no caen en el modelo no cuentan.
+        let bin: Vec<Option<u8>> = pts
+            .par_iter()
+            .with_min_len(256)
+            .map_init(|| NearBlock::new(vol), |near, (p, _)| {
+                let n = facing_surface(near, *p, (eye - *p).normalize_or_zero(), vs, tr)?.1;
+                let c = (n * 1.3).round().as_ivec3() + 1;
+                Some((c.x + 3 * c.y + 9 * c.z) as u8)
+            })
+            .collect();
+        let mut count = [0f32; 27];
+        bin.iter().flatten().for_each(|b| count[*b as usize] += 1.0);
+        let all: f32 = count.iter().sum();
+        for ((_, w), b) in pts.iter_mut().zip(&bin) {
+            if let Some(b) = b {
+                *w *= (count[*b as usize] / all).max(0.01).powf(-o.balance);
+            }
+        }
+    }
     let measure = |t: &Mat4, kernel: f32| -> Step {
         pts.par_chunks(256)
             .map(|chunk| {
@@ -137,7 +187,7 @@ fn align(vol: &TsdfVolume, f: &DepthFrame, start: Mat4, correction: Mat4, o: &Re
                 let mut s = Step { h: [[0.0; 6]; 6], g: [0.0; 6], weight: 0.0, abs: 0.0, hits: 0 };
                 for (p, w) in chunk {
                     let q = t.transform_point3(*p);
-                    let Some((d, n)) = distance(&mut near, q, vs, tr) else { continue };
+                    let Some((d, n)) = facing_surface(&mut near, q, (eye - q).normalize_or_zero(), vs, tr) else { continue };
                     let w = *w * (1.0 + (d / kernel).powi(2)).powi(-2);
                     let c = ((q - centre) / radius).cross(n);
                     let j = [c.x, c.y, c.z, n.x, n.y, n.z];
@@ -174,6 +224,7 @@ fn align(vol: &TsdfVolume, f: &DepthFrame, start: Mat4, correction: Mat4, o: &Re
     let shift = centre - correction.inverse().transform_point3(centre);
     let turn = Quat::from_mat4(&correction).to_scaled_axis() * radius;
     let mut total = [turn.x, turn.y, turn.z, shift.x, shift.y, shift.z].map(f64::from);
+    let before = total;
     let mut report = RefineReport::default();
     for it in 0..=o.iterations {
         let s = measure(&t, if it < 2 { 0.02 } else { 0.01 });
@@ -199,8 +250,8 @@ fn align(vol: &TsdfVolume, f: &DepthFrame, start: Mat4, correction: Mat4, o: &Re
                 report.free_directions += 1;
                 continue;
             }
-            let along: f64 = (0..6).map(|i| vectors[i][k] * (-s.g[i] / s.weight - o.prior as f64 * total[i])).sum();
-            (0..6).for_each(|i| x[i] += vectors[i][k] * along / (values[k] + o.prior as f64));
+            let along: f64 = (0..6).map(|i| vectors[i][k] * (-s.g[i] / s.weight - o.prior as f64 * total[i] - o.inertia as f64 * (total[i] - before[i]))).sum();
+            (0..6).for_each(|i| x[i] += vectors[i][k] * along / (values[k] + (o.prior + o.inertia) as f64));
         }
         (0..6).for_each(|i| total[i] += x[i]);
         let turn = Vec3::new(x[0] as f32, x[1] as f32, x[2] as f32) / radius;
@@ -279,7 +330,7 @@ mod tests {
         let real = Mat4::from_rotation_translation(Quat::from_rotation_y(0.03), Vec3::new(0.02, -0.01, 0.03));
         let depth = view(&planes, real);
         let drift = Mat4::from_rotation_translation(Quat::from_scaled_axis(Vec3::new(0.004, -0.005, 0.003)), Vec3::new(0.012, 0.008, -0.01));
-        let mut r = PoseRefiner { options: RefineOptions { prior: 0.0, ..Default::default() }, ..Default::default() };
+        let mut r = PoseRefiner { options: RefineOptions { prior: 0.0, inertia: 0.0, ..Default::default() }, ..Default::default() };
         let (pose, rep) = r.refine(&vol, &frame(&depth, drift * real));
         assert!(rep.applied && rep.free_directions == 0 && rep.after < 0.3 * rep.before, "{rep:?}");
         let left = pose.w_axis.truncate().distance(real.w_axis.truncate());
@@ -292,7 +343,7 @@ mod tests {
         let vol = scan(&wall);
         let depth = view(&wall, Mat4::IDENTITY);
         // 1 cm hacia la pared (se ve) y 1 cm de lado (no se puede ver).
-        let mut r = PoseRefiner { options: RefineOptions { prior: 0.0, ..Default::default() }, ..Default::default() };
+        let mut r = PoseRefiner { options: RefineOptions { prior: 0.0, inertia: 0.0, ..Default::default() }, ..Default::default() };
         let (pose, rep) = r.refine(&vol, &frame(&depth, Mat4::from_translation(Vec3::new(0.01, 0.0, 0.01))));
         assert_eq!(rep.free_directions, 3, "{rep:?}");
         assert!(rep.applied && pose.w_axis.z.abs() < 0.002 && (pose.w_axis.x - 0.01).abs() < 0.001, "{pose:?} {rep:?}");
@@ -304,5 +355,33 @@ mod tests {
         let depth = view(&[(Vec3::Z, 3.0)], Mat4::IDENTITY);
         let pose = Mat4::from_translation(Vec3::X);
         assert_eq!(PoseRefiner::default().refine(&vol, &frame(&depth, pose)).0, pose);
+    }
+
+    #[test]
+    fn noisy_frames_do_not_push_a_thin_object_away() {
+        // Tablero de 2 mm mirado de frente, por delante y por detrás, con poses exactas y ruido suave distinto en cada foto. Con el
+        // modelo de una sola cara el ruido empujaba siempre hacia el mismo lado.
+        let side = |back: bool| if back { Mat4::from_rotation_translation(Quat::from_rotation_y(std::f32::consts::PI), Vec3::Z * 1.202) } else { Mat4::IDENTITY };
+        let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.005, truncation: 0.02, max_weight: 128.0, ..Default::default() });
+        vol.options = crate::tsdf::FusionOptions::object();
+        let mut r = PoseRefiner { options: RefineOptions::object(), ..Default::default() };
+        let mut worst = 0f32;
+        for i in 0..160 {
+            let (pose, phase) = (side(i >= 80), i as f32 * 2.4);
+            let depth: Vec<f32> = (0..256 * 192).map(|p| 0.6 + 0.004 * ((p % 256) as f32 * 0.05 + (p / 256) as f32 * 0.03 + phase).sin()).collect();
+            let mut f = frame(&depth, pose);
+            f.cam_to_world = r.refine(&vol, &f).0;
+            worst = worst.max((f.cam_to_world.w_axis.z - pose.w_axis.z).abs());
+            vol.integrate(&f);
+        }
+        assert!(worst < 0.004, "{worst}");
+        // Quedan las dos caras, cada una mirando a su lado.
+        let m = crate::surface_nets::extract_mesh(&vol, 0.5);
+        let mid = |p: &[f32; 3]| p[0].abs() < 0.2 && p[1].abs() < 0.15;
+        for (sign, z) in [(-1.0, 0.6), (1.0, 0.602)] {
+            let face: Vec<f32> = m.positions.iter().zip(&m.normals).filter(|(p, n)| mid(p) && n[2] * sign > 0.7).map(|(p, _)| p[2]).collect();
+            let mean = face.iter().sum::<f32>() / face.len().max(1) as f32;
+            assert!(face.len() > 4000 && (mean - z).abs() < 0.007, "{sign}: {} en {mean}", face.len());
+        }
     }
 }

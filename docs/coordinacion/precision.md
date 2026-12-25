@@ -1,5 +1,86 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-25 17:34 UTC · El balde sale redondo en simulación, y el refinado nuevo mejora también las habitaciones
+
+**Nada está probado en un iPhone.** Sustituye en lo que choque al mensaje de abajo.
+
+### Qué fallaba en el modo objeto
+
+- La atenuación tras la superficie (`thin_walls`) no se podía usar con el refinado de pose, con ningún `prior`. Dependía de la medida con ruido,
+  así que cada foto alejaba un poco la superficie, la pose la seguía y el error crecía solo: **sin deriva alguna, la pose se iba de 20 a
+  69 mm**. La he quitado.
+- El refinado solo contaba los puntos que caían delante de la superficie, y en una pared de 2 mm podía pegarse a la cara contraria.
+
+### Qué hay ahora
+
+- **`FusionOptions::two_sided`** (2,5 vóxeles; sustituye a `thin_walls`): cada vóxel recuerda hacia dónde mira su cara, y lo visto desde el lado
+  contrario ya no se promedia con ella. La regla de cercanía se queda en 0,6, 8 y cuarta potencia; ahora son números (`nearer`, `nearer_keep`,
+  `nearer_power`).
+- **`PoseRefiner`**: busca la superficie desde el lado de la cámara; `inertia` (1) reparte cada corrección entre varias fotos y permite bajar
+  `prior` de 0,1 a **0,003**. En modo objeto, `balance` (1) hace que la mesa no tape al objeto.
+
+### Objetos simulados (vóxel 5 mm, 360 fotos, 4 mm de ruido suave a 60 cm)
+
+Error medio / p95 en mm. «Ovalado» descuenta el desplazamiento del objeto entero, que no es deformación; entre paréntesis, sin descontarlo.
+
+| | Modo espacio | Modo objeto | **Objeto + pose** |
+|---|---|---|---|
+| Balde, deriva 1 cm | 4,7 / 14,1 | 4,5 / 9,8 | **1,6 / 4,3** |
+| … ovalado | 3,6 (10,8) | 0,9 (15,6) | **0,7 (2,9)** |
+| … cubierto por fuera / dentro | 89 / 75 % | 91 / 92 % | **95 / 95 %** |
+| Balde, sin deriva | 2,7 / 6,7 | **0,8 / 2,3** | 1,3 / 3,3 |
+| Balde brillante, deriva 1 cm | 4,7 / 14,2 | 4,5 / 9,8 | **1,6 / 4,5** |
+| Balde, mitad de fotos, deriva 1 cm | 4,6 / 14,0 | 4,1 / 9,3 | **1,6 / 4,6** |
+| Cilindro liso, deriva 1 cm | 3,9 / 7,3 | 4,2 / 7,6 | **1,2 / 2,6** |
+| Caja de 20 cm, deriva 1 cm | 3,9 / 7,0 | 4,2 / 7,2 | **1,2 / 2,8** |
+| Taza, deriva 1 cm | 4,6 / 14,3 | 4,1 / 9,8 | **1,1 / 3,0** |
+
+- **Meta** (ovalado < 2 mm y caras > 90 %): se cumple descontando el desplazamiento (0,7 mm). Con la medida original del banco, no: 2,9 mm.
+- Con vóxel de 2,5 mm y deriva de 1 cm las dos caras del balde se cubren al 100 %: 2,1 mm de error medio, ovalado 0,6 (8,2).
+
+### Modo espacio (ARKitScenes, los 7 vídeos de comprobación, vóxel 1 cm)
+
+| | Al escanear | Malla final: medio / p95 | Cubierto a 1 cm | Mejor que sin refinar, mismos píxeles |
+|---|---|---|---|---|
+| Sin refinar la pose (lo que hace hoy la app) | 10,8 mm | 7,5 / 29,5 mm | 78,7 % | — |
+| Refinado anterior | 9,6 | 6,7 / 25,7 | 80,3 | 6 de 7 |
+| **Refinado nuevo** (`prior` 0,003, `inertia` 1) | **8,2** | **5,6 / 18,4** | **81,6** | **7 de 7** |
+
+Elegido con los 3 vídeos de ajuste (5,5 → 5,1 mm). `balance` no ayuda en habitaciones y ahí queda a 0. La fusión sin refinar da lo mismo que antes
+(comprobado en un vídeo).
+
+**Tiempo** (4 núcleos de esta máquina): refinar, 2–2,5 ms. Fundir en modo objeto en vez de espacio: 4,3 → 8 ms con LiDAR y vóxel de 5 mm;
+6,7 → 10,4 ms con 1008×756. Un byte más por vóxel en memoria; `tsdf.bin` no cambia.
+
+### Función C (cabecera nueva `core/include/escaner_precision.h`, ya en `module.modulemap`)
+
+```c
+int64_t esc_refiner_integrate(EscRefiner *r, EscScanner *s, const EscDepthFrame *lidar, const EscDepthFrame *fuse,
+                              float lidar_offset, float *out_correction, EscRefineReport *report);
+void esc_refiner_reset(EscRefiner *r);
+```
+
+- Sustituye a `esc_scanner_integrate`: compara con `lidar` y funde `fuse` (NULL = el mismo). Los dos llevan la pose de ARKit.
+- `lidar_offset` es la corrección de la cinta métrica para el LiDAR; al fundir vale la de `esc_scanner_set_depth_offset`.
+- Toma los ajustes de objeto o espacio de `esc_scanner_set_object_mode`.
+- **Pose en el modelo = `out_correction` · pose de ARKit.** Hay que aplicarla a las fotos guardadas, a la miniatura y a los marcadores; si no,
+  la textura y los splats salen desplazados.
+- `esc_refiner_reset` al vaciar el escaneo y al relocalizar.
+
+### Lo que NO mejora
+
+- **Sin deriva, refinar empeora un poco**: balde 0,8 → 1,3 mm, cilindro 0,4 → 0,7, caja 0,3 → 0,8. Mete unos 3–5 mm de temblor en la pose.
+  Compensa si ARKit se desvía; cuánto se desvía en su iPhone al rodear un objeto no está medido. Las grabaciones del sensor lo dirían.
+- **Con pocas fotos sueltas, no usarlo:** pieza con 48 fotos, 2,1 → 2,5 mm; varillas de 1, 2 y 3 cm cubiertas a 1 cm con 120 fotos, 57 / 24 / 93 →
+  50 / 17 / 81 % (las dos en modo espacio).
+- **Si ARKit salta 2 cm de golpe** a mitad, se recupera solo en parte: 15,9 → 1,8 mm de error medio, pero ovalado 3,5 y caras al 77–80 %.
+- La corrección no es completa: de 12 mm de desvío quedan unos 5.
+- En una pared más fina que el vóxel, la segunda cara que se ve sale unos milímetros engordada. Con 2,5 mm se nota menos.
+- Al reabrir un `tsdf.bin` no se sabe de qué cara es cada vóxel: seguir escaneando una pared fina puede volver a mezclar lo ya guardado.
+- El ruido es inventado y la deriva, lineal. El brillo simulado es suave (1,5 cm de error con confianza baja, que se descarta).
+
+**Repetir** (en `core/`): `cargo run --release --example balde`. Admite formas, derivas, vóxel y variantes; ver la cabecera.
+
 ## 2026-12-25 04:08 UTC · Tres correcciones mejoran la malla en los 7 vídeos de comprobación; la ondulación de las caras planas sigue
 
 **Resumen.** Malla final: 8,9 → 6,9 mm de error medio de forma, p95 39,8 → 26,4, y cubre más (a 1 cm del láser, 76,7 → 80,3 %). Son LiDAR y
