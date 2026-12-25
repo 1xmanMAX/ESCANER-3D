@@ -132,6 +132,7 @@ private struct LiveSceneView: UIViewRepresentable {
     func updateUIView(_ uiView: SCNView, context: Context) {}
 }
 
+#if DEBUG
 /// La miniatura con la escena sintética.
 struct MiniatureDemo: View {
     @State private var live = LiveReconstruction()
@@ -150,3 +151,4 @@ struct MiniatureDemo: View {
         }
     }
 }
+#endif
