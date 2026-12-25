@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 import torch
-from torch.utils.data import ConcatDataset, DataLoader, WeightedRandomSampler
+from torch.utils.data import ConcatDataset, DataLoader, Subset, WeightedRandomSampler
 
 from data import ARKitScenes, Capturas, Hypersim, ProceduralRooms
 from losses import escdepth_loss, metrics
@@ -28,23 +28,21 @@ def predict(model, b, tsdf=True):
 
 
 @torch.no_grad()
-def evaluate(model, loader, device, limit, tsdf=True):
+def evaluate(model, loader, device, tsdf=True):
     """Compara con lo que habría sin red: el LiDAR ampliado."""
     import torch.nn.functional as F
     model.eval()
-    acc, n = {}, 0
+    acc = {}
     for b in loader:
         b = {k: v.to(device) if torch.is_tensor(v) else v for k, v in b.items()}
         (d, _, _), med = predict(model, b, tsdf)
         base = F.interpolate(b["lidar"], d.shape[-2:], mode="bilinear", align_corners=False)
         for name, x in (("modelo", torch.exp(d.float() + med)), ("lidar", base)):
-            for k, v in metrics(x, b["gt"]).items():
-                acc[f"{name}/{k}"] = acc.get(f"{name}/{k}", 0) + v
-        n += 1
-        if n >= limit:
-            break
+            for k, v in metrics(x, b["gt"], float(b["k"][0, 0])).items():
+                acc.setdefault(f"{name}/{k}", []).append(v)
     model.train()
-    return {k: round(v / n, 3) for k, v in acc.items()}
+    mean = lambda v: round(sum(v) / len(v), 3) if v else None
+    return {k: mean([x for x in v if x == x]) for k, v in acc.items()}  # sin los NaN: fotos sin piezas finas
 
 
 def main():
@@ -97,6 +95,8 @@ def main():
 
     sampler = WeightedRandomSampler(weights, (a.steps - step) * a.batch)
     loader = DataLoader(ConcatDataset(sets), a.batch, sampler=sampler, num_workers=a.workers, drop_last=True, pin_memory=device == "cuda")
+    # Repartidas por todo el conjunto: ARKitScenes va ordenado y las primeras son de muy pocos vídeos.
+    val = Subset(val, sorted({round(i * (len(val) - 1) / max(1, a.eval_batches - 1)) for i in range(a.eval_batches)}))
     val_loader = DataLoader(val, 1, num_workers=min(2, a.workers))
     log, t0 = (out / "registro.jsonl").open("a"), time.time()
 
@@ -105,7 +105,7 @@ def main():
         print(json.dumps(line, ensure_ascii=False), flush=True)
         log.write(json.dumps(line, ensure_ascii=False) + "\n"); log.flush()
 
-    report(evaluate(ema, val_loader, device, a.eval_batches, not a.sin_tsdf))
+    report(evaluate(ema, val_loader, device, not a.sin_tsdf))
     for b in loader:
         warm = min(1.0, (step + 1) / min(1000, a.steps // 10 + 1))
         f = warm * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * step / a.steps)))
@@ -135,7 +135,7 @@ def main():
         if step % 50 == 0:
             report({"perdida": round(float(loss), 4)} | {k: round(v, 4) for k, v in parts.items()})
         if step % a.eval_every == 0 or step == a.steps:
-            report(evaluate(ema, val_loader, device, a.eval_batches, not a.sin_tsdf))
+            report(evaluate(ema, val_loader, device, not a.sin_tsdf))
             torch.save({"model": model.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(), "step": step, "steps": a.steps}, out / "ultimo.tmp")
             (out / "ultimo.tmp").replace(out / "ultimo.pt")  # si se corta a medias, queda el anterior
 

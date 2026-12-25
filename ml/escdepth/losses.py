@@ -76,11 +76,31 @@ def escdepth_loss(out, log_med, gt, k, lidar, conf, real=False, weights=None):
     return sum(w[n] * v for n, v in parts.items()), {n: float(v.detach()) for n, v in parts.items()}
 
 
+def thin_parts(gt, fx, width=0.05):
+    """Píxeles de piezas de menos de `width` metros con el fondo más de un 10 % más lejos, y la profundidad de ese
+    fondo. Es un cierre morfológico con una ventana de `width` metros a la distancia de cada píxel."""
+    def slide(x, k):
+        return F.max_pool2d(F.max_pool2d(x, (k, 1), 1, (k // 2, 0)), (1, k), 1, (0, k // 2))
+    need, back = width * fx / gt.clamp_min(0.1), gt.clone()
+    sizes = [3, 5, 9, 15, 21, 31, 45, 63, 91, 127]
+    for k, nxt in zip(sizes, sizes[1:] + [10**6]):
+        m = (need >= k) & (need < nxt)
+        if m.any():
+            back = torch.where(m, -slide(-slide(gt, k), k), back)
+    return (gt > 0) & (back > 1.1 * gt), back
+
+
 @torch.no_grad()
-def metrics(depth, gt):
+def metrics(depth, gt, fx=None):
+    """Con `fx` (píxeles) añade, en %, las piezas finas acertadas (error < 5 %) y las que ven el fondo; NaN si no hay."""
     m = gt > 0
     e = (depth - gt).abs()[m]
     edge = (depth - gt).abs()[depth_edges(gt)]
-    return {"mae_mm": 1e3 * float(e.mean()), "mediana_mm": 1e3 * float(e.median()),
+    r = {"mae_mm": 1e3 * float(e.mean()), "mediana_mm": 1e3 * float(e.median()),
             "p95_mm": 1e3 * float(torch.quantile(e[:: max(1, len(e) // 100_000)], 0.95)),
             "borde_mm": 1e3 * float(edge.mean()) if len(edge) else 0.0, "absrel_%": 100 * float((e / gt[m]).mean())}
+    if fx is not None:
+        thin, back = thin_parts(gt, fx)
+        ok = lambda ref: 100 * float(((depth - ref).abs() < 0.05 * ref)[thin].float().mean()) if thin.sum() > 100 else float("nan")
+        r |= {"finas_ok_%": ok(gt), "finas_fondo_%": ok(back)}
+    return r

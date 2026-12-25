@@ -41,10 +41,47 @@ def augment_color(rgb, rng):
 
 
 class ProceduralRooms(Dataset):
-    """Habitaciones con cajas y esferas, trazadas analíticamente: verdad exacta y bordes nítidos."""
+    """Habitaciones con cajas, esferas y piezas finas, trazadas analíticamente: verdad exacta y bordes nítidos.
+    `fine`: sillas, mesas, barandillas y listones de 1 a 5 cm (sin ellos, nada mide menos de 8 cm)."""
 
-    def __init__(self, n, h, w, seed=0, train=True):
-        self.n, self.h, self.w, self.seed, self.train = n, h, w, seed, train
+    def __init__(self, n, h, w, seed=0, train=True, fine=True):
+        self.n, self.h, self.w, self.seed, self.train, self.fine = n, h, w, seed, train, fine
+
+    @staticmethod
+    def _thin_boxes(rng, o, yaw, size):
+        """Cajas (mínimo, máximo) de muebles con patas y barras, a 0,3-2 m de la cámara. y hacia abajo, suelo en 0."""
+        out = []
+        for _ in range(int(rng.integers(1, 4))):
+            az, dist = yaw + rng.uniform(-0.5, 0.5), rng.uniform(0.3, 2)
+            x, z = o[0] + dist * np.sin(az), o[2] + dist * np.cos(az)
+            t = rng.uniform(0.01, 0.05)  # grosor
+            box = lambda x0, x1, y0, y1, z0, z1: out.append((np.array([x + x0, -y1, z + z0]), np.array([x + x1, -y0, z + z1])))
+            kind, turn, first = rng.integers(4), rng.uniform() < 0.5, len(out)
+            if kind <= 1:  # silla o mesa: patas, tablero y, en la silla, respaldo de barras
+                a, b = (rng.uniform(0.35, 0.5, 2) if kind == 0 else rng.uniform(0.5, 1.4, 2)) / 2
+                top = rng.uniform(0.4, 0.5) if kind == 0 else rng.uniform(0.6, 1.1)
+                for sx in (-a, a - t):
+                    for sz in (-b, b - t):
+                        box(sx, sx + t, 0, top, sz, sz + t)
+                box(-a, a, top, top + rng.uniform(0.01, 0.04), -b, b)
+                if kind == 0:
+                    high, n = top + rng.uniform(0.3, 0.5), int(rng.integers(2, 6))
+                    for s in np.linspace(-a, a - t, n):
+                        box(s, s + t, top, high, b - t, b)
+                    box(-a, a, high, high + t, b - t, b)
+            elif kind == 2:  # barandilla
+                length, high, gap = rng.uniform(0.6, 2), rng.uniform(0.7, 1.4), rng.uniform(0.08, 0.2)
+                for s in np.arange(-length / 2, length / 2, gap):
+                    box(s, s + t, 0, high, 0, t)
+                box(-length / 2, length / 2, high, high + t, 0, t)
+            else:  # listones sueltos, de pie o en horizontal a cualquier altura
+                for _ in range(int(rng.integers(1, 5))):
+                    sx, sz, y, length = rng.uniform(-0.4, 0.4), rng.uniform(-0.3, 0.3), rng.uniform(0, 1.8), rng.uniform(0.2, 1.5)
+                    box(sx, sx + t, y, y + length, sz, sz + t) if rng.uniform() < 0.6 else box(sx - length / 2, sx + length / 2, y, y + t, sz, sz + t)
+            if turn:  # girado 90° sobre su centro
+                c = np.array([x, 0, z])
+                out[first:] = [(c + (l - c)[[2, 1, 0]], c + (g - c)[[2, 1, 0]]) for l, g in out[first:]]
+        return [(l, g) for l, g in out if not (np.all(o > l - 0.15) and np.all(o < g + 0.15))]
 
     def __len__(self):
         return self.n
@@ -94,6 +131,14 @@ class ProceduralRooms(Dataset):
                 m, hit = (near < out) & (near > 0.05) & (near < t), near
             t = np.where(m, hit, t)
             ident = np.where(m, 100 + 10 * b + ax, ident)
+        # Azar aparte: sin piezas finas, las habitaciones son las mismas de siempre.
+        for b, (l, g) in enumerate(self._thin_boxes(np.random.default_rng([self.seed, i, 7]), o, yaw, size) if self.fine else []):
+            t0, t1 = (l - o) / safe, (g - o) / safe
+            low = np.minimum(t0, t1)
+            near, out = low.max(-1), np.maximum(t0, t1).min(-1)
+            m = (near < out) & (near > 0.1) & (near < t)
+            t = np.where(m, near, t)
+            ident = np.where(m, 1000 + 10 * b + low.argmax(-1), ident)
         p = o + d * t[..., None]
         # Color por objeto y cara + textura + luz.
         rgb = np.zeros((h, w, 3))
@@ -216,6 +261,10 @@ class Capturas(Dataset):
         n = LIDAR_H * LIDAR_W
         lidar = np.nan_to_num(np.frombuffer(raw, "<f4", n).reshape(LIDAR_H, LIDAR_W)).copy()
         conf = np.frombuffer(raw, "u1", n, n * 4).reshape(LIDAR_H, LIDAR_W).copy()
+        # Si el TSDF borró una pieza fina, la referencia ve lo de detrás: mejor sin etiqueta donde un LiDAR
+        # fiable mide más de un 5 % más cerca.
+        near = _resize(np.where(conf == 2, lidar, 0), gh, gw, nearest=True)
+        gt = np.where((near > 0) & (near < 0.95 * gt), 0, gt).astype(np.float32)
         sx, sy = self.w / gw, self.h / gh
         # El TSDF de la propia escena no puede ser entrada y referencia a la vez: se degrada.
         return pack(augment_color(_resize(rgb, self.h, self.w), rng), _resize(gt, self.h, self.w, nearest=True),
