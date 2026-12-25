@@ -3,6 +3,13 @@ import EscanerCore
 import SceneKit
 import SwiftUI
 
+/// Qué parte falta y hacia dónde moverse, para enseñarlo.
+@Observable final class MissingHint {
+    fileprivate(set) var text = ""
+    /// Parte del objeto ya escaneada (0–1), orientativa; nil si no se distingue un objeto.
+    fileprivate(set) var covered: Float?
+}
+
 /// Reconstrucción en directo: cada poco saca la malla del volumen, cerca de donde se apunta, y la enseña desde el punto de
 /// vista de la cámara. Es la malla de verdad, no la de ARKit: lo que se ve mal aquí, saldrá mal.
 final class LiveReconstruction {
@@ -18,6 +25,13 @@ final class LiveReconstruction {
     private var center: SIMD3<Float>?
     private var quality = true
     private var next = 0.0
+    private var pose = matrix_identity_float4x4 // cámara en vertical → mundo
+    /// Buscar huecos (solo en objetos: en habitaciones no está medido). Antes de empezar a escanear.
+    var findMissing = false
+    let hint = MissingHint()
+    private let missing = esc_missing_new()
+    private var nextMissing = 0.0 // cola de fusión
+    private var marks: [SCNNode] = [] // hilo principal
 
     init() {
         camera.camera = SCNCamera()
@@ -26,7 +40,10 @@ final class LiveReconstruction {
         scene.rootNode.addChildNode(camera)
     }
 
-    deinit { esc_preview_free(preview) }
+    deinit {
+        esc_preview_free(preview)
+        esc_missing_free(missing)
+    }
 
     @MainActor private func setOptions() {
         lock.lock()
@@ -49,17 +66,58 @@ final class LiveReconstruction {
         let depth = Self.centerDepth(frame) ?? 1
         lock.lock()
         center = eye + forward * depth
+        self.pose = pose
         lock.unlock()
+    }
+
+    /// En la cola de fusión, una vez por segundo: huecos de más de unos 4 cm, señalados en la miniatura.
+    private func updateMissing(_ scanner: RustScanner, _ c: SIMD3<Float>, _ pose: simd_float4x4, _ now: Double) {
+        guard findMissing, now >= nextMissing else { return }
+        nextMissing = now + 1
+        var options = EscMissingOptions(center: (c.x, c.y, c.z), radius: 1, min_weight: 0.5, max_blocks: 1000)
+        var out = EscMissingResult()
+        guard esc_missing_update(missing, scanner.pointer, nil, &options, &out) == 0, out.pending == 0 else { return }
+        let all = [out.zones.0, out.zones.1, out.zones.2, out.zones.3, out.zones.4].prefix(Int(out.count))
+        // Los otros motivos (pocas medidas, lejos, refilón) no se han medido todavía: solo lo que falta.
+        let zones = all.filter { $0.reason == 1 }
+        let camera = SIMD3(pose.columns.3.x, pose.columns.3.y, pose.columns.3.z)
+        func at(_ z: EscMissingZone) -> SIMD3<Float> { SIMD3(z.center.0, z.center.1, z.center.2) }
+        let text = zones.min { simd_distance(at($0), camera) < simd_distance(at($1), camera) }.map { z -> String in
+            let normal = SIMD3(z.normal.0, z.normal.1, z.normal.2)
+            if simd_dot(normal, simd_normalize(camera - at(z))) > 0.35 { return "Falta una parte de este lado: apunta a la marca roja" }
+            if normal.y > 0.6 { return "Falta una parte: míralo desde arriba" }
+            let side = pose.inverse * SIMD4(z.eye.0, z.eye.1, z.eye.2, 1)
+            return side.x > 0 ? "Falta una parte: rodéalo por la derecha" : "Falta una parte: rodéalo por la izquierda"
+        } ?? ""
+        let covered: Float? = out.covered >= 0 ? out.covered : nil
+        let spots = zones.map { (at($0), max(0.012, min($0.size / 4, 0.04))) }
+        DispatchQueue.main.async { [self] in
+            if hint.text != text { hint.text = text }
+            hint.covered = covered
+            marks.forEach { $0.removeFromParentNode() }
+            marks = spots.map { p, r in
+                let ball = SCNSphere(radius: CGFloat(r))
+                ball.firstMaterial?.lightingModel = .constant
+                ball.firstMaterial?.diffuse.contents = UIColor.systemRed
+                ball.firstMaterial?.readsFromDepthBuffer = false // que se vea aunque quede detrás
+                let node = SCNNode(geometry: ball)
+                node.renderingOrder = 10
+                node.simdPosition = p
+                scene.rootNode.addChildNode(node)
+                return node
+            }
+        }
     }
 
     /// En la cola de fusión, tras fundir un fotograma. Solo rehace los trozos que han cambiado (3–4 ms en un ordenador).
     func update(_ scanner: RustScanner) {
         let now = CACurrentMediaTime()
         lock.lock()
-        let (c, q, due) = (center, quality, now >= next)
+        let (c, q, due, pose) = (center, quality, now >= next, self.pose)
         if due { next = now + 0.2 }
         lock.unlock()
         guard due, let c else { return }
+        updateMissing(scanner, c, pose, now)
         var options = EscPreviewOptions(center: (c.x, c.y, c.z), max_triangles: 150_000, max_groups: 32, min_weight: 0.5, quality: q ? 1 : 0)
         var changes = EscPreviewChanges()
         guard esc_preview_update(preview, scanner.pointer, &options, &changes) == 0, changes.updated + changes.removed > 0 else { return }
@@ -156,6 +214,14 @@ struct LivePreviewView: View {
                     if quality { Text("rojo: acércate y repasa").font(.caption2).padding(4).background(.thinMaterial, in: Capsule()).padding(4) }
                 }
                 .onTapGesture { withAnimation { large.toggle() } }
+            VStack(alignment: .leading, spacing: 6) {
+                if !live.hint.text.isEmpty {
+                    Text(live.hint.text).font(.callout.bold()).padding(8).background(.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 10)).foregroundStyle(.white)
+                }
+                if let c = live.hint.covered {
+                    Text("Cubierto: \(Int(c * 100)) % aprox.").font(.caption).padding(6).background(.thinMaterial, in: Capsule())
+                }
+            }
             Spacer()
         }
         .padding(.horizontal)
@@ -180,7 +246,11 @@ private struct LiveSceneView: UIViewRepresentable {
 #if DEBUG
 /// La miniatura con la escena sintética.
 struct MiniatureDemo: View {
-    @State private var live = LiveReconstruction()
+    @State private var live: LiveReconstruction = {
+        let l = LiveReconstruction()
+        l.findMissing = true
+        return l
+    }()
     var body: some View {
         VStack {
             Spacer()

@@ -84,6 +84,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         scanner = RustScanner(voxelSize: voxelSize, maxDepth: object ? 1.5 : 4)
         super.init()
         scanner?.setObjectMode(object)
+        live.findMissing = object
         // Con las pocas fotos del escaneo rápido no compensa (docs/coordinacion/precision.md).
         if photos != .quick, ScanSettings.shared.refinePoses { scanner?.refinePoses() }
         if object { try? Data("Modo objeto\n".utf8).write(to: self.folder.appending(path: "objeto.txt")) }
