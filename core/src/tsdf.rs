@@ -59,6 +59,11 @@ impl Block {
         let c = self.color[i];
         [c & 1023, (c >> 10) & 1023, (c >> 20) & 1023].map(|v| v as f32 / COLOR_SCALE)
     }
+    /// Desde qué distancia se ha visto mejor el vóxel (m). `None` si no se ha apuntado.
+    #[inline]
+    pub fn nearest(&self, i: usize) -> Option<f32> {
+        (self.near[i] > 0).then(|| self.near[i] as f32 * 0.02)
+    }
     /// Media ponderada de la distancia con una observación nueva.
     #[inline]
     fn fuse(&mut self, i: usize, t: f32, w: f32, max_weight: f32) {
@@ -177,17 +182,29 @@ pub struct TsdfVolume {
     pub depth_offset: f32,
     /// Tampoco se guarda.
     pub options: FusionOptions,
+    /// Sube con cada fusión. `stamps` guarda, por bloque, su valor en el último cambio: así la miniatura rehace solo lo nuevo.
+    pub changes: u64,
+    pub stamps: Vec<u64>,
+    /// Distinto en cada volumen y tras cada `reset`: con otro, lo recordado de antes no vale.
+    pub id: u64,
+}
+
+fn new_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl TsdfVolume {
     pub fn new(params: TsdfParams) -> Self {
-        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0, options: FusionOptions::default() }
+        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0, options: FusionOptions::default(), changes: 0, stamps: Vec::new(), id: new_id() }
     }
 
     pub fn reset(&mut self) {
         self.blocks.clear();
         self.coords.clear();
         self.index.clear();
+        self.stamps.clear();
+        self.id = new_id();
         self.frames_integrated = 0;
     }
 
@@ -207,6 +224,7 @@ impl TsdfVolume {
         let i = self.blocks.len();
         self.blocks.push(Block::new());
         self.coords.push(b);
+        self.stamps.push(self.changes);
         self.index.insert(b, i as u32);
         i
     }
@@ -251,6 +269,13 @@ impl TsdfVolume {
                     let q = px[v as usize * f.width + u as usize];
                     through[i] = q.weight > 0.0 && q.depth - c.z > margin;
                 }
+            }
+        }
+
+        self.changes += 1;
+        for (i, s) in self.stamps.iter_mut().enumerate() {
+            if touched[i] || through.get(i) == Some(&true) {
+                *s = self.changes;
             }
         }
 
@@ -407,11 +432,13 @@ impl TsdfVolume {
                 (b, out)
             })
             .collect();
+        self.changes += 1;
         for (b, voxels) in sampled {
             if voxels.is_empty() {
                 continue;
             }
             let i = self.get_or_alloc(b);
+            self.stamps[i] = self.changes;
             let blk = &mut self.blocks[i];
             for (li, d, w, rgb) in voxels {
                 blk.fuse(li as usize, d, w, max_w);

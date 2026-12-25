@@ -8,7 +8,7 @@ use rayon::prelude::*;
 
 /// Peso con el que una zona se da por bien vista: a medio metro, unos 2 segundos de LiDAR fiable. Más lejos cuesta más
 /// (el peso cae con el cuadrado de la distancia), así que acercarse la mejora antes.
-const GOOD: f32 = 16.0;
+pub(crate) const GOOD: f32 = 16.0;
 
 /// Trozo de escaneo alrededor de `center`, a menos de `radius` metros (se reduce si pasaría de `max_blocks` bloques).
 /// `quality`: en vez del color real, de rojo (poco visto) a verde (bien visto).
@@ -52,7 +52,7 @@ fn used(m: Mesh) -> Mesh {
 }
 
 /// 0 rojo, 0,5 amarillo, 1 verde.
-fn ramp(q: f32) -> [u8; 3] {
+pub(crate) fn ramp(q: f32) -> [u8; 3] {
     let (a, b, t) = if q < 0.5 { ([225.0, 60.0, 50.0], [245.0, 200.0, 60.0], q * 2.0) } else { ([245.0, 200.0, 60.0], [60.0, 190.0, 100.0], q * 2.0 - 1.0) };
     std::array::from_fn(|k: usize| (a[k] + (b[k] - a[k]) * t) as u8)
 }

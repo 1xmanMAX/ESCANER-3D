@@ -1,5 +1,60 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-25 17:26 UTC · Miniatura por trozos en 3–4 ms y aplanado que respeta baldes y esferas
+
+Todo medido en esta máquina de 4 núcleos con datos simulados; nada en un iPhone. Parte de `e1876ba`.
+
+**1. Miniatura en directo** (`core/src/preview_groups.rs`, `preview_ffi.rs`, cabecera `core/include/preview.h`, ya en `module.modulemap`):
+
+```c
+EscPreview *esc_preview_new(void);
+void esc_preview_free(EscPreview *p);
+int32_t esc_preview_update(EscPreview *p, const EscScanner *s, const EscPreviewOptions *options, EscPreviewChanges *out);
+int32_t esc_preview_group(const EscPreview *p, uint32_t i, EscPreviewGroup *out);     // i < updated
+int32_t esc_preview_removed(const EscPreview *p, uint32_t i, int32_t key[3]);          // i < removed
+```
+
+El contador de cambios lo lleva `EscPreview` por dentro: Swift no tiene que guardarlo. Un nodo de SceneKit por `key`: primero se quitan los
+que desaparecen y luego se sustituye entero cada grupo cambiado. Con 28.704 bloques (habitación de 5×4 m a 1 cm, 1,6 millones de triángulos):
+
+| | Mediana | Peor |
+|---|---|---|
+| `esc_scanner_preview` completa (una medida, sin recorte por radio) | 112 ms | |
+| Por trozos, sin límites, cada 5 fotogramas | 13,3 ms | 23,2 ms |
+| 150.000 triángulos, 24 grupos por llamada | 3,0–3,5 ms | 5,3 ms |
+| 150.000 triángulos, 48 grupos por llamada, cada fotograma | 4,3 ms | 7,2 ms |
+
+- **Usad `max_groups` 24–48 y llamad en cada fotograma o cada dos.** Sin ese tope no se cumplen los 10 ms: cada 5 fotogramas cambian unos 120
+  grupos. Con él, lo cercano sale antes y lo demás espera; mientras se gira rápido hay cientos de grupos pendientes (se ven con su malla
+  anterior), y con la cámara quieta se pone al día.
+- El tiempo es solo el del núcleo: falta sumar crear la geometría en SceneKit.
+- Lo incremental da los mismos triángulos, normales y colores que `extract_mesh`, bit a bit, en 40 fotogramas con borrado (`carve`) y tras `reset`.
+- `max_triangles` es aproximado: con cambios pendientes puede pasarse (161.214 en el peor caso medido); al día, no.
+- Dos grupos vecinos con distinto detalle pueden dejar una rendija en la junta. Con el mismo detalle, no.
+- La calidad usa el peso y, si está apuntada, la mejor distancia. **`near` solo se rellena con `nearer_wins` (modo objeto)**; en espacios queda el peso,
+  que ya cae con la distancia.
+- En `tsdf.rs` he añadido `changes`, `stamps`, `id` y `Block::nearest`; en `surface_nets.rs`, visibilidad y `cells_of`. La fusión no cambia.
+
+**2. Aplanar sin estropear curvas** (`planos.rs`, misma función y parámetros). El ruido tapaba la curva en las posiciones; ahora también se mira
+cuánto gira la normal de lado a lado de la zona.
+
+| Balde Ø22–30 cm, fusión de espacios, tolerancia 6 mm | Sin aplanar | Antes | Ahora |
+|---|---|---|---|
+| Ovalado a 5 mm, sin deriva | 0,48 mm | 2,19 | 0,48 |
+| Ovalado a 5 mm, deriva 5 mm | 4,67 mm | 6,04 | 4,67 |
+
+- **A 1 cm no he podido reproducir el 7,3 mm**: con `examples/balde.rs` y el código de `e1876ba` me sale 0,69 mm antes y después de aplanar. Si os sigue
+  pasando, decidme con qué parámetros. Con la fusión de objetos, donde la app ya no aplana, aún queda algo a 5 mm: 0,76 → 1,16.
+- Prueba nueva con balde, cilindros y esferas de 8 cm a 1 m, a 5 y 10 mm, dos tolerancias y tres ruidos: no se mueve ni un vértice. Con el criterio
+  antiguo fallaban 18 de los 96 casos.
+- Portátil, mesa y pantalla: mismas cifras que en el mensaje anterior. Lo que se pierde: a una caja de 10×16 cm con deriva le queda una cara sin aplanar
+  (error p95 de 5,9 a 7,1 mm).
+- `examples/aplanado.rs` repite la tabla de formas; `examples/miniatura.rs`, la de tiempos.
+
+**3. Valla de chapa: no lo he hecho.** Sin un escaneo real, o una medida del tamaño de las ondas, no sabría distinguir la ondulación del LiDAR de la
+propia chapa. Hoy se puede probar subiendo `tolerancia` a 0,010–0,012, que en el portátil simulado no empeoró las curvas, pero borra
+relieves de ese tamaño.
+
 ## 2026-12-25 03:30 UTC · Lo plano sale plano y la malla pesa entre 2 y 6 veces menos; el TSDF, la mitad sin pérdida
 
 Todo es LiDAR **simulado** (60 fotogramas, un portátil sobre una mesa con una taza y una pelota). Nada está probado en un iPhone.

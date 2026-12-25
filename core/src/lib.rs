@@ -34,6 +34,8 @@ pub mod posegraph;
 pub mod raycast;
 pub mod precision_ffi;
 pub mod preview;
+pub mod preview_ffi;
+pub mod preview_groups;
 pub mod project_fuse;
 pub mod object;
 pub mod plane_check;
