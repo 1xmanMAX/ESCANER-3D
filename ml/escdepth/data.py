@@ -49,14 +49,15 @@ def leer_escrec(path):
 
 
 class Grabaciones(Dataset):
-    """Escaneos reales en bruto (`.escrec`): una muestra por foto. Etiqueta: el LiDAR de todo el escaneo fundido en la vista
-    de la foto (validar_fusion.fuse), sin dato en los bordes ni donde contradice al LiDAR fiable de ese momento. Es el mismo
-    sensor que la entrada: quita ruido y deriva entre fotogramas, no su sesgo ni lo que el LiDAR nunca ve.
+    """Escaneos reales en bruto (`.escrec`): una muestra por foto. Etiqueta: el LiDAR de los `ventana` segundos anteriores y
+    posteriores fundido en la vista de la foto, sin dato en los bordes ni donde contradice al LiDAR fiable de ese momento.
+    Frente al láser, en 12 vídeos de ARKitScenes: un LiDAR 13,1 mm; etiqueta con 1 o 3 s, 11,2; con el escaneo entero (None), 11,8.
+    Es el mismo sensor que la entrada: quita ruido, no el sesgo ni lo que el LiDAR nunca ve; por eso enseña poco por sí sola.
     Las etiquetas (segundos por foto) se guardan en `cache`. Las grabaciones son privadas: nunca al repositorio."""
 
     MIN_VISTAS = 5
 
-    def __init__(self, root, h, w, seed=0, train=True, cache=None, ventana=None):
+    def __init__(self, root, h, w, seed=0, train=True, cache=None, ventana=3.0):
         self.h, self.w, self.seed, self.train, self.ventana = h, w, seed, train, ventana
         self.cache = Path(cache) if cache else None
         self.files, self.items = [], []
