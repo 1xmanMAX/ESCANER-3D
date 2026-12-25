@@ -55,6 +55,20 @@ struct ContentView: View {
                         ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
                     }
                     Toggle("Profundidad IA (PromptDA)", isOn: $settings.aiDepth)
+                    if settings.aiCrashed {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("La app se cerró usando la IA y la he apagado. El LiDAR funciona sin ella.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            Button("Probar otra vez, en el \(settings.aiUnits.next.label)") {
+                                settings.aiUnits = settings.aiUnits.next
+                                settings.aiCrashed = false
+                                settings.aiDepth = true
+                            }
+                        }
+                        .font(.callout)
+                    }
+                    if !Diagnostics.reports.isEmpty {
+                        ShareLink(items: Diagnostics.reports) { Label("Enviar informe de la IA", systemImage: "paperplane") }
+                    }
                     if settings.aiDepth {
                         Picker("Modelo de profundidad", selection: $settings.aiModel) {
                             ForEach(AIDepthModel.allCases) { Text($0.label).tag($0) }
@@ -147,6 +161,14 @@ enum AIUnits: String, CaseIterable, Identifiable {
         case .neuralEngine: "Neural Engine"
         }
     }
+    /// Lo siguiente que probar si la app se cierra.
+    var next: AIUnits {
+        switch self {
+        case .all: .neuralEngine
+        case .neuralEngine: .gpu
+        case .gpu: .neuralEngine
+        }
+    }
     var coreML: MLComputeUnits {
         switch self {
         case .all: .all
@@ -201,6 +223,10 @@ final class ScanSettings {
     var aiModel: AIDepthModel {
         didSet { UserDefaults.standard.set(aiModel.rawValue, forKey: "aiModel") }
     }
+    /// La última vez, la app se cerró con la IA en marcha.
+    var aiCrashed: Bool {
+        didSet { UserDefaults.standard.set(aiCrashed, forKey: "aiCrashed") }
+    }
     var aiDepth: Bool {
         didSet { UserDefaults.standard.set(aiDepth, forKey: "aiDepth") }
     }
@@ -230,7 +256,9 @@ final class ScanSettings {
         lightModels = UserDefaults.standard.object(forKey: "lightModels") as? Bool ?? true
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all
         aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic
-        aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true
+        aiCrashed = UserDefaults.standard.bool(forKey: "aiCrashed")
+        // Apagada hasta comprobarla en un iPhone: en la primera prueba la app se cerraba al activarla.
+        aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? false
         quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard
     }
 }

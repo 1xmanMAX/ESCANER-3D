@@ -157,10 +157,16 @@ fn descomprimir_trozo(z: &[u8], n: usize, perdida: bool) -> Result<Vec<u8>> {
 
 /// Comprime el contenido de un `tsdf.bin`. Sin `perdida`, `descomprimir` devuelve los mismos octetos.
 pub fn comprimir(tsdf: &[u8], perdida: bool) -> Result<Vec<u8>> {
-    if tsdf.len() < CABECERA || &tsdf[..8] != MAGIA_TSDF || (tsdf.len() - CABECERA) % BLOQUE != 0 {
+    if tsdf.len() < CABECERA || &tsdf[..8] != MAGIA_TSDF {
         return Err(mal("no es un TSDF de ESCANER-3D"));
     }
-    let trozos: Vec<Vec<u8>> = tsdf[CABECERA..].par_chunks(TROZO * BLOQUE).map(|b| comprimir_trozo(b, perdida)).collect();
+    let n = u32::from_le_bytes(tsdf[CABECERA - 4..CABECERA].try_into().unwrap()) as usize;
+    // Detrás de los bloques puede ir la sección de caras, que ya está comprimida: se copia tal cual al final.
+    let (bloques, cola) = n.checked_mul(BLOQUE).and_then(|l| tsdf[CABECERA..].split_at_checked(l)).ok_or_else(|| mal("fichero incompleto"))?;
+    if !cola.is_empty() && !cola.starts_with(crate::tsdf::FACES_MAGIC) {
+        return Err(mal("no es un TSDF de ESCANER-3D"));
+    }
+    let trozos: Vec<Vec<u8>> = bloques.par_chunks(TROZO * BLOQUE).map(|b| comprimir_trozo(b, perdida)).collect();
     let mut out = MAGIA.to_vec();
     out.push(perdida as u8);
     out.extend_from_slice(&tsdf[8..CABECERA]);
@@ -168,6 +174,7 @@ pub fn comprimir(tsdf: &[u8], perdida: bool) -> Result<Vec<u8>> {
         out.extend_from_slice(&(t.len() as u32).to_le_bytes());
     }
     trozos.iter().for_each(|t| out.extend_from_slice(t));
+    out.extend_from_slice(cola);
     Ok(out)
 }
 
@@ -197,6 +204,8 @@ pub fn descomprimir(z: &[u8]) -> Result<Vec<u8>> {
     let mut out = MAGIA_TSDF.to_vec();
     out.extend_from_slice(&z[9..41]);
     bloques.iter().for_each(|b| out.extend_from_slice(b));
+    // Lo que quede detrás del último trozo es la sección de caras.
+    out.extend_from_slice(datos);
     Ok(out)
 }
 

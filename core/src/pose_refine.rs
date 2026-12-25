@@ -24,6 +24,9 @@ pub struct RefineOptions {
     /// Resistencia a cambiar la corrección de un fotograma al siguiente: promedia el ruido de cada foto sin impedir, como `prior`,
     /// que la corrección llegue a donde tiene que llegar.
     pub inertia: f32,
+    /// Desvío medido (m) a partir del cual se empieza a corregir (0 = siempre). Hasta entonces se funde con la pose de ARKit: así el
+    /// modelo no hereda el temblor de cada medida, que si no se va acumulando.
+    pub gate: f32,
     /// Reparto entre orientaciones, de 0 (cada punto cuenta igual) a 1 (cada orientación cuenta igual). Un objeto sobre una mesa ocupa
     /// un pequeño porcentaje de la imagen, y sin esto la mesa, que no dice nada de los desplazamientos de lado, lo tapa
     /// (Rusinkiewicz y Levoy, «Efficient Variants of the ICP Algorithm», 3DIM 2001).
@@ -36,13 +39,13 @@ pub struct RefineOptions {
 impl RefineOptions {
     /// Un objeto rodeado de cerca (examples/balde.rs).
     pub fn object() -> Self {
-        Self { balance: 1.0, ..Self::default() }
+        Self { balance: 1.0, inertia: 2.0, gate: 0.002, ..Self::default() }
     }
 }
 
 impl Default for RefineOptions {
     fn default() -> Self {
-        Self { points: 3000, iterations: 6, min_overlap: 0.4, min_observability: 0.01, prior: 0.003, inertia: 1.0, balance: 0.0, max_translation: 0.10, max_rotation_deg: 4.0 }
+        Self { points: 3000, iterations: 6, min_overlap: 0.4, min_observability: 0.01, prior: 0.003, inertia: 1.0, gate: 0.0, balance: 0.0, max_translation: 0.10, max_rotation_deg: 4.0 }
     }
 }
 
@@ -63,32 +66,45 @@ pub struct RefineReport {
 #[derive(Clone, Debug)]
 pub struct PoseRefiner {
     pub options: RefineOptions,
-    /// Mundo de ARKit → mundo del modelo.
+    /// Mundo de ARKit → mundo del modelo. Es la que se aplica.
     pub correction: Mat4,
+    /// La que se mide. Igual que `correction` una vez que supera `RefineOptions::gate`.
+    estimate: Mat4,
 }
 
 impl Default for PoseRefiner {
     fn default() -> Self {
-        Self { options: RefineOptions::default(), correction: Mat4::IDENTITY }
+        Self { options: RefineOptions::default(), correction: Mat4::IDENTITY, estimate: Mat4::IDENTITY }
     }
 }
 
 impl PoseRefiner {
+    /// Olvida la corrección, no los ajustes.
+    pub fn reset(&mut self) {
+        (self.correction, self.estimate) = (Mat4::IDENTITY, Mat4::IDENTITY);
+    }
+
     /// Actualiza `correction` y devuelve la pose cámara→modelo con la que fundir `f`.
     pub fn refine(&mut self, vol: &TsdfVolume, f: &DepthFrame) -> (Mat4, RefineReport) {
-        let start = self.correction * f.cam_to_world;
-        let Some((delta, report)) = align(vol, f, start, self.correction, &self.options) else { return (start, RefineReport::default()) };
-        let next = delta * self.correction;
+        let start = self.estimate * f.cam_to_world;
+        let current = self.correction * f.cam_to_world;
+        let Some((delta, deviation, report)) = align(vol, f, start, self.estimate, &self.options) else { return (current, RefineReport::default()) };
+        let next = delta * self.estimate;
         // Corrección en el sitio donde está la cámara, no en el origen del mundo.
         let eye = f.cam_to_world.w_axis.truncate();
         let moved = next.transform_point3(eye).distance(eye);
         let turned = Quat::from_mat4(&next).to_axis_angle().1;
         let turned = turned.min(std::f32::consts::TAU - turned).to_degrees();
         if !report.applied || moved > self.options.max_translation || turned > self.options.max_rotation_deg {
-            return (start, RefineReport { applied: false, ..report });
+            return (current, RefineReport { applied: false, ..report });
         }
         let (_, r, t) = next.to_scale_rotation_translation();
-        self.correction = Mat4::from_rotation_translation(r.normalize(), t);
+        self.estimate = Mat4::from_rotation_translation(r.normalize(), t);
+        // Una vez que se corrige, se sigue corrigiendo: el modelo ya no está en el marco de ARKit.
+        if self.correction == Mat4::IDENTITY && deviation < self.options.gate {
+            return (f.cam_to_world, RefineReport { applied: false, ..report });
+        }
+        self.correction = self.estimate;
         (self.correction * f.cam_to_world, report)
     }
 }
@@ -141,7 +157,8 @@ struct Step {
     hits: usize,
 }
 
-fn align(vol: &TsdfVolume, f: &DepthFrame, start: Mat4, correction: Mat4, o: &RefineOptions) -> Option<(Mat4, RefineReport)> {
+/// (movimiento que falta, desvío total respecto a ARKit en metros, medidas)
+fn align(vol: &TsdfVolume, f: &DepthFrame, start: Mat4, correction: Mat4, o: &RefineOptions) -> Option<(Mat4, f32, RefineReport)> {
     let (vs, tr) = (vol.params.voxel_size, vol.params.truncation);
     let px = weigh(f, vol.depth_offset, (vol.params.min_depth, vol.params.max_depth), &vol.options);
     let step = ((f.width * f.height) as f32 / o.points as f32).sqrt().max(1.0) as usize;
@@ -230,7 +247,7 @@ fn align(vol: &TsdfVolume, f: &DepthFrame, start: Mat4, correction: Mat4, o: &Re
         let s = measure(&t, if it < 2 { 0.02 } else { 0.01 });
         let overlap = s.hits as f32 / pts.len() as f32;
         if overlap < o.min_overlap {
-            return Some((Mat4::IDENTITY, RefineReport { applied: false, overlap, ..report }));
+            return Some((Mat4::IDENTITY, 0.0, RefineReport { applied: false, overlap, ..report }));
         }
         let mean = (s.abs / s.hits as f64) as f32;
         if it == 0 {
@@ -264,7 +281,7 @@ fn align(vol: &TsdfVolume, f: &DepthFrame, start: Mat4, correction: Mat4, o: &Re
     if report.after > report.before {
         report.applied = false;
     }
-    Some((t, report))
+    Some((t, total.iter().map(|v| v * v).sum::<f64>().sqrt() as f32, report))
 }
 
 /// Valores y vectores propios (en columnas) de una matriz simétrica 6×6, por rotaciones de Jacobi.

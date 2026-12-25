@@ -10,6 +10,8 @@ Sale de una prueba real en un iPhone 18 Pro Max: un balde salía deformado y las
 - **Acercarse mejora de verdad:** una pasada mucho más cercana sustituye a la lejana.
 - **Miniatura en directo** de la reconstrucción propia. Rojo: poco visto; verde: bien visto. Se toca para ampliarla.
 - **Añadir más datos:** si al ver el resultado falta algo, vuelve atrás y sigue sobre el mismo escaneo.
+- **IA con la mitad de memoria** (415 MB en vez de 800, misma precisión en un Mac virtual), por si era la causa de que la app se cerrara al activarla. Sin
+  confirmar en un iPhone, así que viene apagada. Si vuelve a cerrarse, la app la apaga sola, ofrece probar en otro procesador y guarda el informe para enviarlo.
 - **Grabar datos para mejorar la app:** cada escaneo guarda lo que mide el sensor y se puede enviar con «Enviar datos del escaneo».
 - **La posición se corrige mientras escaneas**, comparando cada fotograma con lo ya escaneado; las fotos usan la misma corrección. En el balde simulado
   con 1 cm de deriva, el error baja de 4,7 a 1,6 mm; en 7 vídeos reales de habitaciones (ARKitScenes) mejora los 7, de 7,5 a 5,6 mm de media. Si

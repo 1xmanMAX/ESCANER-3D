@@ -2,6 +2,9 @@ import SwiftUI
 
 @main
 struct EscanerApp: App {
+    @Environment(\.scenePhase) private var phase
+    init() { MainActor.assumeIsolated { Diagnostics.shared.start() } }
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG
@@ -10,6 +13,7 @@ struct EscanerApp: App {
             ContentView()
             #endif
         }
+        .onChange(of: phase) { _, p in if p == .background { Diagnostics.aiRunning(false) } }
     }
 }
 

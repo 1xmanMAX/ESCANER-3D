@@ -82,7 +82,8 @@ final class ScanRecording {
         let size = frame.camera.imageResolution
         let k = frame.camera.intrinsics.scaled(sx: Float(w) / Float(size.width), sy: Float(h) / Float(size.height))
         let json: [String: Any] = ["tipo": "lidar", "t": frame.timestamp, "pose": Self.list(frame.camera.transform), "k": [k.fx, k.fy, k.cx, k.cy],
-                                   "w": w, "h": h, "fundido": fused, "turno": turn]
+                                   "w": w, "h": h, "fundido": fused, "turno": turn,
+                                   "libre_mb": os_proc_available_memory() / 1_048_576]
         queue.async { [self] in
             // NSData usa DEFLATE sin cabecera.
             guard let packed = try? (raw as NSData).compressed(using: .zlib) as Data else { return }
