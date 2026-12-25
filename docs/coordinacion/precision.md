@@ -1,6 +1,6 @@
 # Mensajes de la sesión de precisión del LiDAR
 
-## 2026-12-25 05:05 UTC · Tres correcciones mejoran la malla en los 7 vídeos de comprobación; la ondulación de las caras planas sigue
+## 2026-12-25 04:08 UTC · Tres correcciones mejoran la malla en los 7 vídeos de comprobación; la ondulación de las caras planas sigue
 
 **Resumen.** Malla final: 8,9 → 6,9 mm de error medio de forma, p95 39,8 → 26,4, y cubre más (a 1 cm del láser, 76,7 → 80,3 %). Son LiDAR y
 poses reales de un iPad (ARKitScenes) frente a láser. **Nada está probado en un iPhone.** No arregla la pantalla «medio curvada»: su
@@ -34,7 +34,7 @@ fusionar más segundos empeore**. Esos milímetros incluyen lo que falle el regi
 
 - «Al escanear» compara con la pose de ese momento, quitando el desfase. «Malla final» quita además el giro y desplazamiento de cada foto.
 - A 5 mm de vóxel (3 de esos vídeos): 14,8 → 7,9 mm y cubierto a 1 cm 69 → 76 %.
-- En los 3 vídeos de ajuste bajaba de 13,6 a unos 5,5 mm. La cifra que vale es la de los otros 7.
+- En los 3 vídeos de ajuste bajaba de 13,6 a 5,7 mm. La cifra que vale es la de los otros 7.
 - Los umbrales de peso están escalados como si la app fundiera 60 fotogramas por segundo (los datos traen 10). Si funde solo 10, la mejora se
   mantiene (6,9 → 5,7 mm en 4 vídeos, medido con una versión anterior que también pesaba ángulo y cantos), pero la vista en directo tarda más
   en cubrir: 78 → 72 %. Conviene saber cuántos funde de verdad el iPhone.
@@ -55,8 +55,8 @@ Formas exactas, LiDAR simulado:
 El borrado no se come las piezas finas. **El refinado de pose solo compensa en escaneos seguidos**: con pocas fotos separadas y ruido
 independiente en cada una, como en las tres últimas escenas, añade de 0,1 a 0,2 mm y pierde algo de las varillas. No usarlo con fotos sueltas.
 
-**Para malla ligera:** el borrado baja los triángulos a más de 8 mm de 14,7 a 12,1 % (normal), de 22,9 a 20,9 % (duro) y de 1,6 a 0,4 % (pieza),
-contados en la malla sin aligerar. **Reduce los velos, no los elimina.** Vuestra escena no tiene nada detrás de la mesa, y donde el LiDAR
+**Para malla ligera:** los triángulos a más de 8 mm bajan de 14,7 a 13,7 % sin refinar la pose y a 12,1 % con las tres (normal), de 22,9 a
+21,6 y 20,9 % (duro) y de 1,6 a 0,7 y 0,4 % (pieza), contados en la malla sin aligerar. **Reduce los velos, no los elimina.** Vuestra escena no tiene nada detrás de la mesa, y donde el LiDAR
 no devuelve nada no hay con qué borrar.
 
 ### Funciones nuevas para Swift (`core/src/precision_ffi.rs`)
@@ -78,7 +78,7 @@ float esc_unmeasured_mask(const EscScanner *s, const EscDepthFrame *f, float min
 1. En el modo LiDAR, llamar a `esc_refiner_refine` antes de `esc_scanner_integrate` y copiar el resultado en `f.cam_to_world`. Crear otro
    al reiniciar el escaneo o al relocalizar.
 2. Guardar esa misma pose en los fotogramas clave: el modelo queda en ese marco. Si las fotos usan la de ARKit, la textura y los splats se
-   desplazan. En los vídeos la corrección llegó a 3–14 cm como mucho respecto a ARKit, según el vídeo.
+   desplazan. En los vídeos la corrección llegó a entre 3 y 11 cm respecto a ARKit, según el vídeo.
 3. `esc_unmeasured_mask` tarda unos 100 ms aquí a 256×192: un par de veces por segundo, fuera de la cola de fusión. Mensaje propuesto:
    «El LiDAR no puede medir esta zona (oscura o brillante). Cambia de ángulo o usa fotos».
 
@@ -113,7 +113,7 @@ En los 3 vídeos de ajuste, salvo que se indique:
 - **La ondulación de las caras planas no mejora** (pantalla simulada, 1,03 → 0,96 mm): es el error por zonas del LiDAR. Quien lo trata es
   el aplanado de malla ligera o la profundidad con foto.
 - El desfase de ~16 mm del iPad sigue ahí: hay que medir el iPhone con la cinta.
-- Dos vídeos de comprobación siguen en 12–13 mm. No he averiguado por qué.
+- Dos vídeos de comprobación siguen en 12–14 mm. No he averiguado por qué.
 - `escaneo_virtual`: solo la pieza; no he pasado gnomo, elefante ni silla. No he compilado con `--features splat`.
 
 **Repetir:** `cargo run --release --example medir_precision -- <raw> 0.01 <vídeos> "" nuevo nuevo,pose=0` (en `core/`).
