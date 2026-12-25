@@ -2,8 +2,10 @@
 image (3,H,W) [0,1] · gt (1,H,W) m, 0 = sin etiqueta · k (fx fy cx cy en píxeles de image)
 lidar (1,192,256) m · conf (1,192,256) 0/1/2 · tsdf (1,192,256) m · real (bool)
 
-Fuentes: capturas propias de la app, Hypersim (sintético, LiDAR simulado), ARKitScenes (LiDAR de iPad + láser FARO reales) y
+Fuentes: capturas y grabaciones propias de la app, Hypersim (sintético, LiDAR simulado), ARKitScenes (LiDAR de iPad + láser FARO reales) y
 habitaciones procedurales sin descargas, para comprobar que toda la cadena funciona."""
+import json
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +18,115 @@ from lidar_sim import LIDAR_H, LIDAR_W, simulate_lidar, simulate_tsdf_prior
 def _resize(img, h, w, nearest=False):
     import cv2
     return cv2.resize(img, (w, h), interpolation=cv2.INTER_NEAREST if nearest else cv2.INTER_AREA)
+
+
+def leer_escrec(path):
+    """Registros (JSON, datos) de una grabación de la app (docs/coordinacion/grabaciones.md). El último puede estar cortado."""
+    raw = Path(path).read_bytes()
+    assert raw[:8] == b"ESCREC1\n", f"{path} no es una grabación"
+    i, out = 8, []
+    while i + 4 <= len(raw):
+        n = int.from_bytes(raw[i : i + 4], "little")
+        m = int.from_bytes(raw[i + 4 + n : i + 8 + n], "little")
+        if i + 8 + n + m > len(raw):
+            break
+        out.append((json.loads(raw[i + 4 : i + 4 + n]), raw[i + 8 + n : i + 8 + n + m]))
+        i += 8 + n + m
+    return out
+
+
+class Grabaciones(Dataset):
+    """Escaneos reales en bruto (`.escrec`): una muestra por foto. Etiqueta: el LiDAR de todo el escaneo fundido en la vista
+    de la foto (validar_fusion.fuse), sin dato en los bordes ni donde contradice al LiDAR fiable de ese momento. Es el mismo
+    sensor que la entrada: quita ruido y deriva entre fotogramas, no su sesgo ni lo que el LiDAR nunca ve.
+    Las etiquetas (segundos por foto) se guardan en `cache`. Las grabaciones son privadas: nunca al repositorio."""
+
+    MIN_VISTAS = 5
+
+    def __init__(self, root, h, w, seed=0, train=True, cache=None, ventana=None):
+        self.h, self.w, self.seed, self.train, self.ventana = h, w, seed, train, ventana
+        self.cache = Path(cache) if cache else None
+        self.files, self.items = [], []
+        for f in sorted(Path(root).rglob("*.escrec")):
+            lidar, fotos = [], []
+            for j, data in leer_escrec(f):
+                if j["tipo"] in ("lidar", "foto"):
+                    c2w = np.array(j["pose"], float).reshape(4, 4).T @ np.diag([1.0, -1, -1, 1])
+                    r = c2w[:3, :3].T
+                    (lidar if j["tipo"] == "lidar" else fotos).append((j["t"], (r, -r @ c2w[:3, 3], np.array(j["k"], float)), j["w"], j["h"], data))
+            if lidar and fotos:
+                self.items += [(len(self.files), i) for i in range(len(fotos))]
+                self.files.append((f, lidar, fotos))
+        assert self.items, f"no hay grabaciones con LiDAR y fotos en {root}"
+
+    def __len__(self):
+        return len(self.items)
+
+    @staticmethod
+    def _depth(rec):
+        _, view, w, h, data = rec
+        raw = zlib.decompress(data, -15)
+        z = np.frombuffer(raw, "<u2", w * h).reshape(h, w).astype(np.float32) / 1000
+        return z, np.frombuffer(raw, "u1", w * h, 2 * w * h).reshape(h, w), view
+
+    @staticmethod
+    def _warp(z, conf, view, to, hw):
+        """Lleva un mapa de LiDAR a otra vista (z-buffer). Los huecos de un píxel se rellenan con el vecino más cercano."""
+        import cv2
+        (r, t, k), (r2, t2, k2), (h, w) = view, to, hw
+        v, u = np.nonzero(z > 0)
+        d = z[v, u]
+        p = np.stack([(u - k[2]) / k[0] * d, (v - k[3]) / k[1] * d, d], 1)
+        p = (p - t) @ r @ r2.T + t2
+        keep = p[:, 2] > 0.05
+        p, c = p[keep], conf[v, u][keep]
+        x, y = (np.round(p[:, i] / p[:, 2] * k2[i] + k2[2 + i]).astype(int) for i in (0, 1))
+        ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+        x, y, d, c = x[ok], y[ok], p[ok, 2], c[ok]
+        order = np.argsort(-d)  # el más cercano, el último en escribirse
+        out, oc = np.zeros((h, w), np.float32), np.zeros((h, w), np.uint8)
+        out[y[order], x[order]], oc[y[order], x[order]] = d[order], c[order]
+        hole = out == 0
+        near = cv2.erode(np.where(hole, 1e3, out).astype(np.float32), np.ones((3, 3)))
+        return np.where(hole & (near < 1e3), near, out).astype(np.float32), np.where(hole & (near < 1e3), 1, oc).astype(np.uint8)
+
+    def label(self, f, i):
+        """Etiqueta (378×504) en la vista de la foto i, y el LiDAR de ese momento llevado a esa vista."""
+        import cv2
+        from validar_fusion import fuse
+        path, lidar, fotos = self.files[f]
+        t, (r, tr, k), w, h, _ = fotos[i]
+        gh, gw = 378, 504
+        scale = lambda hh, ww: (r, tr, k * [ww / w, hh / h, ww / w, hh / h])
+        z, conf = self._warp(*self._depth(min(lidar, key=lambda x: abs(x[0] - t))), scale(LIDAR_H, LIDAR_W), (LIDAR_H, LIDAR_W))
+        side = self.cache and self.cache / f"{path.stem}_{i:04}_{self.ventana}.npy"
+        if side and side.exists():
+            return np.load(side), z, conf
+        # Vistas que miran a lo mismo, repartidas por todo el escaneo.
+        ray, centre = r[2], -r.T @ tr
+        look = [x for x in lidar if (self.ventana is None or abs(x[0] - t) <= self.ventana) and x[1][0][2] @ ray > 0.5 and np.linalg.norm(-x[1][0].T @ x[1][1] - centre) < 1.5]
+        look = [look[j] for j in np.unique(np.linspace(0, len(look) - 1, min(40, len(look))).astype(int))] if look else []
+        src = [(d, (c == 2).astype(np.float32), v) for d, c, v in map(self._depth, look)]
+        z0 = cv2.resize(z, (gw, gh), interpolation=cv2.INTER_NEAREST)
+        gt = fuse(z0, scale(gh, gw), src) if len(src) >= self.MIN_VISTAS else np.zeros((gh, gw), np.float32)
+        far, close = cv2.dilate(gt, np.ones((5, 5))), cv2.erode(np.where(gt > 0, gt, 1e3).astype(np.float32), np.ones((5, 5)))
+        sure = cv2.resize(np.where(conf == 2, z, 0).astype(np.float32), (gw, gh), interpolation=cv2.INTER_NEAREST)
+        gt = np.where((far - close > 0.05 * gt) | (sure == 0) | (np.abs(gt - sure) > 0.05 * sure), 0, gt).astype(np.float32)
+        if side:
+            self.cache.mkdir(parents=True, exist_ok=True)
+            np.save(side, gt)
+        return gt, z, conf
+
+    def __getitem__(self, n):
+        import cv2
+        f, i = self.items[n]
+        rng = np.random.default_rng([self.seed, n, int(torch.randint(1 << 30, (1,)))] if self.train else [self.seed, n])
+        _, (_, _, k), w, h, jpg = self.files[f][2][i]
+        rgb = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)[..., ::-1].astype(np.float32) / 255
+        gt, z, conf = self.label(f, i)
+        rgb = _resize(rgb, self.h, self.w)
+        s = k * [self.w / w, self.h / h, self.w / w, self.h / h]
+        return pack(augment_color(rgb, rng) if self.train else rgb, _resize(gt, self.h, self.w, nearest=True), tuple(s), rng, lidar=z, conf=conf, real=True)
 
 
 def pack(rgb, depth, k, rng, lidar=None, conf=None, tsdf=None, real=False, p_no_tsdf=0.35, p_no_lidar=0.05):

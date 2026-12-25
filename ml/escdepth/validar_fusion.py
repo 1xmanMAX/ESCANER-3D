@@ -44,7 +44,9 @@ class Video:
 
 
 def fuse(z0, view, sources):
-    """z0 (H,W) en metros del fotograma actual → la misma vista promediada con `sources`."""
+    """z0 en metros del fotograma actual → la misma vista promediada con `sources`. Los intrínsecos de `view`, a la
+    resolución de z0; los de cada fuente, a la suya."""
+    H, W = z0.shape
     r0, t0, (fx, fy, cx, cy) = view
     v, u = np.mgrid[0:H, 0:W].reshape(2, -1)
     ray, own = np.stack([(u - cx) / fx, (v - cy) / fy, np.ones(H * W)], 1), z0.reshape(-1).astype(np.float64)
