@@ -1,0 +1,91 @@
+import EscanerCore
+import SceneKit
+import SwiftUI
+
+/// Pega las fotos del escaneo sobre la malla (Rust) y escribe `modelo_fotos.usdz` y `.glb`.
+@MainActor @Observable
+final class PhotoTexture {
+    enum State: Equatable { case idle, running(Double), ready(URL), failed(String) }
+    private(set) var state = State.idle
+    private(set) var note = ""
+    private var job: Progress?
+
+    static func url(_ folder: URL) -> URL { folder.appending(path: "modelo_fotos.usdz") }
+
+    func start(mesh: ScanMesh, folder: URL) {
+        if case .running = state { return }
+        let progress = Progress()
+        job = progress
+        state = .running(0)
+        progress.onChange = { [weak self] v in Task { @MainActor in if let self, case .running = self.state { self.state = .running(v) } } }
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { Self.run(mesh, folder, progress) }.value
+            guard job === progress else { return }
+            switch result {
+            case .success(let info):
+                note = String(format: "%d de %d fotos usadas · %.1f mm por píxel · %.0f %% sin foto", info.fotos_usadas, info.fotos, info.mm_por_texel, info.sin_foto * 100)
+                state = .ready(Self.url(folder))
+            case .failure(let e): state = e.message.isEmpty ? .idle : .failed(e.message)
+            }
+        }
+    }
+
+    func cancel() { job?.cancelled = true }
+
+    struct Failure: Error { let message: String }
+
+    /// Avance y cancelación, desde los hilos de Rust.
+    final class Progress: @unchecked Sendable {
+        var onChange: (Double) -> Void = { _ in }
+        var cancelled = false
+        private let lock = NSLock()
+        private var last = 0.0
+        func report(_ v: Double) -> Bool {
+            lock.lock()
+            let send = v - last > 0.01
+            if send { last = v }
+            lock.unlock()
+            if send { onChange(v) }
+            return !cancelled
+        }
+    }
+
+    private nonisolated static func run(_ mesh: ScanMesh, _ folder: URL, _ progress: Progress) -> Result<EscTexturaInforme, Failure> {
+        var options = EscTexturaOpciones()
+        // Un atlas de 8192 aprovecha las fotos de 12 MP, pero puede ocupar 0,9 GB mientras se pinta.
+        if os_proc_available_memory() > 3_000_000_000 { (options.max_lado, options.detalle) = (8192, 0.5) }
+        var info = EscTexturaInforme(), error = [CChar](repeating: 0, count: 512)
+        let glb = folder.appending(path: "modelo_fotos.glb")
+        let code = withExtendedLifetime((mesh, progress)) {
+            folder.appending(path: "dataset").path.withCString { d in glb.path.withCString { g in url(folder).path.withCString { u in
+                esc_textura_exportar(d, mesh.positions.baseAddress, mesh.colors.baseAddress, UInt64(mesh.vertexCount),
+                                     mesh.indices.baseAddress, UInt64(mesh.triangleCount), options, g, u,
+                                     { v, user in Unmanaged<Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v)) ? 1 : 0 },
+                                     Unmanaged.passUnretained(progress).toOpaque(), &info, &error, error.count)
+            } } }
+        }
+        return code == 0 ? .success(info) : .failure(Failure(message: code == 1 ? "" : String(cString: error)))
+    }
+}
+
+/// Modelo con fotos, sin sombreado añadido: se ve como en las fotos.
+struct TexturedViewer: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> SCNView {
+        let view = SCNView()
+        view.allowsCameraControl = true
+        view.backgroundColor = .systemBackground
+        view.antialiasingMode = .multisampling4X
+        view.scene = try? SCNScene(url: url)
+        view.scene?.rootNode.enumerateHierarchy { n, _ in
+            n.geometry?.materials.forEach { m in
+                m.lightingModel = .constant
+                m.isDoubleSided = true
+                m.diffuse.mipFilter = .linear
+                m.diffuse.maxAnisotropy = 8
+            }
+        }
+        return view
+    }
+    func updateUIView(_ uiView: SCNView, context: Context) {}
+}

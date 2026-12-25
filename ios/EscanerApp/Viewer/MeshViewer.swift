@@ -61,7 +61,9 @@ struct MeshResultView: View {
     @State private var mesh: ScanMesh
     @State private var version = 0
     @State private var exported: [URL] = []
-    @State private var showPoints = false
+    private enum Look { case photos, mesh, points }
+    @State private var look = Look.mesh
+    @State private var texture = PhotoTexture()
     @State private var sharing = false
 
     init(result: ScanResult, project: ProjectController? = nil) {
@@ -72,15 +74,21 @@ struct MeshResultView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MeshViewer(mesh: mesh, points: showPoints).id("\(version)-\(showPoints)")
-            Picker("Vista", selection: $showPoints) {
-                Text("Malla").tag(false)
-                Text("Nube de puntos").tag(true)
+            if look == .photos, case .ready(let url) = texture.state {
+                TexturedViewer(url: url).id(version)
+            } else {
+                MeshViewer(mesh: mesh, points: look == .points).id("\(version)-\(look)")
+            }
+            Picker("Vista", selection: $look) {
+                if case .ready = texture.state { Text("Con fotos").tag(Look.photos) }
+                Text("Malla").tag(Look.mesh)
+                Text("Nube de puntos").tag(Look.points)
             }
             .pickerStyle(.segmented)
             .padding(8)
             List {
                 Text("\(mesh.vertexCount) vértices · \(mesh.triangleCount) triángulos" + (version > 0 ? " · editada" : ""))
+                if ScanFolder(url: result.folder).hasDataset { textureRow }
                 Button {
                     sharing = true
                     let (m, url) = (mesh, result.folder.appending(path: "modelo_3d.usdz"))
@@ -94,7 +102,7 @@ struct MeshResultView: View {
                         if ok { exported = [url] }
                     }
                 } label: {
-                    HStack { Label("Preparar el modelo para compartir", systemImage: "square.and.arrow.up"); if sharing { Spacer(); ProgressView() } }
+                    HStack { Label("Preparar la malla sin fotos para compartir", systemImage: "square.and.arrow.up"); if sharing { Spacer(); ProgressView() } }
                 }
                 .disabled(sharing)
                 if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent) (\(ScanStorage.sizeText(url)))", item: url) }
@@ -126,6 +134,31 @@ struct MeshResultView: View {
             .frame(maxHeight: 340)
         }
         .navigationTitle("Resultado")
+        .task(id: version) {
+            // Con fotos es como se aprecia el detalle: se hace solo. Tras editar la malla hay que repetirlo.
+            look = look == .photos ? .mesh : look
+            if ScanFolder(url: result.folder).hasDataset { texture.start(mesh: mesh, folder: result.folder) }
+        }
+        .onChange(of: texture.state) { if case .ready = texture.state { look = .photos } }
+    }
+
+    @ViewBuilder private var textureRow: some View {
+        switch texture.state {
+        case .running(let v):
+            VStack(alignment: .leading) {
+                Text("Poniendo las fotos sobre el modelo…").font(.callout)
+                ProgressView(value: v)
+            }
+        case .ready(let url):
+            ShareLink(item: url) { Label("Compartir el modelo con fotos (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") }
+            ShareLink("Para Android, web o Blender (GLB)", item: result.folder.appending(path: "modelo_fotos.glb"))
+            Text(texture.note).font(.caption).foregroundStyle(.secondary)
+        case .failed(let message):
+            Text("No se pudieron poner las fotos: \(message)").font(.caption).foregroundStyle(.red)
+            Button("Reintentar") { texture.start(mesh: mesh, folder: result.folder) }
+        case .idle:
+            Button("Poner las fotos sobre el modelo") { texture.start(mesh: mesh, folder: result.folder) }
+        }
     }
 }
 
