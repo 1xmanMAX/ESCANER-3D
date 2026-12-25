@@ -232,17 +232,21 @@ fn aplana(p: &[Vec3], caras: &[&[u32]], u: &[Vec3], grupo: Vec<u32>, eje: Vec3) 
 
 /// Encaja los trozos (con su `densidad` puesta) en un atlas de lado ≤ `max_lado`. Si no caben, baja la densidad
 /// de todos por igual. Devuelve (ancho, alto).
+///
+/// Una malla con mucho ruido da decenas de miles de trozos de una cara, y solo sus márgenes pueden no caber: por eso los de hasta
+/// 4 caras llevan un texel de margen. Si aun así hubiera que bajar la densidad a menos de la octava parte, dobla `max_lado`.
 pub fn encaja(p: &[Vec3], indices: &[u32], trozos: &mut [Trozo], max_lado: usize, margen: usize) -> (usize, usize) {
+    let (mut max_lado, mut vueltas, mut bajada) = (max_lado, 0, 1.0f32);
     const COL: usize = 4;
     if trozos.is_empty() {
         return (16, 16);
     }
     loop {
-        let m = margen as f32;
         // Perfil inferior y superior de cada trozo por columnas de 4 texeles, con margen.
         let perfiles: Vec<Vec<(i32, i32)>> = trozos
             .iter_mut()
             .map(|t| {
+                let m = margen_de(t, margen);
                 t.pos = Vec2::splat(m);
                 let cols = ((t.tam.x * t.densidad + 2.0 * m) as usize) / COL + 1;
                 let mut q = vec![(i32::MAX, i32::MIN); cols];
@@ -295,6 +299,7 @@ pub fn encaja(p: &[Vec3], indices: &[u32], trozos: &mut [Trozo], max_lado: usize
                         horizonte[px + j] = mejor + e.1;
                     }
                 }
+                let m = margen_de(&trozos[i], margen);
                 trozos[i].pos = Vec2::new((px * COL) as f32 + m, mejor as f32 + m);
             }
         }
@@ -304,8 +309,22 @@ pub fn encaja(p: &[Vec3], indices: &[u32], trozos: &mut [Trozo], max_lado: usize
             return (ancho, alto.max(16));
         }
         let k = (max_lado as f32 / alto.max(1) as f32).sqrt().min(max_lado as f32 / ancho_min as f32).min(1.0) * 0.97;
-        trozos.iter_mut().for_each(|t| t.densidad *= k);
+        vueltas += 1;
+        // Si los márgenes pesan más que los trozos, encoger poco a poco no acaba nunca.
+        let k = if vueltas > 6 { k * 0.8 } else { k };
+        bajada *= k;
+        if bajada < 0.125 && max_lado < 16384 {
+            (max_lado, vueltas) = (max_lado * 2, 0);
+            trozos.iter_mut().for_each(|t| t.densidad *= 0.5 * k / bajada);
+            bajada = 0.5;
+        } else {
+            trozos.iter_mut().for_each(|t| t.densidad *= k);
+        }
     }
+}
+
+fn margen_de(t: &Trozo, margen: usize) -> f32 {
+    if t.caras.len() <= 4 { margen.min(1) as f32 } else { margen as f32 }
 }
 
 #[cfg(test)]
@@ -359,5 +378,21 @@ mod tests {
                 });
             }
         }
+    }
+
+    /// Miles de caras sueltas, como las motas de un escaneo con ruido: tiene que acabar y dejarles sitio.
+    #[test]
+    fn caras_sueltas() {
+        let (mut p, mut t) = (Vec::new(), Vec::new());
+        for i in 0..40_000u32 {
+            let o = Vec3::new((i % 200) as f32, (i / 200) as f32, (i * 7 % 13) as f32) * 0.01;
+            p.extend([o, o + Vec3::X * 0.004, o + Vec3::Y * 0.004]);
+            t.extend([3 * i, 3 * i + 1, 3 * i + 2]);
+        }
+        let mut c = trocea(&p, &t);
+        assert_eq!(c.len(), 40_000);
+        c.iter_mut().for_each(|c| c.densidad = 2000.0);
+        let (w, h) = encaja(&p, &t, &mut c, 512, 3);
+        assert!(w <= 2048 && h <= 2048 && c[0].densidad >= 200.0, "{w}×{h}, {}", c[0].densidad);
     }
 }

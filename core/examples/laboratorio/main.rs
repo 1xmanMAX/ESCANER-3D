@@ -223,9 +223,13 @@ struct Fila {
     tri: usize,
 }
 
-/// Menor es mejor. Ver docs/coordinacion/laboratorio.md.
+/// mm que cuesta cada 1 % de superficie doble. Una malla con ruido y varias capas siempre tiene algo cerca de lo medido.
+/// Ajustado con cuatro escenas inventadas y comprobado con otras ocho (docs/coordinacion/laboratorio.md).
+const PESO_DOBLES: f32 = 0.3;
+
+/// Menor es mejor.
 fn nota(f: &Fila) -> f32 {
-    f.l.error
+    f.l.error + PESO_DOBLES * f.f.dobles
 }
 
 const CABECERA: &str = "grabacion,config,nota,falta_mm,sobra_mm,cerca_mm,lejos_mm,bruto_mm,cobertura_pct,sin_comprobar_pct,dobles_pct,rugosidad_mm,bordes_m_por_m2,motas_pct,area_m2,foto,triangulos,ms_por_fotograma";
