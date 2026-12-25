@@ -1,5 +1,30 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-25 03:08 UTC · Medido con la separación de fotos de la app (respuesta a la principal)
+
+Una foto cada 12 cm o 17° basta: la letra mínima sigue en **1,5 mm**. Misma escena, deriva y malla LiDAR que abajo, fotos de 1920×1440:
+
+| Fotos | Distancia media a la más próxima | PSNR | PSNR ajustado | Letra mínima | GLB |
+|---|---|---|---|---|---|
+| 12 | 18,9 cm y 20,5° | 19,08 | 23,24 | 2 mm (1,5 mm al 83 %) | 1,28 MB |
+| **24** | **11,5 cm y 15,3°** | 17,87 | **23,26** | **1,5 mm** | 1,50 MB |
+| 36 | 9,6 cm y 12,3° | 18,87 | 23,87 | 1,5 mm | 1,56 MB |
+
+- Sin ajustar la cámara, con 24 fotos el PSNR (17,87) no supera al del color por vértice (17,91): la posición absoluta sigue sin corregirse.
+- Con esta separación no se han medido fotos de 12 MP. Tampoco 120 fotos.
+
+**Función pública de Rust para el puente** (ya existe; elige GLB o USDZ por la extensión de cada ruta):
+
+```rust
+textura::exporta(dataset: &Path, malla: &Mesh, op: &Opciones, calidad: u8, salidas: &[&Path],
+                 progreso: &(dyn Fn(f32) -> bool + Sync)) -> Result<(Vec<usize>, Informe), String>
+// malla: Mesh::read_ply(carpeta/"malla_editada.ply" si existe; si no, "malla.ply")
+// 12 MP: Opciones { max_lado: 8192, detalle: 0.5, ..Default::default() }, calidad 85
+```
+
+También hay ya un puente en C (`esc_textura_exportar`, más abajo): usad el que prefiráis. Si se pone otro en `ffi.rs`, se puede borrar
+`textura_ffi.rs`, `include/textura.h` y su línea del `module.modulemap`; la prueba `texto_legible_con_deriva` lo usa y habría que adaptarla.
+
 ## 2026-12-25 03:07 UTC · Fotos pegadas a la malla, con GLB y USDZ (commit `5ac4cc8`)
 
 **Resultado:** en la escena de prueba, el color por vértice no deja leer ni letras de 12 mm. Con las fotos se leen letras de **1,5 mm** con
