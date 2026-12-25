@@ -5,6 +5,7 @@ lidar (1,192,256) m · conf (1,192,256) 0/1/2 · tsdf (1,192,256) m · real (boo
 Fuentes: capturas y grabaciones propias de la app, Hypersim (sintético, LiDAR simulado), ARKitScenes (LiDAR de iPad + láser FARO reales) y
 habitaciones procedurales sin descargas, para comprobar que toda la cadena funciona."""
 import json
+import re
 import zlib
 from pathlib import Path
 
@@ -20,8 +21,20 @@ def _resize(img, h, w, nearest=False):
     return cv2.resize(img, (w, h), interpolation=cv2.INTER_NEAREST if nearest else cv2.INTER_AREA)
 
 
+def partes_escrec(root):
+    """Escaneos bajo `root`: {nombre: partes en orden}. `datos-1.escrec`, `datos-2.escrec`… de una carpeta son uno solo."""
+    out = {}
+    for f in Path(root).rglob("*.escrec"):
+        m = re.fullmatch(r"datos-(\d+)", f.stem)
+        out.setdefault(str((f.parent if m else f.with_suffix("")).resolve()), []).append((int(m[1]) if m else 0, f))
+    return {k: [f for _, f in sorted(v)] for k, v in sorted(out.items())}
+
+
 def leer_escrec(path):
-    """Registros (JSON, datos) de una grabación de la app (docs/coordinacion/grabaciones.md). El último puede estar cortado."""
+    """Registros (JSON, datos) de una grabación de la app (docs/coordinacion/grabaciones.md): un fichero o sus partes en
+    orden. El último registro de cada fichero puede estar cortado."""
+    if isinstance(path, (list, tuple)):
+        return [x for p in path for x in leer_escrec(p)]
     raw = Path(path).read_bytes()
     assert raw[:8] == b"ESCREC1\n", f"{path} no es una grabación"
     i, out = 8, []
@@ -47,16 +60,16 @@ class Grabaciones(Dataset):
         self.h, self.w, self.seed, self.train, self.ventana = h, w, seed, train, ventana
         self.cache = Path(cache) if cache else None
         self.files, self.items = [], []
-        for f in sorted(Path(root).rglob("*.escrec")):
+        for name, parts in partes_escrec(root).items():
             lidar, fotos = [], []
-            for j, data in leer_escrec(f):
+            for j, data in leer_escrec(parts):
                 if j["tipo"] in ("lidar", "foto"):
                     c2w = np.array(j["pose"], float).reshape(4, 4).T @ np.diag([1.0, -1, -1, 1])
                     r = c2w[:3, :3].T
                     (lidar if j["tipo"] == "lidar" else fotos).append((j["t"], (r, -r @ c2w[:3, 3], np.array(j["k"], float)), j["w"], j["h"], data))
             if lidar and fotos:
                 self.items += [(len(self.files), i) for i in range(len(fotos))]
-                self.files.append((f, lidar, fotos))
+                self.files.append((name, lidar, fotos))
         assert self.items, f"no hay grabaciones con LiDAR y fotos en {root}"
 
     def __len__(self):
@@ -94,12 +107,12 @@ class Grabaciones(Dataset):
         """Etiqueta (378×504) en la vista de la foto i, y el LiDAR de ese momento llevado a esa vista."""
         import cv2
         from validar_fusion import fuse
-        path, lidar, fotos = self.files[f]
+        name, lidar, fotos = self.files[f]
         t, (r, tr, k), w, h, _ = fotos[i]
         gh, gw = 378, 504
         scale = lambda hh, ww: (r, tr, k * [ww / w, hh / h, ww / w, hh / h])
         z, conf = self._warp(*self._depth(min(lidar, key=lambda x: abs(x[0] - t))), scale(LIDAR_H, LIDAR_W), (LIDAR_H, LIDAR_W))
-        side = self.cache and self.cache / f"{path.stem}_{i:04}_{self.ventana}.npy"
+        side = self.cache and self.cache / f"{Path(name).name}_{zlib.crc32(name.encode()):08x}_{i:04}_{self.ventana}.npy"
         if side and side.exists():
             return np.load(side), z, conf
         # Vistas que miran a lo mismo, repartidas por todo el escaneo.
