@@ -16,7 +16,8 @@ struct LiDARScanView: View {
         .task {
             guard session == nil else { return }
             await Task.yield() // que la pantalla se dibuje antes
-            session = LiDARScanSession(voxelSize: ScanSettings.shared.quality.voxelSize, recordKeyframes: recordKeyframes)
+            // El modo LiDAR también guarda fotos, menos: sin ellas la malla solo tendría un color por vértice.
+            session = LiDARScanSession(voxelSize: ScanSettings.shared.quality.voxelSize, recordKeyframes: true, photos: recordKeyframes ? .dense : .sparse)
         }
     }
 }
@@ -40,7 +41,7 @@ private struct LiDARScanContent: View {
                     stat("Bloques", "\(session.blockCount)")
                     stat("Memoria", String(format: "%.0f MB", session.memoryMB))
                     if session.markerCount > 0 { stat("Marcadores", "\(session.markerCount)") }
-                    if recordKeyframes { stat("Fotos", "\(session.keyframeCount)") }
+                    if session.recordKeyframes { stat("Fotos", "\(session.keyframeCount)") }
                 }
                 .padding(10)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))

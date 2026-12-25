@@ -10,6 +10,9 @@ rustc-hash = "2.1.5"
 # Detector AprilTag en Rust puro (Apache-2.0, proyecto Kornia).
 kornia-apriltag = "0.2"
 kornia-image = "0.2"
+# Texturas: leer y escribir JPEG (MIT/Apache-2.0 las dos).
+zune-jpeg = "0.5"
+jpeg-encoder = "0.7"
 
 # Fase 2: entrenamiento de Gaussian Splatting con Brush (Rust + wgpu → Metal en iOS).
 # Fijado a un commit concreto: Brush sigue la rama main de burn, que cambia a menudo.

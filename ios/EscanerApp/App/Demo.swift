@@ -1,4 +1,5 @@
 #if DEBUG
+import CoreImage
 import EscanerCore
 import SwiftUI
 import simd
@@ -7,7 +8,7 @@ import simd
 /// integración continua en el simulador (sin cámara ni LiDAR): `-demo <pantalla>`.
 enum Demo {
     static let screens = ["inicio", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
-                          "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad"]
+                          "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura"]
 
     static var screen: String? {
         let a = ProcessInfo.processInfo.arguments
@@ -15,49 +16,61 @@ enum Demo {
         return a[i + 1]
     }
 
-    /// Mesa con dos cajas en un suelo de 3×3 m, vista desde alrededor; pasa por el mismo núcleo que un escaneo.
-    static func scan(offset: Float = 0) -> RustScanner {
-        let scanner = RustScanner(voxelSize: 0.015)!
+    /// Mesa con dos cajas en un suelo de 3×3 m, vista `i` de `n` alrededor.
+    static func view(_ i: Int, of n: Int, w: Int, h: Int, offset: Float) -> (depth: [Float], color: [UInt8], k: EscIntrinsics, pose: simd_float4x4) {
         let boxes: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)] = [
             ([-0.6, 0.70, -0.4], [0.6, 0.74, 0.4], [150, 100, 60]), ([-0.55, 0, -0.35], [-0.49, 0.70, -0.29], [120, 80, 50]),
             ([0.49, 0, -0.35], [0.55, 0.70, -0.29], [120, 80, 50]), ([-0.55, 0, 0.29], [-0.49, 0.70, 0.35], [120, 80, 50]),
             ([0.49, 0, 0.29], [0.55, 0.70, 0.35], [120, 80, 50]), ([-0.35, 0.74, -0.15], [-0.05, 0.99, 0.10], [200, 60, 50]),
             ([0.15, 0.74, -0.05], [0.35, 1.14, 0.15], [50, 110, 200]),
         ]
-        let (w, h) = (160, 120)
-        let k = EscIntrinsics(fx: 120, fy: 120, cx: 80, cy: 60)
-        for i in 0..<24 {
-            let a = Float(i) / 24 * 2 * .pi
-            let eye = SIMD3<Float>(cos(a) * 1.7 + offset, i % 2 == 0 ? 1.6 : 0.9, sin(a) * 1.7)
-            let z = simd_normalize(SIMD3<Float>(offset, 0.55, 0) - eye), x = simd_normalize(simd_cross(SIMD3(0, -1, 0), z)), y = simd_cross(z, x)
-            var depth = [Float](repeating: 0, count: w * h), color = [UInt8](repeating: 255, count: w * h * 4)
-            for p in 0..<w * h {
-                let ray = SIMD3<Float>((Float(p % w) + 0.5 - k.cx) / k.fx, (Float(p / w) + 0.5 - k.cy) / k.fy, 1)
-                let d = x * ray.x + y * ray.y + z * ray.z
-                var t = d.y < 0 ? -eye.y / d.y : Float.infinity
-                var c = SIMD3<Float>.zero
-                if t.isFinite {
-                    let q = eye + d * t
-                    if abs(q.x) > 1.5 || abs(q.z) > 1.5 {
-                        t = .infinity
-                    } else {
-                        c = (Int(floor(q.x * 3)) + Int(floor(q.z * 3))) % 2 == 0 ? [205, 200, 190] : [170, 165, 155]
-                    }
+        let f = Float(w) * 0.75
+        let k = EscIntrinsics(fx: f, fy: f, cx: Float(w) / 2, cy: Float(h) / 2)
+        let a = Float(i) / Float(n) * 2 * .pi
+        let eye = SIMD3<Float>(cos(a) * 1.7 + offset, i % 4 < 2 ? 1.6 : 0.9, sin(a) * 1.7)
+        let z = simd_normalize(SIMD3<Float>(offset, 0.55, 0) - eye), x = simd_normalize(simd_cross(SIMD3(0, -1, 0), z)), y = simd_cross(z, x)
+        var depth = [Float](repeating: 0, count: w * h), color = [UInt8](repeating: 255, count: w * h * 4)
+        for p in 0..<w * h {
+            let ray = SIMD3<Float>((Float(p % w) + 0.5 - k.cx) / k.fx, (Float(p / w) + 0.5 - k.cy) / k.fy, 1)
+            let d = x * ray.x + y * ray.y + z * ray.z
+            var t = d.y < 0 ? -eye.y / d.y : Float.infinity
+            var c = SIMD3<Float>.zero
+            if t.isFinite {
+                let q = eye + d * t
+                if abs(q.x) > 1.5 || abs(q.z) > 1.5 {
+                    t = .infinity
+                } else {
+                    c = (Int(floor(q.x * 3)) + Int(floor(q.z * 3))) % 2 == 0 ? [205, 200, 190] : [170, 165, 155]
                 }
-                for (lo, hi, col) in boxes {
-                    let t0 = (lo - eye) / d, t1 = (hi - eye) / d
-                    let near = simd_min(t0, t1).max(), far = simd_max(t0, t1).min()
-                    if near < far, near > 0, near < t { t = near; c = col }
-                }
-                if t.isFinite { depth[p] = t }
-                color[p * 4] = UInt8(c.z); color[p * 4 + 1] = UInt8(c.y); color[p * 4 + 2] = UInt8(c.x)
             }
-            depth.withUnsafeBufferPointer { db in color.withUnsafeBufferPointer { cb in
+            for (lo, hi, col) in boxes {
+                let t0 = (lo - eye) / d, t1 = (hi - eye) / d
+                let near = simd_min(t0, t1).max(), far = simd_max(t0, t1).min()
+                if near < far, near > 0, near < t {
+                    t = near
+                    // Rayas de 1 cm: solo se ven si las fotos llegan a la malla.
+                    let q = eye + d * t
+                    c = Int(floor((q.x + q.y + q.z) * 50)) % 2 == 0 ? col : col * 0.6
+                }
+            }
+            if t.isFinite { depth[p] = t }
+            color[p * 4] = UInt8(c.z); color[p * 4 + 1] = UInt8(c.y); color[p * 4 + 2] = UInt8(c.x)
+        }
+        return (depth, color, k, simd_float4x4(columns: (SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(eye, 1))))
+    }
+
+    /// Escaneo de esa escena por el mismo núcleo que uno real.
+    static func scan(offset: Float = 0) -> RustScanner {
+        let scanner = RustScanner(voxelSize: 0.015)!
+        let (w, h) = (160, 120)
+        for i in 0..<24 {
+            let v = view(i, of: 24, w: w, h: h, offset: offset)
+            v.depth.withUnsafeBufferPointer { db in v.color.withUnsafeBufferPointer { cb in
                 var f = EscDepthFrame()
                 f.depth = db.baseAddress
                 (f.width, f.height, f.depth_stride) = (UInt32(w), UInt32(h), UInt32(w * 4))
-                f.intrinsics = k
-                Pose.setCamToWorld(&f, simd_float4x4(columns: (SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(eye, 1))))
+                f.intrinsics = v.k
+                Pose.setCamToWorld(&f, v.pose)
                 (f.color.format, f.color.width, f.color.height) = (UInt32(ESC_COLOR_BGRA8), UInt32(w), UInt32(h))
                 f.color.plane0 = cb.baseAddress
                 f.color.plane0_stride = UInt32(w * 4)
@@ -65,6 +78,27 @@ enum Demo {
             } }
         }
         return scanner
+    }
+
+    /// Fotos de la misma escena, escritas como las del escáner (JPEG de iOS + poses COLMAP). Prueba el camino de la textura.
+    static func photos(_ dataset: URL) {
+        let (w, h, n) = (320, 240, 12), ci = CIContext()
+        let images = dataset.appending(path: "images", directoryHint: .isDirectory), sparse = dataset.appending(path: "sparse/0", directoryHint: .isDirectory)
+        for d in [images, sparse] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        var cameras = "", poses = ""
+        for i in 0..<n {
+            let v = view(i * 2, of: n * 2, w: w, h: h, offset: 0), name = String(format: "%05d.jpg", i)
+            let bytes = Data(v.color)
+            let image = CIImage(bitmapData: bytes, bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .BGRA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            try? ci.writeJPEGRepresentation(of: image, to: images.appending(path: name), colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92])
+            let m = v.pose.inverse, q = simd_quatf(simd_float3x3(SIMD3(m.columns.0.x, m.columns.0.y, m.columns.0.z), SIMD3(m.columns.1.x, m.columns.1.y, m.columns.1.z), SIMD3(m.columns.2.x, m.columns.2.y, m.columns.2.z)))
+            let t = m.columns.3
+            cameras += "\(i + 1) PINHOLE \(w) \(h) \(v.k.fx) \(v.k.fy) \(v.k.cx) \(v.k.cy)\n"
+            poses += "\(i + 1) \(q.real) \(q.imag.x) \(q.imag.y) \(q.imag.z) \(t.x) \(t.y) \(t.z) \(i + 1) \(name)\n\n"
+        }
+        try? cameras.write(to: sparse.appending(path: "cameras.txt"), atomically: true, encoding: .utf8)
+        try? poses.write(to: sparse.appending(path: "images.txt"), atomically: true, encoding: .utf8)
     }
 
     /// Escaneo guardado como si la app se hubiera cerrado a medias: solo el volumen.
@@ -116,6 +150,7 @@ struct DemoView: View {
             let url = Demo.folder()
             if screen == "escaneos" { folder = url; return }
             // Por el mismo camino que «Recuperar escaneo interrumpido».
+            if screen == "textura" { Demo.photos(url.appending(path: "dataset")) }
             mesh = ScanFolder(url: url).loadMesh()
             if ["proyecto", "proyectos", "conjunto"].contains(screen) { project = ProjectController(Demo.project()) }
             if screen == "conjunto" { mesh = await project?.mergedMesh() }
@@ -135,6 +170,7 @@ struct DemoView: View {
             case "proyectos": ProjectListView()
             case "ajustes_ia": AISettingsView()
             case "comprobar": LiDARCheckView()
+            case "rapido": QuickScanView()
             case "lidar": LiDARScanView(recordKeyframes: false)
             case "hibrido": LiDARScanView(recordKeyframes: true)
             case "velocidad": SpeedTestView()

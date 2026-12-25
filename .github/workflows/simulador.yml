@@ -1,6 +1,7 @@
 name: Simulador
 on:
   push:
+    branches: [claude/admiring-babbage-4kjctf] # las demás ramas solo pasan CI: macOS admite pocos a la vez
     paths: ["ios/**", "core/src/**", "core/include/**", "scripts/**", ".github/workflows/simulador.yml"]
   workflow_dispatch:
 permissions:

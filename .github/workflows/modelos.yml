@@ -1,6 +1,7 @@
 name: Modelos Core ML
 on:
   push:
+    branches: [claude/admiring-babbage-4kjctf] # las demás ramas solo pasan CI: macOS admite pocos a la vez
     paths: ["ml/build_models.sh", "ml/comprobar_coreml.py", "ml/promptda/**", "ml/mobilesam/**", ".github/workflows/modelos.yml"]
   workflow_dispatch:
 permissions:

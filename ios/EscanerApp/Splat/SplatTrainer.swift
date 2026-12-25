@@ -5,10 +5,12 @@ import Foundation
 @MainActor @Observable
 final class SplatTrainer {
     enum Preset: UInt32, CaseIterable, Identifiable {
-        case preview = 0, standard = 1, high = 2, maximum = 3
+        case preview = 0, standard = 1, high = 2, maximum = 3, quick = 100
         var id: UInt32 { rawValue }
+        static var allCases: [Preset] { [.preview, .standard, .high, .maximum] }
         var label: String {
             switch self {
+            case .quick: "Rápido"
             case .preview: "Vista previa (3k pasos, ~minutos)"
             case .standard: "Estándar (7k pasos)"
             case .high: "Alta (15k pasos)"
@@ -66,8 +68,8 @@ final class SplatTrainer {
             let code: Int32 = dataset.path.withCString { ds in
                 exports.path.withCString { ex in tsdf.path.withCString { ts in
                     var opts = EscSplatTrainOptions(
-                        preset: preset.rawValue, total_steps: 0, max_resolution: 0, max_splats: 0,
-                        sh_degree: UInt32.max, export_every: 0, export_dir: ex,
+                        preset: preset == .quick ? 0 : preset.rawValue, total_steps: preset == .quick ? 1500 : 0, max_resolution: 0, max_splats: 0,
+                        sh_degree: UInt32.max, export_every: preset == .quick ? 250 : 0, export_dir: ex,
                         surface_tsdf: hasTSDF ? ts : nil)
                     return esc_splat_train(ds, &opts, { p, user in
                         guard let user else { return }
@@ -110,6 +112,16 @@ final class SplatTrainer {
     }
 
     func cancel() { esc_splat_cancel() }
+
+    /// Último resultado parcial ya escrito del todo, para enseñarlo mientras entrena.
+    nonisolated static func latestPartial(_ scanFolder: URL) -> URL? {
+        let dir = scanFolder.appending(path: "splat_entrenamiento")
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return files.filter { $0.pathExtension == "ply" }
+            .compactMap { u in (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).map { (u, $0) } }
+            .filter { Date().timeIntervalSince($0.1) > 1.5 }
+            .max { $0.1 < $1.1 }?.0
+    }
 }
 
 /// Puente del callback C (sin capturas) a un closure Swift.

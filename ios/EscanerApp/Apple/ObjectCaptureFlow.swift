@@ -61,6 +61,8 @@ struct ObjectCaptureFlowView: View {
                         Button("Terminar") { s.finish() }.buttonStyle(.borderedProminent)
                     } else {
                         Text("\(s.numberOfShotsTaken) fotos").monospacedDigit()
+                        // No hace falta la vuelta completa: con menos, el modelo sale solo por el lado visto.
+                        if s.numberOfShotsTaken >= 20 { Button("Terminar ya") { s.finish() }.buttonStyle(.bordered) }
                     }
                 case .completed:
                     ProgressView().task { await reconstruct() }
