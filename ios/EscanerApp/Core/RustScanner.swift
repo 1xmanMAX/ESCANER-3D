@@ -29,7 +29,25 @@ final class RustScanner {
         self.voxelSize = voxelSize
     }
 
-    deinit { esc_scanner_free(handle) }
+    deinit {
+        esc_scanner_free(handle)
+        esc_refiner_free(refiner)
+    }
+
+    /// Corrige la pose de cada fotograma contra lo ya escaneado (nil = se funde con la de ARKit).
+    private var refiner: OpaquePointer?
+    /// Pose en el modelo = `correction` · pose de ARKit. Todo lo que use poses junto a la malla (fotos, marcadores) la necesita.
+    private(set) var correction = matrix_identity_float4x4
+
+    func refinePoses() { if refiner == nil { refiner = esc_refiner_new() } }
+
+    private func fuse(lidar: UnsafePointer<EscDepthFrame>, enhanced: UnsafePointer<EscDepthFrame>?) -> Int64 {
+        guard let refiner else { return esc_scanner_integrate(handle, enhanced ?? lidar) }
+        var c = [Float](repeating: 0, count: 16)
+        let n = esc_refiner_integrate(refiner, handle, lidar, enhanced, Float(ScanSettings.shared.lidarOffset), &c, nil)
+        if n >= 0 { correction = simd_float4x4(SIMD4(c[0...3]), SIMD4(c[4...7]), SIMD4(c[8...11]), SIMD4(c[12...15])) }
+        return n
+    }
 
     /// Guarda el TSDF (persistencia de secciones).
     func save(to url: URL) throws {
@@ -47,7 +65,15 @@ final class RustScanner {
     /// Objeto rodeado de cerca, o espacio (por defecto). Antes de empezar a fundir.
     func setObjectMode(_ on: Bool) { esc_scanner_set_object_mode(handle, on ? 1 : 0) }
 
-    func reset() { esc_scanner_reset(handle) }
+    func reset() {
+        esc_scanner_reset(handle)
+        forgetCorrection()
+    }
+    /// ARKit ha cambiado de marco (relocalización).
+    func forgetCorrection() {
+        if let refiner { esc_refiner_reset(refiner) }
+        correction = matrix_identity_float4x4
+    }
     var blockCount: UInt64 { esc_scanner_block_count(handle) }
     var memoryBytes: UInt64 { esc_scanner_memory_bytes(handle) }
 
@@ -69,12 +95,15 @@ final class RustScanner {
             Pose.setCamToWorld(&f, Pose.arkitToOpenCV(frame.camera.transform))
             setColor(&f, image)
             esc_scanner_set_depth_offset(handle, ScanSettings.shared.aiFollowsLidar ? 0 : Float(ScanSettings.shared.aiOffset))
-            guard let conf = enhanced.confidence else { return esc_scanner_integrate(handle, &f) }
+            // La pose se corrige con el LiDAR; se funde la profundidad de la red.
+            guard let conf = enhanced.confidence else {
+                return withLidar(frame, .medium) { [f] lidar in withUnsafePointer(to: f) { fuse(lidar: lidar, enhanced: $0) } } ?? esc_scanner_integrate(handle, &f)
+            }
             return conf.withUnsafeBufferPointer { c in
                 f.confidence = c.baseAddress
                 f.confidence_stride = UInt32(enhanced.width)
                 f.min_confidence = 1
-                return esc_scanner_integrate(handle, &f)
+                return withLidar(frame, .medium) { [f] lidar in withUnsafePointer(to: f) { fuse(lidar: lidar, enhanced: $0) } } ?? esc_scanner_integrate(handle, &f)
             }
         }
     }
@@ -93,7 +122,12 @@ final class RustScanner {
     /// Integra un ARFrame con profundidad LiDAR. Devuelve bloques actualizados.
     @discardableResult
     func integrate(_ frame: ARFrame, minConfidence: ARConfidenceLevel = .medium) -> Int64 {
-        guard let depthData = frame.sceneDepth ?? frame.smoothedSceneDepth else { return 0 }
+        esc_scanner_set_depth_offset(handle, Float(ScanSettings.shared.lidarOffset))
+        return withLidar(frame, minConfidence) { fuse(lidar: $0, enhanced: nil) } ?? 0
+    }
+
+    private func withLidar(_ frame: ARFrame, _ minConfidence: ARConfidenceLevel, _ body: (UnsafePointer<EscDepthFrame>) -> Int64) -> Int64? {
+        guard let depthData = frame.sceneDepth ?? frame.smoothedSceneDepth else { return nil }
         let depth = depthData.depthMap
         let image = frame.capturedImage
         let conf = depthData.confidenceMap
@@ -125,8 +159,7 @@ final class RustScanner {
         Pose.setCamToWorld(&f, Pose.arkitToOpenCV(frame.camera.transform))
 
         setColor(&f, image)
-        esc_scanner_set_depth_offset(handle, Float(ScanSettings.shared.lidarOffset))
-        return esc_scanner_integrate(handle, &f)
+        return withUnsafePointer(to: f, body)
     }
 
     /// Segundos por fotograma de 1008×756 al fusionar una pared a 1,5 m con vóxel de 5 mm. Bloqueante.

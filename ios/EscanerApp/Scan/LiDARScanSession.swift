@@ -50,7 +50,13 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     private(set) var advice = ""
     /// Por qué se paró solo el escaneo (falta memoria, error de cámara).
     private(set) var stopReason: String?
-    @ObservationIgnored private var finished = false
+    private(set) var finished = false
+    /// Mapa del sitio al terminar, para poder añadir datos después.
+    private var resumeMap: ARWorldMap?
+    var canResume: Bool { finished && resumeMap != nil }
+    /// Volver a empezar ARKit desde `worldMap` aunque ya haya fotogramas.
+    @ObservationIgnored private var restart = false
+    @ObservationIgnored private let objectMode: Bool
     // Movimiento entre fotogramas seguidos, se fundan o no. Hilo principal.
     @ObservationIgnored private var previous: (pose: simd_float4x4, time: TimeInterval)?
     @ObservationIgnored private var holdUntil: TimeInterval = 0
@@ -71,12 +77,15 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         self.recordKeyframes = recordKeyframes
         self.photos = photos
         self.voxelSize = voxelSize
+        objectMode = object
         self.worldMap = worldMap
         relocalized = worldMap == nil
         // Un objeto se rodea de cerca: fundir el fondo a 5 mm llenaría la memoria.
         scanner = RustScanner(voxelSize: voxelSize, maxDepth: object ? 1.5 : 4)
         super.init()
         scanner?.setObjectMode(object)
+        // Con las pocas fotos del escaneo rápido no compensa (docs/coordinacion/precision.md).
+        if photos != .quick, ScanSettings.shared.refinePoses { scanner?.refinePoses() }
         if object { try? Data("Modo objeto\n".utf8).write(to: self.folder.appending(path: "objeto.txt")) }
         if ScanSettings.shared.recordData, folder == nil {
             recording = ScanRecording(folder: self.folder, mode: "\(photos)", voxel: voxelSize, object: object, ai: ScanSettings.shared.aiDepth && photos != .quick)
@@ -130,7 +139,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             config.sceneReconstruction = .mesh
         }
         config.environmentTexturing = .none
-        let firstRun = !isScanning && framesIntegrated == 0
+        let firstRun = restart || (!isScanning && framesIntegrated == 0)
+        restart = false
         if firstRun, let worldMap { config.initialWorldMap = worldMap }
         arSession.run(config, options: firstRun ? [.resetTracking, .removeExistingAnchors] : [])
         if firstRun { CameraLock.unlock(); exposureLocked = false }
@@ -178,7 +188,10 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         let turn = 2 * acos(min(1, abs(simd_dot(simd_quatf(pose).vector, simd_quatf(p.pose).vector)))) / dt
         let speed = simd_distance(pose.columns.3, p.pose.columns.3) / dt
         // 3 m/s no los da una mano: es ARKit corrigiendo su mapa de golpe.
-        if speed > 3 { holdUntil = t + 0.5 }
+        if speed > 3 {
+            holdUntil = t + 0.5
+            queue.async { [weak self] in self?.scanner?.forgetCorrection() }
+        }
         return (turn, t >= holdUntil && turn < 1.5 && speed < 1)
     }
 
@@ -271,7 +284,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             }
             self.cost.fusion += CACurrentMediaTime() - t0
             self.cost.count += 1
-            let found = self.markers.observe(frame).map { _ in self.markers.solve().count }
+            let found = self.markers.observe(frame, correction: scanner.correction).map { _ in self.markers.solve().count }
             var added = false
             if let rec = self.recorder, !self.highResPending, rec.shouldCapture(frame, speed: turn) {
                 self.recording?.photo(frame)
@@ -279,7 +292,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                     self.highResPending = true
                     DispatchQueue.main.async { self.captureHighRes(fallback: frame) }
                 } else {
-                    added = rec.add(frame)
+                    added = rec.add(frame, correction: scanner.correction)
                 }
             }
             self.autosave(scanner)
@@ -321,7 +334,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             guard let self else { return }
             let frame = hr ?? fallback
             self.queue.async {
-                let added = self.recorder?.add(frame) ?? false
+                let added = self.recorder?.add(frame, correction: self.scanner?.correction ?? matrix_identity_float4x4) ?? false
                 self.highResPending = false
                 if added { DispatchQueue.main.async { self.keyframeCount += 1 } }
             }
@@ -409,8 +422,12 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     /// Extrae la malla final, la guarda en la carpeta del escaneo y la devuelve.
     @MainActor func finish(smoothIterations: UInt32 = 3) async -> (ScanMesh?, URL) {
         let appleMesh = arSession.currentFrame?.anchors.compactMap { $0 as? ARMeshAnchor } ?? []
+        if mappingStatus == .mapped || mappingStatus == .extending {
+            resumeMap = await withCheckedContinuation { cont in arSession.getCurrentWorldMap { map, _ in cont.resume(returning: map) } }
+        }
         finished = true
         stop()
+        let keep = memoryMB < 300 // para seguir añadiendo sin releerlo del disco
         if !appleMesh.isEmpty {
             try? AppleMeshExporter.export(anchors: appleMesh, to: folder.appending(path: "malla_arkit_clasificada.obj"))
         }
@@ -420,9 +437,29 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 // Liberar ya el volumen: lo que viene después (fotos, splats) necesita la memoria.
                 recording?.finish(aiMilliseconds: cost.ai / Double(max(cost.aiCount, 1)) * 1000,
                                   fusionMilliseconds: (cost.fusion - cost.ai) / Double(max(cost.count, 1)) * 1000)
-                (scanner, recorder, enhancer, recording) = (nil, nil, nil, nil)
+                if !keep { scanner = nil }
+                (enhancer, recording) = (nil, nil)
                 cont.resume(returning: (mesh, folder))
             }
         }
+    }
+
+    /// Tras terminar: seguir sobre el mismo escaneo. ARKit tiene que reconocer antes el sitio; hasta entonces no se funde nada.
+    @MainActor func resume() {
+        guard canResume else { return }
+        (worldMap, relocalized, restart, finished) = (resumeMap, false, true, false)
+        // Lo hecho con la malla anterior ya no vale. El splat se conserva: cuesta minutos y se puede volver a entrenar.
+        for f in ["modelo_fotos.usdz", "modelo_fotos.glb", "modelo.usdz", "malla_editada.ply"] {
+            try? FileManager.default.removeItem(at: folder.appending(path: f))
+        }
+        queue.async { [self] in
+            if scanner == nil {
+                scanner = RustScanner.load(folder.appending(path: "tsdf.bin"), voxelSize: voxelSize)
+                scanner?.setObjectMode(objectMode)
+                if photos != .quick, ScanSettings.shared.refinePoses { scanner?.refinePoses() }
+            }
+            scanner?.forgetCorrection()
+        }
+        start()
     }
 }

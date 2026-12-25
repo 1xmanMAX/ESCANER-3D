@@ -31,14 +31,14 @@ final class MarkerTracker {
 
     /// Procesa como mucho 4 imágenes por segundo. Devuelve cuántos marcadores hay a la vista.
     @discardableResult
-    func observe(_ frame: ARFrame) -> Int? {
+    func observe(_ frame: ARFrame, correction: simd_float4x4 = matrix_identity_float4x4) -> Int? {
         guard frame.timestamp - last > 0.25 else { return nil }
         last = frame.timestamp
         let image = frame.capturedImage
         CVPixelBufferLockBaseAddress(image, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
         guard let luma = CVPixelBufferGetBaseAddressOfPlane(image, 0) else { return nil }
-        let pose = Pose.arkitToOpenCV(frame.camera.transform).columnMajor
+        let pose = Pose.arkitToOpenCV(correction * frame.camera.transform).columnMajor
         return Int(esc_markers_observe(handle, luma.assumingMemoryBound(to: UInt8.self),
                                        UInt32(CVPixelBufferGetWidthOfPlane(image, 0)), UInt32(CVPixelBufferGetHeightOfPlane(image, 0)),
                                        UInt32(CVPixelBufferGetBytesPerRowOfPlane(image, 0)),

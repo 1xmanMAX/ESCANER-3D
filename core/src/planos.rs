@@ -2,12 +2,12 @@
 //! ajustado y afila el canto donde se cortan dos planos (el TSDF lo deja romo en uno o dos vóxeles).
 //!
 //! Crecimiento de regiones sobre la malla (posición y normal) con reajuste del plano. Una esfera o un cilindro también dan
-//! zonas que caben en la tolerancia; se reconocen porque su separación al plano es una curva de segundo grado casi perfecta y
-//! la superficie sigue más allá sin doblarse. El error del LiDAR en un plano, en cambio, ondula.
+//! zonas que caben en la tolerancia; se reconocen porque la normal gira a ritmo constante de lado a lado, o porque la separación
+//! al plano es una curva de segundo grado y la superficie sigue más allá sin doblarse. El error del LiDAR en un plano, en cambio, ondula.
 
 use crate::linalg::symmetric_eigen3;
 use crate::mesh::Mesh;
-use glam::{DVec3, Mat3, Vec3};
+use glam::{DVec3, Mat2, Mat3, Vec2, Vec3};
 use rayon::prelude::*;
 use std::collections::VecDeque;
 
@@ -15,6 +15,9 @@ const NADA: u32 = u32::MAX;
 /// Parte de la separación al plano que explica una forma de segundo grado. Medido: 0,77 o más en esferas y cilindros de 8 cm a
 /// 4 m de radio con ruido; 0,56 o menos en planos escaneados.
 const MAX_CURVA: f64 = 0.67;
+/// Giro de la normal de lado a lado de la zona, en partes del giro admitido. En lo curvo llega a 1–1,9 veces (12–23° con los 12
+/// por defecto) aunque el ruido tape la curva; en mesas, pantallas y caras de caja de 10 cm o más, 0,87 como mucho.
+const MAX_GIRO: f32 = 0.93;
 /// Fracción del contorno en la que la superficie sigue lisa fuera de la zona.
 const MAX_CONTORNO_LISO: f32 = 0.35;
 
@@ -139,6 +142,8 @@ struct Contexto<'a> {
     arista: f32,
     tol: f32,
     cos: f32,
+    /// Grados.
+    angulo: f32,
     lado: f32,
 }
 
@@ -181,6 +186,7 @@ fn contexto<'a>(mesh: &Mesh, pos: &'a [Vec3], p: ParamsPlanos) -> Contexto<'a> {
         pos, nor, area, vec, arista,
         tol: o(p.tolerancia, (0.6 * arista).max(0.004)),
         cos: o(p.angulo, 12.0).to_radians().cos(),
+        angulo: o(p.angulo, 12.0),
         lado: o(p.lado_minimo, (6.0 * arista).max(0.04)),
     }
 }
@@ -228,10 +234,13 @@ fn detectar_en(c: &Contexto) -> (Vec<Plano>, Vec<u32>) {
             if !r.grande(c) {
                 continue;
             }
-            // Curvo si una forma de segundo grado explica la separación, salvo que la zona acabe en cantos. Y una tira
-            // estrecha que sigue lisa por casi todos lados es un trozo del redondeo junto a un canto.
+            // Curvo si la normal gira de lado a lado, o si una forma de segundo grado explica la separación y la zona no acaba
+            // en cantos. Y una tira estrecha que sigue lisa por casi todos lados es un trozo del redondeo junto a un canto.
             let (r2, liso) = (curvatura(c, &r.dentro, &r.plano), contorno_liso(c, &r.dentro, &visto, &r.plano));
-            if r2 > MAX_CURVA && liso > MAX_CONTORNO_LISO || liso > 0.7 && r.lados.0 < 2.5 * c.lado {
+            let (gira, ritmo) = giro(c, &r.dentro, &r.plano);
+            // Dos indicios a medias valen por uno claro.
+            let curva = r2 > MAX_CURVA || r2 > 0.4 && gira > 0.5 * c.angulo;
+            if gira > MAX_GIRO * c.angulo && ritmo > 0.35 || curva && liso > MAX_CONTORNO_LISO || liso > 0.7 && r.lados.0 < 2.5 * c.lado {
                 continue;
             }
             for &i in &r.dentro {
@@ -346,6 +355,47 @@ fn curvatura(c: &Contexto, dentro: &[u32], pl: &Plano) -> f64 {
     }
     let explicado: f64 = (0..6).map(|i| b[i] / a[i][i] * rhs[i]).sum();
     (explicado / total.max(1e-30)).clamp(0.0, 1.0)
+}
+
+/// Cuánto gira la normal de un lado a otro de la zona (grados), en la dirección en que más gira, y qué parte de la variación
+/// de las normales explica ese giro (0–1). En un trozo de cilindro la normal gira a ritmo constante aunque el ruido tape la
+/// curva en las posiciones; en un plano ondula sin ir a ningún lado.
+fn giro(c: &Contexto, dentro: &[u32], pl: &Plano) -> (f32, f32) {
+    let (u, v) = pl.normal.any_orthonormal_pair();
+    let o = c.pos[dentro[0] as usize];
+    let dato = |i: u32| {
+        let (p, n) = (c.pos[i as usize] - o, c.nor[i as usize]);
+        (Vec2::new(p.dot(u), p.dot(v)), Vec2::new(n.dot(u), n.dot(v)), c.area[i as usize])
+    };
+    let (mut w, mut mx, mut mn) = (0.0, Vec2::ZERO, Vec2::ZERO);
+    for &i in dentro {
+        let (x, n, a) = dato(i);
+        w += a;
+        mx += x * a;
+        mn += n * a;
+    }
+    (mx, mn) = (mx / w, mn / w);
+    // xx = covarianza de posiciones; nx = de normales con posiciones.
+    let (mut xx, mut nx, mut nn) = (Mat2::ZERO, Mat2::ZERO, Mat2::ZERO);
+    for &i in dentro {
+        let (x, n, a) = dato(i);
+        let (x, n) = (x - mx, n - mn);
+        let k = a / w;
+        xx += Mat2::from_cols(x * x.x, x * x.y) * k;
+        nx += Mat2::from_cols(n * x.x, n * x.y) * k;
+        nn += Mat2::from_cols(n * n.x, n * n.y) * k;
+    }
+    if xx.determinant() <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let s = nx * xx.inverse();
+    let (a, b, d) = (s.x_axis.x, 0.5 * (s.x_axis.y + s.y_axis.x), s.y_axis.y);
+    // Direcciones principales de la curvatura.
+    let ang = 0.5 * (2.0 * b).atan2(a - d);
+    [Vec2::from_angle(ang), Vec2::from_angle(ang + std::f32::consts::FRAC_PI_2)].map(|e| {
+        let (k, var) = (e.dot(Mat2::from_cols(Vec2::new(a, b), Vec2::new(b, d)) * e), e.dot(xx * e));
+        ((k.abs() * (12.0 * var).sqrt()).to_degrees(), k * k * var / e.dot(nn * e).max(1e-12))
+    }).into_iter().max_by(|x, y| x.0.total_cmp(&y.0)).unwrap()
 }
 
 /// Fracción del contorno en la que la superficie sigue fuera de la zona sin doblarse. Se mira unas aristas más allá, porque

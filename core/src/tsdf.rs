@@ -27,6 +27,8 @@ pub struct Block {
     color_weight: [u8; BLOCK_VOXELS],
     /// Desde qué distancia se ha visto mejor cada vóxel de la banda, en pasos de 2 cm (0 = sin dato). No se guarda en disco.
     near: [u8; BLOCK_VOXELS],
+    /// Hacia dónde mira la superficie de la que habla cada vóxel de la banda (`face_code`; 0 = sin dato). No se guarda en disco.
+    face: [u8; BLOCK_VOXELS],
 }
 
 pub(crate) const WEIGHT_SCALE: f32 = 256.0;
@@ -41,6 +43,7 @@ impl Block {
             color: [0; BLOCK_VOXELS],
             color_weight: [0; BLOCK_VOXELS],
             near: [0; BLOCK_VOXELS],
+            face: [0; BLOCK_VOXELS],
         })
     }
     #[inline]
@@ -55,6 +58,11 @@ impl Block {
     pub fn color(&self, i: usize) -> [f32; 3] {
         let c = self.color[i];
         [c & 1023, (c >> 10) & 1023, (c >> 20) & 1023].map(|v| v as f32 / COLOR_SCALE)
+    }
+    /// Desde qué distancia se ha visto mejor el vóxel (m). `None` si no se ha apuntado.
+    #[inline]
+    pub fn nearest(&self, i: usize) -> Option<f32> {
+        (self.near[i] > 0).then(|| self.near[i] as f32 * 0.02)
     }
     /// Media ponderada de la distancia con una observación nueva.
     #[inline]
@@ -116,22 +124,27 @@ pub struct FusionOptions {
     /// Quitar del LiDAR los «píxeles voladores»: en un borde, su interpolación da profundidades a medio camino entre el
     /// objeto y el fondo. Solo a la resolución del sensor (ancho ≤ 320); la red no los hace así.
     pub drop_flying: bool,
-    /// Para objetos: lo que hay detrás de la superficie pierde peso hasta 0 a media truncación. Sin esto, en una pared fina
-    /// (un balde) lo visto por fuera y por dentro se anulan. En habitaciones quita cobertura (docs/coordinacion/precision.md).
-    pub thin_walls: bool,
-    /// Para objetos: una pasada bastante más cercana sustituye a la lejana, y una lejana apenas toca lo ya visto de cerca.
-    pub nearer_wins: bool,
+    /// Para objetos: no promediar las dos caras de una pared fina (un balde), que se anulan. Cada vóxel es de una cara; lo visto desde el lado contrario solo
+    /// se lo queda si lo ve más de estos vóxeles más afuera (0 = no se miran las caras). Con poco margen, una pared más
+    /// fina que un vóxel se agujerea; con mucho, engorda hacia ese lado.
+    pub two_sided: f32,
+    /// Para objetos: una pasada a menos de `nearer` veces la distancia anterior sustituye a la lejana, y una lejana apenas toca lo
+    /// ya visto de cerca (0 = no).
+    pub nearer: f32,
+    /// Fotogramas que conserva lo lejano al llegar la pasada cercana, y exponente con el que cede una lejana.
+    pub nearer_keep: f32,
+    pub nearer_power: f32,
 }
 
 impl FusionOptions {
     /// La fusión original: solo confianza y distancia.
-    pub const PLAIN: Self = Self { confidence_weight: [0.25, 0.6, 1.0], carve: 0, drop_flying: false, thin_walls: false, nearer_wins: false };
+    pub const PLAIN: Self = Self { confidence_weight: [0.25, 0.6, 1.0], carve: 0, drop_flying: false, two_sided: 0.0, nearer: 0.0, nearer_keep: 8.0, nearer_power: 4.0 };
 }
 
 impl FusionOptions {
     /// Un objeto rodeado de cerca, con vóxel de 5 mm o menos (examples/balde.rs).
     pub fn object() -> Self {
-        Self { thin_walls: true, nearer_wins: true, ..Self::default() }
+        Self { two_sided: 2.5, nearer: 0.6, ..Self::default() }
     }
 }
 
@@ -139,7 +152,7 @@ impl Default for FusionOptions {
     fn default() -> Self {
         // La confianza media falla unas 4 veces más que la alta. Bajar además el peso de los cantos y de lo rasante no mejoró
         // nada en los vídeos de comprobación.
-        Self { confidence_weight: [0.03, 0.1, 1.0], carve: 8, drop_flying: true, thin_walls: false, nearer_wins: false }
+        Self { confidence_weight: [0.03, 0.1, 1.0], carve: 8, drop_flying: true, two_sided: 0.0, nearer: 0.0, nearer_keep: 8.0, nearer_power: 4.0 }
     }
 }
 
@@ -169,17 +182,29 @@ pub struct TsdfVolume {
     pub depth_offset: f32,
     /// Tampoco se guarda.
     pub options: FusionOptions,
+    /// Sube con cada fusión. `stamps` guarda, por bloque, su valor en el último cambio: así la miniatura rehace solo lo nuevo.
+    pub changes: u64,
+    pub stamps: Vec<u64>,
+    /// Distinto en cada volumen y tras cada `reset`: con otro, lo recordado de antes no vale.
+    pub id: u64,
+}
+
+fn new_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl TsdfVolume {
     pub fn new(params: TsdfParams) -> Self {
-        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0, options: FusionOptions::default() }
+        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0, options: FusionOptions::default(), changes: 0, stamps: Vec::new(), id: new_id() }
     }
 
     pub fn reset(&mut self) {
         self.blocks.clear();
         self.coords.clear();
         self.index.clear();
+        self.stamps.clear();
+        self.id = new_id();
         self.frames_integrated = 0;
     }
 
@@ -199,6 +224,7 @@ impl TsdfVolume {
         let i = self.blocks.len();
         self.blocks.push(Block::new());
         self.coords.push(b);
+        self.stamps.push(self.changes);
         self.index.insert(b, i as u32);
         i
     }
@@ -243,6 +269,13 @@ impl TsdfVolume {
                     let q = px[v as usize * f.width + u as usize];
                     through[i] = q.weight > 0.0 && q.depth - c.z > margin;
                 }
+            }
+        }
+
+        self.changes += 1;
+        for (i, s) in self.stamps.iter_mut().enumerate() {
+            if touched[i] || through.get(i) == Some(&true) {
+                *s = self.changes;
             }
         }
 
@@ -399,11 +432,13 @@ impl TsdfVolume {
                 (b, out)
             })
             .collect();
+        self.changes += 1;
         for (b, voxels) in sampled {
             if voxels.is_empty() {
                 continue;
             }
             let i = self.get_or_alloc(b);
+            self.stamps[i] = self.changes;
             let blk = &mut self.blocks[i];
             for (li, d, w, rgb) in voxels {
                 blk.fuse(li as usize, d, w, max_w);
@@ -459,9 +494,13 @@ struct Update<'a> {
     far: f32,
     max_weight: f32,
     carve: f32,
-    /// Distancia tras la superficie a la que el peso llega a 0 (infinito = no se atenúa).
-    fade: f32,
-    nearer_wins: bool,
+    /// (razón, fotogramas que conserva lo lejano, exponente)
+    nearer: (f32, f32, f32),
+    /// Margen para cambiar un vóxel de cara, en metros, y cara de cada píxel en el mundo. Vacío = no se miran.
+    two_sided: f32,
+    faces: Vec<u8>,
+    /// Lado, en píxeles, de cada celda de `faces`, y celdas por fila.
+    face_cell: (u32, u32),
     color: Option<ColorImage<'a>>,
     /// Píxel de profundidad → píxel de color.
     color_scale: (f32, f32),
@@ -484,8 +523,10 @@ impl<'a> Update<'a> {
             far: p.max_depth + p.truncation,
             max_weight: p.max_weight.min(255.0),
             carve: o.carve as f32,
-            fade: if o.thin_walls { p.truncation * 0.5 } else { f32::INFINITY },
-            nearer_wins: o.nearer_wins,
+            nearer: (o.nearer, o.nearer_keep, o.nearer_power),
+            two_sided: o.two_sided * p.voxel_size,
+            faces: if o.two_sided > 0.0 { faces(f, px, face_cell(f.width)) } else { Vec::new() },
+            face_cell: { let c = face_cell(f.width); (c as u32, f.width.div_ceil(c) as u32) },
             color: f.color,
             color_scale: (cw as f32 / f.width as f32, ch as f32 / f.height as f32),
         }
@@ -499,7 +540,7 @@ impl<'a> Update<'a> {
         let [ox, oy, oz] = &self.offset;
         let Intrinsics { fx, fy, cx, cy } = self.intrinsics;
         let (near, far, (fw, fh), width) = (self.near, self.far, self.size, self.width);
-        let (truncation, max_weight, carve, fade) = (self.truncation, self.max_weight, self.carve, self.fade);
+        let (truncation, max_weight, carve) = (self.truncation, self.max_weight, self.carve);
         for z in 0..BLOCK as usize {
             let c = first + down * z as f32;
             let (mut zc, mut u, mut v, mut at) = ([0f32; LANES], [0f32; LANES], [0f32; LANES], [0u32; LANES]);
@@ -536,14 +577,14 @@ impl<'a> Update<'a> {
                     seen &= (t[i] >= 1.0) & (weight[i] != 0);
                     w[i] *= carve;
                 }
-                let behind = (1.0 + sdf.min(0.0) / fade).max(0.0);
-                w[i] = if seen { w[i] * behind } else { 0.0 };
+                w[i] = if seen { w[i] } else { 0.0 };
                 any |= seen as u32;
             }
             if any == 0 {
                 continue;
             }
-            if !CARVE && self.nearer_wins {
+            let (ratio, keep, power) = self.nearer;
+            if !CARVE && ratio > 0.0 {
                 let near: &mut [u8; LANES] = (&mut blk.near[li..li + LANES]).try_into().unwrap();
                 for i in 0..LANES {
                     if w[i] <= 0.0 || t[i] >= 1.0 {
@@ -551,14 +592,38 @@ impl<'a> Update<'a> {
                     }
                     let (z, best) = (zc[i], near[i] as f32 * 0.02);
                     let w0 = weight[i] as f32 / WEIGHT_SCALE;
-                    if best > 0.0 && z < 0.6 * best {
-                        // Mucho más cerca que nunca: lo anterior cuenta como 8 fotogramas de estos, no más.
-                        weight[i] = (w0.min(8.0 * w[i]) * WEIGHT_SCALE) as u16;
-                    } else if best > 0.0 && z * 0.6 > best && w0 > 4.0 {
-                        w[i] *= (best / z).powi(4);
+                    if best > 0.0 && z < ratio * best {
+                        // Mucho más cerca que nunca: lo anterior cuenta como `keep` fotogramas de estos, no más.
+                        weight[i] = (w0.min(keep * w[i]) * WEIGHT_SCALE) as u16;
+                    } else if best > 0.0 && z * ratio > best && w0 > 4.0 {
+                        w[i] *= (best / z).powf(power);
                     }
                     if best == 0.0 || z < best {
                         near[i] = (z * 50.0).ceil().clamp(1.0, 255.0) as u8;
+                    }
+                }
+            }
+            if !CARVE && !self.faces.is_empty() {
+                let face: &mut [u8; LANES] = (&mut blk.face[li..li + LANES]).try_into().unwrap();
+                for i in 0..LANES {
+                    if w[i] <= 0.0 || t[i] >= 1.0 {
+                        continue;
+                    }
+                    let (cell, row) = self.face_cell;
+                    let code = self.faces[(at[i] / width / cell * row + at[i] % width / cell) as usize];
+                    if code == 0 {
+                        continue;
+                    }
+                    if weight[i] > 0 && face[i] != 0 && face_dot(face[i], code) < -0.2 {
+                        // La otra cara de una pared fina: el sólido es la intersección, manda la distancia mayor.
+                        if t[i] * truncation > tsdf[i] as f32 / 32767.0 * truncation + self.two_sided {
+                            weight[i] = 0;
+                            face[i] = code;
+                        } else {
+                            w[i] = 0.0;
+                        }
+                    } else {
+                        face[i] = code;
                     }
                 }
             }
@@ -624,6 +689,57 @@ impl<'a> Update<'a> {
             color_weight[i] = ((wn & near) | (color_weight[i] as i32 & !near)) as u8;
         }
     }
+}
+
+/// Dirección en un byte: cada componente en pasos de 1/2 (0 queda para «sin dato»).
+#[inline]
+fn face_code(n: Vec3) -> u8 {
+    let c = (n * 2.0).round().as_ivec3() + 2;
+    (1 + c.x + 5 * c.y + 25 * c.z) as u8
+}
+
+#[inline]
+fn face_dot(a: u8, b: u8) -> f32 {
+    let axis = |c: u8| {
+        let c = c as i32 - 1;
+        IVec3::new(c % 5 - 2, c / 5 % 5 - 2, c / 25 - 2)
+    };
+    axis(a).dot(axis(b)) as f32 * 0.25
+}
+
+/// Un valor por píxel a la resolución del LiDAR; con la profundidad ampliada de la red, uno por cada 3×3 o así.
+fn face_cell(width: usize) -> usize {
+    (width / 256).max(1)
+}
+
+/// Hacia dónde mira la superficie en cada celda (`face_code`, en el mundo); 0 junto a un salto de profundidad.
+fn faces(f: &DepthFrame, px: &[WeighedPixel], cell: usize) -> Vec<u8> {
+    let (w, h) = (f.width, f.height);
+    // La misma vecindad con la profundidad ampliada de la red: unos dos píxeles del LiDAR.
+    let s = (w / 128).max(1);
+    let cells = w.div_ceil(cell);
+    let mut out = vec![0u8; cells * h.div_ceil(cell)];
+    out.par_chunks_mut(cells).enumerate().for_each(|(v, row)| {
+        let v = (v * cell + cell / 2).min(h - 1);
+        let (v0, v1) = (v.saturating_sub(s), (v + s).min(h - 1));
+        for (u, out) in row.iter_mut().enumerate() {
+            let u = (u * cell + cell / 2).min(w - 1);
+            let d = px[v * w + u].depth;
+            if d <= 0.0 {
+                continue;
+            }
+            let (u0, u1) = (u.saturating_sub(s), (u + s).min(w - 1));
+            let near = [(u0, v), (u1, v), (u, v0), (u, v1)].map(|(u, v)| (u, v, px[v * w + u].depth));
+            if near.iter().any(|(_, _, n)| *n <= 0.0 || (n - d).abs() > 0.1 * d) {
+                continue;
+            }
+            let [l, r, t, b] = near.map(|(u, v, d)| f.intrinsics.unproject(u as f32 + 0.5, v as f32 + 0.5, d));
+            // Con y hacia abajo y z hacia delante, este orden mira a la cámara.
+            let n = (b - t).cross(r - l).normalize_or_zero();
+            *out = face_code(f.cam_to_world.transform_vector3(n));
+        }
+    });
+    out
 }
 
 #[derive(Clone, Copy, Default)]
