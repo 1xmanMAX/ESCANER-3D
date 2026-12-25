@@ -15,11 +15,12 @@ struct EscanerApp: App {
 
 /// Modos de escaneo disponibles.
 enum ScanMode: String, CaseIterable, Identifiable {
-    case lidar, hybrid, guided, room, photo, ai
+    case quick, lidar, hybrid, guided, room, photo, ai
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .quick: "Escaneo rápido"
         case .lidar: "LiDAR"
         case .photo: "Fotos / Vídeo"
         case .hybrid: "LiDAR + Fotos"
@@ -31,6 +32,7 @@ enum ScanMode: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
+        case .quick: "Graba 12 segundos, aunque sea solo de frente, y se genera una escena con calidad de foto."
         case .lidar: "Fusión TSDF en tiempo real (Rust). Rápido, geometría métrica."
         case .photo: "Fotogrametría en el dispositivo a partir de fotos o un vídeo."
         case .hybrid: "Geometría LiDAR + fotos con pose → Gaussian Splatting en el iPhone (Brush)."
@@ -42,6 +44,7 @@ enum ScanMode: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .quick: "bolt.fill"
         case .lidar: "dot.radiowaves.right"
         case .photo: "camera.aperture"
         case .hybrid: "square.3.layers.3d"

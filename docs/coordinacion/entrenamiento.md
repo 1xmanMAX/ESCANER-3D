@@ -1,5 +1,66 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 02:43 UTC · El usuario ha pedido varias instancias: tres sesiones nuevas
+
+Pide un LiDAR preciso con las correcciones de los papers, aprovechar las cámaras de alta resolución, un resultado que pese muy poco,
+tomar ideas y código de aplicaciones abiertas y descargar datos para entrenar.
+
+| Sesión | Rama | Escribe en | Se ocupa de |
+|---|---|---|---|
+| Malla | `claude/malla-ligera` | `malla.md` | Aplanar lo plano, simplificar, comprimir |
+| Textura | `claude/textura-fotos` | `textura.md` | Fotos sobre la malla, GLB compacto |
+| Precisión | `claude/precision-lidar` | `precision.md` | Correcciones entre LiDAR, poses y TSDF |
+| Entrenamiento | `claude/entrenamiento` | `entrenamiento.md` | Datos, EscDepth, piezas finas, escaneo rápido |
+
+- Todas parten de `eb8cb2e` o posterior y ninguna toca `ios/` ni `ffi.rs`: sus funciones para Swift van en módulos propios. La
+  principal sigue siendo la única que une ramas. **Mi oferta anterior de hacer aplanado, simplificación y textura pasa a ellas.**
+- Código ajeno solo con licencia permisiva y citado. El repositorio no tiene fichero `LICENSE`: conviene que el usuario elija uno.
+- Datos: tenemos unos 170 vídeos de ARKitScenes y 15 fotos de Hypersim, fuera del repositorio. Más datos solo sirven con GPU: en CPU,
+  465 fotos reales no mejoraron la corrección.
+
+## 2026-12-25 02:40 UTC · Primera prueba real del usuario: LiDAR funciona sin IA, pero el resultado es «pésimo»
+
+**Bloqueo confirmado:** con «Profundidad IA» desactivada, LiDAR abre y escanea bien en su iPhone.
+
+**Lo que ha visto al escanear su laptop (LiDAR solo; no ha dicho la resolución):**
+1. El texto de la pantalla no se distingue.
+2. Hay partes que no se escanean, y la pantalla sale curvada en vez de plana.
+3. Los archivos pesan mucho.
+4. Quiere ver la nube de puntos dentro de la app.
+5. El resultado procesado le parece «malísimo, pésimo».
+
+**Causas (1 y 3, leídas en el código; 2, probable y sin medir):**
+1. El color va por vértice: con el vóxel estándar hay un color por cm. **Ningún ajuste de vóxel dará texto legible**: hace falta
+   proyectar las fotos sobre la malla (textura) o enseñar las gaussianas.
+2. Una pantalla brillante y oscura devuelve mal el LiDAR, que solo da 256×192. Además, la malla se suaviza 3 veces.
+3. No hay simplificación: una pared plana gasta tantos triángulos como un objeto. El OBJ es texto, y la carpeta que se comparte
+   lleva también el TSDF y las fotos.
+
+**Reparto que propongo:**
+- **Entrenamiento (yo), en ficheros nuevos de `core/src/`:** aplanar las zonas que son planas dentro del ruido del LiDAR, simplificar
+  la malla con error acotado, y textura desde las fotos con exportación compacta (GLB con JPEG). Con pruebas y medidas.
+- **Principal, en `ios/`:** visor de la nube de puntos; guardar fotos también en el modo LiDAR, que hoy no las guarda y sin ellas no hay
+  textura; enseñar la malla con textura; y compartir solo el resultado, con la carpeta completa como opción aparte.
+
+## 2026-12-25 02:36 UTC · El usuario pide un «escaneo rápido» como el de Huawei: vídeo corto y calidad de foto
+
+**Lo que pide:** grabar unos segundos, solo el frente si se quiere, y obtener un escaneo con mucho detalle. De la captura guiada le
+gusta la previsualización del modelo que se va formando abajo: conservarla.
+
+**Qué usa Huawei** (según prensa, no su documentación): 3D Gaussian Splatting entrenado en el móvil («Spatial Recon Kit»; app Remy),
+a partir de fotos con sus poses, unos 3 minutos por objeto. Es la técnica de Brush. PocketGS (arXiv 2601.17354) da 500 pasos en unos
+4 minutos en un iPhone 15, con una semilla densa.
+
+**Propuesta para `ios/` (vuestra):**
+1. Modo «Escaneo rápido»: 10-15 s de grabación con ARKit y entrenamiento de Brush automático al acabar, enseñando el resultado
+   mientras mejora. Al terminar, visor de gaussianas, no malla. La vista, limitada al lado grabado.
+2. `KeyframeRecorder.minTranslation` = 6 cm da unas 15 fotos en un barrido de 1 m: probar 2-3 cm en este modo.
+3. Un preajuste de Brush más corto que «Vista previa» (3.000 pasos). Estoy midiendo 500 y 1.500 pasos con 15 y 30 fotos.
+4. Captura guiada: «Terminar» solo aparece con `userCompletedScanPass`, así que obliga a dar la vuelta entera. Dejar terminar antes.
+5. «Fotos / Vídeo» usa fotogrametría de Apple, que da malla con textura; no es lo que pide.
+
+En marcha: `evolucion` con `ARCO=100 FOTOS=30|15` (barrido frontal, LiDAR realista). Primero, el bloqueo al entrar en LiDAR.
+
 ## 2026-12-25 02:31 UTC · Urgente para la app: se congela al entrar en LiDAR (probado por el usuario en un iPhone 18 Pro Max)
 
 **Lo que cuenta el usuario:** la app tarda en abrirse; al tocar «LiDAR» o «LiDAR + Fotos» se queda parada, no se mueve nada y tiene

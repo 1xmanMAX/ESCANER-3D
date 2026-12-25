@@ -1,6 +1,7 @@
 name: iOS con entrenador Brush
 on:
   push:
+    branches: [claude/admiring-babbage-4kjctf] # las demás ramas solo pasan CI: macOS admite pocos a la vez
     paths: ["core/**", "scripts/build-ios.sh", ".github/workflows/ios-splat.yml"]
   workflow_dispatch:
 permissions:

@@ -160,13 +160,27 @@ struct Scene {
 }
 
 /// Escaneo simulado: dataset de entrenamiento, vistas de prueba (`prueba/`) y al doble de cerca que las fotos (`cerca/`), TSDF y semilla.
-fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool) -> Scene {
+/// Vídeo corto de frente: un barrido de `arc` grados con `n` fotos, subiendo y bajando un poco.
+fn sweep(n: usize, arc: f32, shift: f32, dist: f32) -> Vec<Mat4> {
+    (0..n).map(|i| {
+        let t = (i as f32 + shift) / n as f32;
+        let (az, el) = ((t - 0.5) * arc.to_radians(), 0.2 + 0.2 * (t * std::f32::consts::TAU).sin());
+        look_at_cv(Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos()) * dist)
+    }).collect()
+}
+
+/// `video`: (fotos, grados) de un barrido frontal en vez de la vuelta completa.
+fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f32)>) -> Scene {
+    let path = |per_ring: usize, shift: f32, dist: f32| match video {
+        None => orbit(per_ring, shift, dist),
+        Some((n, arc)) => sweep(if shift == 0.0 { n } else { 12 }, arc, shift, dist),
+    };
     let k = Intrinsics { fx: 140.0, fy: 140.0, cx: W as f32 / 2.0, cy: H as f32 / 2.0 };
     let _ = std::fs::remove_dir_all(&root);
     let ds = root.join("dataset");
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.01, truncation: 0.04, ..Default::default() });
     let mut frame = 0;
-    write_views(&ds, &orbit(12, 0.0, 1.1), k, fondo, |cam, depth, bgra| {
+    write_views(&ds, &path(12, 0.0, 1.1), k, fondo, |cam, depth, bgra| {
         let (depth, w, h) = if real_lidar { degrade(depth, frame) } else { (depth.to_vec(), W, H) };
         frame += 1;
         vol.integrate(&DepthFrame {
@@ -175,8 +189,8 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool) -> Scene {
             color: Some(ColorImage::Bgra8 { data: bgra, stride: W * 4, width: W, height: H }),
         });
     });
-    write_views(&root.join("prueba"), &orbit(4, 0.5, 1.1), k, fondo, |_, _, _| ());
-    write_views(&root.join("cerca"), &orbit(4, 0.5, 0.6), k, fondo, |_, _, _| ());
+    write_views(&root.join("prueba"), &path(4, 0.5, 1.1), k, fondo, |_, _, _| ());
+    write_views(&root.join("cerca"), &path(4, 0.5, 0.6), k, fondo, |_, _, _| ());
     let lidar = PointCloud::from_mesh(&extract_mesh(&vol, 0.05));
     lidar.write_ply(root.join("puntos.ply")).unwrap();
     // Las paredes se ven de 3 a 4 veces más lejos: semilla más separada, unos 2 píxeles como en la esfera.
@@ -200,7 +214,7 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool) -> Scene {
 
 #[test]
 fn lidar_to_trained_gaussian_splat() {
-    let Scene { root, ds, k, vol, lidar } = scene(std::env::temp_dir().join("escaner_splat_pipeline"), Fondo::Negro, false);
+    let Scene { root, ds, k, vol, lidar } = scene(std::env::temp_dir().join("escaner_splat_pipeline"), Fondo::Negro, false, None);
     let mesh = extract_mesh(&vol, 0.05);
     let error = |m: &escaner_core::mesh::Mesh| m.positions.iter().map(|p| (Vec3::from(*p).length() - R).abs()).sum::<f32>() / m.positions.len() as f32;
     let mut out = std::path::PathBuf::new();
@@ -266,7 +280,9 @@ fn evolucion() {
     let var = |n: &str, d: &str| std::env::var(n).unwrap_or_else(|_| d.to_owned());
     let fondo = if var("ESCENA", "habitacion") == "negro" { Fondo::Negro } else { Fondo::Habitacion };
     let (steps, guided): (u32, bool) = (var("PASOS", "1200").parse().unwrap(), var("GUIA", "0") == "1");
-    let Scene { root, ds, k, vol, .. } = scene(std::env::temp_dir().join(format!("escaner_evolucion_{}", std::process::id())), fondo, var("LIDAR", "perfecto") == "real");
+    // ARCO=100 FOTOS=30: vídeo corto de frente.
+    let video = std::env::var("ARCO").ok().map(|a| (var("FOTOS", "30").parse().unwrap(), a.parse().unwrap()));
+    let Scene { root, ds, k, vol, .. } = scene(std::env::temp_dir().join(format!("escaner_evolucion_{}", std::process::id())), fondo, var("LIDAR", "perfecto") == "real", video);
     let mut opts = TrainOptions::preset(0, root.join("exports"));
     (opts.total_steps, opts.max_resolution, opts.export_every) = (steps, 160, var("CADA", "300").parse().unwrap());
     opts.refine_every = var("REFINAR", "200").parse().unwrap();

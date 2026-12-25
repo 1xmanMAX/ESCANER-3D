@@ -3,6 +3,7 @@ name: IPA para instalar
 on:
   workflow_dispatch:
   push:
+    branches: [claude/admiring-babbage-4kjctf] # las demás ramas solo pasan CI: macOS admite pocos a la vez
     paths: [".github/workflows/ipa.yml"]
 permissions:
   contents: read
