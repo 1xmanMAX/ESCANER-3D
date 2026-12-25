@@ -1004,13 +1004,15 @@ impl Problema<'_> {
             }
         }
         let l = cholesky(sc, np)?;
+        // Matriz de cada foto (poses × nodos) por sus nodos.
+        let filas = |de: &(dyn Fn(&PorFoto) -> &Vec<f32> + Sync), v: &Vector| -> Vec<Vec<f32>> {
+            por.par_iter().zip(&v.c).map(|(f, c)| de(f).chunks_exact(m).map(|y| prod(y, c)).collect()).collect()
+        };
         // Precondicionador: el sistema reducido a las poses y, con ellas, los nodos de cada foto.
         let pre = |v: &Vector| -> Vector {
             let mut p = v.p.clone();
-            for (f, c) in por.iter().zip(&v.c) {
-                for (r, y) in f.y.chunks_exact(m).enumerate() {
-                    p[6 * f.poses[r / 6] + r % 6] -= prod(y, c) as f64;
-                }
+            for (f, t) in por.iter().zip(filas(&|f| &f.y, v)) {
+                t.iter().enumerate().for_each(|(r, t)| p[6 * f.poses[r / 6] + r % 6] -= *t as f64);
             }
             let p = sustituye(&l, np, p);
             let c = por
@@ -1029,10 +1031,8 @@ impl Problema<'_> {
         };
         let por_h = |v: &Vector| -> Vector {
             let mut p: Vec<f64> = pp.par_chunks(np).map(|f| f.iter().zip(&v.p).map(|(a, b)| a * b).sum()).collect();
-            for (f, c) in por.iter().zip(&v.c) {
-                for (r, b) in f.b.chunks_exact(m).enumerate() {
-                    p[6 * f.poses[r / 6] + r % 6] += prod(b, c) as f64;
-                }
+            for (f, t) in por.iter().zip(filas(&|f| &f.b, v)) {
+                t.iter().enumerate().for_each(|(r, t)| p[6 * f.poses[r / 6] + r % 6] += *t as f64);
             }
             let c = (0..n)
                 .into_par_iter()

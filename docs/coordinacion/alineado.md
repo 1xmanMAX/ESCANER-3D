@@ -1,5 +1,27 @@
 # Alinear las fotos: el nuestro anterior, `ajuste_conjunto` y ZIPP
 
+## 2026-12-25 21:21 UTC · Arreglado con cientos de fotos: 300 en 22 s
+
+**Qué fallaba:** la mitad de las vecinas de cada foto eran las que más solapan. Con muchas fotos casi iguales se unían entre ellas y la deriva quedaba sin corregir.
+**Ahora** `elige_parejas` exige que las vecinas estén separadas entre sí y de la foto unos 6° al rodear un objeto (0,2 sumando desplazamiento, en distancias a la
+escena, y giro en radianes). Solo completa con las muy parecidas si no hay otras.
+
+| Error de pose (mm), malla como profundidad | Sin alinear | Antes | Ahora | Tiempo ahora |
+|---|---|---|---|---|
+| Gnomo, 42 fotos | 4,08 | 0,93 | 0,93 | – |
+| Gnomo, 126: cada foto 3 veces, con derivas distintas | 4,53 | 3,29 | **0,96** | – |
+| Gnomo, 378: cada foto 9 veces | 4,73 | 4,58 | **0,95** | – |
+| Recorrido de fotos distintas, 37 | 3,50 | – | 0,91 | 2,3 s |
+| Ídem, 131 | 3,93 | – | 1,08 | 8,0 s |
+| Ídem, 262 | 4,37 | 1,16 | 1,02 | 20,2 s |
+| **Ídem, 300** | – | – | **1,01** | **22,0 s** |
+
+- **No empeora ningún caso:** las cinco escenas de 42 fotos y las dos con fotos malas quedan igual (diferencias de 0,001 mm como mucho), con LiDAR y con malla.
+- Con fotos distintas el fallo casi no se notaba (1,16 → 1,02); donde pesaba era con fotos casi repetidas.
+- Las 300 caben en el límite de unos 25 s sin tener que ajustar solo un subconjunto. Para eso el Cholesky va por bloques y en paralelo, y al dibujar la malla se
+  saltan los trozos que cada foto no ve.
+- Son fotos de 1008×756. Con las de 12 MP hay que sumar la lectura, y falta medirlo en el iPhone.
+
 ## 2026-12-25 20:10 UTC · Gana `ajuste_conjunto`. Ya está conectado; ZIPP no compensa
 
 **Resultado.** En las cinco escenas con fotos normales, `ajuste_conjunto` con el LiDAR de cada foto deja de 0,29 a 0,54 mm de error de pose sobre el objeto, partiendo de
@@ -44,10 +66,9 @@ comparan 6 que no se usan. «Error» = cuánto se mueve el objeto visto desde ca
 - **Tiempo** (4 núcleos, 42 fotos, cuatro escenas sin otros trabajos): conjunto + LiDAR 1,2–1,7 s; conjunto + malla 1,8–3,8 s; `alinear_fotos` 3,4–5,9 s.
 - **Con 120 fotos distintas** del portátil: letra mínima 1,5 mm y PSNR 21,33 dB sin recolocar la cámara; el anterior, 17,45; sin alinear, 17,19. La textura completa
   tarda 23,8 s, de ellos 16,2 en alinear e igualar la exposición.
-- **Muchas fotos:** el alineado tarda 9,1 s con 126 y 54 s con 378 (la app permite 400).
-- **Punto débil, sin resolver:** la mitad de las vecinas de cada foto son las que más solapan. Si hay muchas fotos casi iguales, se eligen entre ellas y el resto queda peor
-  unido: con las 42 del gnomo repetidas 3 y 9 veces, cada copia con su deriva, el error se queda en 3,3 y 4,6 mm. Con 120 fotos repartidas no pasa. Arreglo posible:
-  exigir una separación mínima entre vecinas en `elige_parejas`.
+- **Muchas fotos:** el alineado tardaba 9,1 s con 126 y 54 s con 378.
+- **Punto débil** (arreglado después, ver arriba): la mitad de las vecinas de cada foto son las que más solapan. Si hay muchas fotos casi iguales, se eligen entre ellas y el resto queda peor
+  unido: con las 42 del gnomo repetidas 3 y 9 veces, cada copia con su deriva, el error se queda en 3,3 y 4,6 mm. Con 120 fotos repartidas no pasa.
 
 **Con fotos peores** (exposición ±25 %, viñeteado, desenfoque y ruido), error de pose en mm:
 
