@@ -320,6 +320,7 @@ typedef void (*EscSplatProgressFn)(EscSplatProgress progress, void *user_data);
 int32_t esc_splat_train(const char *dataset_dir, const EscSplatTrainOptions *options,
                         EscSplatProgressFn progress, void *user_data, char *out_path, size_t out_len);
 void esc_splat_cancel(void);
+void esc_splat_pause(uint8_t paused);  // 1 al pasar a segundo plano: iOS no deja usar la GPU
 // Malla fina: profundidad de los splats vista desde las fotos, fundida en un TSDF. NULL si falla.
 EscMesh *esc_splat_mesh(const char *dataset_dir, const char *ply, float voxel_size, float max_depth);
 

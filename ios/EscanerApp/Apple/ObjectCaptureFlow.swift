@@ -65,7 +65,7 @@ struct ObjectCaptureFlowView: View {
                         if s.numberOfShotsTaken >= 20 { Button("Terminar ya") { s.finish() }.buttonStyle(.bordered) }
                     }
                 case .completed:
-                    ProgressView().task { await reconstruct() }
+                    ProgressView().onAppear { if !reconstructing { Task { await reconstruct() } } }
                 case .failed(let e):
                     Text("Error: \(e.localizedDescription)")
                 default:

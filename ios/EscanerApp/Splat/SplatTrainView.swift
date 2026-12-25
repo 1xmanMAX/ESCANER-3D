@@ -23,6 +23,7 @@ struct SplatTrainView: View {
         static var available: [Isolation] { ObjectSegmenter.isAvailable ? allCases : [.none, .automatic] }
     }
     @State private var masking: Double?
+    @State private var preparing: Task<Void, Never>?
 
     var body: some View {
         Form {
@@ -80,13 +81,17 @@ struct SplatTrainView: View {
         .sheet(isPresented: $picking) {
             NavigationStack { ObjectPickerView(scanFolder: scanFolder) { picked = true } }
         }
-        .onDisappear { if trainer.state == .running { trainer.cancel() } }
+        .onDisappear {
+            preparing?.cancel()
+            trainer.cancel()
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
         // iOS suspende la GPU en segundo plano: evitar que la pantalla se bloquee mientras entrena.
         .onChange(of: trainer.state) { _, s in UIApplication.shared.isIdleTimerDisabled = (s == .running) }
     }
 
     private func start() {
-        Task {
+        preparing = Task {
             let dataset = scanFolder.appending(path: "dataset")
             let masks = dataset.appending(path: "masks")
             switch isolation {
@@ -101,6 +106,7 @@ struct SplatTrainView: View {
             case .none:
                 try? FileManager.default.removeItem(at: masks) // escena completa: sin máscaras
             }
+            guard !Task.isCancelled else { return }
             trainer.start(scanFolder: scanFolder, preset: preset, pruneWithLiDAR: prune, useLiDARGuide: guide)
         }
     }

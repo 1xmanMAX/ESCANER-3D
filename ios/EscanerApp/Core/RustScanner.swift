@@ -90,7 +90,7 @@ final class RustScanner {
     /// Integra un ARFrame con profundidad LiDAR. Devuelve bloques actualizados.
     @discardableResult
     func integrate(_ frame: ARFrame, minConfidence: ARConfidenceLevel = .medium) -> Int64 {
-        guard let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth else { return 0 }
+        guard let depthData = frame.sceneDepth ?? frame.smoothedSceneDepth else { return 0 }
         let depth = depthData.depthMap
         let image = frame.capturedImage
         let conf = depthData.confidenceMap

@@ -20,7 +20,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     /// Se abandonó la relocalización: esta jornada tiene su propio marco de coordenadas.
     private(set) var startedWithoutMap = false
 
-    private let queue = DispatchQueue(label: "escaner.fusion", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "escaner.fusion", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private var busy = false
     private var scanner: RustScanner?
     private var recorder: KeyframeRecorder?
@@ -46,6 +46,17 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     }
     let voxelSize: Float
     private var worldMap: ARWorldMap?
+    /// Consejo para quien escanea («Acércate», «Más despacio»…).
+    private(set) var advice = ""
+    /// Por qué se paró solo el escaneo (falta memoria, error de cámara).
+    private(set) var stopReason: String?
+    @ObservationIgnored private var finished = false
+    // Movimiento entre fotogramas seguidos, se fundan o no. Hilo principal.
+    @ObservationIgnored private var previous: (pose: simd_float4x4, time: TimeInterval)?
+    @ObservationIgnored private var holdUntil: TimeInterval = 0
+    @ObservationIgnored private var lastAdvice: TimeInterval = 0
+    @ObservationIgnored private var exposureLocked = false
+    @ObservationIgnored private var frameNumber = 0
 
     /// `folder` nil = escaneo suelto en Documents/Scans. `worldMap`: mapa de una jornada anterior
     /// para continuar en el mismo sistema de coordenadas.
@@ -85,9 +96,12 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     }
 
     @MainActor func start() {
+        guard !finished else { return } // al volver del resultado no se sigue escaneando encima
+        UIApplication.shared.isIdleTimerDisabled = true
         loadAI()
         let config = ARWorldTrackingConfiguration()
-        config.frameSemantics = [.smoothedSceneDepth, .sceneDepth]
+        // Sin la versión suavizada en el tiempo: va con retraso al moverse, y el volumen ya promedia.
+        config.frameSemantics = .sceneDepth
         // Formato de vídeo de mayor resolución disponible (mejor color/fotogramas clave).
         // Con fotos: formato recomendado para capturar fotogramas a resolución completa del sensor
         // (ARKit 6). Solo LiDAR: 4:3, como el LiDAR y la red (los 4K son 16:9), y no más de 1920 de ancho.
@@ -107,7 +121,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         let firstRun = !isScanning && framesIntegrated == 0
         if firstRun, let worldMap { config.initialWorldMap = worldMap }
         arSession.run(config, options: firstRun ? [.resetTracking, .removeExistingAnchors] : [])
-        if firstRun { CameraLock.unlock(); CameraLock.lockAfterAutoAdjust() }
+        if firstRun { CameraLock.unlock(); exposureLocked = false }
         isScanning = true
     }
 
@@ -120,9 +134,79 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         isScanning = false
     }
 
-    func stop() {
+    @MainActor func stop() {
         isScanning = false
         arSession.pause()
+        CameraLock.unlock()
+        exposureLocked = false
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    // Tras una llamada o al cambiar de app, ARKit empezaría en otro sitio y lo nuevo se fundiría desplazado.
+    func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool { true }
+
+    func sessionWasInterrupted(_ session: ARSession) {
+        queue.async { [self] in if let scanner { autosave(scanner, force: true) } }
+    }
+
+    func session(_ session: ARSession, didFailWithError error: Error) {
+        isScanning = false
+        stopReason = "La cámara se ha detenido: \(error.localizedDescription)"
+    }
+
+    /// Giro (rad/s) y si el fotograma es de fiar: ni movimiento brusco ni recién recuperado el seguimiento.
+    private func motion(_ frame: ARFrame) -> (turn: Float, steady: Bool) {
+        let pose = frame.camera.transform, t = frame.timestamp
+        defer { previous = (pose, t) }
+        guard let p = previous, t > p.time, t - p.time < 0.2 else {
+            holdUntil = t + 0.3
+            return (0, false)
+        }
+        let dt = Float(t - p.time)
+        let turn = 2 * acos(min(1, abs(simd_dot(simd_quatf(pose).vector, simd_quatf(p.pose).vector)))) / dt
+        let speed = simd_distance(pose.columns.3, p.pose.columns.3) / dt
+        // 3 m/s no los da una mano: es ARKit corrigiendo su mapa de golpe.
+        if speed > 3 { holdUntil = t + 0.5 }
+        return (turn, t >= holdUntil && turn < 1.5 && speed < 1)
+    }
+
+    /// Un consejo cada medio segundo, a partir de la distancia, la luz y la velocidad.
+    private func updateAdvice(_ frame: ARFrame, _ turn: Float, _ steady: Bool) {
+        guard frame.timestamp - lastAdvice > 0.5 else { return }
+        lastAdvice = frame.timestamp
+        var text = ""
+        if !steady, turn >= 1.5 {
+            text = "Muévete más despacio"
+        } else if let light = frame.lightEstimate, light.ambientIntensity < 100 {
+            text = "Hay poca luz: las fotos saldrán movidas"
+        } else if let d = centerDepth(frame) {
+            if d < 0.25 { text = "Aléjate un poco" } else if d > 3 { text = "Acércate: a más de 3 metros el LiDAR pierde detalle" }
+        }
+        if text != advice { advice = text }
+    }
+
+    /// Mediana de la profundidad en el centro de la imagen, con confianza media o alta.
+    private func centerDepth(_ frame: ARFrame) -> Float? {
+        guard let data = frame.sceneDepth, let conf = data.confidenceMap else { return nil }
+        let d = data.depthMap
+        CVPixelBufferLockBaseAddress(d, .readOnly)
+        CVPixelBufferLockBaseAddress(conf, .readOnly)
+        defer {
+            CVPixelBufferUnlockBaseAddress(d, .readOnly)
+            CVPixelBufferUnlockBaseAddress(conf, .readOnly)
+        }
+        guard let db = CVPixelBufferGetBaseAddress(d), let cb = CVPixelBufferGetBaseAddress(conf) else { return nil }
+        let (w, h) = (CVPixelBufferGetWidth(d), CVPixelBufferGetHeight(d))
+        let (dr, cr) = (CVPixelBufferGetBytesPerRow(d), CVPixelBufferGetBytesPerRow(conf))
+        var values: [Float] = []
+        for y in stride(from: h * 3 / 8, to: h * 5 / 8, by: 4) {
+            for x in stride(from: w * 3 / 8, to: w * 5 / 8, by: 4) where cb.load(fromByteOffset: y * cr + x, as: UInt8.self) > 0 {
+                values.append(db.load(fromByteOffset: y * dr + x * 4, as: Float.self))
+            }
+        }
+        guard values.count > 20 else { return nil }
+        values.sort()
+        return values[values.count / 2]
     }
 
     /// La relocalización no llega: seguir con un marco propio (habrá que alinear la jornada después).
@@ -136,14 +220,33 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         if frame.worldMappingStatus != mappingStatus { mappingStatus = frame.worldMappingStatus }
+        let (turn, steady) = motion(frame)
         guard isScanning, relocalized else { return }
+        updateAdvice(frame, turn, steady)
         if case .normal = frame.camera.trackingState {} else { return } // poses poco fiables: no fusionar
+        guard steady else { return }
+        if !exposureLocked {
+            exposureLocked = true
+            MainActor.assumeIsolated { CameraLock.lockAfterAutoAdjust() }
+        }
         if busy { framesDropped += 1; return }
+        // iOS cierra la app si se queda sin memoria: parar antes y guardar.
+        if os_proc_available_memory() < 500_000_000 {
+            isScanning = false
+            stopReason = "Queda poca memoria. Pulsa «Terminar» para guardar lo escaneado, y sigue en otra sección."
+            queue.async { [self] in if let scanner { autosave(scanner, force: true) } }
+            return
+        }
         busy = true
+        frameNumber += 1
+        // Con el iPhone muy caliente, la red solo en uno de cada tres fotogramas, o en ninguno.
+        let heat = ProcessInfo.processInfo.thermalState
+        let useAI = heat == .critical ? false : heat == .serious ? frameNumber % 3 == 0 : true
         queue.async { [weak self] in
-            guard let self, let scanner = self.scanner else { return }
+            guard let self else { return }
+            guard let scanner = self.scanner else { return DispatchQueue.main.async { self.busy = false } }
             var ai: Double?
-            if let enhancer = self.enhancer, let hd = enhancer.enhance(frame, scene: scanner) {
+            if useAI, let enhancer = self.enhancer, let hd = enhancer.enhance(frame, scene: scanner) {
                 scanner.integrate(frame, enhanced: hd)
                 ai = enhancer.lastSeconds
             } else {
@@ -151,12 +254,12 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             }
             let found = self.markers.observe(frame).map { _ in self.markers.solve().count }
             var added = false
-            if let rec = self.recorder, rec.shouldCapture(frame) {
+            if let rec = self.recorder, !self.highResPending, rec.shouldCapture(frame, speed: turn) {
                 if self.highResAvailable {
+                    self.highResPending = true
                     DispatchQueue.main.async { self.captureHighRes(fallback: frame) }
                 } else {
-                    rec.add(frame)
-                    added = true
+                    added = rec.add(frame)
                 }
             }
             self.autosave(scanner)
@@ -178,8 +281,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     /// Guarda el volumen y las poses cada 45 s: si la app se cierra, el escaneo se recupera desde
     /// «Escaneos» o desde el proyecto. En la cola de fusión.
-    private func autosave(_ scanner: RustScanner) {
-        guard Date().timeIntervalSince(lastSave) > 45 else { return }
+    private func autosave(_ scanner: RustScanner, force: Bool = false) {
+        guard force || Date().timeIntervalSince(lastSave) > 45 else { return }
         try? scanner.save(to: folder.appending(path: "tsdf.bin"))
         _ = try? recorder?.finish()
         lastSave = Date()
@@ -188,21 +291,18 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     private var highResAvailable: Bool {
         recorder != nil && photos != .quick && ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing != nil
     }
-    private var highResPending = false
+    /// En la cola de fusión.
+    @ObservationIgnored private var highResPending = false
 
     /// Foto a resolución completa del sensor con su propia pose e intrínsecos (ARKit 6). Hilo principal.
     private func captureHighRes(fallback: ARFrame) {
-        guard !highResPending else { return }
-        highResPending = true
         arSession.captureHighResolutionFrame { [weak self] hr, _ in
             guard let self else { return }
             let frame = hr ?? fallback
             self.queue.async {
-                self.recorder?.add(frame)
-                DispatchQueue.main.async {
-                    self.keyframeCount += 1
-                    self.highResPending = false
-                }
+                let added = self.recorder?.add(frame) ?? false
+                self.highResPending = false
+                if added { DispatchQueue.main.async { self.keyframeCount += 1 } }
             }
         }
     }
@@ -220,7 +320,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         case .limited(.excessiveMotion): "Muévete más despacio"
         case .limited(.insufficientFeatures): "Poca textura: apunta a zonas con detalle"
         case .limited(.initializing): "Inicializando…"
-        case .limited(.relocalizing): "Relocalizando…"
+        case .limited(.relocalizing): "Apunta a algo ya escaneado para continuar"
         case .limited: "Seguimiento limitado"
         }
     }
@@ -286,16 +386,18 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     }
 
     /// Extrae la malla final, la guarda en la carpeta del escaneo y la devuelve.
-    func finish(smoothIterations: UInt32 = 3) async -> (ScanMesh?, URL) {
+    @MainActor func finish(smoothIterations: UInt32 = 3) async -> (ScanMesh?, URL) {
         let appleMesh = arSession.currentFrame?.anchors.compactMap { $0 as? ARMeshAnchor } ?? []
+        finished = true
         stop()
-        CameraLock.unlock()
         if !appleMesh.isEmpty {
             try? AppleMeshExporter.export(anchors: appleMesh, to: folder.appending(path: "malla_arkit_clasificada.obj"))
         }
         return await withCheckedContinuation { cont in
             queue.async { [self] in
                 let mesh = saveCurrent(smoothIterations: smoothIterations)
+                // Liberar ya el volumen: lo que viene después (fotos, splats) necesita la memoria.
+                (scanner, recorder, enhancer) = (nil, nil, nil)
                 cont.resume(returning: (mesh, folder))
             }
         }

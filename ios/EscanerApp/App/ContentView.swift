@@ -33,7 +33,7 @@ struct ContentView: View {
                 }
                 Section {
                     NavigationLink {
-                        ProjectListView()
+                        Lazy { ProjectListView() }
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -65,12 +65,12 @@ struct ContentView: View {
                     Text("Añade el LiDAR original de cada foto al escaneo (unos 0,25 MB por foto). Sirve para entrenar EscDepth, nuestro modelo propio. Nada sale del iPhone.")
                 }
                 Section {
-                    NavigationLink("Comprobar el LiDAR con una cinta métrica") { LiDARCheckView() }
+                    NavigationLink("Comprobar el LiDAR con una cinta métrica") { Lazy { LiDARCheckView() } }
                         .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
-                    NavigationLink("Prueba de velocidad") { SpeedTestView() }
-                    NavigationLink("Ajustes de IA") { AISettingsView() }
-                    NavigationLink("Licencias") { LicensesView() }
-                    NavigationLink("Escaneos guardados") { ScanLibraryView() }
+                    NavigationLink("Prueba de velocidad") { Lazy { SpeedTestView() } }
+                    NavigationLink("Ajustes de IA") { Lazy { AISettingsView() } }
+                    NavigationLink("Licencias") { Lazy { LicensesView() } }
+                    NavigationLink("Escaneos guardados") { Lazy { ScanLibraryView() } }
                 }
             }
             .navigationTitle("Escáner 3D")
@@ -199,7 +199,8 @@ final class ScanSettings {
     }
     private init() {
         lidarOffset = UserDefaults.standard.double(forKey: "lidarOffset")
-        aiFollowsLidar = UserDefaults.standard.bool(forKey: "aiFollowsLidar")
+        // Por defecto, sí: al empezar se funde solo LiDAR, y sin alinear la red dejaría una segunda capa desplazada.
+        aiFollowsLidar = UserDefaults.standard.object(forKey: "aiFollowsLidar") as? Bool ?? (UserDefaults.standard.double(forKey: "aiOffset") == 0)
         aiOffset = UserDefaults.standard.double(forKey: "aiOffset")
         saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
         lightModels = UserDefaults.standard.object(forKey: "lightModels") as? Bool ?? true
@@ -208,4 +209,10 @@ final class ScanSettings {
         aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true
         quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard
     }
+}
+
+/// `NavigationLink { Vista() }` crea la vista, con su estado, al dibujar el enlace. Así se crea al entrar.
+struct Lazy<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }

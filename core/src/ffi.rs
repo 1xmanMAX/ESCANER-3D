@@ -366,6 +366,9 @@ mod train_stub {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn esc_splat_pause(_paused: u8) {}
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn esc_splat_cancel() {}
 
     #[unsafe(no_mangle)]
@@ -382,6 +385,7 @@ mod train_ffi {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static CANCEL: AtomicBool = AtomicBool::new(false);
+    static PAUSE: AtomicBool = AtomicBool::new(false);
 
     #[repr(C)]
     pub struct EscSplatTrainOptions {
@@ -451,7 +455,7 @@ mod train_ffi {
         CANCEL.store(false, Ordering::Relaxed);
         // Un pánico no debe cruzar la frontera C.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            train(std::path::Path::new(ds), &opts, &CANCEL, |p| {
+            train(std::path::Path::new(ds), &opts, &CANCEL, &PAUSE, |p| {
                 if let Some(cb) = progress {
                     cb(p, user_data);
                 }
@@ -496,6 +500,12 @@ mod train_ffi {
     #[unsafe(no_mangle)]
     pub extern "C" fn esc_splat_cancel() {
         CANCEL.store(true, Ordering::Relaxed);
+    }
+
+    /// Pausa (1) o reanuda (0) el entrenamiento en curso y los siguientes.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn esc_splat_pause(paused: u8) {
+        PAUSE.store(paused != 0, Ordering::Relaxed);
     }
 }
 

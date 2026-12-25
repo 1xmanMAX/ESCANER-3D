@@ -30,7 +30,11 @@ final class PhotoTexture {
         }
     }
 
-    func cancel() { job?.cancelled = true }
+    func cancel() {
+        job?.cancelled = true
+        job = nil
+        if case .running = state { state = .idle }
+    }
 
     struct Failure: Error { let message: String }
 
@@ -77,14 +81,22 @@ struct TexturedViewer: UIViewRepresentable {
         view.allowsCameraControl = true
         view.backgroundColor = .systemBackground
         view.antialiasingMode = .multisampling4X
-        view.scene = try? SCNScene(url: url)
-        view.scene?.rootNode.enumerateHierarchy { n, _ in
-            n.geometry?.materials.forEach { m in
-                m.lightingModel = .constant
-                m.isDoubleSided = true
-                m.diffuse.mipFilter = .linear
-                m.diffuse.maxAnisotropy = 8
-            }
+        let url = url
+        Task {
+            // El atlas puede ser de 8192×8192: abrirlo fuera del hilo principal.
+            let scene = await Task.detached(priority: .userInitiated) { () -> SCNScene? in
+                let scene = try? SCNScene(url: url)
+                scene?.rootNode.enumerateHierarchy { n, _ in
+                    n.geometry?.materials.forEach { m in
+                        m.lightingModel = .constant
+                        m.isDoubleSided = true
+                        m.diffuse.mipFilter = .linear
+                        m.diffuse.maxAnisotropy = 8
+                    }
+                }
+                return scene
+            }.value
+            view.scene = scene
         }
         return view
     }

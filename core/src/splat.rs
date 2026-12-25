@@ -63,11 +63,13 @@ pub(crate) fn device(rt: &tokio::runtime::Runtime) -> ProcessDevice {
     DEVICE.get_or_init(|| rt.block_on(burn_init_setup())).clone()
 }
 
-/// Entrena (bloquea el hilo actual). `cancel` se comprueba entre mensajes del entrenador.
+/// Entrena (bloquea el hilo actual). `cancel` y `pause` se comprueban entre mensajes del entrenador: Brush solo avanza cuando
+/// se le pide el siguiente, así que en pausa no toca la GPU (iOS la niega en segundo plano).
 pub fn train(
     dataset: &Path,
     opts: &TrainOptions,
     cancel: &AtomicBool,
+    pause: &AtomicBool,
     mut on_progress: impl FnMut(SplatProgress),
 ) -> Result<PathBuf, String> {
     if !dataset.is_dir() {
@@ -116,7 +118,11 @@ pub fn train(
         let mut p = SplatProgress { total: opts.total_steps, ..Default::default() };
         let mut last_report = Instant::now();
         on_progress(p);
-        while let Some(msg) = process.stream.next().await {
+        loop {
+            while pause.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let Some(msg) = process.stream.next().await else { break };
             if cancel.load(Ordering::Relaxed) {
                 return Err("Entrenamiento cancelado".to_owned());
             }

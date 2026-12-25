@@ -1,5 +1,6 @@
 import EscanerCore
 import Foundation
+import UIKit
 
 /// Entrena un Gaussian Splat con Brush (en Rust, GPU vía Metal) en un hilo en segundo plano.
 @MainActor @Observable
@@ -32,6 +33,25 @@ final class SplatTrainer {
     /// Malla sacada de los splats.
     private(set) var fineMesh: ScanMesh?
 
+    /// Una sola cola: dos entrenamientos a la vez agotarían la memoria.
+    private nonisolated static let queue = DispatchQueue(label: "escaner.entrenamiento", qos: .userInitiated)
+    private var job: Job?
+
+    /// `esc_splat_cancel` es global y se borra al empezar cada entrenamiento: cada uno lleva además su propia marca.
+    private final class Job: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+        var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+        func cancel() { lock.lock(); stopped = true; lock.unlock() }
+    }
+
+    /// iOS no deja usar la GPU en segundo plano: pausar, y no perder lo entrenado.
+    private nonisolated static let watchBackground: Void = {
+        for (name, paused) in [(UIApplication.willResignActiveNotification, UInt8(1)), (UIApplication.didBecomeActiveNotification, 0)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in esc_splat_pause(paused) }
+        }
+    }()
+
     var fraction: Double { progress.total == 0 ? 0 : Double(progress.iter) / Double(progress.total) }
 
     var stageText: String {
@@ -48,6 +68,9 @@ final class SplatTrainer {
     /// `scanFolder` contiene `dataset/` (fotos + poses + init.ply) y `puntos.ply` (nube LiDAR).
     func start(scanFolder: URL, preset: Preset, pruneWithLiDAR: Bool = true, useLiDARGuide: Bool = true) {
         guard state != .running else { return }
+        _ = Self.watchBackground
+        let job = Job()
+        self.job = job
         state = .running
         progress = EscSplatProgress()
         pruneStats = nil
@@ -59,9 +82,11 @@ final class SplatTrainer {
         let hasTSDF = useLiDARGuide && FileManager.default.fileExists(atPath: tsdf.path)
         let voxel = max(0.002, ScanSettings.shared.quality.voxelSize / 2)
 
-        Thread.detachNewThread { [weak self] in
+        Self.queue.async { [weak self] in
+            guard !job.cancelled else { return Self.deliver(self, job, .cancelled) }
             let box = Unmanaged.passRetained(ProgressBox { p in
-                Task { @MainActor in self?.progress = p }
+                if job.cancelled { esc_splat_cancel() }
+                Task { @MainActor in if let self, self.job === job { self.progress = p } }
             })
             defer { box.release() }
             var out = [CChar](repeating: 0, count: 4096)
@@ -103,15 +128,21 @@ final class SplatTrainer {
             case 1: final = .cancelled
             default: final = .failed(message)
             }
-            Task { @MainActor in
-                self?.pruneStats = stats
-                self?.fineMesh = fine
-                self?.state = final
-            }
+            Self.deliver(self, job, final, stats, fine)
         }
     }
 
-    func cancel() { esc_splat_cancel() }
+    private nonisolated static func deliver(_ trainer: SplatTrainer?, _ job: Job, _ final: State, _ stats: EscPruneStats? = nil, _ fine: ScanMesh? = nil) {
+        Task { @MainActor in
+            guard let trainer, trainer.job === job else { return }
+            trainer.pruneStats = stats
+            trainer.fineMesh = fine
+            trainer.state = final
+        }
+    }
+
+    /// El entrenamiento para en el siguiente paso.
+    func cancel() { job?.cancel() }
 
     /// Último resultado parcial ya escrito del todo, para enseñarlo mientras entrena.
     nonisolated static func latestPartial(_ scanFolder: URL) -> URL? {

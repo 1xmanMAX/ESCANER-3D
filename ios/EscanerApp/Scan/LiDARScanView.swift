@@ -35,6 +35,11 @@ private struct LiDARScanContent: View {
                 if !session.trackingMessage.isEmpty {
                     Text(session.trackingMessage).padding(8).background(.thinMaterial, in: Capsule())
                 }
+                if let reason = session.stopReason {
+                    Text(reason).font(.callout.bold()).foregroundStyle(.white).padding(10).background(.red, in: RoundedRectangle(cornerRadius: 10))
+                } else if !session.advice.isEmpty {
+                    Text(session.advice).padding(8).background(.yellow.opacity(0.85), in: Capsule()).foregroundStyle(.black)
+                }
                 if !session.aiStatus.isEmpty { Text(session.aiStatus).font(.caption).padding(6).background(.thinMaterial, in: Capsule()) }
                 HStack(spacing: 16) {
                     stat("Frames", "\(session.framesIntegrated)")

@@ -14,6 +14,7 @@ struct QuickScanView: View {
     @State private var shown: URL?
     @State private var camera: SplatCamera?
     @State private var viewError: String?
+    @State private var job: Task<Void, Never>?
 
     var body: some View {
         Group {
@@ -35,8 +36,9 @@ struct QuickScanView: View {
             s.pause() // cámara abierta, sin grabar todavía
         }
         .onDisappear {
+            job?.cancel()
             session?.stop()
-            if trainer.state == .running { trainer.cancel() }
+            trainer.cancel()
             UIApplication.shared.isIdleTimerDisabled = false
         }
     }
@@ -45,12 +47,15 @@ struct QuickScanView: View {
         ZStack(alignment: .bottom) {
             if let session { ARPreview(session: session.arSession).ignoresSafeArea() } else { ProgressView("Abriendo la cámara…").frame(maxHeight: .infinity) }
             VStack(spacing: 14) {
+                if phase == .recording, let a = session?.advice, !a.isEmpty {
+                    Text(a).padding(8).background(.yellow.opacity(0.85), in: Capsule()).foregroundStyle(.black)
+                }
                 if let m = session?.trackingMessage, !m.isEmpty { Text(m).padding(8).background(.thinMaterial, in: Capsule()) }
                 switch phase {
                 case .aiming:
                     Text("Colócate a medio metro o un metro. Al grabar, muévete despacio de lado a lado y de arriba abajo, siempre apuntando al objeto.")
                         .font(.callout).multilineTextAlignment(.center).padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    Button { Task { await record() } } label: { Image(systemName: "record.circle").font(.system(size: 72)) }
+                    Button { job = Task { await record() } } label: { Image(systemName: "record.circle").font(.system(size: 72)) }
                         .tint(.red).disabled(session == nil || session?.trackingMessage.isEmpty == false)
                 case .recording:
                     ProgressView(value: min(recorded, seconds), total: seconds).tint(.red)
@@ -66,7 +71,7 @@ struct QuickScanView: View {
     @ViewBuilder private var training: some View {
         ZStack(alignment: .bottom) {
             if let shown {
-                SplatMetalView(url: shown, error: $viewError, camera: camera, fps: trainer.state == .running ? 15 : 60).id("\(shown.path)-\(trainer.state == .running)")
+                SplatMetalView(url: shown, error: $viewError, camera: camera, fps: trainer.state == .running ? 15 : 60)
                     .ignoresSafeArea(edges: .bottom)
             } else if trainer.state == .running {
                 ProgressView("Generando la primera versión…").frame(maxHeight: .infinity)
@@ -103,13 +108,14 @@ struct QuickScanView: View {
         phase = .recording
         UIApplication.shared.isIdleTimerDisabled = true
         session.resume()
-        while recorded < seconds {
+        while recorded < seconds, session.stopReason == nil {
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return }
             if session.trackingMessage.isEmpty { recorded += 0.1 } // sin seguimiento no cuenta
         }
         phase = .closing
         let (_, url) = await session.finish()
+        guard !Task.isCancelled else { return }
         guard ScanFolder(url: url).hasDataset, session.keyframeCount >= 8 else { phase = .failed; return }
         folder = url
         camera = SplatCamera(dataset: url.appending(path: "dataset"))

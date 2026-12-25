@@ -227,7 +227,7 @@ fn lidar_to_trained_gaussian_splat() {
         opts.refine_every = if opts.total_steps < 2000 { 100 } else { 200 };
         opts.surface_tsdf = guided.then(|| root.join("tsdf.bin"));
         let mut last = Default::default();
-        out = train(&ds, &opts, &AtomicBool::new(false), |p| last = p).expect("entrenamiento");
+        out = train(&ds, &opts, &AtomicBool::new(false), &AtomicBool::new(false), |p| last = p).expect("entrenamiento");
         println!("guía {guided}: {last:?}");
         assert_eq!(last.stage, 5);
         // Error de la superficie de los splats donde hay esfera (el fondo negro no tiene geometría real).
@@ -288,7 +288,7 @@ fn evolucion() {
     opts.refine_every = var("REFINAR", "200").parse().unwrap();
     opts.surface_tsdf = guided.then(|| root.join("tsdf.bin"));
     let mut last = Default::default();
-    train(&ds, &opts, &AtomicBool::new(false), |p| last = p).expect("entrenamiento");
+    train(&ds, &opts, &AtomicBool::new(false), &AtomicBool::new(false), |p| last = p).expect("entrenamiento");
     println!("{fondo:?} guía {guided}: {last:?}");
     println!("  ply | n | opacidad p10/p50/p90 | capa visible: media, p10 | esfera: media/mediana/p95 mm, cobertura % | fondo: media mm, % | PSNR entr./prueba/cerca");
     let test = root.join("prueba");

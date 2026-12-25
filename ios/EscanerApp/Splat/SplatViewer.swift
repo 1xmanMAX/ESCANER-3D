@@ -240,13 +240,6 @@ struct SplatMetalView: UIViewRepresentable {
         view.colorPixelFormat = .bgra8Unorm
         view.clearColor = MTLClearColor(red: 0.08, green: 0.08, blue: 0.1, alpha: 1)
         view.preferredFramesPerSecond = fps
-        if let d = view.device, let r = SplatRenderer(url: url, device: d) {
-            context.coordinator.renderer = r
-            if let camera { r.follow(camera) }
-            view.delegate = r
-        } else {
-            DispatchQueue.main.async { error = "No se pudo cargar el splat" }
-        }
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
         let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinch(_:)))
         let twoFinger = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.move(_:)))
@@ -256,9 +249,25 @@ struct SplatMetalView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ uiView: MTKView, context: Context) {}
+    func updateUIView(_ view: MTKView, context: Context) {
+        view.preferredFramesPerSecond = fps
+        let c = context.coordinator
+        guard c.url != url else { return }
+        c.url = url
+        // Leer el archivo (cientos de miles de gaussianas) fuera del hilo principal; mientras, se ve el anterior.
+        Task {
+            let (url, device) = (url, view.device)
+            let r = await Task.detached(priority: .userInitiated) { device.flatMap { SplatRenderer(url: url, device: $0) } }.value
+            guard c.url == url else { return }
+            guard let r else { return error = "No se pudo cargar el splat" }
+            if let camera { r.follow(camera) }
+            c.renderer = r
+            view.delegate = r
+        }
+    }
 
     final class Coordinator: NSObject {
+        var url: URL?
         var renderer: SplatRenderer?
         private var startDistance: Float = 1
 

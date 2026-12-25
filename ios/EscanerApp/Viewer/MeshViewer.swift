@@ -66,6 +66,9 @@ struct MeshResultView: View {
     @State private var texture = PhotoTexture()
     /// Versión aplanada y simplificada de `mesh`: la que se enseña y se exporta si está activada.
     @State private var light: ScanMesh?
+    /// Versión de la malla para la que se hizo (o se está haciendo) la textura.
+    @State private var texturedVersion = -1
+    @State private var folderSize = "…"
     @State private var sharing = false
 
     init(result: ScanResult, project: ProjectController? = nil) {
@@ -108,14 +111,14 @@ struct MeshResultView: View {
                 }
                 .disabled(sharing)
                 if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent) (\(ScanStorage.sizeText(url)))", item: url) }
-                NavigationLink { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) } label: {
+                NavigationLink { Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) } } label: {
                     Label("Medir y recortar", systemImage: "ruler")
                 }
                 NavigationLink {
-                    GeoreferenceView(mesh: mesh, folder: result.folder, project: project)
+                    Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) }
                 } label: { Label("Georreferenciar con puntos de control", systemImage: "mappin.and.ellipse") }
                 if ScanFolder(url: result.folder).hasDataset {
-                    NavigationLink { SplatTrainView(scanFolder: result.folder) } label: {
+                    NavigationLink { Lazy { SplatTrainView(scanFolder: result.folder) } } label: {
                         Label("Entrenar Gaussian Splat (fotos + LiDAR)", systemImage: "sparkles")
                     }
                 }
@@ -130,7 +133,7 @@ struct MeshResultView: View {
                         let url = result.folder.appending(path: "nube_local.las")
                         if (try? mesh.exportLAS(to: url, transform: nil, epsgHorizontal: 0, epsgVertical: 0)) != nil { exported = [url] }
                     }
-                    ShareLink("Todos los datos: fotos, volumen… (\(ScanStorage.sizeText(result.folder)))", item: result.folder)
+                    ShareLink("Todos los datos: fotos, volumen… (\(folderSize))", item: result.folder)
                 }
             }
             .frame(maxHeight: 340)
@@ -139,10 +142,14 @@ struct MeshResultView: View {
         .task(id: version) {
             // Con fotos es como se aprecia el detalle: se hace solo. Tras editar la malla hay que repetirlo.
             look = look == .photos ? .mesh : look
-            light = nil
-            if ScanFolder(url: result.folder).hasDataset { texture.start(mesh: mesh, folder: result.folder) }
+            if texturedVersion != version { light = nil }
+            if case .ready = texture.state, texturedVersion == version { look = .photos; return }
+            texture.cancel() // la que estuviera a medias era de la malla sin editar
+            if ScanFolder(url: result.folder).hasDataset { texturedVersion = version; texture.start(mesh: mesh, folder: result.folder) }
+            folderSize = await Task.detached { [folder = result.folder] in ScanStorage.sizeText(folder) }.value
             if ScanSettings.shared.lightModels { let m = mesh; light = await Task.detached { m.lightened(textured: false) }.value }
         }
+        .onDisappear { texture.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
         .onChange(of: texture.state) { if case .ready = texture.state { look = .photos } }
     }
 

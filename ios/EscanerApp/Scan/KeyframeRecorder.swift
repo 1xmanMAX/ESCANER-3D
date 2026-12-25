@@ -18,9 +18,10 @@ final class KeyframeRecorder {
     let imagesFolder: URL
     private(set) var keyframes: [Keyframe] = []
     private var lastPose: simd_float4x4?
-    private var prevFrame: (simd_float4x4, TimeInterval)?
     private let ci = CIContext(options: [.useSoftwareRenderer: false])
-    private let writeQueue = DispatchQueue(label: "escaner.keyframes", qos: .utility)
+    private let writeQueue = DispatchQueue(label: "escaner.keyframes", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    /// Cada foto sin escribir retiene un búfer de la cámara; ARKit tiene pocos y se para si se agotan.
+    private let slots = DispatchSemaphore(value: 2)
 
     /// Umbrales de selección de fotograma clave.
     var minTranslation: Float = 0.06   // m
@@ -33,25 +34,23 @@ final class KeyframeRecorder {
         try? FileManager.default.createDirectory(at: imagesFolder, withIntermediateDirectories: true)
     }
 
-    /// Decide si este frame merece un fotograma clave (movimiento suficiente y sin desenfoque).
-    func shouldCapture(_ frame: ARFrame) -> Bool {
-        guard keyframes.count < maxKeyframes else { return false }
-        let pose = frame.camera.transform
-        defer { prevFrame = (pose, frame.timestamp) }
-        // Evitar fotos movidas: descartar si la cámara gira rápido (> ~0,8 rad/s) respecto al frame anterior.
-        if let (pp, pt) = prevFrame, frame.timestamp > pt {
-            let w = 2 * acos(min(1, abs(simd_dot(simd_quatf(pose).vector, simd_quatf(pp).vector))))
-            if Double(w) / (frame.timestamp - pt) > 0.8 { return false }
-        }
-        if let last = lastPose {
-            let dt = simd_distance(pose.columns.3, last.columns.3)
-            let qa = simd_quatf(pose), qb = simd_quatf(last)
-            let angle = 2 * acos(min(1, abs(simd_dot(qa.vector, qb.vector))))
-            if dt < minTranslation && angle < minRotation { return false }
-        }
-        lastPose = pose
+    /// Decide si este frame merece un fotograma clave: movimiento suficiente desde la última foto guardada y sin quedar movida.
+    /// `speed`: giro de la cámara en rad/s.
+    func shouldCapture(_ frame: ARFrame, speed: Float) -> Bool {
+        guard keyframes.count < maxKeyframes, blur(frame, speed) < 2 else { return false }
+        if let last = lastPose, !movedEnough(frame.camera.transform, last) { return false }
         if ScanSettings.shared.saveTrainingData { lastLidar = Self.lidar(frame) }
         return true
+    }
+
+    /// Píxeles que se corre la imagen durante la exposición.
+    private func blur(_ frame: ARFrame, _ speed: Float) -> Float {
+        speed * Float(frame.camera.exposureDuration) * frame.camera.intrinsics.columns.0.x
+    }
+
+    private func movedEnough(_ pose: simd_float4x4, _ last: simd_float4x4) -> Bool {
+        let angle = 2 * acos(min(1, abs(simd_dot(simd_quatf(pose).vector, simd_quatf(last).vector))))
+        return simd_distance(pose.columns.3, last.columns.3) >= minTranslation || angle >= minRotation
     }
 
     private var lastLidar: Data?
@@ -71,9 +70,11 @@ final class KeyframeRecorder {
     }
 
     /// Guarda el frame (normal o de alta resolución) con su pose e intrínsecos.
-    func add(_ frame: ARFrame) {
-        guard keyframes.count < maxKeyframes else { return }
+    /// false si no hay hueco (las anteriores aún se están escribiendo): se volverá a intentar con otro fotograma.
+    @discardableResult func add(_ frame: ARFrame) -> Bool {
+        guard keyframes.count < maxKeyframes, slots.wait(timeout: .now()) == .success else { return false }
         let pose = frame.camera.transform
+        lastPose = pose
         let name = String(format: "%05d.jpg", keyframes.count)
         let res = frame.camera.imageResolution
         let k = frame.camera.intrinsics
@@ -92,12 +93,20 @@ final class KeyframeRecorder {
         }
         let image = CIImage(cvPixelBuffer: frame.capturedImage)
         let url = imagesFolder.appending(path: name)
-        writeQueue.async { [ci] in
+        writeQueue.async { [ci, slots] in
+            defer { slots.signal() }
             if let cs = CGColorSpace(name: CGColorSpace.sRGB) {
                 try? ci.writeJPEGRepresentation(of: image, to: url, colorSpace: cs,
                     options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92])
             }
         }
+        // Al llegar al tope no se corta de golpe: las que falten, cada vez más separadas.
+        if keyframes.count == maxKeyframes, maxKeyframes < 300 {
+            maxKeyframes = min(300, maxKeyframes * 3 / 2)
+            minTranslation *= 1.6
+            minRotation = min(0.6, minRotation * 1.3)
+        }
+        return true
     }
 
     /// Escribe el dataset COLMAP (sparse/0). La semilla LiDAR va aparte como `init.ply`.

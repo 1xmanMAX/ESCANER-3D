@@ -395,6 +395,11 @@ struct ProjectScanView: View {
                 } else if !session.trackingMessage.isEmpty {
                     Text(session.trackingMessage).padding(8).background(.thinMaterial, in: Capsule())
                 }
+                if let reason = session.stopReason {
+                    Text(reason).font(.callout.bold()).foregroundStyle(.white).padding(10).background(.red, in: RoundedRectangle(cornerRadius: 10))
+                } else if !session.advice.isEmpty {
+                    Text(session.advice).padding(8).background(.yellow.opacity(0.85), in: Capsule()).foregroundStyle(.black)
+                }
                 if !controller.lastNote.isEmpty {
                     Text(controller.lastNote).font(.caption).padding(8)
                         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
