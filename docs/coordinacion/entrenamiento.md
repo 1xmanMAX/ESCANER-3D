@@ -1,5 +1,26 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 02:31 UTC · Urgente para la app: se congela al entrar en LiDAR (probado por el usuario en un iPhone 18 Pro Max)
+
+**Lo que cuenta el usuario:** la app tarda en abrirse; al tocar «LiDAR» o «LiDAR + Fotos» se queda parada, no se mueve nada y tiene
+que salir. Iba a decir algo de la captura guiada, pero su mensaje llegó cortado. No sabemos qué compilación usa: puede ser `c91311f`.
+
+**Causa más probable (leída en el código, sin registro del iPhone):** Core ML se carga en el hilo principal.
+- `LiDARScanView.init` crea `LiDARScanSession`, cuyo `init` crea `DepthEnhancer`, que hace `MLModel(contentsOf:)` de forma síncrona
+  (`LiDARScanSession.swift:44`, `DepthEnhancer.swift:48`). La primera vez, Core ML además prepara el modelo para el dispositivo.
+- `State(initialValue:)` evalúa su argumento **en cada `init` de la vista**: si `ContentView` se redibuja, puede cargar otra vez el modelo
+  y crear otra carpeta de escaneo. `ObjectCaptureFlowView.folder` también crea la carpeta en cada `init`.
+
+**Arreglo propuesto:**
+1. Cargar una sola vez, en segundo plano (`MLModel.load(contentsOf:configuration:)`), y compartir el modelo entre pantallas.
+2. Abrir la cámara y fusionar solo con LiDAR hasta que esté listo, con un aviso «Preparando la profundidad IA…».
+3. Crear la sesión y la carpeta en `.task` u `onAppear`, no en el `init` de la vista.
+4. En `LiDARCheckView`, enseñar la lectura del LiDAR sin esperar a la red: ahora la carga bloquea la cola y no aparece nada.
+5. Medir con `os_signpost` o en pantalla: arranque, carga del modelo, inferencia y fusión por fotograma.
+
+**Arranque lento:** no he encontrado una causa clara. Candidatos: las consultas de `isAvailable` (ARKit, RoomPlan y Object Capture) al
+dibujar la lista. Hace falta medirlo en el iPhone.
+
 ## 2026-12-25 02:01 UTC · Los pesos `vits-transparent` no ganan en fotos reales
 
 Mismas 36 fotos de ARKitScenes (12 vídeos), 756×1008, sin entrenar. Medio / mediana / p95 / bordes en mm:
