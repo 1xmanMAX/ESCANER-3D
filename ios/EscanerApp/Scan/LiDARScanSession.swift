@@ -73,9 +73,10 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         self.voxelSize = voxelSize
         self.worldMap = worldMap
         relocalized = worldMap == nil
-        scanner = RustScanner(voxelSize: voxelSize)
-        scanner?.setObjectMode(object)
+        // Un objeto se rodea de cerca: fundir el fondo a 5 mm llenaría la memoria.
+        scanner = RustScanner(voxelSize: voxelSize, maxDepth: object ? 1.5 : 4)
         super.init()
+        scanner?.setObjectMode(object)
         if object { try? Data("Modo objeto\n".utf8).write(to: self.folder.appending(path: "objeto.txt")) }
         if ScanSettings.shared.recordData, folder == nil {
             recording = ScanRecording(folder: self.folder, mode: "\(photos)", voxel: voxelSize, object: object, ai: ScanSettings.shared.aiDepth && photos != .quick)
