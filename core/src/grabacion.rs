@@ -1,11 +1,11 @@
-//! Lee y escribe las grabaciones del sensor (`datos.escrec`). Formato en docs/coordinacion/grabaciones.md.
+//! Lee y escribe las grabaciones del sensor (`datos-1.escrec`, `datos-2.escrec`…). Formato en docs/coordinacion/grabaciones.md.
 //!
 //! Tolera que falte el final (la app se cerró a medias) y salta los registros estropeados. Las poses se devuelven en OpenCV.
 
 use crate::camera::Intrinsics;
 use glam::{Mat4, Vec4};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAGIA: &[u8] = b"ESCREC1\n";
 
@@ -188,20 +188,62 @@ pub struct Grabacion {
     pub fotos: Vec<Foto>,
     /// El último registro está a medias.
     pub cortada: bool,
-    /// Registros completos que no se han podido entender.
+    /// Registros completos (o partes enteras) que no se han podido entender.
     pub estropeados: usize,
+    /// Registros `lidar` que había, también los estropeados.
+    pub registros_lidar: usize,
 }
 
 impl Grabacion {
+    /// Un fichero, o una carpeta con las partes de un escaneo (`datos-1.escrec`, `datos-2.escrec`…).
     pub fn abre(ruta: impl AsRef<Path>) -> Result<Self, String> {
         let r = ruta.as_ref();
-        Self::lee(&std::fs::read(r).map_err(|e| format!("{}: {e}", r.display()))?)
+        let mal = |e: std::io::Error| format!("{}: {e}", r.display());
+        if !r.is_dir() {
+            return Self::abre_partes(&[r.to_path_buf()]);
+        }
+        let l: Vec<PathBuf> = std::fs::read_dir(r).map_err(mal)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "escrec")).collect();
+        if l.is_empty() { Err(format!("{}: no hay ficheros .escrec", r.display())) } else { Self::abre_partes(&l) }
+    }
+
+    /// Las partes de un mismo escaneo, en cualquier orden: se ordenan por el número del nombre. Una parte ilegible no impide leer
+    /// las demás; cuenta en `estropeados`.
+    pub fn abre_partes(rutas: &[PathBuf]) -> Result<Self, String> {
+        let mut l = rutas.to_vec();
+        l.sort_by_key(|p| (numero_de_parte(p), p.clone()));
+        let (mut g, mut fallo, mut leidas) = (Self::default(), String::new(), 0);
+        for p in &l {
+            match std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| Self::lee(&b)) {
+                Ok(q) => {
+                    g.une(q);
+                    leidas += 1;
+                }
+                Err(e) => {
+                    g.estropeados += 1;
+                    fallo = format!("{}: {e}", p.display());
+                }
+            }
+        }
+        if leidas == 0 { Err(if fallo.is_empty() { "sin ficheros".into() } else { fallo }) } else { Ok(g) }
+    }
+
+    /// Añade la parte siguiente. Los índices de los fotogramas siguen contando de una parte a otra.
+    fn une(&mut self, mut o: Self) {
+        o.lidar.iter_mut().for_each(|l| l.indice += self.registros_lidar);
+        self.registros_lidar += o.registros_lidar;
+        if self.inicio.0.is_empty() {
+            self.inicio = o.inicio;
+        }
+        self.fin = o.fin.or(self.fin.take());
+        self.lidar.append(&mut o.lidar);
+        self.fotos.append(&mut o.fotos);
+        self.cortada |= o.cortada;
+        self.estropeados += o.estropeados;
     }
 
     pub fn lee(b: &[u8]) -> Result<Self, String> {
         let mut resto = b.strip_prefix(MAGIA).ok_or("no es una grabación ESCREC1")?;
         let mut g = Self::default();
-        let mut indice = 0;
         while !resto.is_empty() {
             let mut b = resto;
             let mut parte = || -> Option<&[u8]> {
@@ -223,11 +265,11 @@ impl Grabacion {
                 Some("inicio") => g.inicio = c,
                 Some("fin") => g.fin = Some(c),
                 Some("lidar") => {
-                    match lidar(&c, datos, indice) {
+                    match lidar(&c, datos, g.registros_lidar) {
                         Some(l) => g.lidar.push(l),
                         None => g.estropeados += 1,
                     }
-                    indice += 1;
+                    g.registros_lidar += 1;
                 }
                 Some("foto") => match c.camara() {
                     Some((cam_to_world, k, w, h)) => g.fotos.push(Foto {
@@ -284,6 +326,12 @@ impl Grabacion {
         pon(format!("{{\"tipo\":\"fin\",\"fotogramas\":{}}}", self.lidar.len()), &[])?;
         o.flush()
     }
+}
+
+/// `datos-3.escrec` → 3; sin número, 0.
+fn numero_de_parte(p: &Path) -> u32 {
+    let n = p.file_stem().unwrap_or_default().to_string_lossy();
+    n.rsplit(|c: char| !c.is_ascii_digit()).next().and_then(|x| x.parse().ok()).unwrap_or(0)
 }
 
 fn lidar(c: &Cabecera, datos: &[u8], indice: usize) -> Option<Lidar> {
@@ -370,6 +418,31 @@ mod tests {
         mala[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(Grabacion::lee(&mala).unwrap().cortada);
         assert!(Grabacion::lee(b"otra cosa").is_err());
+    }
+
+    #[test]
+    fn partes_en_orden() {
+        let d = std::env::temp_dir().join(format!("escaner_partes_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for n in [10, 2, 1] {
+            let mut g = ejemplo();
+            g.lidar.iter_mut().for_each(|l| l.t += n as f64 * 10.0);
+            g.escribe(d.join(format!("datos-{n}.escrec"))).unwrap();
+        }
+        // La última, cortada; y una que ni siquiera llegó a tener cabecera.
+        let b = std::fs::read(d.join("datos-10.escrec")).unwrap();
+        std::fs::write(d.join("datos-10.escrec"), &b[..b.len() * 2 / 3]).unwrap();
+        std::fs::write(d.join("datos-11.escrec"), b"ESC").unwrap();
+        std::fs::write(d.join("otro.txt"), b"no").unwrap();
+        let g = Grabacion::abre(&d).unwrap();
+        let l: Vec<PathBuf> = [11, 1, 10, 2].map(|n| d.join(format!("datos-{n}.escrec"))).to_vec();
+        let h = Grabacion::abre_partes(&l).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(g.lidar.len() > 6 && g.lidar.windows(2).all(|w| w[0].t < w[1].t));
+        assert!(g.lidar.iter().enumerate().all(|(i, l)| l.indice == i));
+        assert!(g.cortada && g.estropeados == 1 && h.lidar.len() == g.lidar.len());
+        assert_eq!(g.inicio.numero("voxel"), Some(0.005));
+        assert!(Grabacion::abre(&d).is_err());
     }
 
     #[test]

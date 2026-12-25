@@ -1,10 +1,11 @@
-//! Laboratorio: repite escaneos grabados (`datos.escrec`) con muchas configuraciones y dice cuál es mejor sin saber la verdad.
+//! Laboratorio: repite escaneos grabados (`datos-N.escrec`) con muchas configuraciones y dice cuál es mejor sin saber la verdad.
 //!
-//!   cargo run --release --example laboratorio -- datos.escrec [otra.escrec …] [--salida DIR] [--ia DIR] [--fotos N]
+//!   cargo run --release --example laboratorio -- ESCANEO [ESCANEO …] [--salida DIR] [--ia DIR] [--fotos N]
 //!       [--config "nombre:voxel=0.005,objeto=1,pose=0.01"]…
 //!   cargo run --release --example laboratorio -- sintetico DIR          graba escenas inventadas
 //!   cargo run --release --example laboratorio -- validar [escena] [deriva mm] [semilla]   compara las notas con el error real
 //!
+//! Un ESCANEO es su carpeta o sus ficheros `.escrec`; los de una misma carpeta con nombre `datos-N` son partes del mismo.
 //! Claves de --config: voxel, objeto, paredes, cerca, pose (0 = sin refinar), conf (baja/media/alta), voladores, borrar, alcance, ia,
 //! alinear_ia, suaviza. **Lo que escribe sale de la casa del usuario: nunca al repositorio.** Explicación en docs/coordinacion/laboratorio.md.
 mod sintetico;
@@ -79,7 +80,9 @@ impl Config {
 /// La configuración de la app en esa grabación y variaciones de una en una.
 fn lista(g: &Grabacion, ia: bool) -> Vec<Config> {
     let voxel = g.inicio.numero("voxel").map_or(0.01, |v| v as f32).clamp(0.001, 0.05);
-    let app = Config::nueva("app", voxel, g.inicio.si("objeto"));
+    // En modo objeto la app no funde más allá de 1,5 m (LiDARScanSession.swift).
+    let objeto = g.inicio.si("objeto");
+    let app = Config { alcance: if objeto { 1.5 } else { 4.0 }, ..Config::nueva("app", voxel, objeto) };
     let con = |s: &str| Config::lee(s, &app).unwrap();
     let mut l = vec![app.clone()];
     l.extend([
@@ -87,7 +90,7 @@ fn lista(g: &Grabacion, ia: bool) -> Vec<Config> {
         "app + pose 0.1:pose=0.1", "app + pose 0.03:pose=0.03", "app + pose 0.01:pose=0.01", "app + pose 0.003:pose=0.003",
         "objeto 3 mm + pose 0.01:voxel=0.003,objeto=1,pose=0.01", "espacio 5 mm + pose 0.01:voxel=0.005,objeto=0,pose=0.01",
         "app con voladores:voladores=0", "app sin borrar:borrar=0", "app conf 0.25/0.6/1:conf=0.25/0.6/1", "app solo conf alta:conf=0/0/1",
-        "app alcance 2 m:alcance=2", "app alcance 1 m:alcance=1",
+        "app alcance 4 m:alcance=4", "app alcance 2 m:alcance=2", "app alcance 1 m:alcance=1",
     ].map(con));
     if ia {
         l.extend(["app + IA:ia=1", "app + IA sin alinear:ia=1,alinear_ia=0", "app + IA + pose 0.01:ia=1,pose=0.01"].map(con));
@@ -271,6 +274,25 @@ fn main() {
     }
 }
 
+/// Junta las partes `datos-N.escrec` de la misma carpeta: (nombre, partes; vacío = abrir tal cual).
+fn agrupa(a: &[String]) -> Vec<(String, Vec<PathBuf>)> {
+    let mut l: Vec<(String, Vec<PathBuf>)> = Vec::new();
+    for x in a {
+        let p = Path::new(x);
+        let parte = p.extension().is_some_and(|e| e == "escrec") && p.file_stem().is_some_and(|n| n.to_string_lossy().starts_with("datos-"));
+        if !parte {
+            l.push((x.clone(), Vec::new()));
+            continue;
+        }
+        let carpeta = p.parent().filter(|c| !c.as_os_str().is_empty()).map_or(".".into(), |c| c.display().to_string());
+        match l.iter_mut().find(|e| e.0 == carpeta && !e.1.is_empty()) {
+            Some(e) => e.1.push(p.into()),
+            None => l.push((carpeta, vec![p.into()])),
+        }
+    }
+    l
+}
+
 fn laboratorio(a: &mut Vec<String>) -> Result<(), String> {
     let salida = PathBuf::from(arg(a, "--salida").unwrap_or("laboratorio_salida".into()));
     let ia_dir = arg(a, "--ia").map(PathBuf::from);
@@ -280,9 +302,10 @@ fn laboratorio(a: &mut Vec<String>) -> Result<(), String> {
         extra.push(c);
     }
     if a.is_empty() || a.iter().any(|x| x.starts_with("--")) {
-        return Err("uso: laboratorio datos.escrec [otra.escrec …] [--salida DIR] [--ia DIR] [--fotos N] [--config \"nombre:voxel=0.005,…\"]…".into());
+        return Err("uso: laboratorio ESCANEO [ESCANEO …] [--salida DIR] [--ia DIR] [--fotos N] [--config \"nombre:voxel=0.005,…\"]…".into());
     }
-    if ia_dir.is_some() && a.len() > 1 {
+    let escaneos = agrupa(a);
+    if ia_dir.is_some() && escaneos.len() > 1 {
         return Err("--ia solo vale con una grabación".into());
     }
     let e = |e: std::io::Error| format!("{}: {e}", salida.display());
@@ -296,8 +319,8 @@ fn laboratorio(a: &mut Vec<String>) -> Result<(), String> {
     }
     let mut tabla = vec![CABECERA.to_string()];
     let mut puestos: Vec<(String, f32, usize)> = Vec::new();
-    for (n, ruta) in a.iter().enumerate() {
-        let mut g = Grabacion::abre(ruta)?;
+    for (n, (ruta, partes)) in escaneos.iter().enumerate() {
+        let mut g = if partes.is_empty() { Grabacion::abre(ruta)? } else { Grabacion::abre_partes(partes)? };
         let imgs = imagenes(&mut g);
         println!("{ruta}: {} fotogramas LiDAR, {} fotos, vóxel {:?}, objeto {}{}{}", g.lidar.len(), g.fotos.len(), g.inicio.numero("voxel"), g.inicio.si("objeto"),
             if g.cortada { ", final cortado" } else { "" }, if g.estropeados > 0 { format!(", {} registros estropeados", g.estropeados) } else { String::new() });
@@ -319,7 +342,7 @@ fn laboratorio(a: &mut Vec<String>) -> Result<(), String> {
         for f in filas.iter_mut().take(con_fotos) {
             f.foto = nota_fotos(&g, &imgs, &funde(&g, ia.as_ref(), &f.c, true));
         }
-        let corto = format!("{}_{}", n + 1, Path::new(ruta).file_stem().unwrap_or_default().to_string_lossy().replace(',', "_"));
+        let corto = format!("{}_{}", n + 1, Path::new(ruta).file_stem().unwrap_or(std::ffi::OsStr::new("escaneo")).to_string_lossy().replace(',', "_"));
         println!("{:<28} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7} {:>7} {:>6} {:>6}", "config", "nota", "falta", "sobra", "cubre%", "sinver%", "dobles%", "rugoso", "bordes", "foto");
         for f in &filas {
             println!("{:<28} {:>6.2} {:>6.2} {:>6.2} {:>7.1} {:>7.1} {:>7.1} {:>7.2} {:>6.1} {:>6}", f.c.nombre, nota(f), f.l.falta, f.l.sobra, f.l.cobertura, f.l.sin_comprobar,
@@ -333,6 +356,7 @@ fn laboratorio(a: &mut Vec<String>) -> Result<(), String> {
                 None => puestos.push((f.c.nombre.clone(), i as f32 + 1.0, 1)),
             }
         }
+        std::fs::write(salida.join("tabla.csv"), tabla.join("\n") + "\n").map_err(e)?;
         // La mejor se repite con todos los fotogramas.
         let mejor = funde(&g, ia.as_ref(), &filas[0].c, false);
         let base = salida.join(format!("{corto}_mejor"));
@@ -344,10 +368,9 @@ fn laboratorio(a: &mut Vec<String>) -> Result<(), String> {
             let j = jpeg(&m.atlas, m.ancho, m.alto, 85).map_err(e)?;
             m.escribe(base.with_extension("glb"), &j).map_err(e)?;
         }
-        std::fs::write(salida.join("tabla.csv"), tabla.join("\n") + "\n").map_err(e)?;
         println!("  mejor: {} → {}\n", filas[0].c.nombre, base.display());
     }
-    if a.len() > 1 {
+    if escaneos.len() > 1 {
         puestos.sort_by(|a, b| (a.1 / a.2 as f32).total_cmp(&(b.1 / b.2 as f32)));
         println!("puesto medio en todas las grabaciones:");
         puestos.iter().take(6).for_each(|p| println!("  {:<28} {:.1} ({} grabaciones)", p.0, p.1 / p.2 as f32, p.2));
