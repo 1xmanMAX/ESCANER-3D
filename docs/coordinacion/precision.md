@@ -1,5 +1,51 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-25 22:13 UTC · «Acabado de precisión» con las fotos: mejora todo lo que tiene dibujo y respeta lo liso, pero no llega a la meta
+
+`core/src/acabado.rs`, con API en `core/include/acabado.h`. **La meta (−20 % en objetos con dibujo) solo se cumple en parte, así que según lo acordado
+no se conecta todavía.** Todo es simulado: nada con fotos reales ni en un iPhone.
+
+**Qué hace.** Mueve cada vértice por su normal hasta donde coinciden las fotos. Hasta 6 fotos con ángulo útil (6–50°), parches de 7×7 sobre el plano
+local, correlación normalizada entre todas las parejas, dos vueltas (504 y 1008 px). La incertidumbre sale de la curvatura del coste. Una medida
+cuenta solo si el 60 % de las fotos señala por su cuenta el mismo sitio (a 3σ) y si la cuarta parte de los vértices de alrededor midió algo
+parecido. El resto se queda con el LiDAR (σ 3 mm). El ruido se estima en cada foto; lo quemado no cuenta.
+
+**Medida.** Forma: error medio / p95 en mm tras encajar la malla. Partida: LiDAR, ajuste conjunto y modo objeto, 48 fotos, vóxel 5 mm. Degradadas:
+exposición ±25 %, esquinas oscuras, desenfoque de 1–3 px y ruido de 4 niveles.
+
+| | Fotos limpias | | Cubierto a 2 mm | Fotos degradadas | |
+|---|---|---|---|---|---|
+| Pieza (ajuste) | 1,74 / 5,2 → **0,53 / 2,0** | −70 % | 58 → 90 % | 1,75 → 0,92 | −48 % |
+| Balde blanco (ajuste, liso) | 1,88 / 6,4 → 1,88 / 6,3 | 0 % | 31 → 32 % | 2,01 → 2,03 | +1 % |
+| **Elefante** | 1,25 / 3,7 → **0,95 / 3,4** | **−24 %** | 71 → 78 % | 1,23 → 1,14 | −7 % |
+| **Gnomo** | 3,97 / 11,3 → **3,20 / 10,7** | **−19 %** | 35 → 53 % | 4,05 → 3,65 | −10 % |
+| **Silla** | 9,84 / 25,9 → 9,00 / 24,6 | −9 % | 6 → 7 % | 10,05 → 9,78 | −3 % |
+| **Pato de goma** (liso y con brillo) | 1,35 / 3,5 → 1,27 / 3,4 | −6 % | 80 → 83 % | 1,76 → 1,71 | −3 % |
+
+- En negrita, los que no se usaron para ajustar. Los miré con una versión anterior antes de cerrar esta (elefante −28 y −8 %, gnomo −16 y −7 %); los cambios
+  los elegí con la pieza y el balde.
+- **Vóxel de 3 mm:** pieza −77 %, elefante −22, gnomo −18, pato −6, balde +2 %.
+- **Con poses exactas** da casi lo mismo (elefante −23, gnomo −20, pato −6 %): lo que falta no son las poses.
+- A 5 mm la superficie cubierta sube en todos (gnomo, 69 → 79 %).
+- **Tiempo y memoria:** 60 fotos y 509.000 vértices en 8,5 s y 306 MB, con lectura de JPEG. A 3 mm y 1,7 millones de vértices, 24 s.
+
+**Por qué no llega más.** Solo mueve vértices que ya existen: no quita velos ni añade lo que el LiDAR no vio, y ahí está casi todo el error del
+gnomo y de la silla (su p95 apenas baja). La pieza sale tan bien porque su dibujo cubre toda la superficie. Con desenfoque y ruido hay menos vértices medidos.
+
+**Probado sin provecho** (pieza y balde): parches de 9 y 11, tres vueltas, consenso del 75 % (con fotos degradadas la pieza pierde de −45 a −37 %), y soltar más el LiDAR (σ 8 mm: balde +6 %).
+
+**La alternativa que quedó a un paso:** conservar lo medido en la vuelta gruesa cuando la fina no lo repite, con σ del LiDAR de 2,5 mm. Pieza degradada −48 → −52 %,
+elefante −23 y −9, gnomo limpio −21, silla limpia −11 %, pero el balde limpio pasa de 0 a +3 %. Elegí no estropear lo liso.
+
+**Sin hacer:** la fusión de mapas de profundidad por consenso (la otra opción del encargo) y su comparación con esta; los 96 tanteos de rescate; el filtro
+«F»; la silla en habitación; partir de foto + LiDAR en vez de solo LiDAR. La fusión de mapas es lo que podría arreglar patas y velos.
+
+**Mi recomendación:** no conectarlo aún, probarlo antes con una grabación real, porque el resultado depende mucho de la calidad de las fotos. No empeoró
+ningún caso más de un 2 %. Si va bien, el sitio es tras el ajuste conjunto y **antes** de aplanar y aligerar, con las poses ajustadas ya escritas en el dataset.
+
+**Repetir:** `python pruebas/escaneo_virtual/acabado.py <captura> --voxel 0.005 --nucleo … --acabado …`. El pato es `rubber_duck_toy` y la silla,
+`WoodenChair_01`, de Poly Haven (CC0). Referencias: DMap (arXiv 2612.35478, ec. 3 y 5) y PMVS (Furukawa y Ponce, 2010), sin usar su código.
+
 ## 2026-12-25 18:26 UTC · Refinar cuesta la mitad cuando no hay deriva; seguir un escaneo ya no mezcla las paredes finas
 
 **1. Umbral para corregir** (`RefineOptions::gate`, solo en modo objeto): se sigue midiendo el desvío, pero se funde con la pose de ARKit hasta que
