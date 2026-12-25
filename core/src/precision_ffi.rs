@@ -67,7 +67,7 @@ pub unsafe extern "C" fn esc_refiner_free(r: *mut PoseRefiner) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn esc_refiner_reset(r: *mut PoseRefiner) {
     if let Some(r) = unsafe { r.as_mut() } {
-        r.correction = Mat4::IDENTITY;
+        r.reset();
     }
 }
 

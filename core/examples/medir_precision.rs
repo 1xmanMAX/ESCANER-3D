@@ -205,6 +205,7 @@ fn configure(text: &str, voxel: f32, min: &mut u8) -> (TsdfVolume, Option<PoseRe
             "caras" => o.two_sided = v,
             "cerca" => o.nearer = v,
             "inercia" => tr(&mut r, &|r| r.options.inertia = v),
+            "umbral" => tr(&mut r, &|r| r.options.gate = v / 1000.0),
             "reparto" => tr(&mut r, &|r| r.options.balance = v),
             "obs" => tr(&mut r, &|r| r.options.min_observability = v),
             "prior" => tr(&mut r, &|r| r.options.prior = v),

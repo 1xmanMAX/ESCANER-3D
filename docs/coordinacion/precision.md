@@ -1,5 +1,35 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-25 18:26 UTC · Refinar cuesta la mitad cuando no hay deriva; seguir un escaneo ya no mezcla las paredes finas
+
+**1. Umbral para corregir** (`RefineOptions::gate`, solo en modo objeto): se sigue midiendo el desvío, pero se funde con la pose de ARKit hasta que
+pasa de 2 mm; desde ahí se corrige siempre. La inercia sube de 1 a 2. Error medio en mm, media de 4 semillas de ruido, vóxel 5 mm:
+
+| Desvío final | Balde: sin refinar | inercia 1 (antes) | **umbral 2, inercia 2** | umbral 3, inercia 2 | Caja: sin refinar | inercia 1 (antes) | **umbral 2, inercia 2** | umbral 3, inercia 2 |
+|---|---|---|---|---|---|---|---|---|
+| 0 mm | 0,84 | 1,31 | **1,07** | 0,84 | 0,31 | 0,81 | **0,52** | 0,31 |
+| 2,4 mm | 1,08 | — | **1,13** | 1,08 | 0,87 | — | **0,61** | 0,87 |
+| 6 mm | 2,10 | 1,43 | **1,20** | 2,10 | 2,15 | 0,97 | **0,65** | 2,15 |
+| 12 mm | 4,48 | — | **1,58** | 2,25 | 4,23 | — | sin medir | sin medir |
+
+- **Sigue sin ganar en todos los casos:** sin deriva pierde 0,2 mm de media (peor semilla del balde, 1,40).
+- Un umbral de 3 mm con inercia 2 no empeora nunca, pero tampoco corrige hasta pasar de 6 mm: el modelo se va desviando con la pose y la medida
+  no lo ve. Por eso no lo he elegido.
+- `inercia` 4 sin umbral: balde 1,07 / 1,17 / 1,23 / 1,76 y caja 0,62 / 0,71 / 0,92 / 2,09. Igual sin deriva y peor con más.
+- **En habitaciones no cambia nada** (3 vídeos de ajuste, ±0,1 mm), así que el modo espacio sigue como estaba.
+
+**2. `tsdf.bin` guarda la cara y la cercanía de cada vóxel.** Van en una sección al final, comprimida, solo si se escaneó en modo objeto. La cabecera y
+los bloques no cambian: esta versión abre los antiguos y una app anterior abre los nuevos. Balde cerrado y reabierto antes de la vuelta por
+dentro, deriva de 1 cm: 1,43 mm, frente a 1,40 sin cerrarlo; perdiendo las caras, 2,6 mm (con la mitad de fotos). Con 46.000 bloques: 214 → 218 MB, y guardar
+tarda lo mismo (0,36 s). He tocado `tsdf_compacto.rs`, que es de malla ligera, para que el fichero comprimido conserve la sección.
+- Un escaneo en modo objeto guardado **antes** de este cambio no lleva las caras: al seguirlo, sus paredes finas aún pueden mezclarse.
+- Al reabrir hay que volver a llamar a `esc_scanner_set_object_mode`: el modo no se guarda.
+- La corrección de la pose tampoco se guarda. Si el escaneo la tenía, el refinado nuevo empieza en cero y tiene que volver a encontrarla.
+  No lo he medido.
+
+**3. Prueba automática:** `core/tests/balde.rs`, 9 s aquí. Balde con y sin deriva, reabierto a mitad, con umbrales de error, óvalo y cobertura. Comprobado que
+falla si se pierden las caras. Comparte el simulador (`core/tests/objetos/`) con `examples/balde.rs`, que ahora admite `:reabrir` y `SEMILLA=n`.
+
 ## 2026-12-25 17:34 UTC · El balde sale redondo en simulación, y el refinado nuevo mejora también las habitaciones
 
 **Nada está probado en un iPhone.** Sustituye en lo que choque al mensaje de abajo.
