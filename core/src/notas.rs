@@ -32,25 +32,53 @@ pub struct Mapa {
 }
 
 pub fn dibuja(p: &[[f32; 3]], indices: &[u32], cam_to_world: Mat4, k: Intrinsics, w: usize, h: usize) -> Mapa {
+    dibuja_trozos(p, indices, None, cam_to_world, k, w, h)
+}
+
+/// Triángulos por trozo de [`trocea`].
+const TROZO: usize = 128;
+
+/// Esfera que contiene cada grupo de triángulos seguidos (en nuestras mallas, vecinos). Al dibujar la misma malla desde cientos de
+/// fotos, permite saltarse lo que queda fuera de cada una.
+pub fn trocea(p: &[[f32; 3]], indices: &[u32]) -> Vec<(Vec3, f32)> {
+    indices.par_chunks(TROZO * 3).map(|t| {
+        let (lo, hi) = t.iter().map(|&i| Vec3::from(p[i as usize])).fold((Vec3::MAX, Vec3::MIN), |a, q| (a.0.min(q), a.1.max(q)));
+        ((lo + hi) * 0.5, (hi - lo).length() * 0.5)
+    }).collect()
+}
+
+pub fn dibuja_trozos(p: &[[f32; 3]], indices: &[u32], esferas: Option<&[(Vec3, f32)]>, cam_to_world: Mat4, k: Intrinsics, w: usize, h: usize) -> Mapa {
     let m = cam_to_world.inverse();
-    let c: Vec<Vec3> = p.iter().map(|&p| m.transform_point3(p.into())).collect();
     let mut o = Mapa { w, h, z: vec![f32::INFINITY; w * h], cara: vec![u32::MAX; w * h] };
-    for (f, t) in indices.chunks_exact(3).enumerate() {
-        let q = [0, 1, 2].map(|i| c[t[i] as usize]);
-        if q.iter().any(|q| q.z < 0.03) {
-            continue;
-        }
-        let s = q.map(|q| Vec2::new(k.fx * q.x / q.z + k.cx, k.fy * q.y / q.z + k.cy));
-        if s.iter().all(|s| s.x < 0.0) || s.iter().all(|s| s.y < 0.0) || s.iter().all(|s| s.x > w as f32) || s.iter().all(|s| s.y > h as f32) {
-            continue;
-        }
-        let inv = Vec3::new(1.0 / q[0].z, 1.0 / q[1].z, 1.0 / q[2].z);
-        rasteriza(s, w, h, 1e-3, |x, y, b| {
-            let (z, i) = (1.0 / b.dot(inv), y * w + x);
-            if z < o.z[i] {
-                (o.z[i], o.cara[i]) = (z, f as u32);
+    // Planos laterales de la pirámide de visión, hacia dentro.
+    let lados = [
+        Vec3::new(k.fx, 0.0, k.cx), Vec3::new(-k.fx, 0.0, w as f32 - k.cx),
+        Vec3::new(0.0, k.fy, k.cy), Vec3::new(0.0, -k.fy, h as f32 - k.cy),
+    ].map(Vec3::normalize);
+    for (n, trozo) in indices.chunks(TROZO * 3).enumerate() {
+        if let Some(&(c, r)) = esferas.and_then(|e| e.get(n)) {
+            let c = m.transform_point3(c);
+            if c.z < -r || lados.iter().any(|l| l.dot(c) < -r) {
+                continue;
             }
-        });
+        }
+        for (f, t) in trozo.chunks_exact(3).enumerate() {
+            let q = [0, 1, 2].map(|i| m.transform_point3(p[t[i] as usize].into()));
+            if q.iter().any(|q| q.z < 0.03) {
+                continue;
+            }
+            let s = q.map(|q| Vec2::new(k.fx * q.x / q.z + k.cx, k.fy * q.y / q.z + k.cy));
+            if s.iter().all(|s| s.x < 0.0) || s.iter().all(|s| s.y < 0.0) || s.iter().all(|s| s.x > w as f32) || s.iter().all(|s| s.y > h as f32) {
+                continue;
+            }
+            let inv = Vec3::new(1.0 / q[0].z, 1.0 / q[1].z, 1.0 / q[2].z);
+            rasteriza(s, w, h, 1e-3, |x, y, b| {
+                let (z, i) = (1.0 / b.dot(inv), y * w + x);
+                if z < o.z[i] {
+                    (o.z[i], o.cara[i]) = (z, (n * TROZO + f) as u32);
+                }
+            });
+        }
     }
     o
 }
@@ -510,6 +538,18 @@ mod tests {
         let mut reves = plano(0.515, 1.0);
         reves.indices.chunks_exact_mut(3).for_each(|t| t.swap(0, 1));
         assert_eq!(forma(&junta(&plano(0.5, 1.0), &reves), None).dobles, 0.0);
+    }
+
+    #[test]
+    fn saltarse_trozos_no_cambia_el_dibujo() {
+        let m = junta(&plano(0.5, 1.0), &plano(0.3, -0.1));
+        let e = trocea(&m.positions, &m.indices);
+        let k = Intrinsics { fx: 170.0, fy: 170.0, cx: 60.0, cy: 50.0 };
+        for i in 0..12 {
+            let c = Mat4::from_rotation_translation(Quat::from_rotation_y(i as f32 * 0.25 - 1.0), Vec3::new(0.05 * i as f32 - 0.3, 0.1, 0.1));
+            let (a, b) = (dibuja(&m.positions, &m.indices, c, k, 128, 96), dibuja_trozos(&m.positions, &m.indices, Some(&e), c, k, 128, 96));
+            assert!(a.cara == b.cara && a.z == b.z);
+        }
     }
 
     #[test]

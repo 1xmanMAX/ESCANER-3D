@@ -35,7 +35,7 @@ gnomo y de la silla (su p95 apenas baja). La pieza sale tan bien porque su dibuj
 **Probado sin provecho** (pieza y balde): parches de 9 y 11, tres vueltas, consenso del 75 % (con fotos degradadas la pieza pierde de −45 a −37 %), y soltar más el LiDAR (σ 8 mm: balde +6 %).
 
 **La alternativa que quedó a un paso:** conservar lo medido en la vuelta gruesa cuando la fina no lo repite, con σ del LiDAR de 2,5 mm. Pieza degradada −48 → −52 %,
-elefante −23 y −9, gnomo limpio −21, silla limpia −11 %, pero el balde limpio pasa de 0 a +3 %. Elegí no estropear lo liso.
+elefante −23 y −9, gnomo −21 y −13, silla −11 y −5 (limpias y degradadas), pero el balde limpio pasa de 0 a +3 %. Elegí no estropear lo liso.
 
 **Sin hacer:** la fusión de mapas de profundidad por consenso (la otra opción del encargo) y su comparación con esta; los 96 tanteos de rescate; el filtro
 «F»; la silla en habitación; partir de foto + LiDAR en vez de solo LiDAR. La fusión de mapas es lo que podría arreglar patas y velos.

@@ -1,8 +1,11 @@
 # Cambios
 
-## Siguiente (sin publicar)
+## 0.9.4 (sin publicar)
 
-- **Quedarse solo con un objeto:** en «Medir y recortar», pestaña «Objeto», se toca y se separa de lo que lo sostiene. Se puede deshacer.
+- **Fotos bien colocadas también con muchas fotos** casi iguales alrededor de un objeto: con 378, el error baja de 4,6 a 0,95 mm (simulado).
+- **Quedarse solo con un objeto:** en «Medir y recortar», pestaña «Objeto», se toca y las fotos votan qué partes son suyas, aunque toque la pared u
+  otra cosa. Si sobra algo, se toca y se quita. Se puede deshacer. En escenas simuladas con recortes simulados, un balde pegado a la pared pasa de no
+  reconocerse a un 94 % de acierto, y uno que toca una caja, de 52 a 98 %.
 - Escaneo rápido y vista previa: la escena se ve mejor antes y usa la mitad de gaussianas (simulado, sin medir en un iPhone).
 
 ## 0.9.3 (sin publicar)

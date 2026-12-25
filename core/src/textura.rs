@@ -792,10 +792,11 @@ fn junta(
     progreso: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<(Vec<Pose>, crate::ajuste_conjunto::Informe), String> {
     use crate::ajuste_conjunto::{Ajuste, Foto as FotoJunta, Parametros, Rigida};
+    let esferas = crate::notas::trocea(&malla.positions, &malla.indices);
     let listas: Vec<FotoJunta> = fotos.par_iter().zip(grises).enumerate().map(|(i, (f, &(g, k)))| {
         let (d, c, w, h) = prof(i).unwrap_or_else(|| {
             let (w, h) = (256, (256 * g.h).div_ceil(g.w));
-            let m = crate::notas::dibuja(&malla.positions, &malla.indices, f.cam_to_world, k.scaled(w as f32 / g.w as f32, h as f32 / g.h as f32), w, h);
+            let m = crate::notas::dibuja_trozos(&malla.positions, &malla.indices, Some(&esferas), f.cam_to_world, k.scaled(w as f32 / g.w as f32, h as f32 / g.h as f32), w, h);
             (m.z.iter().map(|z| if z.is_finite() { *z } else { 0.0 }).collect(), Vec::new(), w, h)
         });
         let m = f.cam_to_world.as_dmat4();
