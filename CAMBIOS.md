@@ -2,6 +2,7 @@
 
 ## Siguiente (sin publicar)
 
+- **Quedarse solo con un objeto:** en «Medir y recortar», pestaña «Objeto», se toca y se separa de lo que lo sostiene. Se puede deshacer.
 - Escaneo rápido y vista previa: la escena se ve mejor antes y usa la mitad de gaussianas (simulado, sin medir en un iPhone).
 
 ## 0.9.3 (sin publicar)
