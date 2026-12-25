@@ -65,7 +65,7 @@ impl Config {
                 "objeto" => {
                     let (f, p) = modo(n()? != 0.0);
                     (c.fusion.two_sided, c.fusion.nearer) = (f.two_sided, f.nearer);
-                    if let Some(q) = &mut c.pose { q.balance = p.balance }
+                    c.pose = c.pose.map(|_| p); // poner `objeto` antes que `prior` o `inercia`
                 }
                 "caras" => c.fusion.two_sided = n()?,
                 "cerca" => c.fusion.nearer = n()?,
@@ -158,7 +158,8 @@ struct Resultado {
 fn funde(g: &Grabacion, ia: Option<&Ia>, c: &Config, aparta: bool) -> Resultado {
     let mut v = TsdfVolume::new(TsdfParams { voxel_size: c.voxel, truncation: (4.0 * c.voxel).max(0.015), min_depth: 0.15, max_depth: c.alcance, max_weight: 128.0 });
     v.options = c.fusion;
-    let mut r = PoseRefiner { options: c.pose.unwrap_or_default(), ..Default::default() };
+    let mut r = PoseRefiner::default();
+    r.options = c.pose.unwrap_or_default();
     let (mut correcciones, mut t) = (Vec::with_capacity(g.lidar.len()), 0.0);
     for (i, f) in g.lidar.iter().enumerate() {
         if aparta && i % APARTA == APARTA / 2 {
