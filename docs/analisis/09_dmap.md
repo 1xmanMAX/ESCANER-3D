@@ -215,3 +215,11 @@ error que queda allí está en la profundidad de cantos y zonas lisas, que este 
 - Solo ajusta fotos clave. Para aprovecharlo hay que guardar su profundidad y volver a fundir, y repartir la corrección entre los
   fotogramas intermedios si también se funden.
 - El sistema de poses es denso: el coste crece con el cubo del número de fotos. Medido con 48, no con cientos.
+
+## Artículo (arXiv 2612.35478): qué falta por aprovechar
+
+- **Hecho:** el ajuste conjunto de poses y profundidad (`ajuste_conjunto.rs`), que coloca las fotos.
+- **En marcha:** su parte densa (3.4 y anexos B y C): una profundidad por píxel medida con las fotos, con su incertidumbre, y fusión por consenso
+  (apoya la vecina que coincide dentro de 3 sigmas; mediana ponderada de las más seguras). Es lo que puede mejorar la forma donde hay
+  dibujo; donde no lo hay debe seguir mandando el LiDAR.
+- **Pendiente de grabaciones reales:** el obturador rodante. En TUM RGB-D su versión con esa corrección queda en 1,0-1,1 cm de error de trayectoria.
