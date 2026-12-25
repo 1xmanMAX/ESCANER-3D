@@ -56,9 +56,12 @@ impl Config {
             let n = || v.parse::<f32>().ok().filter(|x| x.is_finite()).ok_or(format!("«{kv}»: número no válido"));
             match k.trim() {
                 "voxel" => c.voxel = n()?,
-                "objeto" => (c.fusion.thin_walls, c.fusion.nearer_wins) = (n()? != 0.0, n()? != 0.0),
-                "paredes" => c.fusion.thin_walls = n()? != 0.0,
-                "cerca" => c.fusion.nearer_wins = n()? != 0.0,
+                "objeto" => {
+                    let o = if n()? != 0.0 { FusionOptions::object() } else { FusionOptions::default() };
+                    c.fusion = FusionOptions { two_sided: o.two_sided, nearer: o.nearer, ..c.fusion };
+                }
+                "paredes" => c.fusion.two_sided = if n()? != 0.0 { FusionOptions::object().two_sided } else { 0.0 },
+                "cerca" => c.fusion.nearer = if n()? != 0.0 { FusionOptions::object().nearer } else { 0.0 },
                 "pose" => c.pose = n()?,
                 "voladores" => c.fusion.drop_flying = n()? != 0.0,
                 "borrar" => c.fusion.carve = n()? as u32,
