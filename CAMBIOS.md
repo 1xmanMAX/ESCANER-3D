@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.9.3 (sin publicar)
+
+- **«Qué falta»** en modo objeto: marca en rojo los huecos en la miniatura y dice hacia dónde moverse. En baldes, cajas y tazas simulados encuentra
+  21 de 22 huecos de más de 5 cm, con 1 aviso falso de 33. No ve huecos de menos de 4 cm.
+- La posición solo se corrige a partir de 2 mm de desvío: sin desvío empeora menos (balde simulado, de 1,3 a 1,1 mm).
+- Un escaneo de objeto guardado conserva las dos caras de las paredes finas, y al añadir datos se mantiene la corrección de posición.
+
 ## 0.9.2 (sin publicar)
 
 Sale de una prueba real en un iPhone 18 Pro Max: un balde salía deformado y las superficies lisas, curvadas.
@@ -11,7 +18,7 @@ Sale de una prueba real en un iPhone 18 Pro Max: un balde salía deformado y las
 - **Miniatura en directo** de la reconstrucción propia. Rojo: poco visto; verde: bien visto. Se toca para ampliarla.
 - **Añadir más datos:** si al ver el resultado falta algo, vuelve atrás y sigue sobre el mismo escaneo.
 - **IA con la mitad de memoria** (415 MB en vez de 800, misma precisión en un Mac virtual), por si era la causa de que la app se cerrara al activarla. Sin
-  confirmar en un iPhone. Si vuelve a cerrarse, la app la apaga sola, ofrece probar en otro procesador y guarda el informe para enviarlo.
+  confirmar en un iPhone, así que viene apagada. Si vuelve a cerrarse, la app la apaga sola, ofrece probar en otro procesador y guarda el informe para enviarlo.
 - **Grabar datos para mejorar la app:** cada escaneo guarda lo que mide el sensor y se puede enviar con «Enviar datos del escaneo».
 - **La posición se corrige mientras escaneas**, comparando cada fotograma con lo ya escaneado; las fotos usan la misma corrección. En el balde simulado
   con 1 cm de deriva, el error baja de 4,7 a 1,6 mm; en 7 vídeos reales de habitaciones (ARKitScenes) mejora los 7, de 7,5 a 5,6 mm de media. Si

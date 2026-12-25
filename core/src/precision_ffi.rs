@@ -67,7 +67,7 @@ pub unsafe extern "C" fn esc_refiner_free(r: *mut PoseRefiner) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn esc_refiner_reset(r: *mut PoseRefiner) {
     if let Some(r) = unsafe { r.as_mut() } {
-        r.correction = Mat4::IDENTITY;
+        r.reset();
     }
 }
 
@@ -176,7 +176,8 @@ mod tests {
             unsafe {
                 let (r, s) = (esc_refiner_new(), esc_scanner_new(TsdfParams::default()));
                 esc_scanner_set_object_mode(s, object);
-                (0..5).for_each(|_| assert!(esc_refiner_integrate(r, s, &frame(0.0), ptr::null(), 0.0, ptr::null_mut(), ptr::null_mut()) > 0));
+                // Bastantes fotos buenas: hasta pasar el umbral del modo objeto se funde sin corregir, y el modelo no debe moverse.
+                (0..60).for_each(|_| assert!(esc_refiner_integrate(r, s, &frame(0.0), ptr::null(), 0.0, ptr::null_mut(), ptr::null_mut()) > 0));
                 // Se funde otro fotograma distinto del que se compara. La inercia reparte la corrección entre varios.
                 (0..60).for_each(|_| assert!(esc_refiner_integrate(r, s, &frame(0.01), &frame(0.01), 0.0, c.as_mut_ptr(), &mut rep) > 0));
                 assert!(rep.overlap > 0.9 && (c[12] + 0.01).abs() < 0.002, "{object}: {c:?}");

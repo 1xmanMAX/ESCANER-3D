@@ -1,5 +1,6 @@
 import Foundation
 import MetricKit
+import os
 
 /// Si la app se cierra de golpe: apaga la profundidad IA cuando era lo que estaba en marcha, y guarda los informes de
 /// cierre que da iOS para poder enviarlos. Nada sale del iPhone solo.
@@ -15,11 +16,29 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber {
     /// Mientras la red trabaja. Se borra al salir de la pantalla o al dejar la app: si al abrir sigue puesta, es que se cerró con ella.
     static func aiRunning(_ on: Bool) { UserDefaults.standard.set(on, forKey: key) }
 
+    private static let log = DispatchQueue(label: "escaner.diagnostico")
+
+    /// Apunta en disco, al momento, por dónde va la IA y cuánta memoria deja iOS: si la app se cierra, la última línea dice dónde.
+    static func note(_ phase: String) {
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(phase) · libre \(os_proc_available_memory() / 1_048_576) MB\n"
+        log.sync {
+            let url = folder.appending(path: "ia.txt")
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if let f = try? FileHandle(forWritingTo: url), let n = try? f.seekToEnd(), n < 200_000 {
+                try? f.write(contentsOf: Data(line.utf8))
+                try? f.close()
+            } else {
+                try? Data(line.utf8).write(to: url)
+            }
+        }
+    }
+
     /// Al abrir la app, antes de cargar nada.
     @MainActor func start() {
         MXMetricManager.shared.add(self)
         if UserDefaults.standard.bool(forKey: Self.key) {
             Self.aiRunning(false)
+            Self.note("— la app se había cerrado con la IA en marcha (\(ScanSettings.shared.aiUnits.label), versión \(LicensesView.version))")
             ScanSettings.shared.aiDepth = false
             ScanSettings.shared.aiCrashed = true
         }

@@ -40,6 +40,8 @@ final class DepthEnhancer {
     /// Segundos que tardó en cargarse y en la última foto (para enseñarlos).
     let loadSeconds: Double
     private(set) var lastSeconds = 0.0
+    /// Predicciones hechas; se apuntan las primeras.
+    private var count = 0
 
     /// Qué modelo toca para ese detalle, según el ajuste; nil si no hay ninguno en la app.
     static func kind(voxelSize: Float) -> Kind? {
@@ -55,11 +57,7 @@ final class DepthEnhancer {
         guard let kind = kind(voxelSize: voxelSize) else { return nil }
         let units = ScanSettings.shared.aiUnits, key = "\(kind.rawValue)-\(units.rawValue)"
         if let loading, loading.key == key { return loading.task }
-        let task = Task.detached(priority: .userInitiated) {
-            Diagnostics.aiRunning(true)
-            defer { Diagnostics.aiRunning(false) }
-            return DepthEnhancer(kind: kind, units: units.coreML)
-        }
+        let task = Task.detached(priority: .userInitiated) { DepthEnhancer(kind: kind, units: units.coreML) }
         loading = (key, task)
         return task
     }
@@ -68,6 +66,9 @@ final class DepthEnhancer {
     init?(kind: Kind, units: MLComputeUnits) {
         let t0 = CFAbsoluteTimeGetCurrent()
         guard let url = kind.url else { return nil }
+        Diagnostics.aiRunning(true)
+        defer { Diagnostics.aiRunning(false) }
+        Diagnostics.note("cargando \(kind.rawValue), procesador \(units.rawValue)")
         let cfg = MLModelConfiguration()
         cfg.computeUnits = units
         guard let m = try? MLModel(contentsOf: url, configuration: cfg),
@@ -82,6 +83,7 @@ final class DepthEnhancer {
             kCVPixelBufferIOSurfacePropertiesKey as String: [:],
         ]
         CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &pool)
+        Diagnostics.note("cargada")
     }
 
     /// `aligned`: false da la profundidad tal cual sale de la red, para comprobarla.
@@ -91,9 +93,13 @@ final class DepthEnhancer {
         defer { lock.unlock() }
         let t0 = CFAbsoluteTimeGetCurrent()
         Diagnostics.aiRunning(true)
+        count += 1
+        let noted = count <= 5 || count % 100 == 0
+        if noted { Diagnostics.note("foto \(count): empieza") }
         defer {
             lastSeconds = CFAbsoluteTimeGetCurrent() - t0
             Diagnostics.aiRunning(false)
+            if noted { Diagnostics.note(String(format: "foto %d: hecha en %.0f ms", count, lastSeconds * 1000)) }
         }
         guard let depthData = frame.sceneDepth ?? frame.smoothedSceneDepth, let rgb = photo(frame) else { return nil }
         let depth = depthData.depthMap
@@ -166,6 +172,12 @@ final class DepthEnhancer {
         lock.lock()
         defer { lock.unlock() }
         guard let pool else { return nil }
+        Diagnostics.aiRunning(true)
+        Diagnostics.note("prueba de velocidad: empieza")
+        defer {
+            Diagnostics.aiRunning(false)
+            Diagnostics.note("prueba de velocidad: hecha")
+        }
         var out: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
         guard let rgb = out, let features = try? MLDictionaryFeatureProvider(dictionary: [

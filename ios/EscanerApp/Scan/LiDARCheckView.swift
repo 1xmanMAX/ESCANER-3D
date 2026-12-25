@@ -32,7 +32,7 @@ final class LiDARChecker: NSObject, ARSessionDelegate {
     }
 
     @MainActor func start() {
-        if let loading = DepthEnhancer.shared(voxelSize: ScanSettings.shared.quality.voxelSize) {
+        if ScanSettings.shared.aiDepth, let loading = DepthEnhancer.shared(voxelSize: ScanSettings.shared.scanVoxel) {
             Task { let ready = await loading.value; queue.async { self.enhancer = ready } }
         }
         let config = ARWorldTrackingConfiguration()
