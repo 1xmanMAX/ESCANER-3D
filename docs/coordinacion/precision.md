@@ -71,6 +71,10 @@ void esc_refiner_reset(EscRefiner *r);
 
 - **Sin deriva, refinar empeora un poco**: balde 0,8 → 1,3 mm, cilindro 0,4 → 0,7, caja 0,3 → 0,8. Mete unos 3–5 mm de temblor en la pose.
   Compensa si ARKit se desvía; cuánto se desvía en su iPhone al rodear un objeto no está medido. Las grabaciones del sensor lo dirían.
+  - **Desde qué desvío compensa** (objeto → objeto + pose, error medio): balde, 0 mm 0,8 → 1,3; 2,4 mm 1,1 → 1,5; 3,6 mm 1,3 → 1,2; 6 mm 2,1 → 1,3.
+    Caja: 0 mm 0,3 → 0,8; 2,4 mm 0,9 → 0,6. El cruce está entre 2 y 4 mm. Una sola semilla de ruido por caso.
+  - Con `inertia` 4 pierde menos sin deriva (balde 1,1, caja 0,5), pero corrige menos con 6 mm (1,4 en vez de 1,3). No la he cambiado.
+  - La forma sola (descontando el desplazamiento del objeto) no empeora en el balde: 0,62 → 0,63 mm.
 - **Con pocas fotos sueltas, no usarlo:** pieza con 48 fotos, 2,1 → 2,5 mm; varillas de 1, 2 y 3 cm cubiertas a 1 cm con 120 fotos, 57 / 24 / 93 →
   50 / 17 / 81 % (las dos en modo espacio).
 - **Si ARKit salta 2 cm de golpe** a mitad, se recupera solo en parte: 15,9 → 1,8 mm de error medio, pero ovalado 3,5 y caras al 77–80 %.
