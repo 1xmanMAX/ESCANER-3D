@@ -27,9 +27,10 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     private let markers = MarkerTracker()
     /// Marcadores AprilTag ya situados en la sección actual.
     private(set) var markerCount = 0
-    /// PromptDA (nil si el modelo no está en el bundle o está desactivado).
-    private let enhancer: DepthEnhancer?
-    var usesAIDepth: Bool { enhancer != nil }
+    /// PromptDA. Se carga en segundo plano: hasta que esté, se fusiona solo con el LiDAR. En la cola de fusión.
+    @ObservationIgnored private var enhancer: DepthEnhancer?
+    /// Qué hace la profundidad IA ahora mismo, para enseñarlo.
+    private(set) var aiStatus = ""
     private(set) var folder: URL
     let recordKeyframes: Bool
     let voxelSize: Float
@@ -41,7 +42,6 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         self.folder = folder ?? ScanStorage.newScanFolder(prefix: recordKeyframes ? "hibrido" : "lidar")
         self.recordKeyframes = recordKeyframes
         self.voxelSize = voxelSize
-        enhancer = ScanSettings.shared.aiDepth ? DepthEnhancer(voxelSize: voxelSize) : nil
         self.worldMap = worldMap
         relocalized = worldMap == nil
         scanner = RustScanner(voxelSize: voxelSize)
@@ -50,17 +50,30 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         arSession.delegate = self
     }
 
-    func start() {
+    /// Desde el hilo principal, al aparecer la pantalla.
+    @MainActor private func loadAI() {
+        guard aiStatus.isEmpty, ScanSettings.shared.aiDepth, let loading = DepthEnhancer.shared(voxelSize: voxelSize) else { return }
+        aiStatus = "Preparando la profundidad IA… ya puedes escanear"
+        Task { [weak self] in
+            let ready = await loading.value
+            guard let self else { return }
+            self.aiStatus = ready == nil ? "Profundidad IA no disponible" : "Profundidad IA lista"
+            self.queue.async { self.enhancer = ready }
+        }
+    }
+
+    @MainActor func start() {
+        loadAI()
         let config = ARWorldTrackingConfiguration()
         config.frameSemantics = [.smoothedSceneDepth, .sceneDepth]
         // Formato de vídeo de mayor resolución disponible (mejor color/fotogramas clave).
         // Con fotos: formato recomendado para capturar fotogramas a resolución completa del sensor
-        // (ARKit 6). Solo LiDAR: el formato de mayor resolución para el color de la malla.
+        // (ARKit 6). Solo LiDAR: 4:3, como el LiDAR y la red (los 4K son 16:9), y no más de 1920 de ancho.
         if recorder != nil, let hr = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
             config.videoFormat = hr
-        } else if let best = ARWorldTrackingConfiguration.supportedVideoFormats.max(by: {
-            $0.imageResolution.width < $1.imageResolution.width
-        }) { config.videoFormat = best }
+        } else if let best = ARWorldTrackingConfiguration.supportedVideoFormats.filter({
+            $0.imageResolution.width <= 1920 && abs($0.imageResolution.width / $0.imageResolution.height - 4 / 3) < 0.01
+        }).max(by: { $0.imageResolution.width < $1.imageResolution.width }) { config.videoFormat = best }
         config.videoHDRAllowed = false // HDR cambia el tono entre fotos: malo para splats
         // Malla de Apple con clasificación (suelo, pared, mesa…): vista previa y exportación adicional.
         if ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
@@ -86,7 +99,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     }
 
     /// La relocalización no llega: seguir con un marco propio (habrá que alinear la jornada después).
-    func abandonRelocalization() {
+    @MainActor func abandonRelocalization() {
         worldMap = nil
         relocalized = true
         startedWithoutMap = true
@@ -102,8 +115,10 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         busy = true
         queue.async { [weak self] in
             guard let self, let scanner = self.scanner else { return }
+            var ai: Double?
             if let enhancer = self.enhancer, let hd = enhancer.enhance(frame, scene: scanner) {
                 scanner.integrate(frame, enhanced: hd)
+                ai = enhancer.lastSeconds
             } else {
                 scanner.integrate(frame)
             }
@@ -122,6 +137,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             let mem = Double(scanner.memoryBytes) / 1_048_576
             DispatchQueue.main.async {
                 self.framesIntegrated += 1
+                if let ai { self.aiStatus = String(format: "Profundidad IA: %.0f ms por foto", ai * 1000) }
                 self.blockCount = blocks
                 self.memoryMB = mem
                 if added { self.keyframeCount += 1 }

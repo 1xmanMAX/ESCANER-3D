@@ -4,15 +4,28 @@ import SwiftUI
 
 struct LiDARScanView: View {
     let recordKeyframes: Bool
-    @State private var session: LiDARScanSession
+    /// Se crea al aparecer: SwiftUI repite el `init` de la vista cuando quiere, y con él crearía otra sesión y otra carpeta.
+    @State private var session: LiDARScanSession?
+
+    var body: some View {
+        ZStack {
+            if let session { LiDARScanContent(session: session, recordKeyframes: recordKeyframes) } else { ProgressView("Abriendo la cámara…") }
+        }
+        .navigationTitle(recordKeyframes ? "LiDAR + Fotos" : "LiDAR")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard session == nil else { return }
+            await Task.yield() // que la pantalla se dibuje antes
+            session = LiDARScanSession(voxelSize: ScanSettings.shared.quality.voxelSize, recordKeyframes: recordKeyframes)
+        }
+    }
+}
+
+private struct LiDARScanContent: View {
+    let session: LiDARScanSession
+    let recordKeyframes: Bool
     @State private var result: ScanResult?
     @State private var finishing = false
-
-    init(recordKeyframes: Bool) {
-        self.recordKeyframes = recordKeyframes
-        _session = State(initialValue: LiDARScanSession(
-            voxelSize: ScanSettings.shared.quality.voxelSize, recordKeyframes: recordKeyframes))
-    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -21,6 +34,7 @@ struct LiDARScanView: View {
                 if !session.trackingMessage.isEmpty {
                     Text(session.trackingMessage).padding(8).background(.thinMaterial, in: Capsule())
                 }
+                if !session.aiStatus.isEmpty { Text(session.aiStatus).font(.caption).padding(6).background(.thinMaterial, in: Capsule()) }
                 HStack(spacing: 16) {
                     stat("Frames", "\(session.framesIntegrated)")
                     stat("Bloques", "\(session.blockCount)")
@@ -51,8 +65,6 @@ struct LiDARScanView: View {
             }
             .padding(.bottom, 30)
         }
-        .navigationTitle(recordKeyframes ? "LiDAR + Fotos" : "LiDAR")
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear { session.start() }
         .onDisappear { session.stop() }
         .navigationDestination(item: $result) { r in MeshResultView(result: r) }

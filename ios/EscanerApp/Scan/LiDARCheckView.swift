@@ -20,7 +20,8 @@ final class LiDARChecker: NSObject, ARSessionDelegate {
     private(set) var message = "Apunta a una pared lisa, mate y clara"
     private(set) var aiName: String?
     @ObservationIgnored private let queue = DispatchQueue(label: "escaner.comprobacion", qos: .userInitiated)
-    @ObservationIgnored private lazy var enhancer = DepthEnhancer(voxelSize: ScanSettings.shared.quality.voxelSize)
+    /// Llega más tarde: el LiDAR se enseña sin esperarla. En la cola.
+    @ObservationIgnored private var enhancer: DepthEnhancer?
     @ObservationIgnored private var lidar: [Float] = []
     @ObservationIgnored private var ai: [Float] = []
     @ObservationIgnored private var busy = false
@@ -30,7 +31,10 @@ final class LiDARChecker: NSObject, ARSessionDelegate {
         session.delegate = self
     }
 
-    func start() {
+    @MainActor func start() {
+        if let loading = DepthEnhancer.shared(voxelSize: ScanSettings.shared.quality.voxelSize) {
+            Task { let ready = await loading.value; queue.async { self.enhancer = ready } }
+        }
         let config = ARWorldTrackingConfiguration()
         config.frameSemantics = .sceneDepth
         session.run(config, options: [.resetTracking])

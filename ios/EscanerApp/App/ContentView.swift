@@ -1,10 +1,13 @@
 import ARKit
+import CoreML
 import RealityKit
 import RoomPlan
 import SwiftUI
 
 struct ContentView: View {
     @State private var settings = ScanSettings.shared
+    /// Modos que este dispositivo no admite. Se consulta después de dibujar: cargar RoomPlan y Object Capture cuesta.
+    @State private var unavailable: Set<ScanMode> = []
 
     var body: some View {
         NavigationStack {
@@ -21,7 +24,7 @@ struct ContentView: View {
                                 Image(systemName: mode.symbol)
                             }
                         }
-                        .disabled(!mode.isAvailable)
+                        .disabled(unavailable.contains(mode))
                     }
                 } footer: {
                     if !ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
@@ -63,11 +66,18 @@ struct ContentView: View {
                 Section {
                     NavigationLink("Comprobar el LiDAR con una cinta métrica") { LiDARCheckView() }
                         .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
+                    NavigationLink("Prueba de velocidad") { SpeedTestView() }
                     NavigationLink("Ajustes de IA") { AISettingsView() }
                     NavigationLink("Escaneos guardados") { ScanLibraryView() }
                 }
             }
             .navigationTitle("Escáner 3D")
+            .task {
+                try? await Task.sleep(for: .milliseconds(300))
+                for mode in ScanMode.allCases where !mode.isAvailable { unavailable.insert(mode); await Task.yield() }
+                // Adelantar la carga del modelo mientras se elige modo.
+                if settings.aiDepth, !unavailable.contains(.lidar) { _ = DepthEnhancer.shared(voxelSize: settings.quality.voxelSize) }
+            }
             .navigationDestination(for: ScanMode.self) { mode in
                 switch mode {
                 case .lidar: LiDARScanView(recordKeyframes: false)
@@ -115,6 +125,27 @@ enum ScanQuality: String, CaseIterable, Identifiable {
     }
 }
 
+/// Dónde ejecutar la profundidad IA. La atención del modelo va en fp32, que el Neural Engine no hace, así que cuál gana
+/// depende del chip: lo decide «Prueba de velocidad».
+enum AIUnits: String, CaseIterable, Identifiable {
+    case all, gpu, neuralEngine
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .all: "Todo (automático)"
+        case .gpu: "GPU"
+        case .neuralEngine: "Neural Engine"
+        }
+    }
+    var coreML: MLComputeUnits {
+        switch self {
+        case .all: .all
+        case .gpu: .cpuAndGPU
+        case .neuralEngine: .cpuAndNeuralEngine
+        }
+    }
+}
+
 /// Variante de PromptDA. La de objetos acierta más de cerca con modelos 3D conocidos; en fotos reales de habitaciones
 /// empatan, con la de espacios algo mejor en los bordes.
 enum AIDepthModel: String, CaseIterable, Identifiable {
@@ -135,6 +166,9 @@ final class ScanSettings {
     static let shared = ScanSettings()
     var quality: ScanQuality {
         didSet { UserDefaults.standard.set(quality.rawValue, forKey: "quality") }
+    }
+    var aiUnits: AIUnits {
+        didSet { UserDefaults.standard.set(aiUnits.rawValue, forKey: "aiUnits") }
     }
     var aiModel: AIDepthModel {
         didSet { UserDefaults.standard.set(aiModel.rawValue, forKey: "aiModel") }
@@ -161,6 +195,7 @@ final class ScanSettings {
         aiFollowsLidar = UserDefaults.standard.bool(forKey: "aiFollowsLidar")
         aiOffset = UserDefaults.standard.double(forKey: "aiOffset")
         saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
+        aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all
         aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic
         aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true
         quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard

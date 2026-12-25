@@ -15,10 +15,11 @@ final class DepthEnhancer {
         var confidence: [UInt8]?
     }
 
-    enum Kind: String {
+    enum Kind: String, CaseIterable {
         case escDepth = "EscDepth_756x1008"
         case promptDA = "PromptDA_S_756x1008"
         case promptDAObjects = "PromptDA_Objetos_756x1008"
+        var url: URL? { Bundle.main.url(forResource: rawValue, withExtension: "mlmodelc") }
         var title: String {
             switch self {
             case .escDepth: "EscDepth"
@@ -34,19 +35,40 @@ final class DepthEnhancer {
     private let ci = CIContext(options: [.cacheIntermediates: false])
     private var pool: CVPixelBufferPool?
     private let prompt: MLMultiArray
+    /// El modelo se comparte entre pantallas y solo tiene un búfer de entrada.
+    private let lock = NSLock()
+    /// Segundos que tardó en cargarse y en la última foto (para enseñarlos).
+    let loadSeconds: Double
+    private(set) var lastSeconds = 0.0
 
-    /// `voxelSize`: detalle del escaneo, para elegir el modelo si el ajuste está en automático.
-    init?(voxelSize: Float) {
+    /// Qué modelo toca para ese detalle, según el ajuste; nil si no hay ninguno en la app.
+    static func kind(voxelSize: Float) -> Kind? {
         let pda: [Kind] = ScanSettings.shared.aiModel.isForObjects(voxelSize: voxelSize) ? [.promptDAObjects, .promptDA] : [.promptDA, .promptDAObjects]
-        let found = ([.escDepth] + pda).lazy.compactMap { k in
-            Bundle.main.url(forResource: k.rawValue, withExtension: "mlmodelc").map { (k, $0) }
-        }.first
-        guard let (kind, url) = found else { return nil }
+        return ([.escDepth] + pda).first { $0.url != nil }
+    }
+
+    @MainActor private static var loading: (key: String, task: Task<DepthEnhancer?, Never>)?
+
+    /// Carga el modelo una sola vez y fuera del hilo principal. La primera vez Core ML lo prepara para el chip y puede
+    /// tardar bastante: nunca esperar por él para abrir la cámara.
+    @MainActor static func shared(voxelSize: Float) -> Task<DepthEnhancer?, Never>? {
+        guard let kind = kind(voxelSize: voxelSize) else { return nil }
+        let units = ScanSettings.shared.aiUnits, key = "\(kind.rawValue)-\(units.rawValue)"
+        if let loading, loading.key == key { return loading.task }
+        let task = Task.detached(priority: .userInitiated) { DepthEnhancer(kind: kind, units: units.coreML) }
+        loading = (key, task)
+        return task
+    }
+
+    /// Bloqueante (carga el modelo): no llamar desde el hilo principal; usar `shared`.
+    init?(kind: Kind, units: MLComputeUnits) {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        guard let url = kind.url else { return nil }
         let cfg = MLModelConfiguration()
-        // La atención va en fp32, que el Neural Engine no hace: dejar que Core ML use también la GPU.
-        cfg.computeUnits = .all
+        cfg.computeUnits = units
         guard let m = try? MLModel(contentsOf: url, configuration: cfg),
               let p = try? MLMultiArray(shape: [1, kind == .escDepth ? 5 : 1, 192, 256], dataType: .float32) else { return nil }
+        loadSeconds = CFAbsoluteTimeGetCurrent() - t0
         self.kind = kind
         model = m
         prompt = p
@@ -61,6 +83,10 @@ final class DepthEnhancer {
     /// `aligned`: false da la profundidad tal cual sale de la red, para comprobarla.
     /// `scene`: el escaneo hasta ahora; EscDepth lo usa como guía. Llamar desde la cola de fusión.
     func enhance(_ frame: ARFrame, scene: RustScanner? = nil, aligned: Bool = true) -> Output? {
+        lock.lock()
+        defer { lock.unlock() }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        defer { lastSeconds = CFAbsoluteTimeGetCurrent() - t0 }
         guard let depthData = frame.sceneDepth ?? frame.smoothedSceneDepth, let rgb = photo(frame) else { return nil }
         let depth = depthData.depthMap
         guard CVPixelBufferGetWidth(depth) == 256, CVPixelBufferGetHeight(depth) == 192 else { return nil }
@@ -115,6 +141,21 @@ final class DepthEnhancer {
             // La confianza es exp(−50 · error relativo): 0,6 ≈ 1 % de error; 0,2 ≈ 3 %.
             return Output(depth: d, width: width, height: height, confidence: c.map { $0 > 0.6 ? 2 : $0 > 0.2 ? 1 : 0 })
         }
+    }
+
+    /// Segundos de una inferencia con entradas vacías, ya en caliente (prueba de velocidad). Bloqueante.
+    func benchmark(runs: Int = 5) -> Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let pool else { return nil }
+        var out: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
+        guard let rgb = out, let features = try? MLDictionaryFeatureProvider(dictionary: [
+            "image": MLFeatureValue(pixelBuffer: rgb), "prompt": MLFeatureValue(multiArray: prompt),
+        ]), (try? model.prediction(from: features)) != nil else { return nil }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<runs { _ = try? model.prediction(from: features) }
+        return (CFAbsoluteTimeGetCurrent() - t0) / Double(runs)
     }
 
     /// Foto a 1008x756 BGRA, con la misma orientación del sensor que la profundidad.

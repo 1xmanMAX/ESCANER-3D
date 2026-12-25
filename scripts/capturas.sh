@@ -20,7 +20,7 @@ if ! xcrun simctl launch "$DEV" "$ID" -demo inicio; then
   cp ~/Library/Logs/DiagnosticReports/Escaner3D*.ips "$OUT"/ 2>/dev/null
   exit 1
 fi
-for s in inicio resultado distancia area volumen recortar georef proyectos proyecto conjunto splat entrenar escaneos ajustes_ia comprobar foto ia; do
+for s in inicio resultado distancia area volumen recortar georef proyectos proyecto conjunto splat entrenar escaneos ajustes_ia comprobar foto ia lidar hibrido velocidad; do
   xcrun simctl launch --terminate-running-process --stdout="$OUT/$s.log" --stderr="$OUT/$s.err" "$DEV" "$ID" -demo "$s" >/dev/null || echo "no arranca: $s"
   # Los proyectos escanean tres veces la escena sintética.
   case $s in proyecto*|conjunto) sleep 40 ;; *) sleep "${ESPERA:-12}" ;; esac
