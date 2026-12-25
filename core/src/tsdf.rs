@@ -100,6 +100,31 @@ impl Default for TsdfParams {
     }
 }
 
+/// Cuánto se cree cada medida al fundirla. No se guarda con el volumen: es una decisión del programa, no del escaneo.
+///
+/// Valores elegidos con LiDAR real frente a láser (docs/coordinacion/precision.md, examples/medir_precision.rs).
+#[derive(Clone, Copy, Debug)]
+pub struct FusionOptions {
+    /// Peso de cada nivel de confianza de ARKit (baja, media, alta).
+    pub confidence_weight: [f32; 3],
+    /// Borrar superficie falsa donde el LiDAR ve a través de ella: cada fotograma repasa uno de cada `carve` bloques ya
+    /// reservados que quedan delante de lo medido (0 = nunca: solo se actualiza lo cercano a la medida).
+    pub carve: u32,
+}
+
+impl FusionOptions {
+    /// La fusión original: solo confianza y distancia.
+    pub const PLAIN: Self = Self { confidence_weight: [0.25, 0.6, 1.0], carve: 0 };
+}
+
+impl Default for FusionOptions {
+    fn default() -> Self {
+        // La confianza media falla unas 4 veces más que la alta. Bajar además el peso de los cantos y de lo rasante no mejoró
+        // nada en los vídeos de comprobación.
+        Self { confidence_weight: [0.03, 0.1, 1.0], carve: 8 }
+    }
+}
+
 /// Un frame de profundidad (z en metros, convención OpenCV) con su pose cámara→mundo.
 pub struct DepthFrame<'a> {
     pub depth: &'a [f32],
@@ -116,31 +141,6 @@ pub struct DepthFrame<'a> {
     pub color: Option<ColorImage<'a>>,
 }
 
-impl DepthFrame<'_> {
-    #[inline]
-    fn depth_at(&self, u: usize, v: usize) -> Option<(f32, f32)> {
-        let d = self.depth[v * self.stride + u];
-        if !d.is_finite() || d <= 0.0 {
-            return None;
-        }
-        let w = match self.confidence {
-            Some((c, cs)) => {
-                let conf = c[v * cs + u];
-                if conf < self.min_confidence {
-                    return None;
-                }
-                match conf {
-                    0 => 0.25,
-                    1 => 0.6,
-                    _ => 1.0,
-                }
-            }
-            None => 1.0,
-        };
-        Some((d, w))
-    }
-}
-
 pub struct TsdfVolume {
     pub params: TsdfParams,
     pub blocks: Vec<Box<Block>>,
@@ -149,11 +149,13 @@ pub struct TsdfVolume {
     pub frames_integrated: u64,
     /// Se suma a cada medida al fundirla (m): corrige un LiDAR que lee corto (plane_check). No se guarda.
     pub depth_offset: f32,
+    /// Tampoco se guarda.
+    pub options: FusionOptions,
 }
 
 impl TsdfVolume {
     pub fn new(params: TsdfParams) -> Self {
-        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0 }
+        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0, options: FusionOptions::default() }
     }
 
     pub fn reset(&mut self) {
@@ -186,8 +188,9 @@ impl TsdfVolume {
     /// Integra un frame. Devuelve el número de bloques actualizados.
     pub fn integrate(&mut self, f: &DepthFrame) -> usize {
         let p = self.params;
-        let offset = self.depth_offset;
-        let depth_at = |u: usize, v: usize| f.depth_at(u, v).map(|(d, w)| (d + offset, w));
+        let opt = self.options;
+        let px = weigh(f, self.depth_offset, (p.min_depth, p.max_depth), &opt);
+        let at = |u: usize, v: usize| px[v * f.width + u];
         let inv_block = 1.0 / self.block_size_m();
         let world_to_cam = f.cam_to_world.inverse();
 
@@ -197,8 +200,8 @@ impl TsdfVolume {
             .map(|v| {
                 let mut set = FxHashSet::default();
                 for u in 0..f.width {
-                    let Some((d, _)) = depth_at(u, v) else { continue };
-                    if d < p.min_depth || d > p.max_depth {
+                    let WeighedPixel { depth: d, weight } = at(u, v);
+                    if weight <= 0.0 {
                         continue;
                     }
                     let pc = f.intrinsics.unproject(u as f32 + 0.5, v as f32 + 0.5, d);
@@ -231,6 +234,25 @@ impl TsdfVolume {
             return 0;
         }
         touched.resize(self.blocks.len(), false);
+        // Bloques por delante de la medida: todo el bloque es espacio vacío para esta cámara.
+        let mut through = vec![false; if opt.carve > 0 { self.blocks.len() } else { 0 }];
+        if opt.carve > 0 {
+            let margin = p.truncation + self.block_size_m() * 0.87;
+            for i in ((self.frames_integrated % opt.carve as u64) as usize..self.blocks.len()).step_by(opt.carve as usize) {
+                if touched[i] {
+                    continue;
+                }
+                let c = world_to_cam.transform_point3((self.coords[i].as_vec3() + 0.5) * self.block_size_m());
+                if c.z < p.min_depth || c.z > p.max_depth {
+                    continue;
+                }
+                let Some((u, v)) = f.intrinsics.project(c) else { continue };
+                if u >= 0.0 && v >= 0.0 && (u as usize) < f.width && (v as usize) < f.height {
+                    let q = at(u as usize, v as usize);
+                    through[i] = q.weight > 0.0 && q.depth - c.z > margin;
+                }
+            }
+        }
 
         // 2) Actualización paralela por bloque: proyección de cada vóxel al mapa de profundidad.
         let vs = p.voxel_size;
@@ -239,9 +261,10 @@ impl TsdfVolume {
             .blocks
             .par_iter_mut()
             .enumerate()
-            .filter(|(i, _)| touched[*i])
+            .filter(|(i, _)| touched[*i] || through.get(*i) == Some(&true))
             .map(|(i, blk)| {
                 let origin = coords[i] * BLOCK;
+                let carving = !touched[i];
                 for z in 0..BLOCK {
                     for y in 0..BLOCK {
                         for x in 0..BLOCK {
@@ -259,18 +282,23 @@ impl TsdfVolume {
                             if ui >= f.width || vi >= f.height {
                                 continue;
                             }
-                            let Some((d, wconf)) = depth_at(ui, vi) else { continue };
-                            if d < p.min_depth || d > p.max_depth {
+                            let q = at(ui, vi);
+                            if q.weight <= 0.0 {
                                 continue;
                             }
-                            let sdf = d - pc.z;
+                            let sdf = q.depth - pc.z;
                             if sdf < -p.truncation {
                                 continue; // detrás de la superficie, no observado
                             }
                             let t = (sdf / p.truncation).min(1.0);
-                            // Peso: confianza del sensor y caída cuadrática con la distancia (ruido LiDAR ∝ d²).
-                            let wi = wconf / (1.0 + d * d);
+                            let mut wi = q.weight;
                             let li = local_index(x, y, z);
+                            if carving {
+                                if t < 1.0 || blk.weight[li] == 0 {
+                                    continue;
+                                }
+                                wi *= opt.carve as f32;
+                            }
                             blk.fuse(li, t, wi, p.max_weight);
                             if t.abs() < 1.0
                                 && let Some(img) = &f.color
@@ -329,7 +357,7 @@ impl TsdfVolume {
             .into_par_iter()
             .map(|b| {
                 let mut out = Vec::new();
-                let mut near = NearBlock { vol: other, coord: IVec3::MAX, block: None };
+                let mut near = NearBlock::new(other);
                 for z in 0..BLOCK {
                     for y in 0..BLOCK {
                         for x in 0..BLOCK {
@@ -377,25 +405,65 @@ impl TsdfVolume {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WeighedPixel {
+    pub depth: f32,
+    /// 0 = no usar.
+    pub weight: f32,
+}
+
+/// Profundidad utilizable y peso de cada píxel, una vez por fotograma.
+pub(crate) fn weigh(f: &DepthFrame, offset: f32, (near, far): (f32, f32), o: &FusionOptions) -> Vec<WeighedPixel> {
+    let (w, h) = (f.width, f.height);
+    let raw = |u: usize, v: usize| {
+        let d = f.depth[v * f.stride + u] + offset;
+        if d.is_finite() && d > offset && d >= near && d <= far { d } else { 0.0 }
+    };
+    let mut out = vec![WeighedPixel::default(); w * h];
+    out.par_chunks_mut(w).enumerate().for_each(|(v, row)| {
+        for (u, px) in row.iter_mut().enumerate() {
+            let d = raw(u, v);
+            if d <= 0.0 {
+                continue;
+            }
+            let conf = f.confidence.map_or(2, |(c, cs)| c[v * cs + u]);
+            if conf < f.min_confidence {
+                continue;
+            }
+            // El ruido del LiDAR crece con el cuadrado de la distancia.
+            let weight = o.confidence_weight[(conf as usize).min(2)] / (1.0 + d * d);
+            *px = WeighedPixel { depth: d, weight };
+        }
+    });
+    out
+}
+
 /// Lectura de vóxeles que recuerda el último bloque (casi todos los accesos seguidos son al mismo).
-struct NearBlock<'a> {
+pub(crate) struct NearBlock<'a> {
     vol: &'a TsdfVolume,
     coord: IVec3,
     block: Option<&'a Block>,
 }
 
-impl NearBlock<'_> {
-    fn locate(&mut self, g: IVec3) -> (Option<&Block>, usize) {
-        let b = g.div_euclid(IVec3::splat(BLOCK));
+impl<'a> NearBlock<'a> {
+    pub(crate) fn new(vol: &'a TsdfVolume) -> Self {
+        Self { vol, coord: IVec3::MAX, block: None }
+    }
+    /// ¿Está reservado el bloque `b`?
+    pub(crate) fn has(&mut self, b: IVec3) -> bool {
         if b != self.coord {
             self.coord = b;
             self.block = self.vol.index.get(&b).map(|&i| &*self.vol.blocks[i as usize]);
         }
+        self.block.is_some()
+    }
+    fn locate(&mut self, g: IVec3) -> (Option<&Block>, usize) {
+        self.has(g.div_euclid(IVec3::splat(BLOCK)));
         let l = g.rem_euclid(IVec3::splat(BLOCK));
         (self.block, local_index(l.x, l.y, l.z))
     }
     /// (distancia, peso) si el vóxel tiene observaciones.
-    fn get(&mut self, g: IVec3) -> Option<(f32, f32)> {
+    pub(crate) fn get(&mut self, g: IVec3) -> Option<(f32, f32)> {
         let (b, i) = self.locate(g);
         b.filter(|b| b.weight[i] > 0).map(|b| (b.tsdf(i), b.weight(i)))
     }
@@ -496,5 +564,35 @@ impl TsdfVolume {
             b.color_weight.copy_from_slice(&buf[12 + 8 * N..]);
         }
         Ok(vol)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surface_nets::extract_mesh;
+
+    const K: Intrinsics = Intrinsics { fx: 212.0, fy: 212.0, cx: 128.0, cy: 96.0 };
+
+    fn frame<'a>(depth: &'a [f32], conf: Option<&'a [u8]>) -> DepthFrame<'a> {
+        DepthFrame { depth, width: 256, height: 192, stride: 256, confidence: conf.map(|c| (c, 256)), min_confidence: 1, intrinsics: K, cam_to_world: Mat4::IDENTITY, color: None }
+    }
+
+    #[test]
+    fn seeing_through_a_ghost_erases_it() {
+        // Un instante con algo falso a 0,7 m y luego la pared de verdad, a 1,5 m.
+        let (ghost, wall) = (vec![0.7f32; 256 * 192], vec![1.5f32; 256 * 192]);
+        let ghosts = |o: FusionOptions| {
+            let mut vol = TsdfVolume::new(TsdfParams::default());
+            vol.options = o;
+            (0..3).for_each(|_| _ = vol.integrate(&frame(&ghost, None)));
+            (0..60).for_each(|_| _ = vol.integrate(&frame(&wall, None)));
+            let m = extract_mesh(&vol, 0.5);
+            assert!(m.positions.iter().filter(|p| (p[2] - 1.5).abs() < 0.01).count() > 5000);
+            // Los bloques cortados por el borde de la imagen no se repasan.
+            m.positions.iter().filter(|p| p[2] < 1.0 && p[0].abs() < 0.32 && p[1].abs() < 0.22).count()
+        };
+        let (before, left) = (ghosts(FusionOptions::PLAIN), ghosts(FusionOptions::default()));
+        assert!(before > 2000 && left == 0, "{before} {left}");
     }
 }
