@@ -594,6 +594,9 @@ fn relativa(a: &Rigida, b: &Rigida) -> Relativa {
     Relativa { r: (t * a.r).as_mat3(), t: (t * (a.t - b.t)).as_vec3(), ri: a.r.as_mat3(), rj: b.r.as_mat3() }
 }
 
+/// Separación mínima entre las vecinas de una foto: unos 6° al rodear un objeto (se suman el desplazamiento y el giro).
+const SEPARACION: f64 = 0.2;
+
 /// Parejas (i < j) que se ven entre sí: la mitad de las vecinas por solape, la otra mitad las más separadas de entre las que
 /// solapan bastante (dan paralaje y cierran la vuelta), y los puentes que hagan falta para que todo quede unido.
 fn elige_parejas(fotos: &[Foto], vecinas: usize) -> Vec<(usize, usize)> {
@@ -634,18 +637,45 @@ fn elige_parejas(fotos: &[Foto], vecinas: usize) -> Vec<(usize, usize)> {
     let solape = |i: usize, j: usize| ve[i][j].min(ve[j][i]);
     let mut si = std::collections::BTreeSet::new();
     let par = |i: usize, j: usize| (i.min(j), i.max(j));
+    // Separación entre dos puntos de vista: lo que se ha movido la cámara, en distancias a la escena, más lo que ha girado.
+    let fondo: Vec<f64> = fotos
+        .iter()
+        .map(|f| {
+            let mut z: Vec<f32> = f.logd.iter().step_by(37).copied().filter(|z| z.is_finite()).collect();
+            z.sort_unstable_by(f32::total_cmp);
+            z.get(z.len() / 2).map_or(1.0, |z| z.exp() as f64)
+        })
+        .collect();
+    let separa = |i: usize, j: usize| {
+        let (a, b) = (&fotos[i].inicio, &fotos[j].inicio);
+        (a.t - b.t).length() / fondo[i].min(fondo[j]) + a.r.z_axis.dot(b.r.z_axis).clamp(-1.0, 1.0).acos()
+    };
     for i in 0..n {
         let mut o: Vec<usize> = (0..n).filter(|&j| solape(i, j) > 0.1).collect();
         o.sort_by(|&a, &b| solape(i, b).total_cmp(&solape(i, a)));
-        let corte = vecinas.div_ceil(2).min(o.len());
-        let mut lejos: Vec<usize> = o[corte..].iter().copied().filter(|&j| solape(i, j) > 0.3).collect();
+        // De una en una y separadas entre sí y de la propia foto. Con cientos de fotos, las que más solapan son casi la misma: solo se
+        // unirían entre ellas y la deriva quedaría sin corregir. Si no hay bastantes, se completa con las que haya.
+        let elige = |o: &[usize], si: &mut Vec<usize>, hasta: usize| {
+            for minima in [SEPARACION, 0.0] {
+                for &j in o {
+                    if si.len() >= hasta {
+                        return;
+                    }
+                    if !si.contains(&j) && (minima == 0.0 || (separa(i, j) >= minima && si.iter().all(|&k| separa(j, k) >= minima))) {
+                        si.push(j);
+                    }
+                }
+            }
+        };
+        let mut mias = Vec::new();
+        elige(&o, &mut mias, vecinas.div_ceil(2));
+        let mut lejos: Vec<usize> = o.iter().copied().filter(|j| !mias.contains(j) && solape(i, *j) > 0.3).collect();
         lejos.sort_by(|&a, &b| {
             let d = |j: usize| (fotos[j].inicio.t - fotos[i].inicio.t).length_squared();
             d(b).total_cmp(&d(a))
         });
-        o.truncate(corte);
-        o.extend(lejos.into_iter().take(vecinas - vecinas.div_ceil(2)));
-        si.extend(o.into_iter().map(|j| par(i, j)));
+        elige(&lejos, &mut mias, vecinas);
+        si.extend(mias.into_iter().map(|j| par(i, j)));
     }
     // Puentes: el árbol de mayor solape entre los grupos sueltos.
     let mut grupo: Vec<usize> = (0..n).collect();
@@ -1109,20 +1139,51 @@ fn gira(b: &mut [f32], m: usize) {
     a.swap_with_slice(c);
 }
 
-/// Cholesky (triangular inferior, por filas). `None` si no es definida positiva.
+fn prod64(x: &[f64], y: &[f64]) -> f64 {
+    let mut s = [0f64; 8];
+    let (a, b) = (x.chunks_exact(8), y.chunks_exact(8));
+    let resto: f64 = a.remainder().iter().zip(b.remainder()).map(|(x, y)| x * y).sum();
+    for (x, y) in a.zip(b) {
+        (0..8).for_each(|k| s[k] += x[k] * y[k]);
+    }
+    s.iter().sum::<f64>() + resto
+}
+
+/// Cholesky (triangular inferior, por filas), por bloques y en paralelo: con 300 fotos son 1.800 incógnitas en cada vuelta.
+/// `None` si no es definida positiva.
 fn cholesky(mut a: Vec<f64>, n: usize) -> Option<Vec<f64>> {
-    for i in 0..n {
-        let (antes, fila) = a.split_at_mut(i * n);
-        for j in 0..i {
-            let fj = &antes[j * n..j * n + j + 1];
-            let s: f64 = fila[..j].iter().zip(fj).map(|(x, y)| x * y).sum();
-            fila[j] = (fila[j] - s) / fj[j];
+    const B: usize = 48;
+    for k in (0..n).step_by(B) {
+        let fin = (k + B).min(n);
+        let (arriba, abajo) = a.split_at_mut(fin * n);
+        let bloque = &mut arriba[k * n..];
+        for i in k..fin {
+            let (antes, fila) = bloque.split_at_mut((i - k) * n);
+            for j in k..i {
+                let fj = &antes[(j - k) * n..];
+                fila[j] = (fila[j] - prod64(&fila[k..j], &fj[k..j])) / fj[j];
+            }
+            let d = fila[i] - prod64(&fila[k..i], &fila[k..i]);
+            if !(d > 0.0) {
+                return None;
+            }
+            fila[i] = d.sqrt();
         }
-        let d = fila[i] - fila[..i].iter().map(|x| x * x).sum::<f64>();
-        if !(d > 0.0) {
-            return None;
-        }
-        fila[i] = d.sqrt();
+        let m = fin - k;
+        let mut panel = vec![0f64; (n - fin) * m];
+        panel.par_chunks_mut(m).zip(abajo.par_chunks_mut(n)).for_each(|(p, fila)| {
+            for j in k..fin {
+                let fj = &bloque[(j - k) * n..];
+                fila[j] = (fila[j] - prod64(&fila[k..j], &fj[k..j])) / fj[j];
+            }
+            p.copy_from_slice(&fila[k..fin]);
+        });
+        abajo.par_chunks_mut(n).enumerate().with_min_len(4).for_each(|(i, fila)| {
+            let pi = &panel[i * m..(i + 1) * m];
+            for (v, pj) in fila[fin..=fin + i].iter_mut().zip(panel.chunks_exact(m)) {
+                *v -= prod64(pi, pj);
+            }
+        });
     }
     Some(a)
 }
@@ -1321,6 +1382,25 @@ mod tests {
         }
     }
 
+    /// Cada vista repetida cuatro veces con deriva distinta: las vecinas no pueden ser solo las copias.
+    #[test]
+    fn vecinas_separadas() {
+        let (mut a, verdad) = captura(Parametros::default(), 10, 0.0, 0.0, false);
+        let unas = std::mem::take(&mut a.fotos);
+        for f in unas {
+            for k in 0..4 {
+                let inicio = Rigida { t: f.inicio.t + DVec3::splat(k as f64 * 0.001), ..f.inicio };
+                a.agrega(Foto { w: f.w, h: f.h, logd: f.logd.clone(), fiable: f.fiable.clone(), k: f.k, piramide: Vec::new(), inicio });
+            }
+        }
+        let pares = elige_parejas(&a.fotos, 8);
+        assert_eq!(verdad.len(), 10);
+        for i in 0..40 {
+            let otras = pares.iter().filter(|(a, b)| (*a == i || *b == i) && a / 4 != b / 4).count();
+            assert!(otras >= 4, "la foto {i} solo se une a {otras} de otros sitios");
+        }
+    }
+
     #[test]
     fn cholesky_resuelve() {
         let n = 9;
@@ -1334,5 +1414,12 @@ mod tests {
         sustituye32(&cholesky32(a.iter().map(|v| *v as f32).collect(), n).unwrap(), n, &mut w);
         assert!(w.iter().zip(&x).all(|(a, b)| (*a as f64 - b).abs() < 1e-2));
         assert!(cholesky(vec![1.0, 2.0, 2.0, 1.0], 2).is_none());
+        // Más de un bloque.
+        let n = 131;
+        let a: Vec<f64> = (0..n * n).map(|k: usize| 1.0 / (1.0 + (k / n).abs_diff(k % n) as f64) + if k / n == k % n { 3.0 } else { 0.0 }).collect();
+        let x: Vec<f64> = (0..n).map(|i| (i as f64 * 0.7).sin()).collect();
+        let y: Vec<f64> = (0..n).map(|i| (0..n).map(|j| a[i * n + j] * x[j]).sum()).collect();
+        let z = sustituye(&cholesky(a, n).unwrap(), n, y);
+        assert!(z.iter().zip(&x).all(|(a, b)| (a - b).abs() < 1e-9));
     }
 }
