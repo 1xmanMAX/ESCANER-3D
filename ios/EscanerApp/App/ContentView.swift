@@ -68,7 +68,7 @@ struct ContentView: View {
                     Toggle("Grabar datos para mejorar la app", isOn: $settings.recordData)
                     Toggle("Guardar LiDAR para entrenar", isOn: $settings.saveTrainingData)
                 } footer: {
-                    Text("«Grabar datos» guarda con cada escaneo lo que mide el sensor y fotos reducidas (hasta 60 MB). Al terminar aparece «Enviar datos del escaneo»: solo salen del iPhone si los compartes, y en las fotos se ve tu casa. «Guardar LiDAR» añade el LiDAR original de cada foto al escaneo (unos 0,25 MB por foto). Sirve para entrenar EscDepth, nuestro modelo propio. Nada sale del iPhone.")
+                    Text("«Grabar datos» guarda con cada escaneo lo que mide el sensor y fotos reducidas (hasta 120 MB, en archivos de 24 MB). Al terminar aparece «Enviar datos del escaneo»: solo salen del iPhone si los compartes, y en las fotos se ve tu casa. «Guardar LiDAR» añade el LiDAR original de cada foto al escaneo (unos 0,25 MB por foto). Sirve para entrenar EscDepth, nuestro modelo propio. Nada sale del iPhone.")
                 }
                 Section {
                     NavigationLink("Comprobar el LiDAR con una cinta métrica") { Lazy { LiDARCheckView() } }

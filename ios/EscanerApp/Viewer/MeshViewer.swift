@@ -122,8 +122,9 @@ struct MeshResultView: View {
                         Label("Entrenar Gaussian Splat (fotos + LiDAR)", systemImage: "sparkles")
                     }
                 }
-                if let data = ScanFolder(url: result.folder).recording {
-                    ShareLink(item: data) { Label("Enviar datos del escaneo (\(ScanStorage.sizeText(data)))", systemImage: "paperplane") }
+                let data = ScanFolder(url: result.folder).recording
+                if !data.isEmpty {
+                    ShareLink(items: data) { Label("Enviar datos del escaneo (\(data.count) \(data.count == 1 ? "archivo" : "archivos"))", systemImage: "paperplane") }
                 }
                 Section("Otros formatos") {
                     ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in
@@ -187,7 +188,7 @@ struct ScanFolder {
     var hasVolume: Bool { exists("tsdf.bin") }
     /// Escaneado en modo objeto.
     var isObject: Bool { exists("objeto.txt") }
-    var recording: URL? { exists("datos.escrec") ? url.appending(path: "datos.escrec") : nil }
+    var recording: [URL] { ScanRecording.parts(url) }
     /// Quedó a medias (la app se cerró escaneando): hay volumen guardado, pero no malla.
     var interrupted: Bool { hasVolume && !exists("malla.ply") }
 
