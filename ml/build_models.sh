@@ -12,8 +12,10 @@ pip install -q "torch==2.7.0" --extra-index-url https://download.pytorch.org/whl
 pip install -q coremltools numpy scipy imageio opencv-python-headless huggingface_hub
 
 [ -d "$WORK/PromptDA" ] || git clone --depth 1 https://github.com/DepthAnything/PromptDA "$WORK/PromptDA"
-CKPT="$WORK/prompt-depth-anything-vits.ckpt"
-[ -f "$CKPT" ] || curl -L -o "$CKPT" https://huggingface.co/depth-anything/prompt-depth-anything-vits/resolve/main/model.ckpt
+# Variante afinada por sus autores con LiDAR de iPhone simulado: mismo tamaño, y mejor en bordes y piezas finas
+# (pruebas/escaneo_virtual).
+CKPT="$WORK/prompt-depth-anything-vits-transparent.ckpt"
+[ -f "$CKPT" ] || curl -L -o "$CKPT" https://huggingface.co/depth-anything/prompt-depth-anything-vits-transparent/resolve/main/model.ckpt
 
 python "$ROOT/ml/promptda/convert_coreml.py" --promptda-repo "$WORK/PromptDA" --ckpt "$CKPT" \
   --height 756 --width 1008 --out "$ROOT/ios/Models/PromptDA_S_756x1008.mlpackage"

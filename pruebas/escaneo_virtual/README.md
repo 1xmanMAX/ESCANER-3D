@@ -8,7 +8,7 @@ pip install bpy numpy pillow scipy                       # Blender, Python 3.13
 python renderizar.py pieza capturas/pieza --distancia 0.6
 (cd ../../core && cargo rustc --release --lib --crate-type cdylib)
 python reconstruir.py capturas/pieza --voxel 0.0025 --nucleo ../../core/target/release/libescaner_core.so \
-  --promptda-repo PromptDA --ckpt prompt-depth-anything-vits.ckpt
+  --promptda-repo PromptDA --ckpt prompt-depth-anything-vits-transparent.ckpt
 python comparar.py capturas/pieza --foto 3
 ```
 
@@ -20,11 +20,17 @@ python comparar.py capturas/pieza --foto 3
 | PromptDA como estaba | 4,07 | 49,36 | 1,99 | 10,49 |
 | + quitar lo que el LiDAR no respalda | 3,22 | 10,05 | 1,85 | 10,17 |
 | + alineado al LiDAR | **1,91** | 7,83 | **1,64** | **5,60** |
+| + pesos «transparent» (los de la app) | 1,99 | **5,89** | 1,67 | **4,64** |
 | Profundidad y poses perfectas (límite del núcleo) | 0,34 | 0,70 | 0,63 | 1,43 |
 
 - «Alineado al LiDAR» exige hacer antes «Comprobar el LiDAR con una cinta métrica»: aquí el LiDAR simulado no tiene error
   constante; el real puede tenerlo.
-- De la silla solo se recupera el 63 % a menos de 1 cm: patas y listones finos se pierden.
+- Con los pesos «transparent» el gnomo pasa de cubrir a 5 mm el 40 al 75 %, y la silla a 1 cm del 63 al 70 %. Se afinaron con un
+  LiDAR simulado parecido al de aquí, que podría favorecerlos: falta confirmarlo con fotos reales.
+- Las piezas finas aún se pierden en parte. En lo que mide menos de 5 cm, los pesos anteriores acertaban el 27 % de los píxeles y
+  veían el fondo en el 40 %. Con profundidad perfecta y deriva de poses se recupera el 99 %: falla la entrada, no la fusión.
+- Probado y descartado: creer menos «aquí no hay nada» junto a los bordes. Salva patas (hasta el 80 %), pero engorda los objetos
+  pequeños (elefante 1,67 → 2,09 mm) y no pasa la prueba de la esfera.
 - No subir el peso mínimo de la malla para quitar motas: con 1,5 desaparecían las paredes de la habitación.
 - Límites: ruido del LiDAR y deriva de poses (3 mm, 0,1°) simulados; PromptDA en PyTorch, no en Core ML; 48 fotos sueltas, no un
   escaneo continuo. No sustituye a probar con un iPhone.

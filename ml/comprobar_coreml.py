@@ -44,7 +44,7 @@ exact = torch.from_numpy(np.asarray(rgb).copy()).permute(2, 0, 1)[None].float() 
 lidar = fill_holes(b["lidar"][None], b["lidar"][None] > 0)
 lo, hi = float(lidar.min()), float(lidar.max())
 with torch.no_grad():
-    ref = PromptDA("vits", str(W / "prompt-depth-anything-vits.ckpt")).eval()(exact, lidar)[0, 0].numpy()
+    ref = PromptDA("vits", str(W / "prompt-depth-anything-vits-transparent.ckpt")).eval()(exact, lidar)[0, 0].numpy()
 prompt = ((lidar - lo) / (hi - lo)).numpy().astype(np.float32)
 for name, out in run(M / "PromptDA_S_756x1008.mlpackage", {"image": rgb, "prompt": prompt}):
     e = np.abs(out["depth"][0, 0] * (hi - lo) + lo - ref) * 1000
