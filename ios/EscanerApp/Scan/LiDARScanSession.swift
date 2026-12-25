@@ -190,7 +190,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         // 3 m/s no los da una mano: es ARKit corrigiendo su mapa de golpe.
         if speed > 3 {
             holdUntil = t + 0.5
-            queue.async { [weak self] in self?.scanner?.forgetCorrection() }
+            // Al reconocer un sitio ya escaneado también salta, pero vuelve al marco de antes: la corrección sigue valiendo.
+            if relocalized { queue.async { [weak self] in self?.scanner?.forgetCorrection() } }
         }
         return (turn, t >= holdUntil && turn < 1.5 && speed < 1)
     }
@@ -343,7 +344,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
         // Con initialWorldMap, ARKit queda en .limited(.relocalizing) hasta reconocer el lugar.
-        if case .normal = camera.trackingState, !relocalized { relocalized = true }
+        if case .normal = camera.trackingState, !relocalized { (relocalized, previous) = (true, nil) }
         if !relocalized {
             trackingMessage = "Relocalizando en el mapa de la jornada anterior: apunta a una zona ya escaneada"
             return
@@ -458,7 +459,6 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 scanner?.setObjectMode(objectMode)
                 if photos != .quick, ScanSettings.shared.refinePoses { scanner?.refinePoses() }
             }
-            scanner?.forgetCorrection()
         }
         start()
     }
