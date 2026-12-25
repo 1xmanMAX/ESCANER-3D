@@ -57,8 +57,9 @@ enum ObjectSegmenter {
         let no = exclude.compactMap(patch).map(prompts)
 
         func pass(_ list: [EscPhotoPrompt], box: Bool, from start: Double) throws -> ScanMesh? {
-            guard let votes = esc_recorte_new(mesh.handle) else { return nil }
-            defer { esc_recorte_free(votes) }
+            let masks = FileManager.default.temporaryDirectory.appending(path: "recorte-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: masks, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: masks) }
             // Bastan unas cuantas, repartidas por todo el recorrido.
             let seen = list.indices.filter { list[$0].visible != 0 }
             let step = max(1, Double(seen.count) / 32)
@@ -73,13 +74,16 @@ enum ObjectSegmenter {
                         // La máscara sale a 256×256 con relleno: solo la parte de la foto.
                         let (w, h) = (max(1, Int(Float(p.width) * s) / 4), max(1, Int(Float(p.height) * s) / 4))
                         var mask = [UInt8](repeating: 0, count: w * h)
-                        for y in 0..<h { for x in 0..<w where logits[y * 256 + x] > 0 { mask[y * w + x] = 1 } }
-                        _ = dataset.path.withCString { d in name.withCString { esc_recorte_mascara(votes, d, $0, mask, UInt32(w), UInt32(h)) } }
+                        for y in 0..<h { for x in 0..<w where logits[y * 256 + x] > 0 { mask[y * w + x] = 255 } }
+                        try write(mask, w, h, to: masks.appending(path: (name as NSString).deletingPathExtension + ".png"))
                     }
                 }
                 progress(start + 0.5 * Double(k + 1) / Double(chosen.count))
             }
-            return esc_recorte_resolver(votes, [tap.x, tap.y, tap.z], nil).map { ScanMesh(handle: $0) }
+            let not = exclude.flatMap { [$0.x, $0.y, $0.z] }
+            return dataset.path.withCString { d in masks.path.withCString { m in
+                esc_object_cut(mesh.handle, scan.pointer, [tap.x, tap.y, tap.z], d, m, not, UInt32(exclude.count), nil, nil, nil)
+            } }.map { ScanMesh(handle: $0) }
         }
         guard let seed = patch(tap) else { throw Failure.notAnObject }
         guard let first = try pass(prompts(seed), box: false, from: 0) else { throw Failure.noPhotos }

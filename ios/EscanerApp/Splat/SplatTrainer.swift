@@ -173,7 +173,7 @@ final class SplatTrainer {
     }
 
     /// Las poses alineadas mejoran la imagen, no la medida: al acabar se dejan las de ARKit, que son las de la malla y la textura.
-    private nonisolated static func restorePoses(_ folder: URL) {
+    nonisolated static func restorePoses(_ folder: URL) {
         let sparse = folder.appending(path: "dataset/sparse/0"), original = sparse.appending(path: "images_arkit.txt")
         guard let data = try? Data(contentsOf: original), (try? data.write(to: sparse.appending(path: "images.txt"), options: .atomic)) != nil else { return }
         try? FileManager.default.removeItem(at: original)

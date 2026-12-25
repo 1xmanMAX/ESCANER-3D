@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.9.5 (sin publicar)
+
+- **«Afinar la forma con las fotos» (en pruebas):** botón en el resultado, con vuelta atrás. En objetos simulados y fotos nítidas, entre un 6 y un 70 % menos
+  de error; en un balde blanco, igual. Con fotos malas ayuda menos. No arregla huecos ni patas finas.
+- «Esto no» cuenta también en la votación de las fotos, y el recorte sin fotos separa mejor lo que se toca.
+
 ## 0.9.4 (sin publicar)
 
 - **Fotos bien colocadas también con muchas fotos** casi iguales alrededor de un objeto: con 378, el error baja de 4,6 a 0,95 mm (simulado).

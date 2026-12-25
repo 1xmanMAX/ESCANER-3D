@@ -70,6 +70,9 @@ struct MeshResultView: View {
     @State private var texturedVersion = -1
     @State private var folderSize = "…"
     @State private var sharing = false
+    @State private var refiner = ShapeRefiner()
+    /// La malla de antes de afinar, para volver atrás.
+    @State private var beforeRefining: ScanMesh?
 
     init(result: ScanResult, project: ProjectController? = nil) {
         self.result = result
@@ -93,7 +96,7 @@ struct MeshResultView: View {
             .padding(8)
             List {
                 Text("\(output.triangleCount) triángulos" + (light == nil ? "" : " (de \(mesh.triangleCount))") + (version > 0 ? " · editada" : ""))
-                if ScanFolder(url: result.folder).hasDataset { textureRow }
+                if ScanFolder(url: result.folder).hasDataset { textureRow; refineRow }
                 Button {
                     sharing = true
                     let (m, url) = (output, result.folder.appending(path: "modelo_3d.usdz"))
@@ -153,11 +156,44 @@ struct MeshResultView: View {
             folderSize = await Task.detached { [folder = result.folder] in ScanStorage.sizeText(folder) }.value
             if ScanSettings.shared.lightModels { let (m, object) = (mesh, ScanFolder(url: result.folder).isObject); light = await Task.detached { m.lightened(textured: false, object: object) }.value }
         }
-        .onDisappear { texture.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
+        .onDisappear { texture.cancel(); refiner.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
         .onChange(of: texture.state) { if case .ready = texture.state { look = .photos } }
     }
 
     private var output: ScanMesh { light ?? mesh }
+
+    @ViewBuilder private var refineRow: some View {
+        if let p = refiner.progress {
+            VStack(alignment: .leading) {
+                HStack { Text("Afinando la forma con las fotos…").font(.callout); Spacer(); Button("Cancelar") { refiner.cancel() } }
+                ProgressView(value: p)
+            }
+        } else if let old = beforeRefining {
+            Button { replace(old); beforeRefining = nil } label: { Label("Volver a la forma del LiDAR", systemImage: "arrow.uturn.backward") }
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    texture.cancel() // comparten las poses de las fotos
+                    let before = mesh
+                    Task {
+                        guard let m = await refiner.refine(before, folder: result.folder) else { texture.start(mesh: before, folder: result.folder); return }
+                        beforeRefining = before
+                        replace(m)
+                    }
+                } label: { Label("Afinar la forma con las fotos (en pruebas)", systemImage: "wand.and.rays") }
+                Text("Para objetos con dibujo o textura. En lo liso no cambia casi nada.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
+    }
+
+    /// Como en «Medir y recortar»: el escaneo original no se toca.
+    private func replace(_ m: ScanMesh) {
+        mesh = m
+        version += 1
+        let url = result.folder.appending(path: "malla_editada.ply")
+        Task.detached { try? m.export(to: url, format: .meshPLY) }
+    }
 
     @ViewBuilder private var textureRow: some View {
         switch texture.state {
