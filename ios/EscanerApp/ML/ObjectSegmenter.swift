@@ -34,6 +34,66 @@ enum ObjectSegmenter {
         return ScanMesh(handle: h)
     }
 
+    /// El objeto tocado, bien separado de lo que toca: MobileSAM lo recorta en las fotos y ellas votan sobre la malla.
+    ///
+    /// Dos pasadas. En la primera solo se le da el punto tocado: con una caja que abarca dos objetos juntos devuelve los dos (en un balde
+    /// pegado a una caja, el 98 % de la caja). Con lo votado ya hay una caja justa para la segunda, que acierta en las fotos
+    /// simuladas el 98 %. `exclude`: toques en «esto no». Bloqueante.
+    static func voted(in mesh: ScanMesh, tap: SIMD3<Float>, exclude: [SIMD3<Float>], scan: RustScanner, dataset: URL,
+                      progress: @escaping (Double) -> Void) throws -> ScanMesh {
+        guard let url = Bundle.main.url(forResource: modelName, withExtension: "mlmodelc") else { throw Failure.noModel }
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuAndNeuralEngine
+        let model = try MLModel(contentsOf: url, configuration: config)
+        let ci = CIContext(options: [.cacheIntermediates: false])
+        /// Dónde cae en cada foto un trozo de malla.
+        func prompts(_ m: ScanMesh) -> [EscPhotoPrompt] {
+            var out = [EscPhotoPrompt](repeating: EscPhotoPrompt(), count: 2000)
+            let n = dataset.path.withCString { esc_object_prompts(m.handle, scan.pointer, $0, &out, UInt32(out.count)) }
+            return Array(out.prefix(max(0, min(Int(n), out.count))))
+        }
+        func patch(_ p: SIMD3<Float>) -> ScanMesh? { mesh.cropped(center: p, half: SIMD3(repeating: 0.03), yaw: 0, keepInside: true) }
+        /// Por foto, el punto de cada «esto no» que se ve; MobileSAM admite uno.
+        let no = exclude.compactMap(patch).map(prompts)
+
+        func pass(_ list: [EscPhotoPrompt], box: Bool, from start: Double) throws -> ScanMesh? {
+            guard let votes = esc_recorte_new(mesh.handle) else { return nil }
+            defer { esc_recorte_free(votes) }
+            // Bastan unas cuantas, repartidas por todo el recorrido.
+            let seen = list.indices.filter { list[$0].visible != 0 }
+            let step = max(1, Double(seen.count) / 32)
+            let chosen = stride(from: 0, to: Double(seen.count), by: step).map { seen[Int($0)] }
+            for (k, i) in chosen.enumerated() {
+                try autoreleasepool {
+                    let p = list[i]
+                    let name = withUnsafeBytes(of: p.name) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+                    let s = Float(size) / Float(max(p.width, p.height))
+                    let not = no.lazy.compactMap { $0.indices.contains(i) && $0[i].visible != 0 ? $0[i].point : nil }.first
+                    if let logits = try predict(model, ci, dataset.appending(path: "images/\(name)"), p, s, box: box, not: not) {
+                        // La máscara sale a 256×256 con relleno: solo la parte de la foto.
+                        let (w, h) = (max(1, Int(Float(p.width) * s) / 4), max(1, Int(Float(p.height) * s) / 4))
+                        var mask = [UInt8](repeating: 0, count: w * h)
+                        for y in 0..<h { for x in 0..<w where logits[y * 256 + x] > 0 { mask[y * w + x] = 1 } }
+                        _ = dataset.path.withCString { d in name.withCString { esc_recorte_mascara(votes, d, $0, mask, UInt32(w), UInt32(h)) } }
+                    }
+                }
+                progress(start + 0.5 * Double(k + 1) / Double(chosen.count))
+            }
+            return esc_recorte_resolver(votes, [tap.x, tap.y, tap.z], nil).map { ScanMesh(handle: $0) }
+        }
+        guard let seed = patch(tap) else { throw Failure.notAnObject }
+        guard let first = try pass(prompts(seed), box: false, from: 0) else { throw Failure.noPhotos }
+        return try pass(prompts(first), box: true, from: 0.5) ?? first
+    }
+
+    /// Sin fotos: por la forma. Si está pegado a una pared, el recorte por planos.
+    static func byShape(in mesh: ScanMesh, tap: SIMD3<Float>, voxel: Float) -> ScanMesh? {
+        if let m = try? object(in: mesh, tap: SIMD3<Double>(tap), voxel: voxel) { return m }
+        guard let r = esc_recorte_new(mesh.handle) else { return nil }
+        defer { esc_recorte_free(r) }
+        return esc_recorte_aproximado(r, [tap.x, tap.y, tap.z]).map { ScanMesh(handle: $0) }
+    }
+
     /// Bloqueante: llamar fuera del hilo principal. Devuelve en cuántas fotos se ve el objeto.
     static func generateMasks(object: ScanMesh, scan: RustScanner, dataset: URL, progress: (Double) -> Void) throws -> Int {
         guard let url = Bundle.main.url(forResource: modelName, withExtension: "mlmodelc") else { throw Failure.noModel }
@@ -101,7 +161,8 @@ enum ObjectSegmenter {
         return png
     }
 
-    private static func predict(_ model: MLModel, _ ci: CIContext, _ url: URL, _ p: EscPhotoPrompt, _ s: Float) throws -> [Float]? {
+    private static func predict(_ model: MLModel, _ ci: CIContext, _ url: URL, _ p: EscPhotoPrompt, _ s: Float,
+                                box: Bool = true, not: (Float, Float)? = nil) throws -> [Float]? {
         guard let photo = CIImage(contentsOf: url) else { return nil }
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, size, size, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
@@ -113,10 +174,13 @@ enum ObjectSegmenter {
         let canvas = CGRect(x: 0, y: 0, width: size, height: size)
         ci.render(placed.composited(over: CIImage(color: .black).cropped(to: canvas)), to: buffer, bounds: canvas,
                   colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
-        let coords = try MLMultiArray(shape: [1, 3, 2], dataType: .float32)
-        for (k, v) in [p.point.0, p.point.1, p.min.0, p.min.1, p.max.0, p.max.1].enumerated() { coords[k] = NSNumber(value: v * s) }
+        // Punto del objeto, esquinas de su caja y punto que no es del objeto; `use` dice cuáles cuentan.
+        let coords = try MLMultiArray(shape: [1, 4, 2], dataType: .float32)
+        for (k, v) in [p.point.0, p.point.1, p.min.0, p.min.1, p.max.0, p.max.1, not?.0 ?? 0, not?.1 ?? 0].enumerated() { coords[k] = NSNumber(value: v * s) }
+        let use = try MLMultiArray(shape: [1, 4], dataType: .float32)
+        for (k, v) in [1, box ? 1 : 0, box ? 1 : 0, not == nil ? 0 : 1].enumerated() { use[k] = NSNumber(value: Float(v)) }
         let input = try MLDictionaryFeatureProvider(dictionary: [
-            "image": MLFeatureValue(pixelBuffer: buffer), "coords": MLFeatureValue(multiArray: coords),
+            "image": MLFeatureValue(pixelBuffer: buffer), "coords": MLFeatureValue(multiArray: coords), "use": MLFeatureValue(multiArray: use),
         ])
         let out = try model.prediction(from: input)
         guard let m = out.featureValue(for: "mask")?.multiArrayValue, let q = out.featureValue(for: "quality")?.multiArrayValue,

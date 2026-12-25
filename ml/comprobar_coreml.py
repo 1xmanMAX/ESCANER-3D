@@ -65,7 +65,7 @@ _, _, low = pred.predict(point_coords=p[:1], point_labels=np.array([1]), box=p[1
 canvas = Image.new("RGB", (1024, 1024))
 canvas.paste(img.resize((round(w * s), round(h * s)), Image.BILINEAR), (0, 0))
 region = slice(0, int(256 * h / max(h, w))), slice(0, int(256 * w / max(h, w)))
-for name, out in run(M / "MobileSAM_PuntoCaja.mlpackage", {"image": canvas, "coords": (p * s).astype(np.float32)[None]}):
+for name, out in run(M / "MobileSAM_PuntoCaja.mlpackage", {"image": canvas, "coords": np.vstack([p * s, [0, 0]]).astype(np.float32)[None], "use": np.array([[1, 1, 1, 0]], np.float32)}):
     x, y = out["mask"][0, 0][region] > 0, low[0][region] > 0
     iou = (x & y).sum() / max((x | y).sum(), 1)
     print(f"    IoU con el original: {iou:.4f}")

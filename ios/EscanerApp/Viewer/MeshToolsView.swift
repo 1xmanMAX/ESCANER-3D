@@ -39,6 +39,9 @@ struct MeshToolsView: View {
     // Quedarse solo con un objeto: lo que se ha encontrado al tocarlo.
     @State private var picked: ScanMesh?
     @State private var searching = false
+    @State private var pickedAt: SIMD3<Float>?
+    @State private var excluded: [SIMD3<Float>] = []
+    @State private var progress = 0.0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -64,7 +67,7 @@ struct MeshToolsView: View {
         .navigationTitle("Medir y recortar")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { refreshBounds(); base = mesh.baseHeight; updateVolume(); if let pickAtStart, picked == nil { pick(pickAtStart) } }
-        .onChange(of: tool) { note = ""; picked = nil; if tool == .volume { updateVolume() } }
+        .onChange(of: tool) { note = ""; picked = nil; excluded = []; if tool == .volume { updateVolume() } }
         .onChange(of: yaw) { refreshBounds() }
     }
 
@@ -74,7 +77,7 @@ struct MeshToolsView: View {
         case .area: "Toca las esquinas de la superficie, en orden"
         case .volume: "Toca el suelo o la base desde la que medir"
         case .crop: "Ajusta la caja; lo de fuera se puede quitar"
-        case .object: picked == nil ? "Toca el objeto con el que te quieres quedar" : "En naranja, lo que se conservará"
+        case .object: picked == nil ? "Toca el objeto con el que te quieres quedar" : usesPhotos ? "En naranja, lo que se conservará. Si sobra algo, tócalo." : "En naranja, lo que se conservará"
         }
     }
 
@@ -85,7 +88,9 @@ struct MeshToolsView: View {
         case .distance, .area: points.append(p)
         case .volume: base = p.y; updateVolume()
         case .crop: break
-        case .object: pick(p)
+        case .object:
+            // Con algo ya elegido, otro toque dice «esto no».
+            if picked != nil, let at = pickedAt, usesPhotos { excluded.append(p); pick(at) } else { pick(p) }
         }
     }
 
@@ -94,23 +99,33 @@ struct MeshToolsView: View {
         guard !searching else { return }
         searching = true
         note = ""
+        (pickedAt, progress) = (p, 0)
+        let (exclude, withPhotos, folder) = (excluded, usesPhotos, folder)
         let (m, voxel) = (mesh, ScanFolder(url: folder).isObject ? 0.005 : ScanSettings.shared.quality.voxelSize)
         Task {
-            let found = await Task.detached { try? ObjectSegmenter.object(in: m, tap: SIMD3<Double>(p), voxel: voxel) }.value
+            let found = await Task.detached { () -> ScanMesh? in
+                if withPhotos, let scan = RustScanner.load(folder.appending(path: "tsdf.bin"), voxelSize: 0),
+                   let o = try? ObjectSegmenter.voted(in: m, tap: p, exclude: exclude, scan: scan, dataset: folder.appending(path: "dataset"),
+                                                      progress: { v in Task { @MainActor in progress = v } }) { return o }
+                return ObjectSegmenter.byShape(in: m, tap: p, voxel: voxel)
+            }.value
             searching = false
             picked = found
             if found == nil { note = "No lo distingo de lo que toca. Prueba a tocar más arriba, o usa «Recortar»." }
         }
     }
 
+    private var usesPhotos: Bool { ObjectSegmenter.isAvailable && ScanFolder(url: folder).hasDataset && ScanFolder(url: folder).hasVolume }
+
     @ViewBuilder private var objectPanel: some View {
         if searching {
-            ProgressView("Buscando el objeto…")
+            if progress > 0 { ProgressView("Mirando las fotos…", value: progress) } else { ProgressView("Buscando el objeto…") }
         } else if let picked {
             HStack {
-                Button("Elegir otro") { self.picked = nil }.buttonStyle(.bordered)
+                Button("Elegir otro") { self.picked = nil; excluded = [] }.buttonStyle(.bordered)
                 Button("Quedarme solo con esto") {
                     self.picked = nil
+                    excluded = []
                     apply(picked)
                     note = "Hecho. El escaneo original se conserva."
                 }
@@ -287,7 +302,8 @@ struct ToolSceneView: UIViewRepresentable {
             c.highlightNode?.removeFromParentNode()
             c.highlightNode = highlight.map { m in
                 let g = MeshViewer.geometry(m)
-                g.firstMaterial?.multiply.contents = UIColor.systemOrange
+                g.firstMaterial?.multiply.contents = UIColor(red: 1, green: 0.75, blue: 0.4, alpha: 1)
+                g.firstMaterial?.emission.contents = UIColor(red: 0.45, green: 0.2, blue: 0, alpha: 1)
                 g.firstMaterial?.readsFromDepthBuffer = true
                 let n = SCNNode(geometry: g)
                 n.renderingOrder = 1
