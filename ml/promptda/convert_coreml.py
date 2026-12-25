@@ -41,16 +41,22 @@ def load_promptda(repo: Path, ckpt: Path, encoder: str = "vits"):
     return model
 
 
-def attend(blk, chunk: int):
-    """Atención de un bloque repartiendo las consultas en trozos de `chunk`: mismo resultado, matrices más pequeñas."""
+def attend(blk, chunk: int, center: bool):
+    """Atención de un bloque repartiendo las consultas en trozos de `chunk`: mismo resultado, matrices más pequeñas.
+    `center` resta a claves y valores su media: el softmax no cambia si a todas las claves se les suma lo mismo, y sus
+    pesos suman 1, así que el resultado es idéntico, pero se suman números pequeños y fp16 redondea mucho menos."""
     a = blk.attn
 
     def forward(x, attn_bias=None):
         b, n, c = x.shape
         q, k, v = a.qkv(x).reshape(b, n, 3, a.num_heads, c // a.num_heads).permute(2, 0, 3, 1, 4).unbind(0)
+        mean = 0.0
+        if center:
+            mean = v.mean(2, keepdim=True)
+            k, v = k - k.mean(2, keepdim=True), v - mean
         k = k.transpose(-2, -1)
         out = [(((q[:, :, i : i + chunk] * a.scale) @ k).softmax(-1)) @ v for i in range(0, n, chunk)]
-        return a.proj(torch.cat(out, 2).transpose(1, 2).reshape(b, n, c))
+        return a.proj((torch.cat(out, 2) + mean).transpose(1, 2).reshape(b, n, c))
 
     a.forward = forward
 
@@ -58,7 +64,7 @@ def attend(blk, chunk: int):
 class PromptDACoreML(nn.Module):
     """PromptDA con tamaño fijo, normalizaciones fuera del grafo dinámico y salida normalizada [0,1]."""
 
-    def __init__(self, m, height: int, width: int, chunk: int = 0):
+    def __init__(self, m, height: int, width: int, chunk: int = 0, center: bool = False):
         super().__init__()
         assert height % PATCH == 0 and width % PATCH == 0, "H y W deben ser múltiplos de 14"
         self.m = m
@@ -67,7 +73,7 @@ class PromptDACoreML(nn.Module):
         vit = m.pretrained
         if chunk:
             for blk in vit.blocks:
-                attend(blk, chunk)
+                attend(blk, chunk, center)
         with torch.no_grad():
             dim = vit.pos_embed.shape[-1]
             dummy = torch.zeros(1, 1 + self.ph * self.pw, dim)
@@ -214,6 +220,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--name", default="PromptDA-Small")
     ap.add_argument("--chunk", type=int, default=512, help="consultas por trozo en la atención; 0 = todas a la vez")
+    ap.add_argument("--center", action="store_true", help="resta la media a claves y valores (mismo resultado, menos redondeo)")
     ap.add_argument("--fp16", action="store_true", help="también la atención en fp16 (menos preciso)")
     ap.add_argument("--skip-verify", action="store_true")
     ap.add_argument("--skip-convert", action="store_true")
@@ -225,7 +232,7 @@ def main():
     # El original se evalúa antes de parchear el embedding posicional.
     import copy
     original = copy.deepcopy(m)
-    wrapped = PromptDACoreML(m, a.height, a.width, a.chunk).eval()
+    wrapped = PromptDACoreML(m, a.height, a.width, a.chunk, a.center).eval()
     if not a.skip_verify:
         verify(original, wrapped, image, prompt)
     if not a.skip_convert:
