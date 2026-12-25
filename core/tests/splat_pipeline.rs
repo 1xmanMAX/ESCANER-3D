@@ -249,7 +249,7 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     let k = Intrinsics { fx: 140.0, fy: 140.0, cx: W as f32 / 2.0, cy: H as f32 / 2.0 };
     let _ = std::fs::remove_dir_all(&root);
     let ds = root.join("dataset");
-    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.01, truncation: 0.04, ..Default::default() });
+    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: if std::env::var("DENSA").is_ok() { 0.006 } else { 0.01 }, truncation: 0.04, ..Default::default() });
     let mut frame = 0;
     let truth = path(12, 0.0, 1.1);
     let seed: u32 = std::env::var("DERIVA").map_or(0, |v| v.parse().unwrap());
@@ -270,6 +270,8 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     drifted(&root, &truth, &used, &vol);
     let lidar = PointCloud::from_mesh(&extract_mesh(&vol, 0.05));
     lidar.write_ply(root.join("puntos.ply")).unwrap();
+    // DENSA=2: el doble de puntos en cada dirección; con LIDAR=perfecto, el tope de lo que daría sembrar desde la red.
+    let dense: f32 = std::env::var("DENSA").map_or(1.0, |v| v.parse().unwrap());
     // Las paredes se ven de 3 a 4 veces más lejos: semilla más separada, unos 2 píxeles como en la esfera.
     let part = |keep: &dyn Fn(Vec3) -> bool, voxel: f32| {
         let ids: Vec<usize> = (0..lidar.len()).filter(|i| keep(lidar.positions[*i])).collect();
@@ -279,7 +281,7 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
             colors: ids.iter().map(|i| lidar.colors[*i]).collect(),
         }.voxel_downsample(voxel)
     };
-    let (mut seed, walls) = (part(&|p| p.length() < 2.0 * R, 0.015), part(&|p| p.length() >= 2.0 * R, 0.045));
+    let (mut seed, walls) = (part(&|p| p.length() < 2.0 * R, 0.015 / dense), part(&|p| p.length() >= 2.0 * R, 0.045 / dense));
     seed.positions.extend(walls.positions);
     seed.normals.extend(walls.normals);
     seed.colors.extend(walls.colors);

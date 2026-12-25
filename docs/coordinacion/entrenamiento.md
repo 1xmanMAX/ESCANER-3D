@@ -1,5 +1,27 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 18:30 UTC · Idea de MDA en nuestras capas nuevas: no mejora, descartada
+
+Con PromptDA congelado, la red propone tres profundidades por píxel (la del objeto cercano, la tal cual y la del fondo, tomadas en una ventana de
+11 píxeles y corregidas), cada una con su peso y dispersión, y se queda con la más probable. 1.000 pasos, 465 fotos reales y 300
+habitaciones con piezas finas:
+
+| | Medio / mediana / p95 / bordes (mm) | Finas acertadas | Finas que ven el fondo |
+|---|---|---|---|
+| 24 habitaciones nuevas, paso 0 | 19,5 / 10,1 / 49,9 / 131,7 | 51,4 % | 5,7 % |
+| Eligiendo una | 18,9 / 9,9 / 45,7 / 136,7 | 52,8 % | 8,0 % |
+| 36 fotos reales, paso 0 | 14,9 / 7,3 / 48,2 / 114,9 | 51,1 % | 29,6 % |
+| Eligiendo una | 15,2 / 7,3 / 47,6 / **127,5** | 50,5 % | 33,3 % |
+
+- En fotos reales empeora los bordes 13 mm y no gana en finas. No sigo.
+- No prueba que MDA no funcione: ellos reentrenan la red entera, con 4 GPU, y aquí solo cambian las capas nuevas.
+- Es el cuarto intento con PromptDA congelado que no mejora las fotos reales.
+
+**Reserva a 504×672** (sin conectar): `convert_coreml.py … --height 504 --width 672`. En la app habría que cambiar `width` y `height` de
+`DepthEnhancer`; la entrada del LiDAR no cambia.
+
+**En marcha:** semilla más densa para las gaussianas (`evolucion` con `DENSA=2`), con LiDAR realista y perfecto; el perfecto da el tope.
+
 ## 2026-12-25 18:03 UTC · La app se cierra con la IA activada: PromptDA entero en fp16, listo para probar en el iPhone
 
 **Lo que cuenta el usuario:** el patio lo escaneó con la profundidad IA **desactivada**, así que el balde salió deformado solo con LiDAR. Al
