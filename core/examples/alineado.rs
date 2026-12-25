@@ -1,6 +1,6 @@
 //! Compara maneras de alinear las fotos: textura con unas y mira cuánto se parece a otras que no se usaron (1 de cada 8).
 //!   cargo run --release --example alineado -- CASO metodo [metodo…]
-//! Métodos: nada, fotos (`alinear_fotos`), conjunto (`ajuste_conjunto` con el LiDAR), conjunto_malla (con la malla como profundidad),
+//! Métodos: nada, fotos (`alinear_fotos`, el anterior), conjunto (`ajuste_conjunto` con el LiDAR), conjunto_malla (con la malla como profundidad),
 //! conjunto+fotos, exactas, o el nombre de una subcarpeta con `sparse/0` (poses calculadas fuera).
 //! CASO lo prepara pruebas/alineado/comparar.py. Las poses de cada método quedan en `poses_<metodo>.txt` (4×4 por filas).
 use escaner_core::alinear_fotos::Pose;
@@ -8,7 +8,7 @@ use escaner_core::colmap::{Photo, read_photos};
 use escaner_core::grabacion::lee_npy;
 use escaner_core::mesh::Mesh;
 use escaner_core::notas;
-use escaner_core::textura::{Imagen, Opciones, ProfundidadFoto, lee_jpeg, poses_alineadas, poses_conjuntas, texturiza};
+use escaner_core::textura::{Imagen, Opciones, ProfundidadFoto, lee_jpeg, poses_por_brillo, poses_conjuntas, texturiza};
 use glam::{DMat3, DQuat, DVec3, DVec4, Mat4, Vec2, Vec3};
 use rayon::prelude::*;
 use std::path::Path;
@@ -116,12 +116,12 @@ fn main() {
         match metodo.as_str() {
             "nada" => {}
             "exactas" => l = real.clone(),
-            "fotos" => { let p = poses_alineadas(&malla, &l, &lee, &|_| true).unwrap(); pon(&mut l, p) }
+            "fotos" => { let p = poses_por_brillo(&malla, &l, &lee, &|_| true).unwrap(); pon(&mut l, p) }
             "conjunto" | "conjunto+fotos" | "conjunto_malla" => {
                 let (p, i) = poses_conjuntas(&malla, &l, &lee, if metodo == "conjunto_malla" { &nada } else { &prof }, &|_| true).unwrap();
                 nota = format!("aplicado {} control {:.3}→{:.3}", i.aplicado, i.control_antes, i.control_despues);
                 pon(&mut l, p);
-                if metodo == "conjunto+fotos" { let p = poses_alineadas(&malla, &l, &lee, &|_| true).unwrap(); pon(&mut l, p) }
+                if metodo == "conjunto+fotos" { let p = poses_por_brillo(&malla, &l, &lee, &|_| true).unwrap(); pon(&mut l, p) }
             }
             otro => l = sel(&read_photos(&caso.join(otro)).unwrap()),
         }

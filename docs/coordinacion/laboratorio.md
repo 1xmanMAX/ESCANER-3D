@@ -2,14 +2,14 @@
 
 ## 2026-12-25 18:08 UTC · Listo para recibir grabaciones. Probado solo con grabaciones inventadas
 
-**Resultado:** descarta sin dudar las configuraciones malas, pero **no distingue bien entre dos buenas**. En 8 casos con verdad conocida que no
-se usaron para ajustar la nota, la elegida queda de media a 0,24 mm de la mejor posible; la configuración de la app, a 0,37 mm; una al azar, a 1,93 mm.
-En 2 de esos 8 la elegida era peor que la de la app, y en otro lo es con la lista definitiva. No cambiar un ajuste por una sola grabación ni por menos de un 15 % de nota.
+**Resultado:** en 8 casos con verdad conocida, sin tocar la nota y con el núcleo ya unido a la principal, la configuración elegida queda de media a **0,06 mm**
+de la mejor posible; la de la app, a 0,69 mm; una al azar, a 1,37 mm. En 6 de los 8 acierta la mejor y en uno (portátil, 5 mm) elige algo peor que la app
+(1,03 frente a 0,95 mm). Con el núcleo anterior la ventaja era mucho menor. No cambiar un ajuste por una sola grabación ni por menos de un 15 % de nota.
 
 ```bash
 cd core
 cargo run --release --example laboratorio -- CARPETA_DEL_ESCANEO [OTRA …] [--salida DIR] [--ia DIR] [--fotos N] \
-    [--config "nombre:voxel=0.005,objeto=1,pose=0.01"]…
+    [--config "nombre:voxel=0.005,objeto=1,prior=0.01"]…
 cargo run --release --example laboratorio -- sintetico DIR              # escenas inventadas
 cargo run --release --example laboratorio -- validar mesa 20 3          # notas contra error real: escena, deriva en mm, semilla
 ```
@@ -17,8 +17,8 @@ cargo run --release --example laboratorio -- validar mesa 20 3          # notas 
 - **Entrada:** la carpeta con `datos-1.escrec`, `datos-2.escrec`…, o los ficheros en cualquier orden. Tolera el final cortado, registros
   estropeados y partes ilegibles, y lo dice.
 - **Salida:** `tabla.csv`, y la malla (`.ply`) y el `.glb` con fotos de la mejor. Con varias grabaciones, también el puesto medio de cada configuración.
-- Sin `--config` prueba la de la app y 17 variaciones de una en una (20 con `--ia`). Claves: `voxel`, `objeto`, `paredes`, `cerca`, `pose` (el `prior`; 0 = sin
-  refinar), `conf` (baja/media/alta), `voladores`, `borrar`, `alcance`, `ia`, `alinear_ia`, `suaviza`. Lo que no se indica queda como en la app.
+- Sin `--config` prueba la de la app y unas 17 variaciones de una en una (3 más con `--ia`). Claves: `voxel`, `objeto`, `caras` (`two_sided`), `cerca`
+  (`nearer`), `refina` (0/1), `prior`, `inercia`, `conf` (baja/media/alta), `voladores`, `borrar`, `alcance`, `ia`, `alinear_ia`, `suaviza`. Lo que no se indica queda como en la app.
 - **`--ia DIR`:** un `.npy` por registro `lidar`, en metros, `float32` o `float64` de (alto, ancho). El número del nombre es la posición del registro contando
   desde 0 en todo el escaneo (`00000.npy`). Se trata como en la app: `reject_unsupported` y, salvo `alinear_ia=0`, `align_to_lidar`.
 - **Privacidad:** la carpeta de salida se crea con un `.gitignore` que lo ignora todo, y el del repositorio excluye `*.escrec`. Aun así, sacarla del repositorio.
@@ -50,7 +50,28 @@ LiDAR tampoco mide. Con `--ia` hay además un sesgo: el juez es el LiDAR, así q
 
 ## Comprobación con verdad conocida
 
-> Medida con el núcleo anterior a la unión con la principal. Se está repitiendo con el nuevo modo objeto y el refinado de pose.
+### Con el núcleo actual (0.9.2, modo objeto nuevo y pose corregida). Nada se ajustó con estos casos
+
+| Caso | Elige | Su error | La mejor | Su error | App | Orden |
+|---|---|---|---|---|---|---|
+| Balde, 5 mm | solo confianza alta | 1,17 | la misma | 1,17 | 3,20 | 0,81 |
+| Balde, 20 mm | solo confianza alta | 1,35 | la misma | 1,35 | 4,16 | 0,80 |
+| Mesa, 5 mm | objeto 3 mm | 0,34 | la misma | 0,34 | 0,41 | 0,21 |
+| Mesa, 20 mm | objeto 3 mm | 0,39 | la misma | 0,39 | 0,51 | 0,54 |
+| Portátil, 5 mm | solo confianza alta | **1,03** | objeto 3 mm | 0,71 | 0,95 | 0,48 |
+| Portátil, 20 mm | confianza 0,25/0,6/1 | 0,96 | objeto 3 mm | 0,77 | 0,98 | 0,68 |
+| Rincón, 5 mm | con voladores | 1,57 | la misma | 1,57 | 1,60 | 0,93 |
+| Rincón, 20 mm | con voladores | 1,70 | la misma | 1,70 | 1,73 | 0,87 |
+
+**Pistas para la app, solo de estas escenas** (error real de la app → con el cambio, en mm):
+- **Vóxel de 3 mm en modo objeto:** gana en los seis casos de objetos: balde 3,20 → 1,52 y 4,16 → 2,89; mesa 0,41 → 0,34 y 0,51 → 0,39; portátil 0,95 → 0,71 y 0,98 → 0,77.
+- **Descartar la confianza media:** arregla el balde (3,20 → 1,17 y 4,16 → 1,35), pero empeora algo los otros seis casos (como mucho 0,35 mm).
+- **Mantener el filtro de píxeles voladores:** sin él, el balde pasa a 9 mm. En el rincón quitarlo solo gana 0,03 mm.
+- **Corregir la pose:** con 20 mm de deriva mejora los cuatro casos; con 5 mm empeora el balde (2,74 → 3,20) y no cambia casi nada en el resto.
+
+Conviene confirmarlo con grabaciones reales antes de cambiar nada.
+
+### Con el núcleo anterior (de aquí salió el peso de las capas dobles)
 
 Balde (el de `examples/balde.rs`), mesa con objetos, portátil y rincón de una habitación. 200 fotogramas, ruido suave por zonas, parte fija del
 sensor, píxeles voladores, confianza y deriva de 5, 10 o 20 mm. 16 configuraciones en cada caso. «Orden» es la correlación de
@@ -80,9 +101,6 @@ Spearman entre la nota y el error real: 1 = mismo orden. Error real en mm, en lo
   5 mm elige «pose 0.1», 0,81 mm, **algo peor que la app** (0,77) y que la mejor, «espacio 5 mm» (0,43), que queda segunda por solo un 8 % de nota.
 - **La nota de las fotos va por libre:** en la mesa pone primera a la mejor (orden 0,52), pero en el portátil a 20 mm no ordena nada (−0,06) y prefiere el vóxel
   de 10 mm, la peor de todas. Por eso no entra en la nota.
-
-**Pistas para la app, solo de estas escenas:** acortar el alcance a 1 m ayudó en el balde y en la mesa. El modo objeto pierde contra «espacio 5 mm» en la mesa, donde no hay
-paredes finas. Refinar la pose va de lo mejor a lo peor según la escena: en el balde, con `prior` 0,03 o menos, empeora siempre (de 2 a 5–7 mm con poca deriva). Conviene confirmarlo con grabaciones reales.
 
 **Tiempo** en esta máquina (4 núcleos, 200 fotogramas): unos 65 s por objeto con todas las configuraciones y varios minutos una habitación. La nota de las fotos
 añade unos 20 s por configuración, y el GLB final unos 20 s.

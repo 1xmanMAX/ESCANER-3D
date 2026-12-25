@@ -11,3 +11,4 @@ ios/Models/
 # Escaneos de usuarios: el repositorio es público
 *.escrec
 laboratorio_salida/
+__pycache__/

@@ -538,7 +538,7 @@ fn medir() {
         for x in v.split('+') {
             match x {
                 "completa" => {}
-                "sin_alinear" => op.alinear = false,
+                "sin_alinear" | "brillo" => op.alinear = false,
                 "sin_nivelar" => op.nivelar = false,
                 _ if x.starts_with('d') => op.detalle = x[1..].parse().unwrap(),
                 _ if x.starts_with('q') => calidad = x[1..].parse().unwrap(),
@@ -547,8 +547,13 @@ fn medir() {
                 _ => panic!("variante {x}"),
             }
         }
-        let f = dataset(n, w, mm, gr);
+        let mut f = dataset(n, w, mm, gr);
         let t = std::time::Instant::now();
+        if v.contains("brillo") {
+            // El alineado anterior, para comparar.
+            let p = escaner_core::textura::poses_por_brillo(&malla, &f, &|i| lee_jpeg(&img.join(format!("{i:05}.jpg"))), &|_| true).unwrap();
+            f.iter_mut().zip(&p).for_each(|(f, p)| f.cam_to_world = (Mat4::from_translation(p.t) * Mat4::from_mat3(p.r)).inverse());
+        }
         let (mut m, inf) = texturiza(&malla, &f, &|i| lee_jpeg(&img.join(&f[i].name)), &op, &|_| true).unwrap();
         let j = jpeg(&m.atlas, m.ancho, m.alto, calidad).unwrap();
         let seg = t.elapsed().as_secs_f32();
