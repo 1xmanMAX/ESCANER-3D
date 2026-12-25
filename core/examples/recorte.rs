@@ -104,6 +104,11 @@ fn main() {
         let prof: Vec<Vec<(f32, bool)>> = poses.iter().map(|p| foto(e, *p, k, w, h)).collect();
         let camaras: Vec<Mat4> = (0..24).map(|i| vista(i, 24, if i % 2 == 0 { 0.15 } else { 0.4 }, lejos)).collect();
         let bien: Vec<Vec<u8>> = camaras.iter().map(|p| foto(e, *p, km, mw, mh).into_iter().map(|x| x.1 as u8 * 255).collect()).collect();
+        // El peor error de una red: en todas las fotos, el objeto y lo que toca. Aquí entra el segundo toque, «esto no».
+        let no = match e { BaldeCaja => Some(vec3(0.25, 0.3, 0.0)), TazaLibro => Some(vec3(0.1, 0.025, 0.05)), _ => None };
+        let unidas: Vec<Vec<u8>> = if no.is_none() { Vec::new() } else { camaras.iter().map(|p| foto(e, *p, km, mw, mh).iter().enumerate().map(|(i, (z, _))| {
+            (*z > 0.0 && p.transform_point3(km.unproject((i % mw) as f32 + 0.5, (i / mw) as f32 + 0.5, *z)).y > 0.004) as u8 * 255
+        }).collect()).collect() };
         for voxel in [0.005f32, 0.01] {
             let mut v = TsdfVolume::new(TsdfParams { voxel_size: voxel, truncation: (4.0 * voxel).max(0.015), min_depth: 0.15, max_depth: 1.5, max_weight: 128.0 });
             v.options = FusionOptions::object();
@@ -132,10 +137,16 @@ fn main() {
             };
             let actual = object::segment(&malla, e.toque(), voxel, 1.5).map(|m| m.positions.iter().map(|p| p.map(f32::to_bits)).collect::<std::collections::HashSet<_>>());
             let actual = actual.map_or("nada".to_string(), |s| format!("{:.1}", iou(&|i| s.contains(&malla.positions[i].map(f32::to_bits)))));
-            let c = Cutter::new(malla.clone());
+            let base = Cutter::new(malla.clone());
             let t = Instant::now();
-            let tosco = c.rough(e.toque()).map_or(0.0, |r| iou(&|i| r.inside[i]));
+            let tosco = base.rough(e.toque()).map_or(0.0, |r| iou(&|i| r.inside[i]));
             let ms_tosco = t.elapsed().as_secs_f64() * 1e3;
+            // Semilla: qué parte de ella es del objeto, y qué parte del objeto abarca.
+            let semilla = base.seed(e.toque(), 1.5).map_or("nada".to_string(), |r| {
+                let (mut suyo, mut todo, mut obj) = (0.0, 0.0, 0.0);
+                for i in 0..real.len() { if r.inside[i] { todo += area[i]; if real[i] { suyo += area[i]; } } if real[i] { obj += area[i]; } }
+                format!("{:.0} % suyo, {:.0} % del objeto", 100.0 * suyo / todo, 100.0 * suyo / obj)
+            });
             let mut ms = 0.0;
             let mut fotos = 0;
             let mut prueba = |bordes: bool, malas: bool, n: usize| {
@@ -153,7 +164,7 @@ fn main() {
                             2 => (0..mw * mh).map(|j| 255 * (j / mw > mh / 2) as u8).collect(), 3 => borde(&m, mw, mh, 60, true), _ => (0..mw * mh).map(|j| 255 * (j % mw < mw / 3) as u8).collect() };
                     }
                     fuera += t.elapsed().as_secs_f64();
-                    c.add(&View { mask: &m, width: mw, height: mh, intrinsics: km, cam_to_world: camaras[i] });
+                    c.add(&View { mask: &m, width: mw, height: mh, intrinsics: km, cam_to_world: camaras[i], volume: None });
                 }
                 let r = c.solve(Some(e.toque()));
                 ms = (t.elapsed().as_secs_f64() - fuera) * 1e3;
@@ -162,7 +173,26 @@ fn main() {
             };
             let (a, b, c, d, f) = (prueba(false, false, 24), prueba(true, false, 24), prueba(false, true, 24), prueba(true, true, 24), prueba(true, true, 8));
             prueba(true, true, 24);
-            println!("{:<11} {:>5} | {:>6} | {tosco:>12.1} | {a:>8.1} {b:>10.1} {c:>9.1} {d:>9.1} {f:>8.1} | {ms:.0} ms (sin máscaras {ms_tosco:.0}), {} mil triángulos, {fotos} fotos de 24", format!("{e:?}"), voxel * 1e3, actual, malla.triangle_count() / 1000);
+            // Primera vuelta en la app: solo hay máscara donde se ve la semilla.
+            let vuelta = base.seed(e.toque(), 1.5).map(|r| base.mesh(&r)).map_or(String::new(), |m| {
+                let mut c = Cutter::new(malla.clone());
+                let mut n = 0;
+                for (k, p) in bien.iter().zip(&camaras) {
+                    if object::prompt(&m, &v, km, *p, mw as f32, mh as f32).is_some() {
+                        n += c.add(&View { mask: k, width: mw, height: mh, intrinsics: km, cam_to_world: *p, volume: Some(&v) }) as u32;
+                    }
+                }
+                format!("; con las {n} que la ven {:.1}", c.solve(Some(e.toque())).map_or(0.0, |r| iou(&|i| r.inside[i])))
+            });
+            let segundo = no.map_or(String::new(), |no| {
+                let mut c = Cutter::new(malla.clone());
+                for (m, p) in unidas.iter().zip(&camaras) { c.add(&View { mask: m, width: mw, height: mh, intrinsics: km, cam_to_world: *p, volume: Some(&v) }); }
+                let mut r = c.solve(Some(e.toque())).unwrap();
+                let antes = iou(&|i| r.inside[i]);
+                c.exclude(&mut r, e.toque(), &[no]);
+                format!("; máscaras que los unen {antes:.1}, con «esto no» {:.1}", iou(&|i| r.inside[i]))
+            });
+            println!("{:<11} {:>5} | {:>6} | {tosco:>12.1} | {a:>8.1} {b:>10.1} {c:>9.1} {d:>9.1} {f:>8.1} | {ms:.0} ms (sin máscaras {ms_tosco:.0}), {} mil triángulos, {fotos} fotos de 24; semilla {semilla}{vuelta}{segundo}", format!("{e:?}"), voxel * 1e3, actual, malla.triangle_count() / 1000);
         }
     }
 }

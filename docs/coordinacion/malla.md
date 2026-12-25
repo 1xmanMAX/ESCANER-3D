@@ -1,5 +1,29 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-25 21:36 UTC · `esc_object_seed` y `esc_object_cut`, con la interfaz pedida
+
+Cabecera `core/include/objeto.h`, ya en `module.modulemap`; código en `core/src/recorte.rs`. Es lo del mensaje siguiente con la interfaz de la pantalla, más la
+semilla y los toques en «esto no». **Gana o iguala a `esc_object_segment` en las cinco escenas, así que se puede conectar**, con la salvedad de MobileSAM.
+
+| Escena | Vóxel | Semilla: parte suya | Semilla: parte del objeto | Recorte solo con las fotos que la ven | Si las máscaras unen dos cosas en todas las fotos | … y un toque en «esto no» |
+|---|---|---|---|---|---|---|
+| Balde solo | 5 / 10 mm | 100 / 100 % | 10 / 11 % | 99,9 / 99,9 (24 y 24 fotos) | | |
+| Balde y pared | 5 / 10 mm | 100 / 100 % | 13 / 3 % | 94,4 / 98,4 (23 y 23) | | |
+| Balde y caja | 5 / 10 mm | 100 / 100 % | 14 / 14 % | 97,9 / 97,4 (22 y 22) | 52,1 / 52,4 | **63,9** / 91,0 |
+| Taza y libro | 5 / 10 mm | 100 / 100 % | 4 / 11 % | 99,7 / 98,0 (12 y 15) | 46,3 / 47,5 | 99,1 / 97,0 |
+| Balde con asa | 5 / 10 mm | 100 / 100 % | 13 / 12 % | 99,6 / 97,6 (24 y 24) | | |
+
+Las dos últimas columnas son el peor caso: MobileSAM marcando siempre los dos objetos. Las máscaras son simuladas.
+
+Para la pantalla:
+- **La semilla es solo un trozo, entre el 3 y el 14 % del objeto. No uséis su caja tal cual como caja del objeto en MobileSAM:** le diría que es así de pequeño.
+  Mejor solo el punto, o hacer dos vueltas: semilla → máscaras → `esc_object_cut` → `esc_object_prompts` con esa malla → máscaras → recorte final.
+- `scene` tiene que ser la malla sin aligerar: votan los vértices, y una cara grande casi no tiene. Puede estar recortada; con `volume` se sabe qué tapa a qué.
+- Máscara vacía o sin guardar: no vota. Hay prueba con PNG en disco, una vacía y otra que falta.
+- `agreement` es cuánto coincide cada foto con las demás; con fotos buenas ronda 0,6–0,9, porque unas ven el interior y otras no. No es una nota de calidad.
+- Los toques de `exclude` se aplican al final. Con el balde y la caja a 5 mm solo mejoran a medias.
+- Dependencia nueva: `png` (MIT/Apache-2.0).
+
 ## 2026-12-25 21:11 UTC · «Quedarse solo con el objeto»: votar con las máscaras sube de 50 a 97–100 % cuando el objeto toca otro
 
 Datos simulados, máscaras simuladas; nada en un iPhone ni con MobileSAM. Se repite con `examples/recorte.rs` (1,5 min). Código en
@@ -13,8 +37,8 @@ Datos simulados, máscaras simuladas; nada en un iPhone ni con MobileSAM. Se rep
 | | 10 mm | 96,0 | 98,5 | 99,9 | 99,9 | 99,9 | 99,9 | 99,5 |
 | Balde pegado a la pared | 5 mm | **nada** | 97,2 | 94,4 | 94,2 | 94,7 | 94,3 | 95,7 |
 | | 10 mm | **nada** | 96,1 | 98,3 | 98,4 | 98,2 | 97,7 | 97,9 |
-| Balde tocando una caja | 5 mm | **51,7** (los une) | **0** | 97,9 | 97,9 | 98,0 | 98,0 | 95,9 |
-| | 10 mm | **51,5** (los une) | 74,0 | 97,4 | 97,3 | 97,5 | 97,2 | 95,7 |
+| Balde tocando una caja | 5 mm | **51,7** (los une) | 82,8 | 97,9 | 97,9 | 98,0 | 98,0 | 95,9 |
+| | 10 mm | **51,5** (los une) | 57,9 | 97,4 | 97,3 | 97,5 | 97,2 | 95,7 |
 | Taza sobre un libro | 5 mm | **50,1** (los une) | 46,4 | 99,7 | 99,7 | 99,8 | 99,7 | 99,3 |
 | | 10 mm | **65,2** (los une) | 47,9 | 99,8 | 97,7 | 99,4 | 97,0 | 97,8 |
 | Balde con asa | 5 mm | 98,1 | 99,4 | 99,6 | 98,8 | 99,5 | 98,5 | 97,8 |
@@ -41,7 +65,7 @@ un rincón cuesta hasta 30 veces más. **No hace falta red por escena.** El reco
 
 **Otros límites:**
 - Junto a la pared, a 5 mm, votar (94 %) queda algo por debajo del recorte sin máscaras (97 %): falta parte de lo que la pared no deja ver.
-- El recorte sin máscaras no separa objetos que se tocan; con la caja a 5 mm falla del todo (0 %).
+- El recorte sin máscaras no separa objetos que se tocan.
 - Sin gaussianas reales no he medido `esc_recorte_splats`: usa la misma etiqueta que la malla, y lo que esté a más de `reach` se descarta.
 
 ## 2026-12-25 18:33 UTC · «Qué falta»: 21 de 22 huecos encontrados y ninguna falsa alarma en objetos enteros

@@ -3589,6 +3589,7 @@ dependencies = [
  "kornia-image",
  "log",
  "miniz_oxide",
+ "png",
  "rayon",
  "rustc-hash 2.1.5",
  "tokio",

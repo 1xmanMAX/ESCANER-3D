@@ -7,5 +7,6 @@ module EscanerCore {
     header "preview.h"
     header "que_falta.h"
     header "recorte.h"
+    header "objeto.h"
     export *
 }
