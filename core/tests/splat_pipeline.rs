@@ -169,6 +169,77 @@ fn sweep(n: usize, arc: f32, shift: f32, dist: f32) -> Vec<Mat4> {
     }).collect()
 }
 
+/// Deriva suave a lo largo del recorrido (t de 0 a 1): valor cuadrático medio de `mm` y `deg` en total.
+fn drift(cam: Mat4, t: f32, mm: f32, deg: f32, seed: u32) -> Mat4 {
+    let wave = |j: u32| {
+        let r = |n: u32| (((seed * 97 + j * 13 + n * 5 + 3) as f32 * 12.9898).sin() * 43758.547).rem_euclid(1.0);
+        ((0.4 + 1.2 * r(1)) * t * std::f32::consts::TAU + r(2) * std::f32::consts::TAU).sin() * (2.0f32 / 3.0).sqrt()
+    };
+    let (dt, dr) = (Vec3::new(wave(0), wave(1), wave(2)) * mm * 1e-3, Vec3::new(wave(3), wave(4), wave(5)) * deg.to_radians());
+    let (_, q, c) = cam.to_scale_rotation_translation();
+    Mat4::from_rotation_translation(Quat::from_scaled_axis(dr) * q, c + dt)
+}
+
+/// Movimiento rígido que mejor lleva unas cámaras a otras, y lo que queda después (mm y grados de media).
+fn rigid(from: &[Mat4], to: &[Mat4]) -> (Mat4, f32, f32) {
+    let quat = |m: &Mat4| Quat::from_mat4(m).normalize();
+    let mut q = glam::Vec4::ZERO;
+    for (a, b) in from.iter().zip(to) {
+        let d = quat(b) * quat(a).inverse();
+        q += glam::Vec4::from(if d.w < 0.0 { -d } else { d });
+    }
+    let q = Quat::from_vec4(q).normalize();
+    let mean = |v: &[Mat4]| v.iter().map(|m| m.w_axis.truncate()).sum::<Vec3>() / v.len() as f32;
+    let g = Mat4::from_rotation_translation(q, mean(to) - q * mean(from));
+    let n = from.len() as f32;
+    let mm = from.iter().zip(to).map(|(a, b)| (g * *a).w_axis.truncate().distance(b.w_axis.truncate())).sum::<f32>() * 1e3 / n;
+    let deg = from.iter().zip(to).map(|(a, b)| quat(&(g * *a)).angle_between(quat(b))).sum::<f32>().to_degrees() / n;
+    (g, mm, deg)
+}
+
+/// Sustituye las poses de images.txt (cámara → mundo).
+fn write_poses(ds: &Path, cams: &[Mat4]) {
+    let mut out = String::new();
+    for (i, cam) in cams.iter().enumerate() {
+        let w2c = cam.inverse();
+        let (q, t, id) = (Quat::from_mat4(&w2c).normalize(), w2c.w_axis, i + 1);
+        writeln!(out, "{id} {} {} {} {} {} {} {} {id} {id:05}.png\n", q.w, q.x, q.y, q.z, t.x, t.y, t.z).unwrap();
+    }
+    std::fs::write(ds.join("sparse/0/images.txt"), out).unwrap();
+}
+
+/// DERIVA=1 (o la semilla): poses de entrenamiento con deriva; ALINEAR=1: corregidas con las fotos. Las vistas de
+/// prueba se recolocan con el movimiento rígido común, porque todo el conjunto puede quedar desplazado.
+fn drifted(root: &Path, truth: &[Mat4], used: &[Mat4], vol: &TsdfVolume) {
+    let ds = root.join("dataset");
+    let mut poses = used.to_vec();
+    write_poses(&ds, &poses);
+    let (_, mm, deg) = rigid(truth, &poses);
+    println!("deriva tras recolocar: {mm:.2} mm, {deg:.3}°");
+    if std::env::var("ALINEAR").is_ok_and(|v| v == "1") {
+        let photos = escaner_core::colmap::read_photos(&ds).unwrap();
+        let read = |i: usize| {
+            let im = image::open(ds.join("images").join(&photos[i].name)).unwrap().to_rgb8();
+            Ok(escaner_core::textura::Imagen { w: im.width() as usize, h: im.height() as usize, rgb: im.into_raw() })
+        };
+        let start = std::time::Instant::now();
+        let fixed = escaner_core::textura::poses_alineadas(&extract_mesh(vol, 0.5), &photos, &read, &|_| true).unwrap();
+        poses = fixed.iter().map(|p| {
+            let mut m = Mat4::from_mat3(p.r);
+            m.w_axis = p.t.extend(1.0);
+            m.inverse()
+        }).collect();
+        write_poses(&ds, &poses);
+        let (_, mm, deg) = rigid(truth, &poses);
+        println!("alineadas, tras recolocar: {mm:.2} mm, {deg:.3}° ({:.1} s)", start.elapsed().as_secs_f32());
+    }
+    let (g, ..) = rigid(truth, &poses);
+    for d in ["prueba", "cerca"] {
+        let cams: Vec<Mat4> = escaner_core::colmap::read_photos(&root.join(d)).unwrap().iter().map(|p| g * p.cam_to_world).collect();
+        write_poses(&root.join(d), &cams);
+    }
+}
+
 /// `video`: (fotos, grados) de un barrido frontal en vez de la vuelta completa.
 fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f32)>) -> Scene {
     let path = |per_ring: usize, shift: f32, dist: f32| match video {
@@ -180,7 +251,12 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     let ds = root.join("dataset");
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: 0.01, truncation: 0.04, ..Default::default() });
     let mut frame = 0;
-    write_views(&ds, &path(12, 0.0, 1.1), k, fondo, |cam, depth, bgra| {
+    let truth = path(12, 0.0, 1.1);
+    let seed: u32 = std::env::var("DERIVA").map_or(0, |v| v.parse().unwrap());
+    let used: Vec<Mat4> = truth.iter().enumerate()
+        .map(|(i, c)| if seed == 0 { *c } else { drift(*c, i as f32 / truth.len() as f32, 3.0, 0.1, seed) }).collect();
+    write_views(&ds, &truth, k, fondo, |_, depth, bgra| {
+        let cam = used[frame]; // ARKit también da estas poses a la fusión
         let (depth, w, h) = if real_lidar { degrade(depth, frame) } else { (depth.to_vec(), W, H) };
         frame += 1;
         vol.integrate(&DepthFrame {
@@ -191,6 +267,7 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     });
     write_views(&root.join("prueba"), &path(4, 0.5, 1.1), k, fondo, |_, _, _| ());
     write_views(&root.join("cerca"), &path(4, 0.5, 0.6), k, fondo, |_, _, _| ());
+    drifted(&root, &truth, &used, &vol);
     let lidar = PointCloud::from_mesh(&extract_mesh(&vol, 0.05));
     lidar.write_ply(root.join("puntos.ply")).unwrap();
     // Las paredes se ven de 3 a 4 veces más lejos: semilla más separada, unos 2 píxeles como en la esfera.

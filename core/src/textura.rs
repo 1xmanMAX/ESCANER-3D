@@ -718,6 +718,27 @@ fn rellena(rgb: &mut [u8], lleno: &mut [bool], w: usize, h: usize) {
     });
 }
 
+/// Poses mundo → cámara corregidas para que las fotos coincidan entre sí sobre la malla, sin hacer la textura.
+pub fn poses_alineadas(
+    malla: &Mesh,
+    fotos: &[Photo],
+    lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync),
+    progreso: &(dyn Fn(f32) -> bool + Sync),
+) -> Result<Vec<Pose>, String> {
+    let nv = malla.positions.len();
+    if fotos.is_empty() || malla.indices.is_empty() || malla.indices.iter().any(|&i| i as usize >= nv) || malla.positions.iter().flatten().any(|x| !x.is_finite()) {
+        return Err("sin fotos o malla no válida".into());
+    }
+    let vistas: Vec<Vista> = fotos.par_iter().enumerate().map(|(i, f)| Ok(vista(&lee(i)?, f))).collect::<Result<_, String>>()?;
+    let inicio: Vec<Pose> = fotos.iter().map(|f| f.cam_to_world.inverse()).map(|m| Pose { r: Mat3::from_mat4(m), t: m.w_axis.truncate() }).collect();
+    let fina = Fina::nueva(malla);
+    let (p, n) = muestras(&fina, 200_000);
+    let ven = ve(&vistas, &inicio, &fina, &p, &n);
+    let v: Vec<Foto> = vistas.iter().zip(&ven).map(|(v, ven)| Foto { piramide: &v.piramide, k: v.k.scaled(v.e, v.e), vistas: ven }).collect();
+    let out = alinea(&p, &v, &inicio, progreso);
+    if progreso(1.0) { Ok(out) } else { Err("cancelado".into()) }
+}
+
 /// Texturiza `malla` con las fotos. `lee(i)` devuelve la foto `i` completa (se llama dos veces por foto).
 /// `progreso` recibe 0..1 y devuelve `false` para cancelar.
 pub fn texturiza(
