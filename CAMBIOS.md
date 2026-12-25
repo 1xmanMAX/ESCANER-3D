@@ -1,5 +1,9 @@
 # Cambios
 
+## Siguiente (sin publicar)
+
+- Escaneo rápido y vista previa: la escena se ve mejor antes y usa la mitad de gaussianas (simulado, sin medir en un iPhone).
+
 ## 0.9.3 (sin publicar)
 
 - **«Qué falta»** en modo objeto: marca en rojo los huecos en la miniatura y dice hacia dónde moverse. En baldes, cajas y tazas simulados encuentra
