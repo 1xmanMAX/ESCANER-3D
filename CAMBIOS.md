@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.9.2 (sin publicar)
+
+Sale de una prueba real en un iPhone 18 Pro Max: un balde salía deformado y las superficies lisas, curvadas.
+
+- **Modo «Objeto»** (por defecto) y modo «Espacio». En un balde simulado de pared fina, sin errores de posición, el modo de antes conservaba el
+  9 % de la cara interior, porque lo visto por dentro y por fuera se anulaba; ahora, el 100 %, y el error baja de 5,4 a 1,1 mm. En objetos ya no se
+  enderezan planos y el vóxel nunca pasa de 5 mm. Solo se funde lo que está a menos de 1,5 m.
+- **Acercarse mejora de verdad:** una pasada mucho más cercana sustituye a la lejana.
+- **Miniatura en directo** de la reconstrucción propia. Rojo: poco visto; verde: bien visto. Se toca para ampliarla.
+- **Grabar datos para mejorar la app:** cada escaneo guarda lo que mide el sensor y se puede enviar con «Enviar datos del escaneo».
+- Sin resolver: con la deriva de posición de ARKit (1 cm al dar la vuelta) el balde sigue saliendo ovalado.
+
 ## 0.9.1 (sin publicar)
 
 - Escaneo rápido y Gaussian Splatting más nítidos: antes de entrenar se alinean las fotos entre sí. En simulación, con una deriva de 3 mm,
