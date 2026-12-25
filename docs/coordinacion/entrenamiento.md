@@ -15,8 +15,8 @@
 - **Sembrar desde la red no aporta:** ni con un LiDAR perfecto se ganan más de 0,15 dB. Cuenta la separación de los puntos.
 - La semilla densa usa además un TSDF de 6 mm en vez de 1 cm: no he separado los dos efectos.
 
-**En la app** (`ffi.rs`, formato de semilla) la separación es fija: 8 mm. Eso son 4 px a 1 m si se entrena con una focal de unos 500 px, pero 8 px
-a 50 cm y 1,3 px a 3 m: gruesa en objetos cercanos y excesiva en el fondo. **Propuesta: separación según la distancia, unos
+**En la app** (`ffi.rs`, formato de semilla) la separación es fija: 8 mm. El escaneo rápido entrena a 960 px, con una focal de unos 720 (calculada
+con el campo de visión típico): 5,8 px a 1 m, 11,5 a 50 cm y 1,9 a 3 m. Gruesa en objetos cercanos y excesiva en el fondo. **Propuesta: separación según la distancia, unos
 `4 · z / focal` de entrenamiento**, con mínimo el vóxel del TSDF, sin pasar de `max_splats`. No he probado menos de 4 px ni una escena de cerca.
 
 ## 2026-12-25 18:30 UTC · Idea de MDA en nuestras capas nuevas: no mejora, descartada
