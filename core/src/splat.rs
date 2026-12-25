@@ -28,6 +28,9 @@ pub struct TrainOptions {
     /// Exportar un PLY intermedio cada N pasos (0 = solo al final).
     pub export_every: u32,
     pub export_dir: PathBuf,
+    /// Separación de la semilla en píxeles de entrenamiento, vista desde la foto más cercana: fina en lo cercano y gruesa en
+    /// el fondo. 0 = la semilla tal cual. Más densa llega antes a la misma calidad, pero cada paso cuesta más.
+    pub seed_pixels: f32,
     /// TSDF del escaneo LiDAR: guía de profundidad y normales (None = solo fotos).
     pub surface_tsdf: Option<PathBuf>,
 }
@@ -41,7 +44,7 @@ impl TrainOptions {
             2 => (15_000, 1600, 1_500_000, 3), // alta
             _ => (30_000, 1920, 3_000_000, 3), // máxima (como el 3DGS original)
         };
-        Self { total_steps, max_resolution, max_splats, sh_degree, refine_every: 200, export_every: 0, export_dir, surface_tsdf: None }
+        Self { total_steps, max_resolution, max_splats, sh_degree, refine_every: 200, export_every: 0, export_dir, seed_pixels: 0.0, surface_tsdf: None }
     }
 }
 
@@ -85,7 +88,7 @@ pub fn train(
         Some(p) => Some(crate::splat_geometry::enable_guide(p, 0.5).map_err(|e| format!("TSDF: {e}"))?),
         None => None,
     };
-    let _seed = thin_seed(dataset, opts.max_splats as usize).map_err(|e| format!("semilla: {e}"))?;
+    let _seed = thin_seed(dataset, opts.max_splats as usize, opts.seed_pixels, opts.max_resolution).map_err(|e| format!("semilla: {e}"))?;
     let o = opts.clone();
     let export_dir = o.export_dir.to_string_lossy().into_owned();
 
@@ -188,9 +191,10 @@ impl Drop for SeedGuard {
     }
 }
 
-/// Si la semilla pasa de `max_splats`, Brush se queda con 1 de cada 2 (o 3…) sin agrandarlas y la superficie
-/// queda con agujeros. Aquí se deja una por vóxel, agrandada para tapar lo mismo, y sitio para densificar.
-fn thin_seed(dataset: &Path, max_splats: usize) -> std::io::Result<Option<SeedGuard>> {
+/// Aligera la semilla antes de entrenar: una gaussiana cada `pixels` píxeles vista desde la foto más cercana, agrandada para
+/// tapar lo mismo. Si aun así pasa de `max_splats`, Brush se quedaría con 1 de cada 2 (o 3…) sin agrandarlas y la superficie
+/// quedaría con agujeros: se separan más, hasta la mitad del tope, para dejar sitio a densificar.
+fn thin_seed(dataset: &Path, max_splats: usize, pixels: f32, max_resolution: u32) -> std::io::Result<Option<SeedGuard>> {
     let g = SeedGuard { full: dataset.join("init_completa.ply"), seed: dataset.join("init.ply") };
     if g.full.exists() {
         std::fs::rename(&g.full, &g.seed)?; // un entrenamiento anterior se cortó a medias
@@ -201,36 +205,83 @@ fn thin_seed(dataset: &Path, max_splats: usize) -> std::io::Result<Option<SeedGu
         return Ok(None);
     }
     let ply = PlyVertices::read(&g.seed)?;
-    if ply.count <= max_splats {
+    let photos = if pixels > 0.0 { crate::colmap::read_photos(dataset).unwrap_or_default() } else { Vec::new() };
+    if ply.count <= max_splats && photos.is_empty() {
         return Ok(None);
     }
-    let thin = thin_splats(&ply, max_splats / 2)?;
+    let cells = if photos.is_empty() { Vec::new() } else { seed_spacing(&ply.positions()?, &photos, pixels, max_resolution) };
+    let thin = thin_splats(&ply, &cells, if ply.count > max_splats { max_splats / 2 } else { ply.count })?;
+    if thin.count == ply.count {
+        return Ok(None);
+    }
     std::fs::rename(&g.seed, &g.full)?;
     let g = std::mem::ManuallyDrop::into_inner(g);
     thin.write(&g.seed)?;
     Ok(Some(g))
 }
 
-/// Como mucho `target` gaussianas repartidas por igual, con la escala aumentada en la misma proporción.
-fn thin_splats(ply: &PlyVertices, target: usize) -> std::io::Result<PlyVertices> {
+/// Metros que ocupan `pixels` píxeles de entrenamiento en cada punto, en la foto que lo ve de más cerca (no mira oclusiones).
+fn seed_spacing(points: &[glam::Vec3], photos: &[crate::colmap::Photo], pixels: f32, max_resolution: u32) -> Vec<f32> {
+    use rayon::prelude::*;
+    const NEAR: f32 = 0.1;
+    let cams: Vec<_> = photos
+        .iter()
+        .map(|p| {
+            let side = p.width.max(p.height) as f32;
+            let focal = p.intrinsics.fx * if max_resolution > 0 { (max_resolution as f32 / side).min(1.0) } else { 1.0 };
+            (p.cam_to_world.inverse(), p.intrinsics, p.width as f32, p.height as f32, focal)
+        })
+        .collect();
+    let mut out: Vec<f32> = points
+        .par_iter()
+        .map(|p| {
+            cams.iter().fold(f32::INFINITY, |best, (w2c, k, w, h, focal)| {
+                let c = w2c.transform_point3(*p);
+                let (u, v) = (c.x / c.z * k.fx + k.cx, c.y / c.z * k.fy + k.cy);
+                let seen = c.z > NEAR && u >= 0.0 && v >= 0.0 && u < *w && v < *h;
+                if seen { best.min(pixels * c.z / focal) } else { best }
+            })
+        })
+        .collect();
+    // Lo que no sale en ninguna foto no se entrena: con la separación más gruesa de lo visto basta.
+    let far = out.iter().copied().filter(|s| s.is_finite()).fold(0.0, f32::max).max(0.01);
+    out.iter_mut().filter(|s| !s.is_finite()).for_each(|s| *s = far);
+    out
+}
+
+/// Una gaussiana por celda, agrandada según las que sustituye. `cells`: lado de la celda de cada una (vacío = todas iguales,
+/// del tamaño de las gaussianas). Las celdas crecen hasta que quedan `target` como mucho.
+fn thin_splats(ply: &PlyVertices, cells: &[f32], target: usize) -> std::io::Result<PlyVertices> {
     let pos = ply.positions()?;
     let scales: Vec<usize> = ["scale_0", "scale_1", "scale_2"].iter().filter_map(|n| ply.index_of(n)).collect();
-    let mut size: Vec<f32> = scales.first().map_or(vec![0.01f32.ln()], |s| (0..ply.count).map(|i| ply.get(i, *s)).collect());
-    let mid = size.len() / 2;
-    let mut voxel = size.select_nth_unstable_by(mid, f32::total_cmp).1.exp().max(1e-4);
-    let keep = loop {
-        let mut seen = rustc_hash::FxHashSet::default();
-        let keep: Vec<usize> = (0..pos.len()).filter(|i| seen.insert((pos[*i] / voxel).floor().as_ivec3())).collect();
-        if keep.len() <= target.max(1) {
-            break keep;
-        }
-        voxel *= 1.1;
+    let same;
+    let cells = if cells.is_empty() {
+        let mut size: Vec<f32> = scales.first().map_or(vec![0.01f32.ln()], |s| (0..ply.count).map(|i| ply.get(i, *s)).collect());
+        let mid = size.len() / 2;
+        same = vec![size.select_nth_unstable_by(mid, f32::total_cmp).1.exp().max(1e-4); pos.len()];
+        &same
+    } else {
+        cells
     };
-    let mut out = ply.select(&keep);
-    let grow = 0.5 * (ply.count as f32 / keep.len() as f32).ln();
+    let mut grow = 1.0;
+    let groups = loop {
+        // Tamaños en escalones de √2: dentro de cada escalón la rejilla es común.
+        let mut groups: rustc_hash::FxHashMap<(i32, glam::IVec3), (usize, u32)> = Default::default();
+        for (i, (p, c)) in pos.iter().zip(cells).enumerate() {
+            let level = ((c * grow).max(1e-4).log2() * 2.0).round();
+            groups.entry((level as i32, (*p / (level * 0.5).exp2()).floor().as_ivec3())).or_insert((i, 0)).1 += 1;
+        }
+        if groups.len() <= target.max(1) {
+            break groups;
+        }
+        grow *= 1.1;
+    };
+    let mut keep: Vec<(usize, u32)> = groups.into_values().collect();
+    keep.sort_unstable();
+    let mut out = ply.select(&keep.iter().map(|k| k.0).collect::<Vec<_>>());
     for s in scales {
-        for i in 0..out.count {
-            out.set_f32(i, s, out.get(i, s) + grow);
+        for (i, (_, n)) in keep.iter().enumerate() {
+            out.set_f32(i, s, out.get(i, s) + 0.5 * (*n as f32).ln());
         }
     }
     Ok(out)
@@ -265,9 +316,9 @@ mod tests {
             pc.normals.push(glam::Vec3::Z);
         }
         pc.write_gaussian_init_ply(dir.join("init.ply"), 0.6).unwrap();
-        assert!(thin_seed(&dir, 10_000).unwrap().is_none());
+        assert!(thin_seed(&dir, 10_000, 4.0, 960).unwrap().is_none());
         let before = PlyVertices::read(dir.join("init.ply")).unwrap();
-        let guard = thin_seed(&dir, 9_000).unwrap().unwrap();
+        let guard = thin_seed(&dir, 9_000, 4.0, 960).unwrap().unwrap();
         let thin = PlyVertices::read(dir.join("init.ply")).unwrap();
         assert!(thin.count <= 4_500 && thin.count > 1_000, "{}", thin.count);
         // Área total cubierta: la misma.
@@ -275,8 +326,35 @@ mod tests {
         assert!((area(&thin) / area(&before) - 1.0).abs() < 0.1, "{} {}", area(&thin), area(&before));
         // Cortado a medias (la app se cierra): la siguiente vez parte de la original.
         std::mem::forget(guard);
-        drop(thin_seed(&dir, 9_000).unwrap().unwrap());
+        drop(thin_seed(&dir, 9_000, 4.0, 960).unwrap().unwrap());
         assert_eq!(PlyVertices::read(dir.join("init.ply")).unwrap().count, 10_000);
         assert!(!dir.join("init_completa.ply").exists());
+    }
+
+    #[test]
+    fn seed_is_finer_near_the_camera() {
+        let dir = std::env::temp_dir().join("escaner_semilla_distancia");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sparse/0")).unwrap();
+        // Una cámara en el origen mirando a +z: un plano a 0,5 m y otro a 3 m, los dos con un punto cada 4 mm.
+        std::fs::write(dir.join("sparse/0/cameras.txt"), "1 PINHOLE 1920 1440 1440 1440 960 720\n").unwrap();
+        std::fs::write(dir.join("sparse/0/images.txt"), "1 1 0 0 0 0 0 0 1 a.jpg\n\n").unwrap();
+        let mut pc = crate::pointcloud::PointCloud::default();
+        for (z, n) in [(0.5, 100), (3.0, 300)] {
+            for i in 0..n * n {
+                pc.positions.push(glam::Vec3::new((i % n - n / 2) as f32 * 0.004, (i / n - n / 2) as f32 * 0.004, z));
+                pc.normals.push(-glam::Vec3::Z);
+            }
+        }
+        pc.write_gaussian_init_ply(dir.join("init.ply"), 0.6).unwrap();
+        let guard = thin_seed(&dir, 300_000, 4.0, 960).unwrap().unwrap();
+        let thin = PlyVertices::read(dir.join("init.ply")).unwrap();
+        let near = thin.positions().unwrap().iter().filter(|p| p.z < 1.0).count();
+        // Focal de entrenamiento 720: 4 px son 2,8 mm a 0,5 m (se quedan todos) y 16,7 mm a 3 m (uno de cada ~17).
+        assert_eq!(near, 10_000);
+        let far = thin.count - near;
+        assert!((3_500..8_000).contains(&far), "{far}");
+        drop(guard);
+        assert_eq!(PlyVertices::read(dir.join("init.ply")).unwrap().count, 100_000);
     }
 }

@@ -37,7 +37,8 @@ enum Fondo {
 }
 
 /// Semilado de la habitación (m).
-const ROOM: f32 = 1.6;
+/// Media habitación (m); SALA=3 la agranda.
+static ROOM: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| std::env::var("SALA").map_or(1.6, |v| v.parse().unwrap()));
 
 fn tile(a: f32, b: f32, f: f32) -> bool {
     ((a * f).floor() as i32 + (b * f).floor() as i32).rem_euclid(2) == 0
@@ -64,7 +65,7 @@ fn render(cam: Mat4, k: Intrinsics, fondo: Fondo) -> (Vec<f32>, Vec<u8>) {
                 let f = if tile(p.z.atan2(p.x), p.y.asin(), 4.0) { 1.0 } else { 0.35 };
                 rgb = (p * 0.5 + 0.5) * f;
             } else if fondo == Fondo::Habitacion {
-                let t = (Vec3::splat(ROOM).copysign(dw) - o) / dw;
+                let t = (Vec3::splat(*ROOM).copysign(dw) - o) / dw;
                 d[i] = t.min_element();
                 let p = o + dw * d[i];
                 let f = |a: f32, b: f32| if tile(a, b, 3.0) { 1.0 } else { 0.55 };
@@ -249,7 +250,11 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     let k = Intrinsics { fx: 140.0, fy: 140.0, cx: W as f32 / 2.0, cy: H as f32 / 2.0 };
     let _ = std::fs::remove_dir_all(&root);
     let ds = root.join("dataset");
-    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: if std::env::var("DENSA").is_ok() { 0.006 } else { 0.01 }, truncation: 0.04, ..Default::default() });
+    // SEMILLA=app|distancia: malla y semilla del escaneo rápido (vóxel de 5 mm; 8 mm fijos, o 4 mm y luego según la distancia),
+    // agrandadas para que ocupen aquí los mismos píxeles que en la app (focal de 420 px en vez de 720).
+    const RAPIDO: f32 = 720.0 / 420.0;
+    let rapido = std::env::var("SEMILLA").ok();
+    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: if rapido.is_some() { 0.005 * RAPIDO } else { 0.01 }, truncation: 0.04, ..Default::default() });
     let mut frame = 0;
     let truth = path(12, 0.0, 1.1);
     let seed: u32 = std::env::var("DERIVA").map_or(0, |v| v.parse().unwrap());
@@ -270,8 +275,6 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     drifted(&root, &truth, &used, &vol);
     let lidar = PointCloud::from_mesh(&extract_mesh(&vol, 0.05));
     lidar.write_ply(root.join("puntos.ply")).unwrap();
-    // DENSA=2: el doble de puntos en cada dirección; con LIDAR=perfecto, el tope de lo que daría sembrar desde la red.
-    let dense: f32 = std::env::var("DENSA").map_or(1.0, |v| v.parse().unwrap());
     // Las paredes se ven de 3 a 4 veces más lejos: semilla más separada, unos 2 píxeles como en la esfera.
     let part = |keep: &dyn Fn(Vec3) -> bool, voxel: f32| {
         let ids: Vec<usize> = (0..lidar.len()).filter(|i| keep(lidar.positions[*i])).collect();
@@ -281,10 +284,13 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
             colors: ids.iter().map(|i| lidar.colors[*i]).collect(),
         }.voxel_downsample(voxel)
     };
-    let (mut seed, walls) = (part(&|p| p.length() < 2.0 * R, 0.015 / dense), part(&|p| p.length() >= 2.0 * R, 0.045 / dense));
+    let (mut seed, walls) = (part(&|p| p.length() < 2.0 * R, 0.015), part(&|p| p.length() >= 2.0 * R, 0.045));
     seed.positions.extend(walls.positions);
     seed.normals.extend(walls.normals);
     seed.colors.extend(walls.colors);
+    if let Some(r) = &rapido {
+        seed = lidar.remove_statistical_outliers(16, 2.0).voxel_downsample(if r == "app" { 0.008 } else { 0.004 } * RAPIDO);
+    }
     seed.write_gaussian_init_ply(ds.join("init.ply"), 0.6).unwrap();
     vol.save(&root.join("tsdf.bin")).unwrap();
     println!("init: {} gaussianas desde {} puntos LiDAR", PlyVertices::read(ds.join("init.ply")).unwrap().count, lidar.len());
@@ -366,10 +372,12 @@ fn evolucion() {
     (opts.total_steps, opts.max_resolution, opts.export_every) = (steps, 160, var("CADA", "300").parse().unwrap());
     opts.refine_every = var("REFINAR", "200").parse().unwrap();
     opts.surface_tsdf = guided.then(|| root.join("tsdf.bin"));
+    opts.seed_pixels = if std::env::var("SEMILLA").is_ok_and(|v| v == "distancia") { var("PIXELES", "4").parse().unwrap() } else { 0.0 };
+    let start = std::time::SystemTime::now();
     let mut last = Default::default();
     train(&ds, &opts, &AtomicBool::new(false), &AtomicBool::new(false), |p| last = p).expect("entrenamiento");
     println!("{fondo:?} guía {guided}: {last:?}");
-    println!("  ply | n | opacidad p10/p50/p90 | capa visible: media, p10 | esfera: media/mediana/p95 mm, cobertura % | fondo: media mm, % | PSNR entr./prueba/cerca");
+    println!("  ply | n | tiempo | opacidad p10/p50/p90 | capa visible: media, p10 | esfera: media/mediana/p95 mm, cobertura % | fondo: media mm, % | PSNR entr./prueba/cerca");
     let test = root.join("prueba");
     let mut plys: Vec<_> = std::fs::read_dir(&opts.export_dir).unwrap().map(|e| e.unwrap().path()).collect();
     let from: u32 = var("DESDE", "0").parse().unwrap();
@@ -392,7 +400,7 @@ fn evolucion() {
                     let d = p.normalize();
                     cells.insert(((d.y * 10.0).floor() as i32, (d.z.atan2(d.x) * 5.0).floor() as i32));
                 } else {
-                    wall.push((p.abs().max_element() - ROOM).abs() * 1e3);
+                    wall.push((p.abs().max_element() - *ROOM).abs() * 1e3);
                 }
             }
             println!("  malla {name}: esfera {:.2}/{:.2}/{:.2} mm (media/mediana/p95, {} vértices, {} sectores) | pared {:.2}/{:.2}/{:.2} ({})",
@@ -423,7 +431,8 @@ fn evolucion() {
             }
         }).unwrap();
         let psnr = |d: &Path| escaner_core::splat_geometry::psnr(d, &ply, 12).unwrap();
-        println!("  {} | {} | {:.2}/{:.2}/{:.2} | {:.3} {:.3} | {:.1}/{:.1}/{:.1} {:.0} | {:.1} {:.0} | {:.2}/{:.2}/{:.2}",
+        let secs = std::fs::metadata(&ply).unwrap().modified().unwrap().duration_since(start).map_or(0.0, |d| d.as_secs_f32());
+        println!("  {} | {} | {secs:.0} s | {:.2}/{:.2}/{:.2} | {:.3} {:.3} | {:.1}/{:.1}/{:.1} {:.0} | {:.1} {:.0} | {:.2}/{:.2}/{:.2}",
             ply.file_stem().unwrap().to_string_lossy(), p.count, pct(&mut op, 0.1), pct(&mut op, 0.5), pct(&mut op, 0.9),
             mean(&cover), pct(&mut cover, 0.1), mean(&e), pct(&mut e, 0.5), pct(&mut e, 0.95), 100.0 * e.len() as f32 / n as f32,
             mean(&bg), 100.0 * bg.len() as f32 / nb.max(1) as f32, psnr(&ds), psnr(&test), psnr(&root.join("cerca")));
