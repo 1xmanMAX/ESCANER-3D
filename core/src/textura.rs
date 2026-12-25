@@ -741,6 +741,46 @@ pub fn poses_alineadas(
     if progreso(1.0) { Ok(out) } else { Err("cancelado".into()) }
 }
 
+/// Profundidad de una foto: metros (0 = nada), confianza 0–2 (vacía = toda buena), ancho y alto. Mismo encuadre que la foto.
+pub type ProfundidadFoto = (Vec<f32>, Vec<u8>, usize, usize);
+
+/// Como [`poses_alineadas`], con el ajuste conjunto de poses y profundidad ([`crate::ajuste_conjunto`]). `prof(i)` da el LiDAR de la
+/// foto; con `None` se usa la malla vista desde ella. Devuelve también el informe: si no se ha aplicado, las poses son las de entrada.
+pub fn poses_conjuntas(
+    malla: &Mesh,
+    fotos: &[Photo],
+    lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync),
+    prof: &(dyn Fn(usize) -> Option<ProfundidadFoto> + Sync),
+    progreso: &(dyn Fn(f32) -> bool + Sync),
+) -> Result<(Vec<Pose>, crate::ajuste_conjunto::Informe), String> {
+    use crate::ajuste_conjunto::{Ajuste, Foto as FotoJunta, Parametros, Rigida};
+    let listas: Vec<FotoJunta> = fotos.par_iter().enumerate().map(|(i, f)| {
+        let img = lee(i)?;
+        let k = f.intrinsics.scaled(img.w as f32 / f.width.max(1) as f32, img.h as f32 / f.height.max(1) as f32);
+        let (d, c, w, h) = prof(i).unwrap_or_else(|| {
+            let (w, h) = (256, (256 * img.h).div_ceil(img.w));
+            let m = crate::notas::dibuja(&malla.positions, &malla.indices, f.cam_to_world, k.scaled(w as f32 / img.w as f32, h as f32 / img.h as f32), w, h);
+            (m.z.iter().map(|z| if z.is_finite() { *z } else { 0.0 }).collect(), Vec::new(), w, h)
+        });
+        let gris: Vec<u8> = img.rgb.chunks_exact(3).map(|c| ((c[0] as u32 * 77 + c[1] as u32 * 150 + c[2] as u32 * 29) >> 8) as u8).collect();
+        let m = f.cam_to_world.as_dmat4();
+        Ok(FotoJunta::nueva(&d, w, h, &c, &gris, img.w, img.h, k, Rigida { r: glam::DMat3::from_mat4(m), t: m.w_axis.truncate() }))
+    }).collect::<Result<_, String>>()?;
+    let mut a = Ajuste::nuevo(Parametros::default());
+    listas.into_iter().for_each(|f| { a.agrega(f); });
+    let mut vivo = true;
+    let inf = a.resuelve(&mut |x| { vivo = progreso(x); vivo });
+    if !vivo {
+        return Err("cancelado".into());
+    }
+    let poses = (0..fotos.len()).map(|i| {
+        let p = a.pose(i).unwrap();
+        let r = p.r.transpose();
+        Pose { r: r.as_mat3(), t: (r * -p.t).as_vec3() }
+    }).collect();
+    Ok((poses, inf))
+}
+
 /// Corrige las poses de `sparse/0/images.txt` con las fotos y la malla, antes de entrenar gaussianas: con la deriva de
 /// ARKit (3 mm y 0,1°, simulada) recupera 1,3–1,9 dB de los 3 que se pierden. La primera vez guarda las originales en
 /// `images_arkit.txt` y siempre parte de ellas, así que repetirlo no acumula cambios.
