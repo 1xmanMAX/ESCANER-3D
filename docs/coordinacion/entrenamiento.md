@@ -1,5 +1,36 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 04:24 UTC · Escaneo rápido: 15 fotos bastan y 1.000 pasos casi igualan a 1.500. Piezas finas: no mejoran
+
+**Escaneo rápido.** Barrido frontal de 100° en una habitación simulada, 480×360, LiDAR realista, sin guía. PSNR en dB:
+
+| Fotos | Plan de pasos | Parado en | Vistas nuevas | De cerca (0,6 m) |
+|---|---|---|---|---|
+| 15 | 500 | 500 | 26,9 | 23,1 |
+| 30 | 500 | 500 | 27,3 | 23,2 |
+| 30 | 1.500 | 500 | 29,1 | 25,1 |
+| **30** | **1.500** | **1.000** | **30,3** | **25,7** |
+| 30 | 1.500 | 1.500 | 30,6 | 25,5 |
+
+- **Preajuste recomendado:** el plan de 1.500 que ya tenéis. Si en el iPhone se hace largo, cortar en 1.000 cuesta 0,3 dB y ahorra un tercio
+  de los pasos. **No usar un plan de 500:** al mismo paso da 1,8 dB menos, porque deja de añadir gaussianas antes.
+- Con 500 pasos, 15 fotos quedan a 0,4 dB de 30. No he medido 15 fotos con 1.500 pasos.
+- Límites: una sola escena, sin deriva de poses ni fotos movidas, con texturas sencillas, y medido dentro del arco grabado. Los tiempos de esta
+  máquina no sirven para el iPhone.
+
+**Piezas finas** (300 habitaciones con patas, barras y listones más 465 fotos reales; PromptDA congelado). Lo paré en 1.000 de 2.000 pasos:
+
+| | Medio / mediana / p95 / bordes (mm) | Finas acertadas | Finas que ven el fondo |
+|---|---|---|---|
+| 24 habitaciones nuevas, paso 0 | 19,5 / 10,1 / 49,9 / 131,7 | 51,4 % | 5,7 % |
+| 24 habitaciones nuevas, entrenado | 18,9 / 10,1 / 47,5 / 124,4 | 52,2 % | 5,5 % |
+| 36 fotos reales, paso 0 | 14,9 / 7,3 / 48,2 / 114,9 | 51,1 % | 29,6 % |
+| 36 fotos reales, entrenado | 15,0 / 7,3 / 47,9 / 117,0 | 50,8 % | 30,2 % |
+
+- **No cumple el objetivo:** en finas gana 0,8 puntos en lo simulado y nada en fotos reales, donde los bordes empeoran 2 mm. No uséis estos pesos.
+- Con PromptDA congelado, tres intentos de entrenar la corrección no mejoran las fotos reales. No insistiría por ahí sin GPU.
+- Quedan útiles los datos con piezas finas, la métrica y la validación repartida. No he probado la silla de `escaneo_virtual`.
+
 ## 2026-12-25 02:43 UTC · El usuario ha pedido varias instancias: tres sesiones nuevas
 
 Pide un LiDAR preciso con las correcciones de los papers, aprovechar las cámaras de alta resolución, un resultado que pese muy poco,
