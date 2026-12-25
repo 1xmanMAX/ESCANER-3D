@@ -4,6 +4,8 @@
 
 - **«Qué falta»** en modo objeto: marca en rojo los huecos en la miniatura y dice hacia dónde moverse. En baldes, cajas y tazas simulados encuentra
   21 de 22 huecos de más de 5 cm, con 1 aviso falso de 33. No ve huecos de menos de 4 cm.
+- **Fotos mejor colocadas** sobre el modelo y antes de crear las escenas con calidad de foto. El método anterior podía empeorarlas en escenas con poco
+  dibujo (pieza simulada: de 2,9 a 12,4 mm). El nuevo mejora las cinco escenas simuladas: de 2,4–5,1 mm a 0,8–1,9 mm.
 - La posición solo se corrige a partir de 2 mm de desvío: sin desvío empeora menos (balde simulado, de 1,3 a 1,1 mm).
 - Un escaneo de objeto guardado conserva las dos caras de las paredes finas, y al añadir datos se mantiene la corrección de posición.
 

@@ -1,6 +1,6 @@
 //! Textura desde las fotos: pega las fotos del dataset sobre cualquier malla y devuelve malla con UV y atlas.
 //!
-//! 1. Alinea la pose de cada foto ([`crate::alinear_fotos`]) e iguala la exposición.
+//! 1. Alinea la pose de cada foto ([`crate::ajuste_conjunto`], con la malla como profundidad) e iguala la exposición.
 //! 2. Elige una foto por zona: resolución real sobre la superficie, ángulo, nitidez y visibilidad, con
 //!    fronteras cortas (propagación de creencias, como MVS-Texturing, BSD-3; su optimizador `gco` es solo
 //!    para investigación y no se usa).
@@ -99,14 +99,14 @@ struct Vista {
     borroso: f32,
 }
 
+fn gris(img: &Imagen) -> Gris {
+    Gris { w: img.w, h: img.h, d: img.rgb.chunks_exact(3).map(|c| ((c[0] as u32 * 77 + c[1] as u32 * 150 + c[2] as u32 * 29) >> 8) as u8).collect() }
+}
+
 fn vista(img: &Imagen, f: &Photo) -> Vista {
     let k = f.intrinsics.scaled(img.w as f32 / f.width.max(1) as f32, img.h as f32 / f.height.max(1) as f32);
     let canal = |c: usize| Gris { w: img.w, h: img.h, d: img.rgb.iter().skip(c).step_by(3).copied().collect() };
-    let mut gris = Gris {
-        w: img.w,
-        h: img.h,
-        d: img.rgb.chunks_exact(3).map(|c| ((c[0] as u32 * 77 + c[1] as u32 * 150 + c[2] as u32 * 29) >> 8) as u8).collect(),
-    };
+    let mut gris = gris(img);
     let borroso = desenfoque(&gris);
     let mut e = 1.0;
     while gris.w > 1400 {
@@ -720,8 +720,9 @@ fn rellena(rgb: &mut [u8], lleno: &mut [bool], w: usize, h: usize) {
     });
 }
 
-/// Poses mundo → cámara corregidas para que las fotos coincidan entre sí sobre la malla, sin hacer la textura.
-pub fn poses_alineadas(
+/// Método anterior ([`crate::alinear_fotos`]), solo para comparar: con poca textura puede empeorar las poses más de 1 cm
+/// (docs/coordinacion/alineado.md).
+pub fn poses_por_brillo(
     malla: &Mesh,
     fotos: &[Photo],
     lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync),
@@ -739,6 +740,80 @@ pub fn poses_alineadas(
     let v: Vec<Foto> = vistas.iter().zip(&ven).map(|(v, ven)| Foto { piramide: &v.piramide, k: v.k.scaled(v.e, v.e), vistas: ven }).collect();
     let out = alinea(&p, &v, &inicio, progreso);
     if progreso(1.0) { Ok(out) } else { Err("cancelado".into()) }
+}
+
+/// Poses mundo → cámara corregidas para que las fotos coincidan entre sí, sin hacer la textura. Ajuste conjunto con la malla como
+/// profundidad: no hace falta el LiDAR de cada foto. Si no mejora en las muestras de control, son las de entrada.
+pub fn poses_alineadas(
+    malla: &Mesh,
+    fotos: &[Photo],
+    lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync),
+    progreso: &(dyn Fn(f32) -> bool + Sync),
+) -> Result<Vec<Pose>, String> {
+    let nv = malla.positions.len();
+    if fotos.is_empty() || malla.indices.is_empty() || malla.indices.iter().any(|&i| i as usize >= nv) || malla.positions.iter().flatten().any(|x| !x.is_finite()) {
+        return Err("sin fotos o malla no válida".into());
+    }
+    poses_conjuntas(malla, fotos, lee, &|_| None, progreso).map(|r| r.0)
+}
+
+/// Profundidad de una foto: metros (0 = nada), confianza 0–2 (vacía = toda buena), ancho y alto. Mismo encuadre que la foto.
+pub type ProfundidadFoto = (Vec<f32>, Vec<u8>, usize, usize);
+
+/// Como [`poses_alineadas`], con el ajuste conjunto de poses y profundidad ([`crate::ajuste_conjunto`]). `prof(i)` da el LiDAR de la
+/// foto; con `None` se usa la malla vista desde ella. Devuelve también el informe: si no se ha aplicado, las poses son las de entrada.
+pub fn poses_conjuntas(
+    malla: &Mesh,
+    fotos: &[Photo],
+    lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync),
+    prof: &(dyn Fn(usize) -> Option<ProfundidadFoto> + Sync),
+    progreso: &(dyn Fn(f32) -> bool + Sync),
+) -> Result<(Vec<Pose>, crate::ajuste_conjunto::Informe), String> {
+    let grises: Vec<(Gris, Intrinsics)> = fotos.par_iter().enumerate().map(|(i, f)| {
+        let img = lee(i)?;
+        let k = f.intrinsics.scaled(img.w as f32 / f.width.max(1) as f32, img.h as f32 / f.height.max(1) as f32);
+        // Reducida ya: el ajuste trabaja a 512 px y 400 fotos de 12 MP no caben en memoria.
+        let (mut g, mut e) = (gris(&img), 1.0);
+        while g.w > 1400 {
+            g = g.mitad();
+            e *= 0.5;
+        }
+        Ok((g, k.scaled(e, e)))
+    }).collect::<Result<_, String>>()?;
+    let grises: Vec<(&Gris, Intrinsics)> = grises.iter().map(|g| (&g.0, g.1)).collect();
+    junta(malla, fotos, &grises, prof, progreso)
+}
+
+fn junta(
+    malla: &Mesh,
+    fotos: &[Photo],
+    grises: &[(&Gris, Intrinsics)],
+    prof: &(dyn Fn(usize) -> Option<ProfundidadFoto> + Sync),
+    progreso: &(dyn Fn(f32) -> bool + Sync),
+) -> Result<(Vec<Pose>, crate::ajuste_conjunto::Informe), String> {
+    use crate::ajuste_conjunto::{Ajuste, Foto as FotoJunta, Parametros, Rigida};
+    let listas: Vec<FotoJunta> = fotos.par_iter().zip(grises).enumerate().map(|(i, (f, &(g, k)))| {
+        let (d, c, w, h) = prof(i).unwrap_or_else(|| {
+            let (w, h) = (256, (256 * g.h).div_ceil(g.w));
+            let m = crate::notas::dibuja(&malla.positions, &malla.indices, f.cam_to_world, k.scaled(w as f32 / g.w as f32, h as f32 / g.h as f32), w, h);
+            (m.z.iter().map(|z| if z.is_finite() { *z } else { 0.0 }).collect(), Vec::new(), w, h)
+        });
+        let m = f.cam_to_world.as_dmat4();
+        FotoJunta::nueva(&d, w, h, &c, &g.d, g.w, g.h, k, Rigida { r: glam::DMat3::from_mat4(m), t: m.w_axis.truncate() })
+    }).collect();
+    let mut a = Ajuste::nuevo(Parametros::default());
+    listas.into_iter().for_each(|f| { a.agrega(f); });
+    let mut vivo = true;
+    let inf = a.resuelve(&mut |x| { vivo = progreso(x); vivo });
+    if !vivo {
+        return Err("cancelado".into());
+    }
+    let poses = (0..fotos.len()).map(|i| {
+        let p = a.pose(i).unwrap();
+        let r = p.r.transpose();
+        Pose { r: r.as_mat3(), t: (r * -p.t).as_vec3() }
+    }).collect();
+    Ok((poses, inf))
 }
 
 /// Corrige las poses de `sparse/0/images.txt` con las fotos y la malla, antes de entrenar gaussianas: con la deriva de
@@ -828,8 +903,8 @@ pub fn texturiza(
     let (p, n) = muestras(&fina, 200_000);
     let ven = ve(&vistas, &poses, &fina, &p, &n);
     if op.alinear {
-        let v: Vec<Foto> = vistas.iter().zip(&ven).map(|(v, ven)| Foto { piramide: &v.piramide, k: v.k.scaled(v.e, v.e), vistas: ven }).collect();
-        let nuevas = alinea(&p, &v, &poses, &|x| progreso(0.2 + 0.3 * x));
+        let grises: Vec<(&Gris, Intrinsics)> = vistas.iter().map(|v| (&v.piramide[0], v.k.scaled(v.e, v.e))).collect();
+        let nuevas = junta(malla, fotos, &grises, &|_| None, &|x| progreso(0.2 + 0.3 * x))?.0;
         for (a, b) in nuevas.iter().zip(&poses) {
             let (d, g) = diferencia(a, b);
             inf.correccion_mm += d * 1000.0 / fotos.len() as f32;
