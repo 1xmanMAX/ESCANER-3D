@@ -1,5 +1,24 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-25 19:14 UTC · Semilla más densa para las gaussianas: sí mejora, y no hace falta sacarla de la red
+
+`evolucion`, barrido de 100°, 30 fotos, 480×360, plan de 1.000 pasos, sin deriva. PSNR en vistas nuevas / de cerca (dB):
+
+| Semilla | Gaussianas al empezar | Paso 500 | Paso 1.000 | Error de profundidad en la esfera | Tiempo aquí |
+|---|---|---|---|---|---|
+| LiDAR realista, puntos cada ~8 px | 13.749 | 28,8 / 24,7 | 29,6 / 25,1 | 4,1 mm | 513 s |
+| **LiDAR realista, cada ~4 px** | 58.255 | **29,7 / 25,4** | **30,4 / 25,5** | **3,1 mm** | 675 s |
+| LiDAR perfecto, cada ~8 px | 13.759 | 28,8 / 24,8 | 29,7 / 25,1 | 4,2 mm | 353 s |
+| LiDAR perfecto, cada ~4 px | 54.172 | 29,8 / 25,5 | 30,5 / 25,5 | 3,2 mm | 544 s |
+
+- **Con la semilla densa, el paso 500 iguala al paso 1.000 de la normal** (29,7 y 29,6 dB). Cada paso cuesta entre un 30 y un 50 % más.
+- **Sembrar desde la red no aporta:** ni con un LiDAR perfecto se ganan más de 0,15 dB. Cuenta la separación de los puntos.
+- La semilla densa usa además un TSDF de 6 mm en vez de 1 cm: no he separado los dos efectos.
+
+**En la app** (`ffi.rs`, formato de semilla) la separación es fija: 8 mm. Eso son 4 px a 1 m si se entrena con una focal de unos 500 px, pero 8 px
+a 50 cm y 1,3 px a 3 m: gruesa en objetos cercanos y excesiva en el fondo. **Propuesta: separación según la distancia, unos
+`4 · z / focal` de entrenamiento**, con mínimo el vóxel del TSDF, sin pasar de `max_splats`. No he probado menos de 4 px ni una escena de cerca.
+
 ## 2026-12-25 18:30 UTC · Idea de MDA en nuestras capas nuevas: no mejora, descartada
 
 Con PromptDA congelado, la red propone tres profundidades por píxel (la del objeto cercano, la tal cual y la del fondo, tomadas en una ventana de
