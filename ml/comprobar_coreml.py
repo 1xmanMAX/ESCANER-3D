@@ -43,13 +43,15 @@ rgb = Image.fromarray((b["image"].permute(1, 2, 0).numpy() * 255).round().astype
 exact = torch.from_numpy(np.asarray(rgb).copy()).permute(2, 0, 1)[None].float() / 255
 lidar = fill_holes(b["lidar"][None], b["lidar"][None] > 0)
 lo, hi = float(lidar.min()), float(lidar.max())
-with torch.no_grad():
-    ref = PromptDA("vits", str(W / "prompt-depth-anything-vits-transparent.ckpt")).eval()(exact, lidar)[0, 0].numpy()
 prompt = ((lidar - lo) / (hi - lo)).numpy().astype(np.float32)
-for name, out in run(M / "PromptDA_S_756x1008.mlpackage", {"image": rgb, "prompt": prompt}):
-    e = np.abs(out["depth"][0, 0] * (hi - lo) + lo - ref) * 1000
-    print(f"    diferencia con PyTorch: media {e.mean():.2f} mm, p99 {np.percentile(e, 99):.2f} mm")
-    bad += not e.mean() < 3
+for ckpt, package in (("vits", "PromptDA_S"), ("vits-transparent", "PromptDA_Objetos")):
+    print(package)
+    with torch.no_grad():
+        ref = PromptDA("vits", str(W / f"prompt-depth-anything-{ckpt}.ckpt")).eval()(exact, lidar)[0, 0].numpy()
+    for name, out in run(M / f"{package}_756x1008.mlpackage", {"image": rgb, "prompt": prompt}):
+        e = np.abs(out["depth"][0, 0] * (hi - lo) + lo - ref) * 1000
+        print(f"    diferencia con PyTorch: media {e.mean():.2f} mm, p99 {np.percentile(e, 99):.2f} mm")
+        bad += not e.mean() < 3
 
 print("MobileSAM")
 from mobile_sam import SamPredictor, sam_model_registry

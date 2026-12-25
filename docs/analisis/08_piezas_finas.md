@@ -2,7 +2,7 @@
 
 | Trabajo | Qué aporta | Estado para la app |
 |---|---|---|
-| [PromptDA «Small-Transparent»](https://huggingface.co/depth-anything/prompt-depth-anything-vits-transparent) | Nuestro modelo, afinado con LiDAR de iPhone simulado; Apache-2.0 | **En uso** |
+| [PromptDA «Small-Transparent»](https://huggingface.co/depth-anything/prompt-depth-anything-vits-transparent) | Nuestro modelo, afinado con LiDAR de iPhone simulado; Apache-2.0 | **En uso para objetos**; en habitaciones reales empata con el normal |
 | [PromptDepthAnything++](https://arxiv.org/abs/2412.14015) | Admite puntos de profundidad con cualquier patrón | Código y pesos anunciados, sin publicar |
 | [FlowSplat](https://arxiv.org/abs/2611.41893) | Gaussianas a partir de 2-12 fotos con pose | Sin código. 7-22 GB en una B200, fotos de 256×448 |
 | [AGS-Mesh](https://arxiv.org/abs/2411.19271) | Filtra la profundidad del iPhone por acuerdo de normales (10°) para guiar el splat | Candidato para la guía de Brush |

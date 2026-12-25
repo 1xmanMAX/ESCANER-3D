@@ -47,6 +47,11 @@ struct ContentView: View {
                         ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
                     }
                     Toggle("Profundidad IA (PromptDA)", isOn: $settings.aiDepth)
+                    if settings.aiDepth {
+                        Picker("Modelo de profundidad", selection: $settings.aiModel) {
+                            ForEach(AIDepthModel.allCases) { Text($0.label).tag($0) }
+                        }
+                    }
                 } header: { Text("Calidad") } footer: {
                     Text("PromptDA combina la foto con el LiDAR y da profundidad métrica a 1008×756 (el LiDAR solo da 256×192): bordes y detalles finos mucho más precisos, a menor frecuencia de fusión.")
                 }
@@ -110,11 +115,29 @@ enum ScanQuality: String, CaseIterable, Identifiable {
     }
 }
 
+/// Variante de PromptDA. La de objetos acierta más de cerca con modelos 3D conocidos; en fotos reales de habitaciones
+/// empatan, con la de espacios algo mejor en los bordes.
+enum AIDepthModel: String, CaseIterable, Identifiable {
+    case automatic, spaces, objects
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .automatic: "Automático"
+        case .spaces: "Espacios"
+        case .objects: "Objetos"
+        }
+    }
+    func isForObjects(voxelSize: Float) -> Bool { self == .objects || (self == .automatic && voxelSize < 0.0051) }
+}
+
 @Observable
 final class ScanSettings {
     static let shared = ScanSettings()
     var quality: ScanQuality {
         didSet { UserDefaults.standard.set(quality.rawValue, forKey: "quality") }
+    }
+    var aiModel: AIDepthModel {
+        didSet { UserDefaults.standard.set(aiModel.rawValue, forKey: "aiModel") }
     }
     var aiDepth: Bool {
         didSet { UserDefaults.standard.set(aiDepth, forKey: "aiDepth") }
@@ -138,6 +161,7 @@ final class ScanSettings {
         aiFollowsLidar = UserDefaults.standard.bool(forKey: "aiFollowsLidar")
         aiOffset = UserDefaults.standard.double(forKey: "aiOffset")
         saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
+        aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic
         aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? true
         quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard
     }

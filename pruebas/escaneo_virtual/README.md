@@ -20,13 +20,14 @@ python comparar.py capturas/pieza --foto 3
 | PromptDA como estaba | 4,07 | 49,36 | 1,99 | 10,49 |
 | + quitar lo que el LiDAR no respalda | 3,22 | 10,05 | 1,85 | 10,17 |
 | + alineado al LiDAR | **1,91** | 7,83 | **1,64** | **5,60** |
-| + pesos «transparent» (los de la app) | 1,99 | **5,89** | 1,67 | **4,64** |
+| + pesos «transparent» (la app los usa para objetos) | 1,99 | **5,89** | 1,67 | **4,64** |
 | Profundidad y poses perfectas (límite del núcleo) | 0,34 | 0,70 | 0,63 | 1,43 |
 
 - «Alineado al LiDAR» exige hacer antes «Comprobar el LiDAR con una cinta métrica»: aquí el LiDAR simulado no tiene error
   constante; el real puede tenerlo.
 - Con los pesos «transparent» el gnomo pasa de cubrir a 5 mm el 40 al 75 %, y la silla a 1 cm del 63 al 70 %. Se afinaron con un
-  LiDAR simulado parecido al de aquí, que podría favorecerlos: falta confirmarlo con fotos reales.
+  LiDAR simulado parecido al de aquí, que puede favorecerlos: en 36 fotos reales de habitaciones empatan con los normales (14,9 y
+  15,0 mm) y pierden algo en bordes. Por eso la app lleva los dos: objetos (vóxel de 5 mm o menos) y espacios.
 - Las piezas finas aún se pierden en parte. En lo que mide menos de 5 cm, los pesos anteriores acertaban el 27 % de los píxeles y
   veían el fondo en el 40 %. Con profundidad perfecta y deriva de poses se recupera el 99 %: falla la entrada, no la fusión.
 - Probado y descartado: creer menos «aquí no hay nada» junto a los bordes. Salva patas (hasta el 80 %), pero engorda los objetos

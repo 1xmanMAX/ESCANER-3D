@@ -27,8 +27,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     private let markers = MarkerTracker()
     /// Marcadores AprilTag ya situados en la sección actual.
     private(set) var markerCount = 0
-    /// PromptDA en el Neural Engine (nil si el modelo no está en el bundle o está desactivado).
-    private let enhancer: DepthEnhancer? = ScanSettings.shared.aiDepth ? DepthEnhancer() : nil
+    /// PromptDA (nil si el modelo no está en el bundle o está desactivado).
+    private let enhancer: DepthEnhancer?
     var usesAIDepth: Bool { enhancer != nil }
     private(set) var folder: URL
     let recordKeyframes: Bool
@@ -41,6 +41,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         self.folder = folder ?? ScanStorage.newScanFolder(prefix: recordKeyframes ? "hibrido" : "lidar")
         self.recordKeyframes = recordKeyframes
         self.voxelSize = voxelSize
+        enhancer = ScanSettings.shared.aiDepth ? DepthEnhancer(voxelSize: voxelSize) : nil
         self.worldMap = worldMap
         relocalized = worldMap == nil
         scanner = RustScanner(voxelSize: voxelSize)

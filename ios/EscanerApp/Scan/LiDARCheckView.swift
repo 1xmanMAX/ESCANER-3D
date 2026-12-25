@@ -20,7 +20,7 @@ final class LiDARChecker: NSObject, ARSessionDelegate {
     private(set) var message = "Apunta a una pared lisa, mate y clara"
     private(set) var aiName: String?
     @ObservationIgnored private let queue = DispatchQueue(label: "escaner.comprobacion", qos: .userInitiated)
-    @ObservationIgnored private lazy var enhancer = DepthEnhancer()
+    @ObservationIgnored private lazy var enhancer = DepthEnhancer(voxelSize: ScanSettings.shared.quality.voxelSize)
     @ObservationIgnored private var lidar: [Float] = []
     @ObservationIgnored private var ai: [Float] = []
     @ObservationIgnored private var busy = false

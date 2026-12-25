@@ -18,7 +18,14 @@ final class DepthEnhancer {
     enum Kind: String {
         case escDepth = "EscDepth_756x1008"
         case promptDA = "PromptDA_S_756x1008"
-        var title: String { self == .escDepth ? "EscDepth" : "PromptDA" }
+        case promptDAObjects = "PromptDA_Objetos_756x1008"
+        var title: String {
+            switch self {
+            case .escDepth: "EscDepth"
+            case .promptDA: "PromptDA (espacios)"
+            case .promptDAObjects: "PromptDA (objetos)"
+            }
+        }
     }
 
     let kind: Kind
@@ -28,8 +35,10 @@ final class DepthEnhancer {
     private var pool: CVPixelBufferPool?
     private let prompt: MLMultiArray
 
-    init?() {
-        let found = [Kind.escDepth, .promptDA].lazy.compactMap { k in
+    /// `voxelSize`: detalle del escaneo, para elegir el modelo si el ajuste está en automático.
+    init?(voxelSize: Float) {
+        let pda: [Kind] = ScanSettings.shared.aiModel.isForObjects(voxelSize: voxelSize) ? [.promptDAObjects, .promptDA] : [.promptDA, .promptDAObjects]
+        let found = ([.escDepth] + pda).lazy.compactMap { k in
             Bundle.main.url(forResource: k.rawValue, withExtension: "mlmodelc").map { (k, $0) }
         }.first
         guard let (kind, url) = found else { return nil }
@@ -68,7 +77,7 @@ final class DepthEnhancer {
         let input = prompt.dataPointer.assumingMemoryBound(to: Float.self)
         let ok: Int32
         switch kind {
-        case .promptDA:
+        case .promptDA, .promptDAObjects:
             ok = esc_prompt_prepare(depthPointer, 256, 192, depthRow, confPointer, confRow, 1, input, &lo, &hi)
         case .escDepth:
             let size = frame.camera.imageResolution
@@ -85,7 +94,7 @@ final class DepthEnhancer {
             "image": MLFeatureValue(pixelBuffer: rgb), "prompt": MLFeatureValue(multiArray: prompt),
         ]), let result = try? model.prediction(from: features) else { return nil }
         switch kind {
-        case .promptDA:
+        case .promptDA, .promptDAObjects:
             guard var d = plane(result, "depth") else { return nil }
             let scale = hi - lo
             for i in d.indices { d[i] = d[i] * scale + lo }

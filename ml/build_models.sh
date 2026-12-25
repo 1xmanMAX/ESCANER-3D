@@ -12,13 +12,15 @@ pip install -q "torch==2.7.0" --extra-index-url https://download.pytorch.org/whl
 pip install -q coremltools numpy scipy imageio opencv-python-headless huggingface_hub
 
 [ -d "$WORK/PromptDA" ] || git clone --depth 1 https://github.com/DepthAnything/PromptDA "$WORK/PromptDA"
-# Variante afinada por sus autores con LiDAR de iPhone simulado: mismo tamaño, y mejor en bordes y piezas finas
-# (pruebas/escaneo_virtual).
-CKPT="$WORK/prompt-depth-anything-vits-transparent.ckpt"
-[ -f "$CKPT" ] || curl -L -o "$CKPT" https://huggingface.co/depth-anything/prompt-depth-anything-vits-transparent/resolve/main/model.ckpt
-
-python "$ROOT/ml/promptda/convert_coreml.py" --promptda-repo "$WORK/PromptDA" --ckpt "$CKPT" \
-  --height 756 --width 1008 --out "$ROOT/ios/Models/PromptDA_S_756x1008.mlpackage"
+# Dos variantes oficiales del mismo tamaño: la general y otra que sus autores afinaron con LiDAR de iPhone simulado, mejor en
+# objetos cercanos en pruebas/escaneo_virtual e igual en fotos reales de habitaciones (docs/coordinacion/entrenamiento.md).
+for v in "prompt-depth-anything-vits PromptDA_S_756x1008" "prompt-depth-anything-vits-transparent PromptDA_Objetos_756x1008"; do
+  set -- $v
+  CKPT="$WORK/$1.ckpt"
+  [ -f "$CKPT" ] || curl -L -o "$CKPT" "https://huggingface.co/depth-anything/$1/resolve/main/model.ckpt"
+  python "$ROOT/ml/promptda/convert_coreml.py" --promptda-repo "$WORK/PromptDA" --ckpt "$CKPT" \
+    --height 756 --width 1008 --out "$ROOT/ios/Models/$2.mlpackage"
+done
 
 # MobileSAM (Apache-2.0): recorte del objeto que toque el usuario.
 [ -d "$WORK/MobileSAM" ] || git clone --depth 1 https://github.com/ChaoningZhang/MobileSAM "$WORK/MobileSAM"

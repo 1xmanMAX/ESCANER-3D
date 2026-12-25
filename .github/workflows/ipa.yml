@@ -41,6 +41,7 @@ jobs:
           cp -R DerivedData/Build/Products/Release-iphoneos/Escaner3D.app Payload/
           ls -la Payload/Escaner3D.app
           test -d Payload/Escaner3D.app/PromptDA_S_756x1008.mlmodelc
+          test -d Payload/Escaner3D.app/PromptDA_Objetos_756x1008.mlmodelc
           test -d Payload/Escaner3D.app/MobileSAM_PuntoCaja.mlmodelc
           zip -qry Escaner3D.ipa Payload
           ls -la Escaner3D.ipa
