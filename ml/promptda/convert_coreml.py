@@ -12,9 +12,10 @@ Cambios respecto al original (verificados numéricamente en `verify()`):
 3. La normalización min/max del prompt sale del modelo (`torch.quantile` no existe en Core ML).
    Además se corrige un fallo: el original toma el mínimo sobre TODOS los píxeles, así que un
    píxel LiDAR inválido (0) hunde la escala. En la app se calcula solo sobre píxeles válidos.
-4. Atención por trozos (`attend`): el mismo cálculo sin crear de golpe matrices de 6 × 3889 × 3889, que en fp32 son
-   363 MB cada una y se repiten en los 12 bloques.
-5. Precisión FLOAT16 salvo los productos de la atención (en fp16 el error era 10 veces mayor).
+4. Atención por trozos y centrada (`attend`): el mismo cálculo, sin crear de golpe matrices de 6 × 3889 × 3889 y sin
+   perder precisión en fp16. Así toda la red va en fp16 y puede usar el Neural Engine. Medido en Core ML (Mac virtual,
+   CPU; ml/medir_memoria.py), error medio frente a PyTorch y pico de memoria:
+     fp16 sin centrar 13,4 mm, 416 MB · productos en fp32 1,7 mm, 800 MB · fp16 centrada 1,6 mm, 415 MB.
 
 Uso:
   python convert_coreml.py --promptda-repo PATH/PromptDA --ckpt model.ckpt --out PromptDA_S_756x1008.mlpackage
@@ -64,7 +65,7 @@ def attend(blk, chunk: int, center: bool):
 class PromptDACoreML(nn.Module):
     """PromptDA con tamaño fijo, normalizaciones fuera del grafo dinámico y salida normalizada [0,1]."""
 
-    def __init__(self, m, height: int, width: int, chunk: int = 0, center: bool = False):
+    def __init__(self, m, height: int, width: int, chunk: int = 512, center: bool = True):
         super().__init__()
         assert height % PATCH == 0 and width % PATCH == 0, "H y W deben ser múltiplos de 14"
         self.m = m
@@ -177,7 +178,7 @@ def verify(m, wrapped, image, prompt):
     return ref
 
 
-def convert(wrapped, h, w, out: Path, name: str, fp16: bool = False):
+def convert(wrapped, h, w, out: Path, name: str, fp16: bool = True):
     import coremltools as ct
 
     ex_img = torch.rand(1, 3, h, w)
@@ -195,8 +196,6 @@ def convert(wrapped, h, w, out: Path, name: str, fp16: bool = False):
         ],
         outputs=[ct.TensorType(name="depth")],
         minimum_deployment_target=ct.target.iOS17,
-        # Los productos de la atención en fp32: en fp16 la profundidad salía 13 mm corta de media (75 en
-        # el p99) frente a PyTorch; así, 1.4 y 5 (medido en macOS, ml/comprobar_coreml.py).
         compute_precision=ct.transform.FP16ComputePrecision(op_selector=lambda op: fp16 or op.op_type != "matmul"),
     )
     ml.author = "PromptDA (Lin et al., CVPR 2025) — conversión ESCANER-3D"
@@ -220,8 +219,8 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--name", default="PromptDA-Small")
     ap.add_argument("--chunk", type=int, default=512, help="consultas por trozo en la atención; 0 = todas a la vez")
-    ap.add_argument("--center", action="store_true", help="resta la media a claves y valores (mismo resultado, menos redondeo)")
-    ap.add_argument("--fp16", action="store_true", help="también la atención en fp16 (menos preciso)")
+    ap.add_argument("--no-center", action="store_true", help="no restar la media a claves y valores (en fp16, 13 mm de error)")
+    ap.add_argument("--matmul-fp32", action="store_true", help="productos de la atención en fp32: no van en el Neural Engine")
     ap.add_argument("--skip-verify", action="store_true")
     ap.add_argument("--skip-convert", action="store_true")
     a = ap.parse_args()
@@ -232,11 +231,11 @@ def main():
     # El original se evalúa antes de parchear el embedding posicional.
     import copy
     original = copy.deepcopy(m)
-    wrapped = PromptDACoreML(m, a.height, a.width, a.chunk, a.center).eval()
+    wrapped = PromptDACoreML(m, a.height, a.width, a.chunk, not a.no_center).eval()
     if not a.skip_verify:
         verify(original, wrapped, image, prompt)
     if not a.skip_convert:
-        convert(wrapped, a.height, a.width, a.out, a.name, a.fp16)
+        convert(wrapped, a.height, a.width, a.out, a.name, not a.matmul_fp32)
 
 
 if __name__ == "__main__":

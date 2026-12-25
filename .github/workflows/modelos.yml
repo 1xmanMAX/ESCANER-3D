@@ -1,25 +1,23 @@
 name: Modelos Core ML
-on: { workflow_dispatch: }
-permissions: { contents: read }
+on:
+  push:
+    branches: [claude/admiring-babbage-4kjctf] # las demás ramas solo pasan CI: macOS admite pocos a la vez
+    paths: ["ml/build_models.sh", "ml/comprobar_coreml.py", "ml/promptda/**", "ml/mobilesam/**", ".github/workflows/modelos.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
 jobs:
-  memoria:
-    name: Memoria de PromptDA en Core ML (experimento temporal)
+  ejecutar:
+    name: Convertir y ejecutar en macOS
     runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
-      - run: |
-          cd ml; W=.work; mkdir -p $W/var
-          pip install -q "torch==2.7.0" coremltools numpy scipy imageio opencv-python-headless huggingface_hub pillow
-          git clone -q --depth 1 https://github.com/DepthAnything/PromptDA $W/PromptDA
-          curl -sSfL -o $W/prompt-depth-anything-vits.ckpt https://huggingface.co/depth-anything/prompt-depth-anything-vits/resolve/main/model.ckpt
-          c() { n=$1; shift; python promptda/convert_coreml.py --promptda-repo $W/PromptDA --ckpt $W/prompt-depth-anything-vits.ckpt --skip-verify --out $W/var/$n.mlpackage "$@" > $W/$n.log 2>&1 || tail -5 $W/$n.log; }
-          c centro512fp16_756x1008 --chunk 512 --center --fp16
-          c centro1024fp16_756x1008 --chunk 1024 --center --fp16
-          c centro4000fp16_756x1008 --chunk 4000 --center --fp16
-          c centro512_756x1008 --chunk 512 --center
-          c centro512fp16_588x784 --chunk 512 --center --fp16 --height 588 --width 784
-          sysctl hw.memsize machdep.cpu.brand_string
-          sed -i "" 's/UNITS = .*/UNITS = ["ALL"]/' medir_memoria.py; python medir_memoria.py --work $W --models $W/var
+      - run: ./ml/build_models.sh
+      - name: Ejecutar en Core ML y comparar con PyTorch
+        run: |
+          . ml/.work/venv/bin/activate
+          python ml/comprobar_coreml.py --work ml/.work --models ios/Models
