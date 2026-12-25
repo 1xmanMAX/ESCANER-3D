@@ -31,14 +31,16 @@ pub struct Imagen {
 
 /// Lee un JPEG del dataset.
 pub fn lee_jpeg(ruta: &Path) -> Result<Imagen, String> {
+    std::fs::read(ruta).map_err(|e| e.to_string()).and_then(lee_jpeg_bytes).map_err(|e| format!("{}: {e}", ruta.display()))
+}
+
+pub fn lee_jpeg_bytes(b: Vec<u8>) -> Result<Imagen, String> {
     use zune_jpeg::{JpegDecoder, zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions}};
-    let mal = |e: String| format!("{}: {e}", ruta.display());
-    let b = std::fs::read(ruta).map_err(|e| mal(e.to_string()))?;
     let o = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut d = JpegDecoder::new_with_options(ZCursor::new(b), o);
-    let rgb = d.decode().map_err(|e| mal(e.to_string()))?;
-    let (w, h) = d.dimensions().ok_or_else(|| mal("sin tamaño".into()))?;
-    if rgb.len() != w * h * 3 || w < 16 || h < 16 { Err(mal("formato no admitido".into())) } else { Ok(Imagen { w, h, rgb }) }
+    let rgb = d.decode().map_err(|e| e.to_string())?;
+    let (w, h) = d.dimensions().ok_or("sin tamaño")?;
+    if rgb.len() != w * h * 3 || w < 16 || h < 16 { Err("formato no admitido".into()) } else { Ok(Imagen { w, h, rgb }) }
 }
 
 #[derive(Clone, Debug)]

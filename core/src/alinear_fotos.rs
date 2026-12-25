@@ -241,7 +241,7 @@ fn paso(puntos: &[Vec3], f: &Foto, pose: Pose, inicio: Pose, (a, b): (f32, f32),
 }
 
 /// Gauss con pivote parcial.
-fn resuelve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
+pub(crate) fn resuelve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
     for i in 0..N {
         let p = (i..N).max_by(|&x, &y| a[x][i].abs().total_cmp(&a[y][i].abs()))?;
         a.swap(i, p);
