@@ -176,9 +176,12 @@ enum ObjectSegmenter {
                   colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
         // Punto del objeto, esquinas de su caja y punto que no es del objeto; `use` dice cuáles cuentan.
         let coords = try MLMultiArray(shape: [1, 4, 2], dataType: .float32)
-        for (k, v) in [p.point.0, p.point.1, p.min.0, p.min.1, p.max.0, p.max.1, not?.0 ?? 0, not?.1 ?? 0].enumerated() { coords[k] = NSNumber(value: v * s) }
+        let (nx, ny): (Float, Float) = not ?? (0, 0)
+        let values: [Float] = [p.point.0, p.point.1, p.min.0, p.min.1, p.max.0, p.max.1, nx, ny]
+        for (k, v) in values.enumerated() { coords[k] = NSNumber(value: v * s) }
         let use = try MLMultiArray(shape: [1, 4], dataType: .float32)
-        for (k, v) in [1, box ? 1 : 0, box ? 1 : 0, not == nil ? 0 : 1].enumerated() { use[k] = NSNumber(value: Float(v)) }
+        let active: [Float] = [1, box ? 1 : 0, box ? 1 : 0, not == nil ? 0 : 1]
+        for (k, v) in active.enumerated() { use[k] = NSNumber(value: v) }
         let input = try MLDictionaryFeatureProvider(dictionary: [
             "image": MLFeatureValue(pixelBuffer: buffer), "coords": MLFeatureValue(multiArray: coords), "use": MLFeatureValue(multiArray: use),
         ])
