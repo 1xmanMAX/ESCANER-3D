@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.10.0 (sin publicar)
+
+- **Tres modos: LiDAR + fotos, solo fotos y solo LiDAR.**
+- **Solo fotos, nuevo de principio a fin:** la app dispara sola a resolución completa mientras rodeas el objeto y enseña qué lados faltan. La forma la saca la
+  fotogrametría de Apple; las medidas, el movimiento del iPhone; y el color, las fotos sin reducir. También con fotos o un vídeo que ya tengas (sin medidas).
+  Luego se puede medir, recortar, afinar o crear una escena, como en los demás. Sin comparar con cifras: Apple no deja ejecutarla en nuestros equipos de prueba.
+- **Solo LiDAR** ya no guarda fotos: más rápido y ligero, con color aproximado.
+
 ## 0.9.8 (sin publicar)
 
 - **Mesas y pantallas más rectas al escanear un objeto, sin tocar ningún botón.** En el escritorio simulado, el error medio baja de 3,20 a 2,35 mm, y ni el
