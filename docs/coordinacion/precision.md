@@ -1,5 +1,39 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-26 15:25 UTC · Fotogrametría densa: menos de la mitad de error que el LiDAR, sin red y sin COLMAP
+
+Simulado, 48 fotos, una ejecución por caso, `comun.py`. Commits hasta 9fbe1c2. Las tres primeras pruebas pasan en Metal (macos-15, 6,4 s, dato de la sesión principal); en un iPhone, nada.
+
+**La cadena de la app** (malla LiDAR de guía, `esc_fotos_alinear`, `esc_densa`), sin la corrección de poses nueva:
+
+| | Forma | p95 | a 5 mm | a 2 mm |
+|---|---|---|---|---|
+| **Casco**, LiDAR | 2,55 mm | 7,5 | 72 % | 38 % |
+| · densa, fotos de 1 MP | 1,53 | 4,9 | 83 % | 57 % |
+| · **densa, fotos de 3 MP** | **1,01** | **3,1** | **84 %** | **61 %** |
+| **Escritorio**, LiDAR | 3,22 | 8,8 | 61 % | 30 % |
+| · densa, 1 MP | 1,79 | 6,2 | 92 % | 70 % |
+| · **densa, 1 MP + elementos** | **1,69** | **6,0** | – | **79 %** |
+| · densa, 1 MP, solo fotos, poses de COLMAP | 1,56 | 5,0 | 91 % | 76 % |
+| · OpenMVS, las mismas poses de COLMAP | 3,56 | 13,8 | 79 % | 70 % |
+
+El casco es `FlightHelmet --distancia 0.8 --alto 0.35`, no el de la tabla de la sesión principal.
+
+- **La resolución cuenta:** de 1 a 3 MP el error del casco baja un tercio. Lo que se cubre apenas cambia.
+- Más peso para el relleno del LiDAR no ayuda ni estorba: 1,75 mm sin él y 1,79 con él en el escritorio.
+- **Zonas lisas:** manchas de color uniforme con planos ajustados a lo que sí se mide en ellas y en su borde (`densa/lisas.rs`), aceptados solo si las vecinas llegan al mismo sitio.
+
+**Poses, sin COLMAP** (`densa/poses.rs`, activado): tras la primera escala, puntos con dibujo seguidos con precisión subpíxel en las vecinas y ajuste de haces con ARKit de ancla. Error sobre el
+objeto en el escritorio: ARKit 4,09 mm; `esc_fotos_alinear` 1,49; COLMAP 1,29; **densa 0,90**, partiendo de ARKit crudo y sin LiDAR. 9 s de CPU. **La malla con estas poses se está midiendo.**
+
+**Elementos** empeoraba el error medio sobre densa (1,79 → 1,94): se llevaba el pie del monitor al borde del panel. Corregido.
+
+**Lo que falla o falta:**
+- Casco: huecos bajo las gafas y junto al tubo, y correas a trozos. Escritorio: pie del monitor a trozos; cables y teclas, casi nada.
+- Memoria en 60 fotos de 3 MP: unos 900 MB de planos, 240 de grises y 400 de GPU, calculado. No medido en un iPhone.
+- Aquí, 10 min a 1 MP y 20–30 a 3 MP por software; no dice nada del iPhone.
+- En marcha: ARKit crudo sin guía (con y sin corregir poses), DA3-LARGE-1.1 en grupos de 8 sola y como guía, y el casco a 3 MP con poses corregidas.
+
 ## 2026-12-26 13:20 UTC · Fotogrametría densa: el techo a 0,8 MP, y la nuestra ya funciona sin LiDAR
 
 Primer aviso; falta repetirlo con fotos de 3 y 12 MP (se están renderizando). Medido con `comun.py`, 48 fotos de 1008×756, **solo fotos, sin LiDAR**:
