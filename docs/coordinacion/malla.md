@@ -1,5 +1,60 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 05:42 UTC · Paredes finas por lados, apagado: menos agujeros y mejor forma, pero no llega a la meta en `escritorio`
+
+**Meta cumplida a medias.** En `escritorio`, el modo objeto baja de 13,6 a **9,4 %** de huecos; el modo espacio tiene **9,0 %**. Faltan 0,4 puntos. En las demás
+no empeora ni los huecos ni el error medio de forma. Empeoran otras cosas, marcadas abajo.
+
+**Desde Swift**, si se quiere probar (cabecera `escaner_malla.h`), después de `esc_scanner_set_object_mode`, que lo apaga, y antes de escanear:
+
+```swift
+esc_scanner_set_split_sides(scanner, 1)
+```
+
+En Rust, `FusionOptions { split_sides: true, ..FusionOptions::object() }`. Apagado en todas las configuraciones.
+
+LiDAR solo, 5 mm, 3 mm de deriva. Se repite con `pruebas/escaneo_virtual/huecos.py <capturas> --nucleo …`. Mide los huecos a su manera: **no se comparan con el
+21,4 y el 16,1 % de `bordes.rs`**, que no he ejecutado porque está en `claude/textura-fotos`. Tiempos en 4 núcleos, nada en un iPhone.
+
+| | Huecos: espacio | objeto | **lados** | Forma: objeto → lados | p95 | ms por fotograma | Memoria |
+|---|---|---|---|---|---|---|---|
+| Escritorio | 9,0 % | 13,6 % | **9,4 %** | 3,19 → 2,77 mm (−13,2 %) | −5,1 % | 20,7 → 29,2 | 313 → 319 MB |
+| Balde | 6,5 % | 21,2 % | **6,7 %** | 1,76 → 1,73 mm (−1,6 %) | **+9,7 %** | 9,3 → 15,3 | 109 → 113 MB |
+| Elefante | 8,3 % | 8,7 % | **8,6 %** | 1,55 → 1,52 mm (−1,5 %) | +1,9 % | 7,2 → 8,2 | 74,6 → 74,9 MB |
+| Gnomo | 5,3 % | 5,5 % | **5,3 %** | 4,07 → 3,97 mm (−2,5 %) | −1,7 % | 21,5 → 26,1 | 127 → 128 MB |
+| Casco | 7,4 % | 7,9 % | **7,4 %** | 3,04 → 2,98 mm (−2,1 %) | −0,2 % | 14,9 → 17,7 | 113 → 114 MB |
+| Pato | 2,7 % | 2,8 % | **2,6 %** | 1,34 → 1,33 mm (−1,2 %) | −2,4 % | 9,1 → 10,2 | 88,8 → 89,3 MB |
+
+Los umbrales se han elegido mirando estas mismas capturas, sobre todo escritorio, balde y elefante; gnomo, casco y pato solo entraron en la comparación final.
+
+**Peor que ahora:**
+- **Tiempo:** entre un 12 y un 21 % más en lo macizo, un 41 % en el escritorio y un 65 % en el balde. Sacar la malla, de 0,50 a 0,74 s en el escritorio.
+- **Se ve más el revés** de alguna cara: del 4,6 al 7,4 % en el balde, del 1,7 al 2,2 % en el escritorio, del 0,9 al 2,0 % en el elefante.
+- Balde: p95 de 5,34 a 5,86 mm. Elefante: error de sitio +2,6 %, por encima del 2 %.
+- **No se guarda en `tsdf.bin`:** al reabrir un escaneo se pierde. Tampoco lo usa la malla en directo ni la extracción por teselas.
+
+**Cómo** (`core/src/caras.rs`; idea de «Directional TSDF», Splietker y Behnke, 2019, implementación propia). El volumen normal promedia los dos lados. Solo donde se
+contradicen (más de 140°) se guarda además lo de cada lado. Al sacar la malla se quitan las caras a más de 3 mm de lo que vio su lado, se cosen las que faltan
+y vuelve lo quitado que nadie sustituyó.
+
+**Descartado:** sustituir la zona entera por las dos caras (escritorio 8,7 %, pero elefante del 8,7 al 14,0 %); añadir sin quitar sobre el promedio (escritorio 8,8 %,
+pero la forma del balde pasa de 1,76 a 3,52 mm). Los dos volúmenes completos no los he probado.
+
+### Aplanado con la escena `escritorio` corregida: solo funcionaba en el monitor
+
+p95 de la ondulación, en mm. La última columna es `esc_mesh_aplanar_objeto` sobre la malla con lados:
+
+| | Sin aplanar | `aplanar_objeto` | Lados y `aplanar_objeto` |
+|---|---|---|---|
+| Portátil | 6,31 | 6,31 (no lo toca) | **2,77** |
+| Monitor | 7,04 | **0,62** | **0,17** |
+| Tableta | 4,83 | 5,19 (no mejora) | 5,15 (no mejora) |
+
+Error de forma de la escena: 3,20 → 2,35 mm, y 2,08 con lados. El giro del plano del portátil empeora con lados: de 2,09 a 3,41°. **La tableta apoyada en la mesa
+sigue sin resolver.** La cifra de antes salía bien porque flotaba. No he repetido `zonas.py`.
+
+**Recomendación:** probar en el iPhone solo en modo objeto, mirando el tiempo por fotograma, antes de encenderlo.
+
 ## 2026-12-26 04:03 UTC · Pantallas planas en modo objeto sin estropear lo curvo: `esc_mesh_aplanar_objeto`
 
 **Desde Swift**, en `RustScanner.lightened(textured:object:)`, donde ahora `object` da `nil`:
@@ -12,6 +67,9 @@ let flat = object ? esc_mesh_aplanar_objeto(handle, EscPlanosParams(tolerancia: 
 El resto sigue igual: después, `esc_mesh_aligerar`. Cabecera `core/include/escaner_malla.h`. Se repite con
 `pruebas/escaneo_virtual/aplanado.py <capturas> --nucleo …`. LiDAR solo, 5 mm, 3 mm de deriva; el ondulado de los cristales es el supuesto de
 `cristal()` en `ajuste.py`. Nada en un iPhone.
+
+> **CORRECCIÓN: la tabla de `escritorio` que sigue no vale.** Se midió con la escena defectuosa, en la que todo flotaba 26 mm. En la corregida
+> solo se aplana el monitor. Cifras buenas en el mensaje de arriba. La tabla de lo curvo no cambia.
 
 **Escena `escritorio`** (RMS y p95 al mejor plano; posición de ese plano respecto al real):
 

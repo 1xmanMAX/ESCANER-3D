@@ -20,7 +20,7 @@ pub(crate) const CORNERS: [IVec3; 8] = [
     IVec3::new(0, 1, 1),
     IVec3::new(1, 1, 1),
 ];
-const EDGES: [(usize, usize); 12] = [
+pub(crate) const EDGES: [(usize, usize); 12] = [
     (0, 1), (2, 3), (4, 5), (6, 7), // x
     (0, 2), (1, 3), (4, 6), (5, 7), // y
     (0, 4), (1, 5), (2, 6), (3, 7), // z
@@ -132,6 +132,9 @@ fn split<T>(mut v: &mut [T], sizes: impl Iterator<Item = usize>) -> Vec<&mut [T]
 
 /// Extrae la isosuperficie tsdf = 0 usando solo vóxeles con peso >= `min_weight`.
 pub fn extract_mesh(vol: &TsdfVolume, min_weight: f32) -> Mesh {
+    if vol.sides.iter().any(|s| s.is_some()) {
+        return crate::caras::extract(vol, min_weight);
+    }
     extract(vol, min_weight, |_| true).0
 }
 

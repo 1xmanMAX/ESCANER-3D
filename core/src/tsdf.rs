@@ -134,11 +134,14 @@ pub struct FusionOptions {
     /// Fotogramas que conserva lo lejano al llegar la pasada cercana, y exponente con el que cede una lejana.
     pub nearer_keep: f32,
     pub nearer_power: f32,
+    /// En prueba, apagado: donde dos lados opuestos se contradicen (paredes más finas que la banda), guardar además lo que ve cada
+    /// uno por separado, y sacar cada cara de la malla de lo suyo (`caras.rs`). Idea de «Directional TSDF» (Splietker y Behnke, 2019).
+    pub split_sides: bool,
 }
 
 impl FusionOptions {
     /// La fusión original: solo confianza y distancia.
-    pub const PLAIN: Self = Self { confidence_weight: [0.25, 0.6, 1.0], carve: 0, drop_flying: false, two_sided: 0.0, nearer: 0.0, nearer_keep: 8.0, nearer_power: 4.0 };
+    pub const PLAIN: Self = Self { confidence_weight: [0.25, 0.6, 1.0], carve: 0, drop_flying: false, two_sided: 0.0, nearer: 0.0, nearer_keep: 8.0, nearer_power: 4.0, split_sides: false };
 }
 
 impl FusionOptions {
@@ -152,7 +155,7 @@ impl Default for FusionOptions {
     fn default() -> Self {
         // La confianza media falla unas 4 veces más que la alta. Bajar además el peso de los cantos y de lo rasante no mejoró
         // nada en los vídeos de comprobación.
-        Self { confidence_weight: [0.03, 0.1, 1.0], carve: 8, drop_flying: true, two_sided: 0.0, nearer: 0.0, nearer_keep: 8.0, nearer_power: 4.0 }
+        Self { confidence_weight: [0.03, 0.1, 1.0], carve: 8, drop_flying: true, two_sided: 0.0, nearer: 0.0, nearer_keep: 8.0, nearer_power: 4.0, split_sides: false }
     }
 }
 
@@ -182,6 +185,8 @@ pub struct TsdfVolume {
     pub depth_offset: f32,
     /// Tampoco se guarda.
     pub options: FusionOptions,
+    /// Por bloque, los dos lados de sus paredes finas (`FusionOptions::split_sides`). No se guarda en disco.
+    pub(crate) sides: Vec<Option<Box<[Block; 2]>>>,
     /// Sube con cada fusión. `stamps` guarda, por bloque, su valor en el último cambio: así la miniatura rehace solo lo nuevo.
     pub changes: u64,
     pub stamps: Vec<u64>,
@@ -196,7 +201,7 @@ fn new_id() -> u64 {
 
 impl TsdfVolume {
     pub fn new(params: TsdfParams) -> Self {
-        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0, options: FusionOptions::default(), changes: 0, stamps: Vec::new(), id: new_id() }
+        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0, options: FusionOptions::default(), sides: Vec::new(), changes: 0, stamps: Vec::new(), id: new_id() }
     }
 
     pub fn reset(&mut self) {
@@ -204,6 +209,7 @@ impl TsdfVolume {
         self.coords.clear();
         self.index.clear();
         self.stamps.clear();
+        self.sides.clear();
         self.id = new_id();
         self.frames_integrated = 0;
     }
@@ -214,7 +220,7 @@ impl TsdfVolume {
 
     /// Bytes aproximados en uso.
     pub fn memory_bytes(&self) -> usize {
-        self.blocks.len() * std::mem::size_of::<Block>()
+        (self.blocks.len() + 2 * self.sides.iter().flatten().count()) * std::mem::size_of::<Block>() + self.sides.len() * 8
     }
 
     fn get_or_alloc(&mut self, b: IVec3) -> usize {
@@ -225,6 +231,7 @@ impl TsdfVolume {
         self.blocks.push(Block::new());
         self.coords.push(b);
         self.stamps.push(self.changes);
+        self.sides.push(None);
         self.index.insert(b, i as u32);
         i
     }
@@ -282,18 +289,19 @@ impl TsdfVolume {
         // 2) Actualización paralela por bloque: proyección de cada vóxel al mapa de profundidad.
         let update = Update::new(f, &px, world_to_cam, p, &opt);
         // Solo los bloques con trabajo: rayon reparte por igual lo que recibe.
-        let mut work: Vec<(&mut Block, IVec3, bool)> = self
+        let mut work: Vec<(&mut Block, &mut Option<Box<[Block; 2]>>, IVec3, bool)> = self
             .blocks
             .iter_mut()
+            .zip(&mut self.sides)
             .zip(&self.coords)
             .enumerate()
-            .filter_map(|(i, (blk, &c))| {
+            .filter_map(|(i, ((blk, sides), &c))| {
                 let carving = !touched[i];
-                (!carving || through.get(i) == Some(&true)).then_some((&mut **blk, c, carving))
+                (!carving || through.get(i) == Some(&true)).then_some((&mut **blk, sides, c, carving))
             })
             .collect();
-        work.par_iter_mut().with_min_len(8).for_each(|(blk, c, carving)| {
-            if *carving { update.block::<true>(blk, *c) } else { update.block::<false>(blk, *c) }
+        work.par_iter_mut().with_min_len(8).for_each(|(blk, sides, c, carving)| {
+            if *carving { update.block::<true>(blk, sides, *c) } else { update.block::<false>(blk, sides, *c) }
         });
         self.frames_integrated += 1;
         work.len()
@@ -498,6 +506,7 @@ struct Update<'a> {
     nearer: (f32, f32, f32),
     /// Margen para cambiar un vóxel de cara, en metros, y cara de cada píxel en el mundo. Vacío = no se miran.
     two_sided: f32,
+    split_sides: bool,
     faces: Vec<u8>,
     /// Lado, en píxeles, de cada celda de `faces`, y celdas por fila.
     face_cell: (u32, u32),
@@ -524,8 +533,10 @@ impl<'a> Update<'a> {
             max_weight: p.max_weight.min(255.0),
             carve: o.carve as f32,
             nearer: (o.nearer, o.nearer_keep, o.nearer_power),
-            two_sided: o.two_sided * p.voxel_size,
-            faces: if o.two_sided > 0.0 { faces(f, px, face_cell(f.width)) } else { Vec::new() },
+            // Con los lados aparte, el volumen normal promedia: así no tiene agujeros y `caras.rs` corrige lo que mezcla.
+            two_sided: if o.split_sides { 0.0 } else { o.two_sided * p.voxel_size },
+            split_sides: o.split_sides,
+            faces: if o.two_sided > 0.0 || o.split_sides { faces(f, px, face_cell(f.width)) } else { Vec::new() },
             face_cell: { let c = face_cell(f.width); (c as u32, f.width.div_ceil(c) as u32) },
             color: f.color,
             color_scale: (cw as f32 / f.width as f32, ch as f32 / f.height as f32),
@@ -534,7 +545,7 @@ impl<'a> Update<'a> {
 
     /// Funde el fotograma en un bloque, por capas. `CARVE`: solo refuerza el vacío donde ya había algo.
     #[inline(never)]
-    fn block<const CARVE: bool>(&self, blk: &mut Block, coord: IVec3) {
+    fn block<const CARVE: bool>(&self, blk: &mut Block, sides: &mut Option<Box<[Block; 2]>>, coord: IVec3) {
         let first = self.world_to_cam.transform_point3(((coord * BLOCK).as_vec3() + 0.5) * self.voxel);
         let down = self.world_to_cam.z_axis.truncate() * self.voxel;
         let [ox, oy, oz] = &self.offset;
@@ -563,6 +574,9 @@ impl<'a> Update<'a> {
             }
 
             let li = z * LANES;
+            if self.split_sides && (sides.is_some() || !CARVE) {
+                self.sides_layer::<CARVE>(blk, sides, li, &depth, &zc, &w, &at, (&u, &v));
+            }
             let tsdf: &mut [i16; LANES] = (&mut blk.tsdf[li..li + LANES]).try_into().unwrap();
             let weight: &mut [u16; LANES] = (&mut blk.weight[li..li + LANES]).try_into().unwrap();
             // Peso con el que entra cada vóxel; 0 = no se toca.
@@ -615,6 +629,10 @@ impl<'a> Update<'a> {
                         continue;
                     }
                     if weight[i] > 0 && face[i] != 0 && face_dot(face[i], code) < -0.2 {
+                        if self.two_sided <= 0.0 {
+                            // Se promedian, como siempre; la cara apuntada es la primera.
+                            continue;
+                        }
                         // La otra cara de una pared fina: el sólido es la intersección, manda la distancia mayor.
                         if t[i] * truncation > tsdf[i] as f32 / 32767.0 * truncation + self.two_sided {
                             weight[i] = 0;
@@ -639,6 +657,69 @@ impl<'a> Update<'a> {
             }
             if !CARVE && let Some(img) = &self.color {
                 self.colors(blk, li, img, &t, &u, &v, &w);
+            }
+        }
+    }
+
+    /// Una capa de las paredes finas: lo que ve cada lado, a su bloque. Antes de fundir la capa normal, que hasta el primer
+    /// desacuerdo es de un solo lado.
+    #[allow(clippy::too_many_arguments)]
+    fn sides_layer<const CARVE: bool>(&self, blk: &Block, sides: &mut Option<Box<[Block; 2]>>, li: usize, depth: &Lanes, zc: &Lanes, w: &Lanes, at: &[u32; LANES], uv: (&Lanes, &Lanes)) {
+        for i in 0..LANES {
+            let sdf = depth[i] - zc[i];
+            if w[i] <= 0.0 || sdf < -self.truncation {
+                continue;
+            }
+            let (k, t) = (li + i, (sdf / self.truncation).min(1.0));
+            let double = sides.as_ref().is_some_and(|s| s[0].weight[k] > 0 && s[1].weight[k] > 0);
+            if t >= 1.0 {
+                // Espacio vacío: lo es para los dos lados.
+                if double {
+                    let w = if CARVE { w[i] * self.carve } else { w[i] };
+                    sides.as_mut().unwrap().iter_mut().for_each(|s| s.fuse(k, t, w, self.max_weight));
+                }
+                continue;
+            }
+            if CARVE || !double && (blk.weight[k] == 0 || blk.face[k] == 0) {
+                continue;
+            }
+            let (cell, row) = self.face_cell;
+            let code = self.faces[(at[i] / self.width / cell * row + at[i] % self.width / cell) as usize];
+            if code == 0 {
+                continue;
+            }
+            let side = if double {
+                let s = sides.as_ref().unwrap();
+                (face_dot(s[0].face[k], code) < face_dot(s[1].face[k], code)) as usize
+            } else if opposite(face_vec(blk.face[k]), face_vec(code)) {
+                let s = sides.get_or_insert_with(|| Box::new([*Block::new(), *Block::new()]));
+                let a = &mut s[0];
+                (a.tsdf[k], a.weight[k], a.color[k], a.color_weight[k], a.near[k], a.face[k]) = (blk.tsdf[k], blk.weight[k], blk.color[k], blk.color_weight[k], blk.near[k], blk.face[k]);
+                s[1].weight[k] = 0;
+                1
+            } else {
+                continue;
+            };
+            let s = &mut sides.as_mut().unwrap()[side];
+            // Lo cercano manda, igual que en el volumen normal.
+            let (mut w, (ratio, keep, power)) = (w[i], self.nearer);
+            if ratio > 0.0 {
+                let (z, best, w0) = (zc[i], s.near[k] as f32 * 0.02, s.weight(k));
+                if best > 0.0 && z < ratio * best {
+                    s.weight[k] = (w0.min(keep * w) * WEIGHT_SCALE) as u16;
+                } else if best > 0.0 && z * ratio > best && w0 > 4.0 {
+                    w *= (best / z).powf(power);
+                }
+                if best == 0.0 || z < best {
+                    s.near[k] = (z * 50.0).ceil().clamp(1.0, 255.0) as u8;
+                }
+            }
+            s.face[k] = code;
+            s.fuse(k, t, w, self.max_weight);
+            if let Some(img) = &self.color
+                && let Some(rgb) = img.sample_normalized(uv.0[i] / self.size.0, uv.1[i] / self.size.1)
+            {
+                s.fuse_color(k, rgb, w * (1.0 - t.abs()));
             }
         }
     }
@@ -705,6 +786,26 @@ fn face_dot(a: u8, b: u8) -> f32 {
         IVec3::new(c % 5 - 2, c / 5 % 5 - 2, c / 25 - 2)
     };
     axis(a).dot(axis(b)) as f32 * 0.25
+}
+
+impl Block {
+    /// Hacia dónde mira la superficie de la que habla el vóxel; cero si no se sabe.
+    pub(crate) fn facing(&self, i: usize) -> Vec3 {
+        face_vec(self.face[i])
+    }
+}
+
+fn face_vec(code: u8) -> Vec3 {
+    if code == 0 {
+        return Vec3::ZERO;
+    }
+    let c = code as i32 - 1;
+    IVec3::new(c % 5 - 2, c / 5 % 5 - 2, c / 25 - 2).as_vec3().normalize_or_zero()
+}
+
+/// Dos caras de una misma pared: a más de 140°. Las dos laderas de una cima, o un suelo y un zócalo, no llegan.
+pub(crate) fn opposite(a: Vec3, b: Vec3) -> bool {
+    a.dot(b) < -0.77
 }
 
 /// Un valor por píxel a la resolución del LiDAR; con la profundidad ampliada de la red, uno por cada 3×3 o así.

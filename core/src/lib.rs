@@ -16,6 +16,7 @@ pub mod ajuste_ffi;
 pub mod alinear_fotos;
 pub mod atlas;
 pub mod camera;
+pub mod caras;
 pub mod colmap;
 pub mod depth_prep;
 pub mod elementos;
