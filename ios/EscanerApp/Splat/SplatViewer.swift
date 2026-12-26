@@ -12,6 +12,14 @@ final class SplatCamera {
 
     init() {}
 
+    /// Mirando a un punto desde otro.
+    init(lookingAt t: SIMD3<Float>, from eye: SIMD3<Float>) {
+        let back = eye - t, d = max(simd_length(back), 0.05)
+        (target, distance) = (t, d)
+        yaw = atan2(back.x, back.z)
+        pitch = asin(max(-1, min(1, back.y / d)))
+    }
+
     /// Desde donde se hicieron las fotos, mirando a donde más coinciden sus ejes.
     init?(dataset: URL) {
         guard let text = try? String(contentsOf: dataset.appending(path: "sparse/0/images.txt"), encoding: .utf8) else { return nil }
@@ -303,13 +311,15 @@ struct SplatMetalView: UIViewRepresentable {
 
 struct SplatViewerScreen: View {
     let url: URL
+    /// Desde dónde empezar; nil = desde donde se hicieron las fotos.
+    var start: SplatCamera?
     @State private var error: String?
     @State private var camera: SplatCamera?
     @State private var ready = false
     var body: some View {
         ZStack { if ready { SplatMetalView(url: url, error: $error, camera: camera) } }
             .onAppear {
-                camera = SplatCamera(dataset: url.deletingLastPathComponent().appending(path: "dataset"))
+                camera = start ?? SplatCamera(dataset: url.deletingLastPathComponent().appending(path: "dataset"))
                 ready = true
             }
             .ignoresSafeArea(edges: .bottom)

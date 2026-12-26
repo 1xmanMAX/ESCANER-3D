@@ -60,6 +60,15 @@ struct SplatTrainView: View {
                             .font(.caption)
                     }
                     NavigationLink("Ver Gaussian Splat") { SplatViewerScreen(url: url) }
+                    if trainer.checking { Label("Buscando zonas que no se parecen a las fotos…", systemImage: "eye").font(.caption).foregroundStyle(.secondary) }
+                    if !trainer.weakZones.isEmpty {
+                        Text("Aquí el resultado no se parece a las fotos. Para arreglarlo, vuelve a pasar despacio por ahí en otro escaneo.").font(.caption).foregroundStyle(.secondary)
+                        ForEach(trainer.weakZones) { z in
+                            NavigationLink("Ver zona \(z.id) · unos \(Int((z.size * 100).rounded())) cm") {
+                                SplatViewerScreen(url: url, start: SplatCamera(lookingAt: z.center, from: z.eye))
+                            }
+                        }
+                    }
                     if let m = trainer.fineMesh {
                         NavigationLink("Ver malla fina (desde las fotos)") { MeshResultView(result: ScanResult(mesh: m, folder: scanFolder)) }
                     }
