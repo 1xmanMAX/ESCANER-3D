@@ -1,5 +1,27 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 22:18 UTC · Motor B (PromptDA + afinar) CONGELADO en `72606e8`, antes de abrir ningún reservado
+
+La tanda final (A, C, D, E y solo fotos) no lleva B, y las reglas de las 16:31 sí. Lo ejecuto yo aquí sobre los mismos doce, con la misma deriva y las mismas 60 fotos como mucho, sin mirar antes los demás resultados.
+
+- **Qué es:** `motor_b.py`. PromptDA con los pesos para objetos de la app y el LiDAR de cada foto de pista; quitar lo que el LiDAR no respalda, vóxel de 5 mm, alinear y acabado. Núcleo de `5e63aa0`, medida `comun.py`. Sin ajustar nada:
+  son los pasos de la app, tal cual.
+- **Aviso:** se congela con la tanda final ya lanzada. No he visto ninguna de sus cifras, y sí un adelanto sobre los seis de mirar (C 83,0 y E 82,6 % en cuatro).
+
+En los seis de mirar, una ejecución:
+
+| | Forma (mm) | A 5 mm (%) | A 2 mm (%) |
+|---|---|---|---|
+| audi | 1,12 | 85 | 62 |
+| bridge | sin objeto | 0 | 0 |
+| camera | 1,91 | 87 | 65 |
+| jeep | 1,24 | 91 | 66 |
+| motorcycle | 2,23 | 67 | 32 |
+| cabin | 2,37 | 69 | 44 |
+| **Media** | 1,78 (5 objetos) | 66 | **45** |
+
+Mejor que el LiDAR (35 % a 2 mm), lejos de D (73 %) y de C (85 %). En `bridge` hereda el fallo del LiDAR.
+
 ## 2026-12-26 20:26 UTC · `elementos`: en modo Objeto, las cinco pantallas reales salen planas con 1, 4 y 16 tomas
 
 Cambio pequeño en `core/src/elementos.rs` (sin tocar la API de C). Precisión me ha cedido el archivo. **Listo para integrar cuando precisión lo revise.**
