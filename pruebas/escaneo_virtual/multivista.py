@@ -40,6 +40,14 @@ def corre_da3(a, fotos, K, T, lidar):
     return p.depth, p.conf, np.linalg.inv(E), p.intrinsics, time.time() - t
 
 
+def derecho(fotos, T, K):
+    """Gira las fotos de 90 en 90 grados para que «arriba» quede arriba (mundo con y vertical, como en las capturas). Devuelve también cómo deshacerlo."""
+    u = np.median([M_[:3, :3].T[:, 1] for M_ in T], 0); q = int(np.round(np.arctan2(u[0], -u[1]) / (np.pi / 2))) % 4  # cuartos de vuelta, en sentido antihorario
+    h, w = fotos[0].shape[:2]; K = K.copy(); G = np.eye(4)
+    for _ in range(q): K = np.array([[K[1, 1], 0, K[1, 2]], [0, K[0, 0], w - K[0, 2]], [0, 0, 1]]); h, w = w, h; G = G @ np.array([[0, -1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1.]])
+    return [np.rot90(f, q).copy() for f in fotos], T @ G, K, q
+
+
 def ventanas(T, n):
     """Grupos de n fotos vecinas que cubren todas; cada foto se queda con el grupo en el que está más al centro. Devuelve (fotos, cuáles valen)."""
     c = T[:, :3, 3]; fondo = np.median(np.linalg.norm(c - c.mean(0), axis=1)); D = np.linalg.norm(c[:, None] - c[None], axis=2) / fondo + (1 - np.einsum("ni,mi->nm", T[:, :3, 2], T[:, :3, 2]))
@@ -78,14 +86,16 @@ def escala(T, G):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("captura"); ap.add_argument("--red", required=True); ap.add_argument("--codigo", required=True); ap.add_argument("--pesos", required=True); ap.add_argument("--entrada", default="fotos", choices=["fotos", "poses", "lidar"])
-    ap.add_argument("--salida", required=True); ap.add_argument("--lado", type=int, default=504); ap.add_argument("--nombre", default="da3-large", help="variante de DA3"); ap.add_argument("--ventana", type=int, default=0, help="grupos de N fotos, como tendría que hacerlo el iPhone"); ap.add_argument("--exacto", action="store_true"); ap.add_argument("--fotos", type=int, default=0, help="cuántas, repartidas; 0 = todas"); a = ap.parse_args(); sys.path.insert(0, a.codigo); apano()
+    ap.add_argument("--salida", required=True); ap.add_argument("--lado", type=int, default=504); ap.add_argument("--nombre", default="da3-large", help="variante de DA3"); ap.add_argument("--ventana", type=int, default=0, help="grupos de N fotos, como tendría que hacerlo el iPhone"); ap.add_argument("--derecho", action="store_true", help="con --ventana: enderezar las fotos hechas con el móvil en vertical; imprescindible en fotos reales"); ap.add_argument("--exacto", action="store_true"); ap.add_argument("--fotos", type=int, default=0, help="cuántas, repartidas; 0 = todas"); a = ap.parse_args(); sys.path.insert(0, a.codigo); apano()
     D = Path(a.captura); S = Path(a.salida).parent; S.mkdir(parents=True, exist_ok=True); (S / D.name).mkdir(exist_ok=True); k, poses, depths, photos, arkit, fu = carga(D, S / D.name, None); n = len(photos)
     usa = np.arange(n) if not a.fotos else np.unique(np.linspace(0, n - 1, a.fotos).round().astype(int)); K = np.array([[k[0], 0, k[2]], [0, k[1], k[3]], [0, 0, 1]])
     corre, lid = globals()["corre_" + a.red], [(fu["LiDAR"][0][i], fu["LiDAR"][1][i]) for i in usa] if a.entrada == "lidar" else None
     if a.ventana:
         assert a.entrada != "fotos", "las ventanas se unen con las poses de ARKit"; vs, r, t = ventanas(arkit[usa], a.ventana), [None] * len(usa), 0
         for grupo, valen in vs:
-            d, c, T, ks, x = corre(a, [photos[usa[i]] for i in grupo], K, arkit[usa[grupo]], lid and [lid[i] for i in grupo]); t += x; e = escala(T, arkit[usa[grupo]]) if a.red != "da3" else 1  # DA3 ya la pone
+            fo, Tg, Kg, giro = [photos[usa[i]] for i in grupo], arkit[usa[grupo]], K, 0
+            if a.derecho: fo, Tg, Kg, giro = derecho(fo, Tg, K)
+            d, c, T, ks, x = corre(a, fo, Kg, Tg, lid and [lid[i] for i in grupo]); d, c = (np.rot90(y, -giro, (1, 2)) for y in (d, c)); assert not (giro and lid); t += x; e = escala(T, Tg) if a.red != "da3" else 1  # DA3 ya la pone
             for q in valen: r[grupo[q]] = (d[q] * e, c[q], arkit[usa[grupo[q]]], ks[q])
         d, c, T, ks = map(np.stack, zip(*r)); print(f"{len(vs)} ventanas de {a.ventana}, {t / len(vs):.1f} s cada una")
     else:
