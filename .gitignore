@@ -12,3 +12,7 @@ ios/Models/
 *.escrec
 laboratorio_salida/
 __pycache__/
+# Pesos que se descargan al convertir modelos
+ml/**/*.pt
+ml/**/*.pth
+ml/**/*.mlpackage/

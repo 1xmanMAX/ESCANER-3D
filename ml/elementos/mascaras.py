@@ -1,4 +1,5 @@
 """Pasa RF-DETR-Seg por unas fotos y guarda lo que ve, para probar core/src/elementos.rs sin un iPhone.
+  (rfdetr deja los pesos en la carpeta desde la que se ejecuta: hacedlo fuera del repositorio)
   python mascaras.py <carpeta con foto_NNN.png> [--umbral 0.2]  → <carpeta>/elementos.npz: foto, clase, nota y máscara (N, 108, 108, logits)"""
 import argparse
 import warnings
