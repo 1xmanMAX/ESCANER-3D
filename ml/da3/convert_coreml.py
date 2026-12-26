@@ -9,6 +9,9 @@ README del proyecto, CC BY-NC 4.0: sin aclarar, no publicarla en la app.
 2. VistasN: vectores de N fotos y sus poses → rasgos de cuatro niveles y la pose que entiende la red (para pasar la profundidad a metros).
 3. Cabeza: rasgos de una foto → profundidad y confianza.
 
+Cada modelo lleva dos funciones con los mismos pesos: «apaisada» (504×378) y «vertical» (378×504). La red quiere las fotos derechas, y con el aparato en
+vertical la del sensor sale tumbada. Se elige con MLModelConfiguration.functionName; por defecto, «apaisada».
+
 Cambios respecto al original, comprobados en `comprueba()`: tamaño fijo, posiciones precalculadas, sin tensores de 5 dimensiones, sin la rama
 de rayos, y atención por trozos y centrada, como en ml/promptda (matrices más pequeñas y menos error en fp16)."""
 import argparse, copy, sys, time
@@ -95,19 +98,24 @@ class Cabeza(nn.Module):
     """4 × (1×parches×2C) → profundidad (escala de la red) y confianza, 1×H×W."""
 
     def __init__(self, red, h, w):
-        super().__init__(); self.c = red.head; self.h, self.w = h, w; self.pes = nn.ParameterList(); c = self.c; s = c.scratch; self.usa = (s.layer1_rn.in_channels, s.output_conv1.out_channels)
+        super().__init__(); self.c = red.head; self.h, self.w = h, w; c = self.c; s = c.scratch
         from depth_anything_3.model.utils.head_utils import create_uv_grid, position_grid_to_embed
         pe = lambda ch, a, b: (position_grid_to_embed(create_uv_grid(b, a, aspect_ratio=w / h, dtype=torch.float32, device="cpu"), ch) * 0.1).permute(2, 0, 1)[None]
-        for i, q in enumerate(c.projects): self.register_buffer(f"pe{i}", pe(q.out_channels, h // P, w // P))
-        self.register_buffer("pe4", pe(s.output_conv1.out_channels, h, w))
+        # Media tabla depende solo de la columna y la otra media solo de la fila: guardada entera son 49 MB por función en LARGE.
+        for i, (n, a, b) in enumerate([(q.out_channels, h // P, w // P) for q in c.projects] + [(s.output_conv1.out_channels, h, w)]):
+            t = pe(n, a, b); m = n // 2; x, y = t[:, :m, :1].clone(), t[:, m:, :, :1].clone(); assert torch.equal(torch.cat([x.expand(-1, -1, a, -1), y.expand(-1, -1, -1, b)], 1), t)
+            self.register_buffer(f"px{i}", x); self.register_buffer(f"py{i}", y)
+
+    def pos(self, x, i):
+        a, b = x.chunk(2, 1); return torch.cat([a + getattr(self, f"px{i}"), b + getattr(self, f"py{i}")], 1)
 
     def forward(self, r0, r1, r2, r3):
         c, s, ls = self.c, self.c.scratch, []; h, w = self.h // P, self.w // P
         for i, r in enumerate((r0, r1, r2, r3)):
-            x = c.norm(r).transpose(1, 2).reshape(1, -1, h, w); ls.append(c.resize_layers[i](c.projects[i](x) + getattr(self, f"pe{i}")))
+            x = c.norm(r).transpose(1, 2).reshape(1, -1, h, w); ls.append(c.resize_layers[i](self.pos(c.projects[i](x), i)))
         a, b, d, e = s.layer1_rn(ls[0]), s.layer2_rn(ls[1]), s.layer3_rn(ls[2]), s.layer4_rn(ls[3])
         x = s.refinenet4(e, size=d.shape[2:]); x = s.refinenet3(x, d, size=b.shape[2:]); x = s.refinenet2(x, b, size=a.shape[2:]); x = s.output_conv1(s.refinenet1(x, a))
-        x = s.output_conv2(F.interpolate(x, size=(self.h, self.w), mode="bilinear", align_corners=True) + self.pe4); return torch.exp(x[:, 0]), torch.exp(x[:, 1]) + 1
+        x = s.output_conv2(self.pos(F.interpolate(x, size=(self.h, self.w), mode="bilinear", align_corners=True), 4)); return torch.exp(x[:, 0]), torch.exp(x[:, 1]) + 1
 
 
 def cuaternion(R):
@@ -198,8 +206,20 @@ if __name__ == "__main__":
     ap.add_argument("--alto", type=int, default=378); ap.add_argument("--ancho", type=int, default=504); ap.add_argument("--trozo", type=int, default=512); ap.add_argument("--bits", type=int, default=16, choices=[4, 6, 8, 16]); ap.add_argument("--solo-comprobar", action="store_true"); a = ap.parse_args()
     red, h, w = carga(a.codigo, a.pesos, a.nombre), a.alto, a.ancho; comprueba(red, min(a.vistas), h, w, a.trozo); C = red.backbone.pretrained.embed_dim; t, sf = 1 + h * w // P**2, f"_{a.bits}b" if a.bits < 16 else ""
     if a.solo_comprobar: raise SystemExit
-    a.out.mkdir(parents=True, exist_ok=True); r = [f"rasgos{i}" for i in range(4)]
-    piezas = [("Fotos", Fotos(red, h, w), (torch.rand(1, 3, h, w),), ["foto"], ["vectores"], True), ("Cabeza", Cabeza(red, h, w), tuple(torch.rand(1, t - 1, 2 * C) for _ in r), r, ["profundidad", "confianza"], False)]
-    piezas += [(f"Vistas{n}", Vistas(red, n, h, w, a.trozo), (torch.rand(n, t, C), torch.from_numpy(poses_red(*prueba(n, h, w)[1:], h, w))), ["vectores", "poses"], r + ["camaras"], False) for n in a.vistas]
-    for nom, mod, ent, inn, sal, foto in piezas:
-        t0 = time.time(); ruta = a.out / f"{a.nombre.upper()}_{nom}{sf}.mlpackage"; m = convierte(mod.eval(), ent, inn, sal, ruta, foto, a.bits); informe(m, ruta); print(f"          convertido en {time.time() - t0:.0f} s", flush=True)
+    import shutil, tempfile
+    from coremltools.models.utils import MultiFunctionDescriptor, save_multifunction
+    a.out.mkdir(parents=True, exist_ok=True); r = [f"rasgos{i}" for i in range(4)]; comprueba(red, min(a.vistas), w, h, a.trozo)
+
+    def piezas(h, w):
+        yield "Fotos", Fotos(red, h, w), (torch.rand(1, 3, h, w),), ["foto"], ["vectores"], True
+        yield "Cabeza", Cabeza(red, h, w), tuple(torch.rand(1, t - 1, 2 * C) for _ in r), r, ["profundidad", "confianza"], False
+        for n in a.vistas: yield f"Vistas{n}", Vistas(red, n, h, w, a.trozo), (torch.rand(n, t, C), torch.from_numpy(poses_red(*prueba(n, h, w)[1:], h, w))), ["vectores", "poses"], r + ["camaras"], False
+    with tempfile.TemporaryDirectory(dir=a.out) as tmp:
+        for (nom, *x), (_, *y) in zip(piezas(h, w), piezas(w, h)):
+            t0 = time.time(); ruta = a.out / f"{a.nombre.upper()}_{nom}{sf}.mlpackage"; d = MultiFunctionDescriptor()
+            for f, (mod, ent, inn, sal, foto) in (("apaisada", x), ("vertical", y)):
+                q = Path(tmp) / f"{nom}_{f}.mlpackage"; m = convierte(mod.eval(), ent, inn, sal, q, foto, a.bits); d.add_function(str(q), src_function_name="main", target_function_name=f)
+                if f == "apaisada": informe(m, q)
+            d.default_function_name = "apaisada"; shutil.rmtree(ruta, ignore_errors=True); save_multifunction(d, str(ruta))
+            print(f"          {ruta.name}, con las dos funciones: {sum(q.stat().st_size for q in ruta.rglob('*') if q.is_file()) / 1e6:.0f} MB, en {time.time() - t0:.0f} s", flush=True)
+            for q in Path(tmp).iterdir(): shutil.rmtree(q)

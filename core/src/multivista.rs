@@ -10,7 +10,7 @@ use crate::camera::{ColorImage, Intrinsics};
 use crate::colmap::Photo;
 use crate::mesh::Mesh;
 use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
-use glam::{DMat3, DQuat, DVec3, Mat4, Vec3};
+use glam::{DMat3, DQuat, DVec3, Mat4, Vec2, Vec3};
 use rayon::prelude::*;
 use std::ffi::{CStr, CString, c_char, c_void};
 
@@ -53,6 +53,8 @@ pub struct Multivista {
     w: usize,
     h: usize,
     poses: Vec<Mat4>,
+    /// Cuartos de vuelta, en sentido horario, para que cada foto quede derecha.
+    pub giros: Vec<u8>,
     pub ventanas: Vec<Vec<usize>>,
     vistas: Vec<Vec<Salida>>,
     /// Profundidad del LiDAR de cada foto, solo lo fiable, llevada al tamaño de la red. Vacía = sin LiDAR.
@@ -68,6 +70,26 @@ fn cuantil(mut v: Vec<f32>, q: f32) -> f32 {
     }
     let i = ((v.len() - 1) as f32 * q) as usize;
     *v.select_nth_unstable_by(i, f32::total_cmp).1
+}
+
+/// Cuartos de vuelta en sentido horario que hay que darle a cada foto para que lo de arriba (+y en el mundo) quede arriba. Tumbada, la red se
+/// equivoca más del doble. Con la cámara mirando al suelo no hay arriba: ahí manda lo que piden las demás.
+pub fn giros(poses: &[Mat4]) -> Vec<u8> {
+    // Cuánto «arriba» apunta al borde de arriba tras g vueltas: una vuelta lleva (x, y) a (−y, x).
+    let nota: Vec<[f32; 4]> = poses.iter().map(|p| {
+        let u = p.transpose().transform_vector3(Vec3::Y);
+        [-u.y, -u.x, u.y, u.x]
+    }).collect();
+    let suma = |g: usize| nota.iter().map(|n| n[g]).sum::<f32>();
+    let manda = (0..4).max_by(|&a, &b| suma(a).total_cmp(&suma(b)).then(b.cmp(&a))).unwrap_or(0);
+    let mut g: Vec<usize> = nota.iter().map(|n| {
+        let mejor = (0..4).max_by(|&a, &b| n[a].total_cmp(&n[b])).unwrap();
+        if n[mejor] - n[manda] > 0.5 { mejor } else { manda }
+    }).collect();
+    // Con menos de cuatro no hay ventana que valga: van con el resto.
+    let cuantas: [usize; 4] = std::array::from_fn(|k| g.iter().filter(|x| **x == k).count());
+    g.iter_mut().filter(|k| cuantas[**k] < 4).for_each(|k| *k = manda);
+    g.into_iter().map(|g| g as u8).collect()
 }
 
 /// Grupos de `n` fotos vecinas que cubren todas: cada foto sale al menos una vez entre las `n / 2` más cercanas al centro de un grupo.
@@ -99,28 +121,56 @@ pub fn ventanas(poses: &[Mat4], n: usize) -> Vec<Vec<usize>> {
 impl Multivista {
     /// `k`: cámara de cada foto en píxeles de la imagen que entra en la red (`w`×`h`). `poses`: cámara→mundo, OpenCV.
     pub fn new(k: Vec<Intrinsics>, w: usize, h: usize, poses: Vec<Mat4>, n: usize) -> Self {
-        let ventanas = ventanas(&poses, n);
+        let giros = giros(&poses);
+        // Todas las de una ventana, con el mismo giro.
+        let ventanas: Vec<Vec<usize>> = (0..4).flat_map(|g| {
+            let suyas: Vec<usize> = (0..poses.len()).filter(|&i| giros[i] == g).collect();
+            let p: Vec<Mat4> = suyas.iter().map(|&i| poses[i]).collect();
+            ventanas(&p, n).into_iter().map(move |v| v.into_iter().map(|i| suyas[i]).collect()).collect::<Vec<Vec<usize>>>()
+        }).collect();
         let vistas = ventanas.iter().map(|_| Vec::new()).collect();
-        Self { k, w, h, lidar: vec![Vec::new(); poses.len()], poses, escala: vec![0.0; ventanas.len()], vistas, ventanas, corte: 0.0 }
+        Self { k, w, h, lidar: vec![Vec::new(); poses.len()], poses, giros, escala: vec![0.0; ventanas.len()], vistas, ventanas, corte: 0.0 }
     }
 
     /// Lo que la red pide de cada foto de la ventana: posición, cuaternión (xyzw) y campo de visión alto y ancho. La primera foto es el origen y la
-    /// distancia mediana, 1.
+    /// distancia mediana, 1. De las fotos ya derechas.
     pub fn entrada(&self, v: usize) -> Vec<[f32; 9]> {
-        let inv = self.poses[self.ventanas[v][0]].as_dmat4().inverse();
-        let m: Vec<_> = self.ventanas[v].iter().map(|&i| inv * self.poses[i].as_dmat4()).collect();
+        // Girar la foto es girar la cámara alrededor de su eje: tras una vuelta, x' = −y, y' = x.
+        let g = self.giro(v);
+        let vuelta = glam::DMat4::from_rotation_z(-std::f64::consts::FRAC_PI_2 * g as f64);
+        let inv = (self.poses[self.ventanas[v][0]].as_dmat4() * vuelta).inverse();
+        let m: Vec<_> = self.ventanas[v].iter().map(|&i| inv * self.poses[i].as_dmat4() * vuelta).collect();
         let mut d: Vec<f64> = m.iter().map(|m| m.w_axis.truncate().length()).collect();
         d.sort_by(f64::total_cmp);
         let s = d[(d.len() - 1) / 2].max(0.1);
         m.iter().zip(&self.ventanas[v]).map(|(m, &i)| {
-            let fov = [2.0 * (self.h as f32 * 0.5 / self.k[i].fy).atan(), 2.0 * (self.w as f32 * 0.5 / self.k[i].fx).atan()];
+            let mut fov = [2.0 * (self.h as f32 * 0.5 / self.k[i].fy).atan(), 2.0 * (self.w as f32 * 0.5 / self.k[i].fx).atan()];
+            if g % 2 == 1 {
+                fov.swap(0, 1);
+            }
             let q = DQuat::from_mat3(&DMat3::from_mat4(*m)).normalize();
             let (q, t) = (if q.w < 0.0 { -q } else { q }, m.w_axis.truncate() / s);
             [t.x as f32, t.y as f32, t.z as f32, q.x as f32, q.y as f32, q.z as f32, q.w as f32, fov[0], fov[1]]
         }).collect()
     }
 
-    /// Resultado de la red en una ventana: profundidad y confianza (fotos × alto × ancho) y las cámaras que ha entendido, 9 números por foto.
+    /// Cuartos de vuelta de las fotos de la ventana. Con 1 y 3, lo que entra y sale de la red es `h` de ancho y `w` de alto.
+    pub fn giro(&self, v: usize) -> u32 {
+        self.giros[self.ventanas[v][0]] as u32
+    }
+
+    /// Dónde está en la foto derecha el píxel `i` de la foto del sensor.
+    fn derecho(&self, i: usize, g: u32) -> usize {
+        let (x, y, w, h) = (i % self.w, i / self.w, self.w, self.h);
+        match g {
+            0 => i,
+            1 => x * h + (h - 1 - y),
+            2 => (h - 1 - y) * w + (w - 1 - x),
+            _ => (w - 1 - x) * h + y,
+        }
+    }
+
+    /// Resultado de la red en una ventana, con las fotos derechas: profundidad y confianza (fotos × alto × ancho) y las cámaras que ha entendido, 9 números por foto.
     pub fn agrega(&mut self, v: usize, prof: &[f32], conf: &[f32], camaras: &[f32]) -> bool {
         let (n, p) = (self.ventanas[v].len(), self.w * self.h);
         if prof.len() != n * p || conf.len() != n * p || camaras.len() != n * 9 {
@@ -140,8 +190,9 @@ impl Multivista {
             return false;
         }
         self.vistas[v] = (0..n).map(|q| {
-            let r = q * p..(q + 1) * p;
-            Salida::nueva(self.ventanas[v][q], &prof[r.clone()], &conf[r], s as f32)
+            // Desde aquí todo va como sale del sensor.
+            let gira = |d: &[f32]| -> Vec<f32> { (0..p).map(|i| d[q * p + self.derecho(i, self.giro(v))]).collect() };
+            Salida::nueva(self.ventanas[v][q], &gira(prof), &gira(conf), s as f32)
         }).collect();
         true
     }
@@ -159,6 +210,56 @@ impl Multivista {
         let (w, h, z) = Nivel::nuevo(vista, malla, self.w).guia();
         let z: Vec<f32> = z.into_iter().map(|z| if z.is_finite() { z } else { 0.0 }).collect();
         self.lidar(foto, &z, &[], w, h);
+    }
+
+    /// Corrige el error suave de la red con la guía: la red clava la forma cercana y se equivoca en lo ancho, y el escaneo al revés. Multiplica por
+    /// guía/red promediado en unos 6 cm de foto a cada 100 (σ = 16 px del LiDAR), solo donde hay guía y lejos de los cantos.
+    fn ondas(&self, foto: usize, prof: &mut [f32]) {
+        const Q: usize = 4;
+        const SIGMA: f32 = 16.0 / 256.0;
+        let (guia, (w, h)) = (&self.lidar[foto], (self.w / Q, self.h / Q));
+        if guia.is_empty() {
+            return;
+        }
+        let liso = |d: &[f32], x: usize, y: usize| {
+            let i = y * self.w + x;
+            let mut v = [i, i - Q, i + Q, i - Q * self.w, i + Q * self.w].into_iter().map(|j| d[j]);
+            let c = v.next().unwrap();
+            c > 0.0 && v.all(|z| z > 0.0 && (z / c - 1.0).abs() < 0.03 * Q as f32)
+        };
+        let razon: Vec<f32> = (0..w * h).map(|i| {
+            let (x, y) = (i % w * Q + Q / 2, i / w * Q + Q / 2);
+            let dentro = x >= Q && y >= Q && x + Q < self.w && y + Q < self.h;
+            if dentro && liso(guia, x, y) && liso(prof, x, y) { guia[y * self.w + x] / prof[y * self.w + x] } else { 0.0 }
+        }).collect();
+        let buenas: Vec<f32> = razon.iter().copied().filter(|r| *r > 0.0).collect();
+        if buenas.len() < w * h / 100 {
+            return;
+        }
+        let g0 = cuantil(buenas, 0.5);
+        let mut m: Vec<Vec2> = razon.iter().map(|r| if (r / g0 - 1.0).abs() < 0.15 { Vec2::new(*r, 1.0) } else { Vec2::ZERO }).collect();
+        let s = SIGMA * w as f32;
+        let radio = (4.0 * s) as i32;
+        let peso: Vec<f32> = (-radio..=radio).map(|k| (-0.5 * (k as f32 / s).powi(2)).exp()).collect();
+        let total: f32 = peso.iter().sum();
+        for (dx, dy) in [(1, 0), (0, 1)] {
+            m = (0..w * h).into_par_iter().map(|i| {
+                let (x, y) = ((i % w) as i32, (i / w) as i32);
+                (-radio..=radio).zip(&peso).filter_map(|(k, p)| {
+                    let (a, b) = (x + k * dx, y + k * dy);
+                    (a >= 0 && b >= 0 && a < w as i32 && b < h as i32).then(|| m[b as usize * w + a as usize] * *p)
+                }).sum::<Vec2>() / total
+            }).collect();
+        }
+        // Lejos de la guía, la mediana de la foto.
+        let f: Vec<f32> = m.iter().map(|v| (v.x + 0.02 * g0) / (v.y + 0.02)).collect();
+        prof.par_iter_mut().enumerate().filter(|x| *x.1 > 0.0).for_each(|(i, d)| {
+            let p = (Vec2::new((i % self.w) as f32, (i / self.w) as f32) + 0.5) / Q as f32 - 0.5;
+            let p = p.clamp(Vec2::ZERO, Vec2::new(w as f32 - 1.001, h as f32 - 1.001));
+            let (x, y, t) = (p.x as usize, p.y as usize, p.fract());
+            let j = y * w + x;
+            *d *= (f[j] * (1.0 - t.x) + f[j + 1] * t.x) * (1.0 - t.y) + (f[j + w] * (1.0 - t.x) + f[j + w + 1] * t.x) * t.y;
+        });
     }
 
     fn rayo(&self, foto: usize, i: usize) -> Vec3 {
@@ -372,8 +473,8 @@ pub struct Informe {
     pub ajustado: u32,
 }
 
-/// Lo que se le pide a la red en cada ventana: índices de las fotos, poses, y dónde dejar profundidad, confianza y cámaras. false = ha fallado.
-pub type Ejecuta<'a> = dyn FnMut(&[usize], &[[f32; 9]], &mut [f32], &mut [f32], &mut [f32]) -> bool + 'a;
+/// Lo que se le pide a la red en cada ventana: índices de las fotos, cuartos de vuelta en sentido horario que darles, poses, y dónde dejar profundidad, confianza y cámaras. false = ha fallado.
+pub type Ejecuta<'a> = dyn FnMut(&[usize], u32, &[[f32; 9]], &mut [f32], &mut [f32], &mut [f32]) -> bool + 'a;
 
 /// Las fotos que se usan: del tamaño que más se repite (la app guarda a veces un fotograma de vídeo) y repartidas si sobran.
 pub fn elige_fotos(mut f: Vec<Photo>) -> Vec<Photo> {
@@ -412,7 +513,7 @@ pub fn reconstruye(dataset: &std::path::Path, fotos: &[Photo], guia: Option<&Mes
                 return Ok(None);
             }
             let mut camaras = vec![0f32; o.ventana * 9];
-            if !red(&m.ventanas[v], &m.entrada(v), &mut prof, &mut conf, &mut camaras) {
+            if !red(&m.ventanas[v], m.giro(v), &m.entrada(v), &mut prof, &mut conf, &mut camaras) {
                 return Err(format!("la red ha fallado en la ventana {} de {nv}", v + 1));
             }
             if !prof.iter().chain(&conf).chain(&camaras).all(|x| x.is_finite()) || !m.agrega(v, &prof, &conf, &camaras) {
@@ -430,6 +531,7 @@ pub fn reconstruye(dataset: &std::path::Path, fotos: &[Photo], guia: Option<&Mes
     }
     (inf.desacuerdo_antes, inf.desacuerdo_despues) = m.resuelve();
     let mut prof: Vec<Vec<f32>> = (0..n).map(|i| m.profundidad(i)).collect();
+    prof.iter_mut().enumerate().for_each(|(i, z)| m.ondas(i, z));
     m.vistas.clear();
     if !sigue(0.88) {
         return Ok(None);
@@ -477,7 +579,7 @@ pub fn reconstruye(dataset: &std::path::Path, fotos: &[Photo], guia: Option<&Mes
 // ───────────────────────────── Para Swift (include/multivista.h) ─────────────────────────────
 
 /// 0 = ha fallado.
-pub type EscMvRed = Option<unsafe extern "C" fn(*const *const c_char, *const u32, u32, *const f32, *mut f32, *mut f32, *mut f32, *mut c_void) -> u8>;
+pub type EscMvRed = Option<unsafe extern "C" fn(*const *const c_char, *const u32, u32, u32, *const f32, *mut f32, *mut f32, *mut f32, *mut c_void) -> u8>;
 
 /// # Safety
 /// Punteros como dice `multivista.h`.
@@ -511,10 +613,10 @@ pub unsafe extern "C" fn esc_multivista(
     let Ok(rutas) = fotos.iter().map(|p| CString::new(dir.join("images").join(&p.name).to_string_lossy().as_bytes())).collect::<Result<Vec<_>, _>>() else { return falla("ruta no válida") };
     let guia = if guia.is_null() { None } else { unsafe { crate::planos::leer(guia) } };
     let o = Opciones { voxel: if voxel > 0.0 { voxel } else { 0.003 }, ventana: if ventana > 0 { ventana as usize } else { 8 }, mueve_poses: guia.is_none() };
-    let mut pide = |g: &[usize], poses: &[[f32; 9]], prof: &mut [f32], conf: &mut [f32], cam: &mut [f32]| {
+    let mut pide = |g: &[usize], giro: u32, poses: &[[f32; 9]], prof: &mut [f32], conf: &mut [f32], cam: &mut [f32]| {
         let nombres: Vec<*const c_char> = g.iter().map(|&i| rutas[i].as_ptr()).collect();
         let ids: Vec<u32> = g.iter().map(|&i| i as u32).collect();
-        unsafe { red(nombres.as_ptr(), ids.as_ptr(), g.len() as u32, poses.as_flattened().as_ptr(), prof.as_mut_ptr(), conf.as_mut_ptr(), cam.as_mut_ptr(), usuario) != 0 }
+        unsafe { red(nombres.as_ptr(), ids.as_ptr(), g.len() as u32, giro, poses.as_flattened().as_ptr(), prof.as_mut_ptr(), conf.as_mut_ptr(), cam.as_mut_ptr(), usuario) != 0 }
     };
     let mut sigue = |a: f32| progreso.is_none_or(|f| unsafe { f(a, usuario) } != 0);
     match reconstruye(dir, &fotos, guia.as_ref(), &o, &mut pide, &mut sigue) {
@@ -562,16 +664,19 @@ pub unsafe extern "C" fn esc_mv_window_count(m: *const Multivista) -> u32 {
     unsafe { m.as_ref() }.map_or(0, |m| m.ventanas.len() as u32)
 }
 
-/// Fotos de una ventana y sus poses para la red. 0 = bien, -1 = argumentos malos.
+/// Fotos de una ventana, los cuartos de vuelta que hay que darles y sus poses para la red. 0 = bien, -1 = argumentos malos.
 ///
 /// # Safety
-/// `fotos` con sitio para una ventana y `poses` para 9 float por foto; pueden ser NULL.
+/// `fotos` con sitio para una ventana y `poses` para 9 float por foto; todos pueden ser NULL.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn esc_mv_window(m: *const Multivista, v: u32, fotos: *mut u32, poses: *mut f32) -> i32 {
+pub unsafe extern "C" fn esc_mv_window(m: *const Multivista, v: u32, fotos: *mut u32, giro: *mut u32, poses: *mut f32) -> i32 {
     let Some(m) = (unsafe { m.as_ref() }).filter(|m| (v as usize) < m.ventanas.len()) else { return -1 };
     let n = m.ventanas[v as usize].len();
     if !fotos.is_null() {
         unsafe { std::slice::from_raw_parts_mut(fotos, n) }.iter_mut().zip(&m.ventanas[v as usize]).for_each(|(a, b)| *a = *b as u32);
+    }
+    if let Some(g) = unsafe { giro.as_mut() } {
+        *g = m.giro(v as usize);
     }
     if !poses.is_null() {
         unsafe { std::slice::from_raw_parts_mut(poses, n * 9) }.copy_from_slice(m.entrada(v as usize).as_flattened());
@@ -703,6 +808,53 @@ mod tests {
             // Sin LiDAR los metros salen solo de las poses, y a esta resolución (un píxel son 1 cm) no dan para más.
             assert!(b < 0.5 * a && error(&m, &prof) < if con_lidar { 0.002 } else { 0.005 }, "lidar {con_lidar}: {a} → {b}, error {}", error(&m, &prof));
         }
+    }
+
+    #[test]
+    fn las_fotos_tumbadas_se_enderezan() {
+        let (p, prof) = escena(24);
+        // El aparato girado: la cámara gira sobre su eje y la foto sale tumbada.
+        for (vueltas, giro) in [(0, 0), (1, 1), (2, 2), (3, 3)] {
+            let q: Vec<Mat4> = p.iter().map(|p| *p * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2 * vueltas as f32)).collect();
+            assert!(giros(&q).iter().all(|g| *g == giro), "{vueltas}: {:?}", giros(&q));
+        }
+        // Una mirando al suelo va con las demás.
+        let mut q = p.clone();
+        q[5] = Mat4::from_cols(Vec3::Z.extend(0.0), Vec3::X.extend(0.0), Vec3::NEG_Y.extend(0.0).lerp(Vec3::X.extend(0.0), 0.1).normalize(), Vec3::Y.extend(1.0));
+        assert_eq!(giros(&q)[5], 0);
+        // Ida y vuelta del píxel, y la entrada de la red igual que si la foto se hubiera hecho derecha.
+        let tumbada: Vec<Mat4> = p.iter().map(|p| *p * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2)).collect();
+        let k = Intrinsics { fx: K.fy, fy: K.fx, cx: K.cy, cy: 126.0 - K.cx };
+        let (a, mut b) = (Multivista::new(vec![K; 24], 126, 98, p.clone(), 8), Multivista::new(vec![k; 24], 98, 126, tumbada, 8));
+        assert_eq!(a.ventanas, b.ventanas);
+        for (x, y) in a.entrada(0).iter().flatten().zip(b.entrada(0).iter().flatten()) {
+            assert!((x - y).abs() < 1e-5, "{x} {y}");
+        }
+        // La red contesta con la foto derecha; el resultado sale como lo ve el sensor.
+        llena(&mut b, &prof, |_| 1.0);
+        b.resuelve();
+        let d = b.profundidad(3);
+        let e: Vec<f32> = (0..d.len()).filter(|&i| d[i] > 0.0).map(|i| {
+            let r = b.poses[3].transform_vector3(b.rayo(3, i));
+            let (o, z) = (b.poses[3].w_axis.truncate(), d[i]);
+            let q = o + r * z;
+            ((q - Vec3::Y * 0.2).length() - 0.2).abs().min(q.y.abs())
+        }).collect();
+        assert!(cuantil(e, 0.9) < 0.01);
+    }
+
+    #[test]
+    fn la_guia_corrige_lo_suave_y_no_borra_el_detalle() {
+        let (p, prof) = escena(4);
+        let mut m = Multivista::new(vec![K; 4], 126, 98, p, 4);
+        m.lidar(0, &prof[0], &[], 126, 98);
+        let mal = |x: f32| 1.0 + 0.02 * (x / 126.0 * 3.0).sin();
+        let mut d: Vec<f32> = prof[0].iter().enumerate().map(|(i, z)| if *z < 4.0 { z * mal((i % 126) as f32) * if i / 126 % 6 < 3 { 1.002 } else { 0.998 } } else { 0.0 }).collect();
+        let error = |d: &[f32]| cuantil(d.iter().zip(&prof[0]).filter(|x| *x.0 > 0.0).map(|(a, b)| (a / b - 1.0).abs()).collect(), 0.5);
+        let antes = error(&d);
+        m.ondas(0, &mut d);
+        // Queda el dibujo fino de ±0,2 %.
+        assert!(antes > 0.01 && error(&d) < 0.004 && error(&d) > 0.001, "{antes} → {}", error(&d));
     }
 
     #[test]
