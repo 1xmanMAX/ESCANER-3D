@@ -49,6 +49,8 @@ pub struct Ajustes {
     pub caja: Option<(Vec3, Vec3)>,
     /// De la malla: vóxel (m), peso de lo que confirman 2, 3 y 4 o más vecinas, el de la guía donde las fotos no miden y el mínimo para que haya superficie.
     pub voxel: f32,
+    /// Hasta dónde influye cada medida por delante y por detrás (m); nunca menos de 4 vóxeles. Lo más pequeño que esto se redondea.
+    pub banda: f32,
     pub pesos: [f32; 3],
     pub peso_guia: f32,
     pub peso_min: f32,
@@ -56,7 +58,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0 }
+        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, banda: 0.006, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0 }
     }
 }
 
@@ -530,7 +532,7 @@ pub fn acuerdos(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, a
 /// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco, o la guía si la hay.
 pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
     use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
-    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(0.006), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
+    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(a.banda), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
     vol.options = FusionOptions { confidence_weight: a.pesos, ..FusionOptions::object() };
     for (i, (f, m)) in fotos.iter().zip(mapas).enumerate() {
         if !sigue(i as f32 / fotos.len() as f32) { return None }
