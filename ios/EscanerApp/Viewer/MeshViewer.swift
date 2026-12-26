@@ -58,6 +58,8 @@ struct MeshResultView: View {
     let result: ScanResult
     /// Solo al ver un proyecto completo: permite repartir la corrección de los puntos de control.
     var project: ProjectController?
+    /// Recién escaneado: la mejora empieza sola. Al abrirlo desde la biblioteca, no.
+    let isNew: Bool
     @State private var mesh: ScanMesh
     @State private var version = 0
     @State private var exported: [URL] = []
@@ -72,12 +74,24 @@ struct MeshResultView: View {
     @State private var sharing = false
     @State private var refiner = ShapeRefiner()
     @State private var elements = ElementCorrector()
-    /// La malla de antes de afinar, para volver atrás.
+    /// La malla de antes de mejorar, para volver atrás.
     @State private var beforeRefining: ScanMesh?
+    @State private var improving = false
+    /// Se ha pedido parar la mejora.
+    @State private var stopped = false
+    /// La mejora automática ya ha empezado una vez.
+    @State private var autoTried = false
+    /// Qué parte de la barra ocupa el paso en curso.
+    @State private var stepRange = 0.0...1.0
+    @State private var outcome = ""
+    /// Se ha salido de la pantalla: lo que acabe después no se guarda.
+    @State private var gone = false
+    @State private var showReport = false
 
-    init(result: ScanResult, project: ProjectController? = nil) {
+    init(result: ScanResult, project: ProjectController? = nil, isNew: Bool = false) {
         self.result = result
         self.project = project
+        self.isNew = isNew
         _mesh = State(initialValue: result.mesh)
     }
 
@@ -98,76 +112,50 @@ struct MeshResultView: View {
             .pickerStyle(.segmented)
             .padding(8)
             List {
-                let folder = ScanFolder(url: result.folder)
-                if folder.hasDataset { Section("Compartir") { textureRow } }
-                if let url = appleModel { Section("Compartir") { ShareLink(item: url) { Label("Compartir el modelo con fotos (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") } } }
-                if folder.hasDataset { Section { refineRow } header: { Text("Mejorar la forma") } }
-                Section("Revisar") {
-                    NavigationLink { Lazy { ScanReportView(folder: result.folder) } } label: {
-                        let n = ScanReport.load(result.folder)?.problems.count ?? 0
-                        Label { HStack { Text("Qué ha salido bien y mal"); if n > 0 { Badge("\(n) \(n == 1 ? "aviso" : "avisos")") } } } icon: { Image(systemName: "checklist") }
-                    }
-                }
-                Section("Herramientas") {
-                    NavigationLink { Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) } } label: {
-                        Label("Medir y recortar", systemImage: "ruler")
-                    }
-                    if folder.hasDataset {
-                        NavigationLink { Lazy { SplatTrainView(scanFolder: result.folder) } } label: {
-                            Label("Crear escena con calidad de foto", systemImage: "sparkles")
-                        }
-                    }
-                    NavigationLink {
-                        Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) }
-                    } label: { Label("Situar con puntos de control", systemImage: "mappin.and.ellipse") }
-                }
-                Section("Otros formatos") {
-                    Text("\(output.triangleCount) triángulos" + (light == nil ? "" : " (de \(mesh.triangleCount))") + (version > 0 ? " · editada" : "")).foregroundStyle(.secondary)
-                    Button {
-                        sharing = true
-                        let (m, url) = (output, result.folder.appending(path: "modelo_3d.usdz"))
-                        Task {
-                            let ok = await Task.detached { () -> Bool in
-                                let scene = SCNScene()
-                                scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(m)))
-                                return scene.write(to: url, options: nil, delegate: nil, progressHandler: nil)
-                            }.value
-                            sharing = false
-                            if ok { exported = [url] }
-                        }
-                    } label: { HStack { Text("Modelo sin fotos (USDZ)"); if sharing { Spacer(); ProgressView() } } }
-                    .disabled(sharing)
-                    ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in
-                        Button(f.label) {
-                            let url = result.folder.appending(path: "export_\(f.rawValue).\(f.ext)")
-                            if (try? (f == .meshOBJ || f == .meshPLY ? output : mesh).export(to: url, format: f)) != nil { exported = [url] }
-                        }
-                    }
-                    Button("Nube LAS (coordenadas locales)") {
-                        let url = result.folder.appending(path: "nube_local.las")
-                        if (try? mesh.exportLAS(to: url, transform: nil, epsgHorizontal: 0, epsgVertical: 0)) != nil { exported = [url] }
-                    }
-                    if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent) (\(ScanStorage.sizeText(url)))", item: url) }
-                    ShareLink("Todos los datos: fotos, volumen… (\(folderSize))", item: result.folder)
+                statusSection
+                mainSection
+                if hasDataset, !improving { qualitySection }
+                Section {
+                    DisclosureGroup("Opciones avanzadas") { advancedRows }
+                    DisclosureGroup("Otros formatos") { formatRows }
                 }
             }
             .frame(maxHeight: 340)
         }
         .navigationTitle(ScanFolder(url: result.folder).name ?? "Resultado")
         .navigationBarTitleDisplayMode(.inline)
+        // Al cambiar de pestaña se pararía el trabajo.
+        .toolbar(improving ? .hidden : .automatic, for: .tabBar)
+        .sheet(isPresented: $showReport) {
+            // Encima, sin salir de aquí: así la mejora sigue mientras se lee.
+            NavigationStack {
+                ScanReportView(folder: result.folder)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { showReport = false } } }
+            }
+        }
         .task(id: version) {
-            // Con fotos es como se aprecia el detalle: se hace solo. Tras editar la malla hay que repetirlo.
+            guard !improving else { return }
+            exported = [] // eran de la malla de antes
             look = look == .photos ? .mesh : look
             if texturedVersion != version { light = nil }
-            if appleModel != nil { look = .photos }
-            if case .ready = texture.state, texturedVersion == version { look = .photos; return }
-            texture.cancel() // la que estuviera a medias era de la malla sin editar
-            if ScanFolder(url: result.folder).hasDataset { texturedVersion = version; texture.start(mesh: mesh, folder: result.folder) }
-            folderSize = await Task.detached { [folder = result.folder] in ScanStorage.sizeText(folder) }.value
-            if ScanSettings.shared.lightModels { let (m, f) = (mesh, ScanFolder(url: result.folder)); light = await Task.detached { m.lightened(textured: false, object: f.isObject, elementsFixed: f.elementsFixed) }.value }
+            if isNew, !autoTried, project == nil, hasDataset, !ScanFolder(url: result.folder).improved, !bestSteps.isEmpty {
+                autoTried = true
+                improve(bestSteps, rest: true) // las fotos se ponen al acabar: a la vez no cabrían en memoria
+            } else {
+                await dress()
+            }
         }
-        .onDisappear { texture.cancel(); refiner.cancel(); elements.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
+        .onAppear { gone = false }
+        .onDisappear {
+            // Al entrenar o medir, que no compitan por la memoria; las fotos se reanudan al volver.
+            gone = true
+            stopImproving()
+            texture.cancel()
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
         .onChange(of: texture.state) {
+            // Con la pantalla bloqueada, iOS para el trabajo.
+            if case .running = texture.state { UIApplication.shared.isIdleTimerDisabled = !gone } else if !improving { UIApplication.shared.isIdleTimerDisabled = false }
             switch texture.state {
             case .ready:
                 look = .photos
@@ -179,7 +167,21 @@ struct MeshResultView: View {
         }
     }
 
+    /// Con fotos es como se aprecia el detalle: se hace solo. Tras cambiar la malla hay que repetirlo.
+    private func dress() async {
+        if appleModel != nil { look = .photos }
+        if case .ready = texture.state, texturedVersion == version { look = .photos; return }
+        texture.cancel() // la que estuviera a medias era de la malla sin editar
+        if hasDataset { texturedVersion = version; texture.start(mesh: mesh, folder: result.folder) }
+        folderSize = await Task.detached { [folder = result.folder] in ScanStorage.sizeText(folder) }.value
+        if ScanSettings.shared.lightModels {
+            let (m, f) = (mesh, ScanFolder(url: result.folder))
+            light = await Task.detached { m.lightened(textured: false, object: f.isObject, elementsFixed: f.elementsFixed) }.value
+        }
+    }
+
     private var output: ScanMesh { light ?? mesh }
+    private var hasDataset: Bool { ScanFolder(url: result.folder).hasDataset }
 
     /// Fotogrametría sin poses propias: el color es el que trae el modelo de Apple, mientras no se edite la malla.
     private var appleModel: URL? {
@@ -193,47 +195,94 @@ struct MeshResultView: View {
         Task.detached(priority: .utility) { autoreleasepool { _ = Thumbnail.make(folder, mesh: m) } }
     }
 
-    @ViewBuilder private var refineRow: some View {
-        if let p = elements.progress {
-            VStack(alignment: .leading) {
-                HStack { Text("Reconociendo los objetos…").font(.callout); Spacer(); Button("Cancelar") { elements.cancel() } }
-                ProgressView(value: p)
-            }
-        } else if let p = refiner.progress {
-            VStack(alignment: .leading) {
-                HStack { Text(refiner.stage).font(.callout); Spacer(); Button("Cancelar") { refiner.cancel() } }
-                ProgressView(value: p)
+    // MARK: - Lista
+
+    /// Lo que se está haciendo ahora.
+    @ViewBuilder private var statusSection: some View {
+        if improving {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Mejorando la calidad…").font(.headline)
+                        Spacer()
+                        Button(stopped ? "Parando…" : "Cancelar") { stopImproving() }.buttonStyle(.borderless).disabled(stopped)
+                    }
+                    ProgressView(value: improvement).accessibilityLabel("Mejorando la calidad")
+                    if !stage.isEmpty { Text(stage).font(.caption).foregroundStyle(.secondary) }
+                    Label("Deja la app abierta: tarda unos minutos. Mientras tanto ya puedes girar el modelo.", systemImage: "hourglass").font(.callout)
+                }
             }
         } else {
-            if let old = beforeRefining {
-                Button { ScanFolder(url: result.folder).markElements(false); replace(old); beforeRefining = nil } label: { Label("Volver a la forma del LiDAR", systemImage: "arrow.uturn.backward") }
-            }
-            let ai = ScanSettings.shared.improveWithAI && ScanFolder(url: result.folder).isObject && DepthEnhancer.kind(voxelSize: 0.005) != nil
-            let objects = ScanSettings.shared.fixElements && ElementCorrector.modelURL != nil
-            if ScanSettings.shared.denseEngine {
-                VStack(alignment: .leading, spacing: 4) {
-                    Button { improve(objects ? [.dense, .elements] : [.dense]) } label: { HStack { Label("Máxima calidad", systemImage: "camera.metering.matrix"); Badge("Recomendado") } }
-                    Text("Rehace la forma comparando todas las fotos entre sí a alta resolución, y endereza pantallas y libros. Tarda unos minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+            switch texture.state {
+            case .running(let v):
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Poniendo las fotos sobre el modelo…").font(.headline)
+                        ProgressView(value: v).accessibilityLabel("Poniendo las fotos sobre el modelo")
+                        Label("Deja la app abierta.", systemImage: "hourglass").font(.callout)
+                    }
                 }
-            }
-            if ScanSettings.shared.multiview, MultiviewNetwork.best() != nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    Button { improve([.multiview]) } label: { HStack { Label("Rehacer con la IA multivista", systemImage: "sparkles.rectangle.stack"); Badge("Experimental") } }
-                    Text("La IA mira las fotos en grupos y rehace la forma. Lo que mejor resultado da en las simulaciones. Tarda minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+            case .failed(let message):
+                Section {
+                    Text("No se pudieron poner las fotos: \(message)").font(.callout).foregroundStyle(.red)
+                    Button("Reintentar") { texture.start(mesh: mesh, folder: result.folder) }
                 }
-            }
-            if ai, objects {
-                VStack(alignment: .leading, spacing: 4) {
-                    Button { improve([.ai, .elements]) } label: { HStack { Label("Mejorar con IA", systemImage: "wand.and.stars"); Badge("Experimental") } }
-                    Text("Vuelve a medir con IA y fotos, y después corrige cada objeto que reconoce. Tarda minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            DisclosureGroup("Solo un paso") {
-                Button { improve([.photos]) } label: { Label("Afinar con las fotos", systemImage: "wand.and.rays") }
-                if ai { Button { improve([.ai]) } label: { Label("Volver a medir con IA y fotos", systemImage: "brain") } }
-                if objects { Button { improve([.elements]) } label: { Label("Reconocer objetos y corregirlos", systemImage: "rectangle.3.group") } }
+            default: EmptyView()
             }
         }
+    }
+
+    @ViewBuilder private var mainSection: some View {
+        Section {
+            if case .ready(let url) = texture.state {
+                ShareLink(item: url) { Label("Compartir el modelo (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") }
+            } else if let url = appleModel {
+                ShareLink(item: url) { Label("Compartir el modelo (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") }
+            } else if !hasDataset {
+                if let url = exported.first, url.pathExtension == "usdz" {
+                    ShareLink(item: url) { Label("Compartir el modelo (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") }
+                } else {
+                    usdzButton("Preparar para compartir")
+                }
+            }
+            NavigationLink { Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) } } label: {
+                Label("Medir y recortar", systemImage: "ruler")
+            }
+            .disabled(improving)
+            Button { showReport = true } label: {
+                let n = ScanReport.load(result.folder)?.problems.count ?? 0
+                Label { HStack { Text("Qué ha salido bien y mal"); if n > 0 { Badge("\(n) \(n == 1 ? "aviso" : "avisos")") } } } icon: { Image(systemName: "checklist") }
+            }
+        } footer: { if improving { Text("Medir, recortar y compartir con fotos, cuando acabe la mejora.") } }
+    }
+
+    @ViewBuilder private var qualitySection: some View {
+        let improved = ScanFolder(url: result.folder).improved
+        if !outcome.isEmpty || improved || !bestSteps.isEmpty {
+            Section {
+                if !outcome.isEmpty { Text(outcome).font(.callout) }
+                if beforeRefining != nil || improved {
+                    Button(action: revert) { Label("Volver a la forma anterior", systemImage: "arrow.uturn.backward") }
+                }
+                if !improved, !bestSteps.isEmpty {
+                    Button { improve(bestSteps) } label: { Label("Mejorar la calidad", systemImage: "wand.and.stars") }
+                    Text("Usa todas las fotos para afinar la forma. Tarda unos minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var advancedRows: some View {
+        if hasDataset {
+            Group {
+                engineRows
+                NavigationLink { Lazy { SplatTrainView(scanFolder: result.folder) } } label: { Label("Crear escena con calidad de foto", systemImage: "sparkles") }
+            }
+            .disabled(improving)
+        }
+        NavigationLink { Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) } } label: { Label("Situar con puntos de control", systemImage: "mappin.and.ellipse") }
+            .disabled(improving)
+        if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
         if !elements.note.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
                 Text(elements.note)
@@ -241,18 +290,107 @@ struct MeshResultView: View {
             }
             .font(.caption).foregroundStyle(.secondary)
         }
-        if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
     }
+
+    /// Los motores de mejora, de uno en uno.
+    @ViewBuilder private var engineRows: some View {
+        let ai = ScanSettings.shared.improveWithAI && ScanFolder(url: result.folder).isObject && DepthEnhancer.kind(voxelSize: 0.005) != nil
+        let objects = ElementCorrector.modelURL != nil
+        if ScanFolder(url: result.folder).improved, !bestSteps.isEmpty {
+            Button { improve(bestSteps) } label: { Label("Repetir la mejora", systemImage: "arrow.clockwise") }
+        }
+        Button { improve([.dense]) } label: { Label("Comparar todas las fotos entre sí", systemImage: "camera.metering.matrix") }
+        if ScanSettings.shared.multiview, MultiviewNetwork.best() != nil {
+            Button { improve([.multiview]) } label: { Label("Rehacer con la IA multivista", systemImage: "sparkles.rectangle.stack") }
+        }
+        if ai {
+            Button { improve(objects ? [.ai, .elements] : [.ai]) } label: { Label("Volver a medir con IA y fotos", systemImage: "brain") }
+        }
+        Button { improve([.photos]) } label: { Label("Afinar con las fotos", systemImage: "wand.and.rays") }
+        if objects {
+            Button { improve([.elements]) } label: { Label("Reconocer objetos y corregirlos", systemImage: "rectangle.3.group") }
+        }
+    }
+
+    @ViewBuilder private var formatRows: some View {
+        Text("\(output.triangleCount) triángulos" + (light == nil ? "" : " (de \(mesh.triangleCount))") + (version > 0 ? " · editada" : "")).font(.caption).foregroundStyle(.secondary)
+        if case .ready = texture.state {
+            ShareLink("Con fotos, para Android, web o Blender (GLB)", item: result.folder.appending(path: "modelo_fotos.glb"))
+            Text(texture.note).font(.caption).foregroundStyle(.secondary)
+        }
+        usdzButton("Modelo sin fotos (USDZ)")
+        ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in
+            Button(f.label) {
+                let url = result.folder.appending(path: "export_\(f.rawValue).\(f.ext)")
+                if (try? (f == .meshOBJ || f == .meshPLY ? output : mesh).export(to: url, format: f)) != nil { exported = [url] }
+            }
+        }
+        Button("Nube LAS (coordenadas locales)") {
+            let url = result.folder.appending(path: "nube_local.las")
+            if (try? mesh.exportLAS(to: url, transform: nil, epsgHorizontal: 0, epsgVertical: 0)) != nil { exported = [url] }
+        }
+        if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent) (\(ScanStorage.sizeText(url)))", item: url) }
+        ShareLink("Todos los datos: fotos, volumen… (\(folderSize))", item: result.folder)
+    }
+
+    private func usdzButton(_ title: String) -> some View {
+        Button {
+            sharing = true
+            let (m, url) = (output, result.folder.appending(path: "modelo_3d.usdz"))
+            Task {
+                let ok = await Task.detached { () -> Bool in
+                    let scene = SCNScene()
+                    scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(m)))
+                    return scene.write(to: url, options: nil, delegate: nil, progressHandler: nil)
+                }.value
+                sharing = false
+                if ok { exported = [url] }
+            }
+        } label: { HStack { Label(title, systemImage: "square.and.arrow.up"); if sharing { Spacer(); ProgressView() } } }
+        .disabled(sharing)
+    }
+
+    // MARK: - Mejora
 
     private enum Step { case multiview, photos, ai, dense, elements }
 
+    /// Lo que mejor resultado da de lo que hay puesto en esta versión.
+    private var bestSteps: [Step] {
+        var steps: [Step] = []
+        if ScanSettings.shared.denseEngine { steps.append(.dense) }
+        if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil { steps.append(.elements) }
+        return steps
+    }
+
+    private var improvement: Double {
+        let v = min(1, max(0, refiner.progress ?? elements.progress ?? 0))
+        return stepRange.lowerBound + v * (stepRange.upperBound - stepRange.lowerBound)
+    }
+
+    private var stage: String { refiner.progress != nil ? refiner.stage : elements.progress != nil ? "Reconociendo los objetos…" : "" }
+
+    private func stopImproving() {
+        stopped = true
+        refiner.cancel()
+        elements.cancel()
+    }
+
     /// Los pasos en orden, cada uno sobre lo que deja el anterior. Si uno no puede, se sigue con lo que haya; si se cancela, se para.
-    private func improve(_ steps: [Step]) {
-        texture.cancel() // comparten las poses de las fotos
+    /// `rest`: esperar un momento a que el escaneo suelte la cámara y la memoria.
+    private func improve(_ steps: [Step], rest: Bool = false) {
+        guard !improving, !steps.isEmpty else { return }
+        (improving, stopped, outcome) = (true, false, "")
+        stepRange = 0.0...1.0
         let before = mesh
         Task {
+            if rest { try? await Task.sleep(for: .seconds(1)) }
+            await texture.stop() // comparten las poses de las fotos y la memoria
+            if !gone { UIApplication.shared.isIdleTimerDisabled = true }
             var current = before, fixed = ScanFolder(url: result.folder).elementsFixed
-            for s in steps {
+            for (i, s) in steps.enumerated() {
+                if stopped { break }
+                // Reconocer objetos es lo corto.
+                stepRange = steps.count == 1 ? 0.0...1.0 : i == 0 ? 0.0...0.85 : 0.85...1.0
                 let better: ScanMesh?, note: String
                 if s == .elements {
                     better = await elements.correct(current, folder: result.folder)
@@ -265,12 +403,35 @@ struct MeshResultView: View {
                     ScanReport.note(result.folder, "\(s == .multiview ? "IA multivista" : s == .ai ? "Medir con IA y fotos" : s == .dense ? "Máxima calidad (fotogrametría)" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
                 }
                 if let better { (current, fixed) = (better, s == .elements) }
-                if note.isEmpty { break }
+                if note.isEmpty { stopped = true }
             }
-            guard current !== before else { texture.start(mesh: before, folder: result.folder); return }
+            improving = false
+            guard !gone else { return }
+            UIApplication.shared.isIdleTimerDisabled = false
+            guard current !== before else {
+                outcome = stopped ? "Has parado la mejora. Se queda la forma que había." : "Las fotos no han mejorado la forma. Se queda la que había."
+                await dress()
+                return
+            }
+            outcome = stopped ? "Has parado la mejora. Se queda lo hecho hasta ese momento." : "Calidad mejorada con las fotos."
             beforeRefining = beforeRefining ?? before
             ScanFolder(url: result.folder).markElements(fixed)
+            ScanFolder(url: result.folder).markImproved(true)
             replace(current)
+        }
+    }
+
+    /// A la malla de antes de mejorar o, si se ha abierto desde la biblioteca, a la del escaneo.
+    private func revert() {
+        let (old, folder) = (beforeRefining, result.folder)
+        Task {
+            var found = old
+            if found == nil { found = await Task.detached { ScanMesh.load(folder.appending(path: "malla.ply")) }.value }
+            guard let original = found, !improving, !gone else { return }
+            ScanFolder(url: folder).markElements(false)
+            ScanFolder(url: folder).markImproved(false)
+            (beforeRefining, outcome) = (nil, "")
+            replace(original)
         }
     }
 
@@ -280,25 +441,6 @@ struct MeshResultView: View {
         version += 1
         let url = result.folder.appending(path: "malla_editada.ply")
         Task.detached { try? m.export(to: url, format: .meshPLY) }
-    }
-
-    @ViewBuilder private var textureRow: some View {
-        switch texture.state {
-        case .running(let v):
-            VStack(alignment: .leading) {
-                Text("Poniendo las fotos sobre el modelo…").font(.callout)
-                ProgressView(value: v)
-            }
-        case .ready(let url):
-            ShareLink(item: url) { Label("Compartir el modelo con fotos (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") }
-            ShareLink("Para Android, web o Blender (GLB)", item: result.folder.appending(path: "modelo_fotos.glb"))
-            Text(texture.note).font(.caption).foregroundStyle(.secondary)
-        case .failed(let message):
-            Text("No se pudieron poner las fotos: \(message)").font(.caption).foregroundStyle(.red)
-            Button("Reintentar") { texture.start(mesh: mesh, folder: result.folder) }
-        case .idle:
-            Button("Poner las fotos sobre el modelo") { texture.start(mesh: mesh, folder: result.folder) }
-        }
     }
 }
 
@@ -318,6 +460,12 @@ struct ScanFolder {
     func markElements(_ fixed: Bool) {
         let mark = url.appending(path: "elementos.txt")
         if fixed { try? Data("Corregido por objetos\n".utf8).write(to: mark) } else { try? FileManager.default.removeItem(at: mark) }
+    }
+    /// Ya se ha hecho la mejora con las fotos.
+    var improved: Bool { exists("mejorado.txt") }
+    func markImproved(_ done: Bool) {
+        let mark = url.appending(path: "mejorado.txt")
+        if done { try? Data("Mejorado con las fotos\n".utf8).write(to: mark) } else { try? FileManager.default.removeItem(at: mark) }
     }
     var recording: [URL] { ScanRecording.parts(url) }
     /// Lo que se envía para mejorar la app: el informe y las grabaciones del sensor.

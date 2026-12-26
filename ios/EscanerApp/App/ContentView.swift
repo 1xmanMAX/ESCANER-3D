@@ -11,7 +11,7 @@ struct ContentView: View {
     var body: some View {
         TabView(selection: $tab) {
             NavigationStack { LibraryView { tab = .scan } }.tabItem { Label("Biblioteca", systemImage: "square.grid.2x2") }.tag(Tab.library)
-            NavigationStack { MethodsView() }.tabItem { Label("Escanear", systemImage: "viewfinder") }.tag(Tab.scan)
+            NavigationStack { MethodsView() }.tabItem { Label("Crear", systemImage: "plus.viewfinder") }.tag(Tab.scan)
             NavigationStack { SettingsView() }.tabItem { Label("Ajustes", systemImage: "gearshape") }.tag(Tab.settings)
         }
     }
@@ -24,31 +24,19 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Detalle", selection: $settings.quality) {
-                    ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
-                }
-                Toggle("Modelos ligeros y planos rectos", isOn: $settings.lightModels)
-                Toggle("Corregir la posición mientras escaneo", isOn: $settings.refinePoses)
-            } header: { Text("Calidad") } footer: {
-                Text("Al escanear un objeto, el detalle nunca es peor de 5 mm. «Modelos ligeros» reduce mucho el peso de lo que se comparte y endereza paredes, mesas y pantallas; el escaneo original se conserva.")
+                Toggle("Grabar datos para mejorar la app", isOn: $settings.recordData)
+                if let reports { ShareLink(item: reports) { Label("Enviar los informes de los escaneos", systemImage: "paperplane") } }
+            } header: { Text("Mejorar la app") } footer: {
+                Text("Cada escaneo guarda un informe con lo que ha ido mal, sin fotos. «Grabar datos» añade lo que mide el sensor y fotos reducidas (hasta 120 MB), donde se ve lo que escaneas. Nada sale del iPhone si no lo compartes.")
             }
             Section {
-                Toggle("Grabar datos para mejorar la app", isOn: $settings.recordData)
-                Toggle("Guardar LiDAR para entrenar", isOn: $settings.saveTrainingData)
-                if let reports { ShareLink(item: reports) { Label("Enviar los informes de todos los escaneos", systemImage: "paperplane") } }
-            } header: { Text("Mejorar la app") } footer: {
-                Text("Cada escaneo guarda un informe con lo que ha ido mal, sin fotos. «Grabar datos» añade lo que mide el sensor y fotos reducidas (hasta 120 MB), donde se ve lo que escaneas. «Guardar LiDAR» suma unos 0,25 MB por foto. Nada sale del iPhone si no lo compartes.")
-            }
-            Section("Precisión") {
                 NavigationLink("Comprobar el LiDAR con una cinta métrica") { Lazy { LiDARCheckView() } }
                     .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
-                NavigationLink("Prueba de velocidad") { Lazy { SpeedTestView() } }
-            }
-            Section("IA") {
-                AIDepthOptions()
-                NavigationLink("Claves y servidor de IA") { Lazy { AISettingsView() } }
-            }
+            } header: { Text("Medidas") } footer: { Text("Solo si necesitas medidas muy exactas.") }
             Section { NavigationLink("Acerca de y licencias") { Lazy { LicensesView() } } }
+            Section {
+                NavigationLink { Lazy { LaboratoryView() } } label: { Label("Laboratorio", systemImage: "testtube.2") }
+            } footer: { Text("Ajustes técnicos y pruebas. No hace falta tocar nada: todo lo que mejora la calidad ya está puesto.") }
         }
         .navigationTitle("Ajustes")
         .task { reports = await Task.detached { ScanReport.bundle() }.value }
@@ -166,7 +154,7 @@ final class ScanSettings {
     var improveWithAI: Bool {
         didSet { UserDefaults.standard.set(improveWithAI, forKey: "improveWithAI") }
     }
-    /// Ofrecer «Máxima calidad», con Depth Anything 3 (experimental).
+    /// Ofrecer «Rehacer con la IA multivista», con Depth Anything 3 (experimental).
     var multiview: Bool {
         didSet { UserDefaults.standard.set(multiview, forKey: "multiview") }
     }
@@ -174,7 +162,7 @@ final class ScanSettings {
     var multiviewBase: Bool {
         didSet { UserDefaults.standard.set(multiviewBase, forKey: "multiviewBase") }
     }
-    /// Ofrecer «Rehacer con fotogrametría propia» en el resultado (experimental).
+    /// Rehacer la forma comparando las fotos al terminar un escaneo.
     var denseEngine: Bool {
         didSet { UserDefaults.standard.set(denseEngine, forKey: "denseEngine") }
     }
@@ -182,9 +170,13 @@ final class ScanSettings {
     var splitSides: Bool {
         didSet { UserDefaults.standard.set(splitSides, forKey: "splitSides") }
     }
-    /// Ofrecer «Reconocer objetos y corregirlos» al terminar (experimental).
+    /// Reconocer objetos y corregirlos al terminar un escaneo.
     var fixElements: Bool {
         didSet { UserDefaults.standard.set(fixElements, forKey: "fixElements") }
+    }
+    /// Fotogramas, bloques y memoria mientras se escanea.
+    var showTechnical: Bool {
+        didSet { UserDefaults.standard.set(showTechnical, forKey: "showTechnical") }
     }
     /// La última vez, la app se cerró con la IA en marcha.
     var aiCrashed: Bool {
@@ -207,7 +199,27 @@ final class ScanSettings {
     var aiOffset: Double {
         didSet { UserDefaults.standard.set(aiOffset, forKey: "aiOffset") }
     }
+
+    /// Subirlo cuando cambien los valores de fábrica de la calidad: los guardados por versiones anteriores se olvidan una sola vez.
+    private static let version = 1
+    private static let qualityKeys = ["quality", "refinePoses", "lightModels", "aiModel", "multiview", "multiviewBase", "denseEngine", "fixElements", "improveWithAI", "splitSides", "aiDepth"]
+    private static func forgetOldQuality() {
+        let d = UserDefaults.standard
+        guard d.integer(forKey: "settingsVersion") < version else { return }
+        qualityKeys.forEach { d.removeObject(forKey: $0) }
+        d.set(version, forKey: "settingsVersion")
+    }
+
+    /// Los mismos valores que en `init`.
+    func restoreDefaults() {
+        (quality, aiModel) = (.standard, .automatic)
+        (refinePoses, lightModels, multiview, denseEngine, fixElements, improveWithAI) = (true, true, true, true, true, true)
+        (multiviewBase, splitSides, aiDepth, showTechnical, saveTrainingData) = (false, false, false, false, false)
+    }
+
     private init() {
+        ScanSettings.forgetOldQuality()
+        showTechnical = UserDefaults.standard.bool(forKey: "showTechnical")
         lidarOffset = UserDefaults.standard.double(forKey: "lidarOffset")
         // Por defecto, sí: al empezar se funde solo LiDAR, y sin alinear la red dejaría una segunda capa desplazada.
         aiFollowsLidar = UserDefaults.standard.object(forKey: "aiFollowsLidar") as? Bool ?? (UserDefaults.standard.double(forKey: "aiOffset") == 0)

@@ -48,7 +48,7 @@ import simd
         (progress, note, found) = (nil, message, list)
         // Medido con cinco monitores reales: desde lejos el LiDAR falla sobre la pantalla y ni reconociéndola sale plana.
         if !message.isEmpty, !ScanFolder(url: folder).isObject, list.contains(where: { $0.name == "Pantalla" || $0.name == "Portátil" }) {
-            note += " Para que una pantalla salga plana, escanéala aparte en modo Objeto, a menos de 1,5 m."
+            note += " Para que una pantalla salga plana, escanéala aparte con «Escanear un objeto», a menos de 1,5 m."
         }
         return fixed
     }
