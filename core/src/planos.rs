@@ -734,6 +734,44 @@ fn detectar_ondas(c: &Contexto, planos: &mut Vec<Plano>, zona: &mut [u32]) {
     }
 }
 
+/// Plano robusto de unos vértices elegidos por otro (p. ej. los de una pantalla reconocida en las fotos).
+#[allow(dead_code)]
+pub(crate) struct Ajuste {
+    /// `rms`: de los vértices de `dentro`.
+    pub plano: Plano,
+    /// Los que caen a menos de la tolerancia.
+    pub dentro: Vec<u32>,
+    /// La forma es curva de verdad, no un plano con ruido: no aplanar.
+    pub curvo: bool,
+}
+
+/// Uno por grupo de vértices con su tolerancia (m). `None` si no hay al menos 12 vértices que compartan un plano.
+#[allow(dead_code)] // lo usa elementos.rs, en otra rama
+pub(crate) fn ajustar(mesh: &Mesh, grupos: &[(&[u32], f32)]) -> Vec<Option<Ajuste>> {
+    let pos: Vec<Vec3> = mesh.positions.iter().map(|p| Vec3::from(*p)).collect();
+    let c = contexto(mesh, &pos, ParamsPlanos::default());
+    grupos.par_iter().map(|(vert, tol)| {
+        // De la tolerancia triple a la pedida, reajustando con lo que queda dentro. Se parte de la normal media.
+        let hacia = vert.iter().map(|&i| c.nor[i as usize] * c.area[i as usize]).sum::<Vec3>().try_normalize()?;
+        let mut dentro: Vec<u32> = vert.iter().copied().filter(|&i| c.nor[i as usize].dot(hacia) > 0.3).collect();
+        let mut plano = None;
+        for k in [3.0f32, 2.0, 1.5, 1.0, 1.0, 1.0] {
+            if dentro.len() < 12 {
+                return None;
+            }
+            let mut mom = Momentos::new(pos[dentro[0] as usize]);
+            dentro.iter().for_each(|&i| mom.mas(pos[i as usize], c.area[i as usize]));
+            let p = mom.plano(hacia).0;
+            dentro = vert.iter().copied().filter(|&i| p.dist(pos[i as usize]).abs() < k * tol && c.nor[i as usize].dot(p.normal) > 0.3).collect();
+            plano = Some(p);
+        }
+        let plano = plano.filter(|_| dentro.len() >= 12)?;
+        let (gira, ritmo) = giro(&c, &dentro, &plano);
+        let curvo = curvatura(&c, &dentro, &plano) > MAX_CURVA || gira > MAX_GIRO * c.angulo && ritmo > 0.35;
+        Some(Ajuste { plano, dentro, curvo })
+    }).collect()
+}
+
 /// Lado menor del rectángulo que mejor encierra la zona (sin contar el 2 % de cada extremo) y qué parte de él está llena.
 fn rectangulo(c: &Contexto, vert: &[u32], pl: &Plano) -> (f32, f32) {
     let (u, v) = pl.normal.any_orthonormal_pair();
@@ -829,4 +867,38 @@ pub(crate) unsafe fn leer(m: *const crate::ffi::EscMesh) -> Option<Mesh> {
 
 pub(crate) fn entregar(m: &Mesh) -> *mut crate::ffi::EscMesh {
     unsafe { crate::ffi::esc_mesh_new(m.positions.as_ptr().cast(), m.colors.as_ptr().cast(), m.vertex_count() as u32, m.indices.as_ptr(), m.triangle_count() as u32) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rejilla de 32×20 cm a 5 mm con ondas de 8 mm, como un cristal con brillo; `radio`: curvada además.
+    fn pantalla(radio: Option<f32>) -> Mesh {
+        let (nx, ny) = (65u32, 41u32);
+        let mut m = Mesh::default();
+        for i in 0..nx * ny {
+            let (x, y) = ((i % nx) as f32 * 0.005 - 0.16, (i / nx) as f32 * 0.005 - 0.1);
+            let onda = 0.005 * ((x * 75.0).sin() * (y * 95.0).cos() + 0.6 * (x * 60.0 + y * 40.0).sin());
+            m.positions.push([x, y, onda * 0.8 + radio.map_or(0.0, |r| r - (r * r - x * x).sqrt())]);
+            m.colors.push([90; 3]);
+        }
+        for i in (0..nx * (ny - 1)).filter(|i| i % nx != nx - 1) {
+            m.indices.extend([i, i + 1, i + nx, i + 1, i + nx + 1, i + nx]);
+        }
+        m.recompute_normals();
+        m
+    }
+
+    #[test]
+    fn ajusta_un_grupo_y_reconoce_lo_curvo() {
+        for (radio, curvo) in [(None, false), (Some(0.4), true)] {
+            let m = pantalla(radio);
+            let todos: Vec<u32> = (0..m.positions.len() as u32).collect();
+            let r = ajustar(&m, &[(&todos, 0.014), (&todos[..5], 0.014)]);
+            let a = r[0].as_ref().unwrap();
+            assert_eq!(a.curvo, curvo);
+            assert!(a.plano.normal.z.abs() > 0.998 && r[1].is_none());
+        }
+    }
 }
