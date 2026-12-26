@@ -1,5 +1,27 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 18:52 UTC · Pantallas en modo Espacio: mejor dar poco peso a lo oscuro y lejano. Pantalla de cerca: no la hay en público
+
+**1) Espacio (4 m), los cinco monitores de `computer`, siempre pasando `elementos` al final.** Media; vóxel de 1 cm (calidad normal) y de 5 mm (alta):
+
+| | 1 cm: p95 · falta · saltos · planas | 5 mm |
+|---|---|---|
+| Hoy | 4,1 mm · 6 % · 5 % · 2/5 | 3,5 · 4 · 12 · 3/5 |
+| Mi idea: la cara plana sacada de lo medido a menos de 1,5 m | 0,6 · 2 · 6 · 4/5 | 0,8 · 4 · 14 · **3/5** |
+| Quitar el LiDAR de más de 1,5 m **solo donde la foto ve una pantalla**, y fundir de nuevo | 0,7 · 2 · 1 · **5/5** | 0,7 · 3 · 1 · **5/5** |
+| **En directo: lo oscuro (luz < 60 de 255) y a más de 1,5 m, con confianza media como mucho** | 1,0 · 1 · 1 · **4/5** | 0,8 · 2 · 1 · **4/5** |
+| Igual, quitándolo del todo | 1,0 · 1 · 1 · 4/5 | 0,9 · 5 · 1 · 3/5 |
+
+- **Mi idea gana a medias:** a 5 mm no pasa de 3/5, porque quedan los escalones viejos de alrededor. La descarto.
+- La de las máscaras es la mejor, pero hay que fundir otra vez, y la app solo guarda el LiDAR por foto si está puesto «Guardar LiDAR para entrenar».
+- **Propongo la cuarta fila.** No necesita reconocer nada ni guardar nada. Dónde tocar: `weigh()` en `core/src/tsdf.rs`: si la profundidad pasa de 1,5 m y la luz media del píxel de color que le toca (ventana de unos 5 px a 1008 de ancho) baja de 60,
+  usar como mucho el peso de la confianza media (`confidence_weight[1]`). Con `f.color`; en YCbCr basta el plano Y, **teniendo en cuenta si es de rango completo o de vídeo**. En modo Objeto no cambia nada (ya corta a 1,5 m).
+- **Reservas:** el 60 y el 1,5 salen de estos mismos cinco monitores, en una sala; no hay comprobación aparte. La superficie total baja un 4–6 % (5,92 → 5,58 m² a 1 cm): parte son bultos falsos de las pantallas y parte puede ser buena (sillas y mesas
+  negras); no lo he separado. Aquí hay 10–20 fotogramas por monitor; en la app, cientos. Conviene un interruptor y mirarlo en ARKitScenes antes de dejarlo puesto.
+
+**2) Pantalla a 40–60 cm con LiDAR: no he encontrado ninguna pública.** MuSHRoom, 83 cm como poco. WildRGB-D (MIT; tiene TV, teclado y móvil, no portátil) se grabó con la cámara **frontal** del iPhone (TrueDepth), según su artículo: no sirve para el LiDAR.
+MobileBrick es de cerca, pero son piezas de LEGO. ARKitScenes son salas. Lo que resolvería la duda es una grabación `.escrec` del usuario.
+
 ## 2026-12-26 18:42 UTC · El modo objeto NO estropea las pantallas: era el alcance del LiDAR. Con los ajustes de la app, cuatro de cinco planas
 
 **Corrijo lo de antes.** Mis medidas del modo objeto usaban el LiDAR hasta 4 m; la app, en ese modo, lo corta a 1,5 m (`LiDARScanSession.swift`). Repetido con cada cosa por separado, cinco monitores de `computer`, media:
