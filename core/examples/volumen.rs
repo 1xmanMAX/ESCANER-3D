@@ -143,6 +143,9 @@ fn main() {
         ppm(&sal.join(format!("v{i:03}.ppm")), x.w, x.h, v.dibuja(&x, b1 * vox).into_iter());
         ppm(&sal.join(format!("f{i:03}.ppm")), x.w, x.h, x.rgb.iter().copied());
         for (n, m) in &tex { ppm(&sal.join(format!("{n}{i:03}.ppm")), x.w, x.h, comun::vista(m, x.cam_to_world, x.k, x.w, x.h).into_iter().map(|c| c as f32 / 255.0)) }
+        // Fotos reales: la máscara del objeto viene hecha.
+        let mascara = caso.join("z").join(Path::new(&todas[i].name).with_extension("pgm"));
+        if mascara.exists() { std::fs::copy(mascara, sal.join(format!("z{i:03}.pgm"))).unwrap(); continue }
         // Píxeles cuya superficie verdadera está en la zona.
         let (z, w, h) = lee_npy(&caso.join("verdad").join(Path::new(&todas[i].name).with_extension("npy"))).unwrap();
         let mut o = format!("P5\n{} {}\n255\n", x.w, x.h).into_bytes();
