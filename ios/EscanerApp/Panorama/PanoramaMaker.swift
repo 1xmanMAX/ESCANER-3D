@@ -145,7 +145,8 @@ enum Relief {
         }
         guard code == 0 else { return code == 1 ? "" : String(cString: error) }
         if let first = Tour.load(folder)?.paradas.first { thumbnail(out.appending(path: first.archivo + ".jpg"), folder, middle: true) }
-        ScanReport.note(folder, "Recorrido: \(info.paradas) puntos, \(Int(info.visto * 100)) % visto en fotos")
+        let summary = "Recorrido: \(info.paradas) puntos, \(Int(info.visto * 100)) % visto en fotos"
+        Task { @MainActor in ScanReport.note(folder, summary) }
         return nil
     }
 
