@@ -37,8 +37,8 @@ enum ScanMode: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .quick: "Graba 12 segundos, aunque sea solo de frente, y se genera una escena con calidad de foto."
-        case .lidar: "El más rápido y ligero, y funciona a oscuras. Forma y medidas, con color aproximado."
-        case .photo: "El que más detalle da en objetos con dibujo o relieve. También con fotos o vídeos que ya tengas."
+        case .lidar: "El más rápido y ligero. Forma y medidas, con color aproximado y sin guardar fotos."
+        case .photo: "Para objetos con dibujo o relieve, sin usar el LiDAR. También con fotos o vídeos que ya tengas."
         case .hybrid: "El más completo: medidas del LiDAR y detalle de las fotos. Vale también para lo liso, como mesas y pantallas."
         case .guided: "Object Capture: te guía alrededor de un objeto pequeño."
         case .room: "RoomPlan: paredes, puertas, ventanas y muebles con medidas."

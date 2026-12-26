@@ -6,7 +6,7 @@
 - **Solo fotos, nuevo de principio a fin:** la app dispara sola a resolución completa mientras rodeas el objeto y enseña qué lados faltan. La forma la saca la
   fotogrametría de Apple; las medidas, el movimiento del iPhone; y el color, las fotos sin reducir. También con fotos o un vídeo que ya tengas (sin medidas).
   Luego se puede medir, recortar, afinar o crear una escena, como en los demás. Sin comparar con cifras: Apple no deja ejecutarla en nuestros equipos de prueba.
-- **Solo LiDAR** ya no guarda fotos: rápido, ligero y a oscuras.
+- **Solo LiDAR** ya no guarda fotos: más rápido y ligero, con color aproximado.
 
 ## 0.9.8 (sin publicar)
 
