@@ -89,8 +89,16 @@ pub unsafe extern "C" fn esc_scanner_reset(s: *mut EscScanner) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn esc_scanner_integrate(s: *mut EscScanner, f: *const EscDepthFrame) -> i64 {
     let (Some(s), Some(f)) = (unsafe { s.as_mut() }, unsafe { f.as_ref() }) else { return -1 };
+    unsafe { depth_frame(f) }.map_or(-1, |f| s.volume.integrate(&f) as i64)
+}
+
+/// El fotograma que describe `f`, sin copiar nada. `None` si no es válido.
+///
+/// # Safety
+/// Como en `esc_scanner_integrate`; los punteros tienen que valer mientras se use.
+pub(crate) unsafe fn depth_frame(f: &EscDepthFrame) -> Option<DepthFrame<'_>> {
     if f.depth.is_null() || f.width == 0 || f.height == 0 || (f.depth_stride as usize) < f.width as usize * 4 {
-        return -1;
+        return None;
     }
     let (w, h) = (f.width as usize, f.height as usize);
     let stride = f.depth_stride as usize / 4;
@@ -120,7 +128,7 @@ pub unsafe extern "C" fn esc_scanner_integrate(s: *mut EscScanner, f: *const Esc
         }),
         _ => None,
     };
-    let frame = DepthFrame {
+    Some(DepthFrame {
         depth,
         width: w,
         height: h,
@@ -130,8 +138,7 @@ pub unsafe extern "C" fn esc_scanner_integrate(s: *mut EscScanner, f: *const Esc
         intrinsics: f.intrinsics,
         cam_to_world: Mat4::from_cols_array(&f.cam_to_world),
         color,
-    };
-    s.volume.integrate(&frame) as i64
+    })
 }
 
 /// # Safety

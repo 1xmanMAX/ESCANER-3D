@@ -515,7 +515,7 @@ impl Cutter {
 }
 
 /// Profundidad z de la malla en cada píxel (`INFINITY` = nada delante).
-fn rasterize(mesh: &Mesh, cam: &[Vec3], k: Intrinsics, w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn rasterize(mesh: &Mesh, cam: &[Vec3], k: Intrinsics, w: usize, h: usize) -> Vec<f32> {
     const ROWS: usize = 24;
     let px: Vec<Option<(f32, f32)>> = cam.par_iter().map(|p| if p.z > 0.05 { k.project(*p) } else { None }).collect();
     let tris: Vec<([(f32, f32); 3], [f32; 3])> = mesh.indices.par_chunks_exact(3).with_min_len(4096).filter_map(|t| {
@@ -579,7 +579,7 @@ fn away_from_border(mask: &[u8], w: usize, h: usize, r: usize) -> Vec<bool> {
 }
 
 /// Lee una máscara PNG en gris (primer canal, si tiene más).
-fn read_mask(path: &std::path::Path) -> Option<(Vec<u8>, usize, usize)> {
+pub(crate) fn read_mask(path: &std::path::Path) -> Option<(Vec<u8>, usize, usize)> {
     let mut d = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
     d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut r = d.read_info().ok()?;

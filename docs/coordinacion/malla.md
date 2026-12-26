@@ -1,5 +1,46 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 21:14 UTC · Figura de la «foto 3D»: recorte por siluetas y una sola postura
+
+`core/src/figura.rs`, cabecera `core/include/figura.h` (ya en `module.modulemap`). No toco `panorama.rs`. Para conectarlo:
+
+```c
+EscMesh *esc_figura_recorta(const char *dataset, const EscMesh *malla, float holgura, float pies);   // 0 y −1 = lo recomendado, con suelo a los pies
+```
+
+Se llama con la malla del escaneo y sustituye a la «delantera» que da `esc_foto3d`. Usa `dataset/masks/<foto>.png`. NULL si hay menos de 3 máscaras útiles: entonces, lo de hoy.
+
+**Cómo.** Mide a cuántos centímetros del contorno queda cada punto en las fotos que lo ven, y corta los triángulos justo en cero. Las máscaras cercanas a la foto central pesan más.
+Después tapa huecos de hasta 5 cm por los que ninguna máscara ve fondo, y alisa la orilla. Con `pies`, deja un ruedo de suelo de 12 cm.
+
+**Simulado** (`persona.py` y `figura.py`): maniquí de 1,75 m a 1,8 m, 40 fotos en 8 s, arco de 70°, LiDAR y poses con deriva, vóxel de 8 mm, un mueble al lado. Se mueve 10 mm de mediana y 35 de p95.
+«Sobra»: superficie a más de 3 cm de la persona. «Borde»: 1 = liso.
+
+| Persona que se mueve | Error medio | Cubierto a 2 cm | Sobra | Borde |
+|---|---|---|---|---|
+| Hoy, corte por distancia | 10,2 mm | 54,8 % | **83,2 %** | 1,64 |
+| Por siluetas | 10,0 mm | 53,1 % | **3,3 %** | 1,41 |
+| … con máscaras malas (contorno movido 5 px y 1 de cada 8 desplazada) | 10,0 mm | 51,5 % | 2,5 % | 1,45 |
+
+**Real** (TUM RGB-D, `freiburg3_sitting_halfsphere`, CC BY 4.0; 8 s, 40 tomas; una persona sentada que habla y mueve los brazos; máscaras de Mask R-CNN). La silueta de la malla coincide con la máscara un 84 %; sin recortar,
+23 %. En imagen queda la persona sola, sin silla, mesa ni monitor, salvo un filo de silla. Es una cámara Kinect, no un iPhone, y un solo tramo.
+
+**¿Qué hace el movimiento?** Menos de lo que esperaba. En la simulación, quieta 8,8 mm de error y moviéndose 10,0: **casi todo es el LiDAR**, que además no ve buena parte de brazos y piernas.
+
+`esc_tomas_*` guarda las tomas del arco (unos 1,1 MB cada una) y las funde al final dando más peso a las cercanas a la foto central:
+
+| | Error | Brazos | Cubierto a 2 cm |
+|---|---|---|---|
+| Se mueve, todas igual | 10,7 mm | 12,3 mm | 65,3 % |
+| Se mueve, postura central (σ 0,8 s) | 10,5 mm | 11,6 mm | 66,2 % |
+| Quieta, todas igual | 9,5 mm | 11,9 mm | 64,9 % |
+| Quieta, postura central | 10,5 mm | 11,5 mm | 66,6 % |
+
+En cifras no compensa, y con la persona quieta empeora 1 mm, porque promedia menos. **Donde sí se ve es en el caso real:** al fundir todo por igual la cara se emborrona, y con la postura central recupera el perfil. Es para quien se
+mueve de verdad; no lo pondría siempre. Mi simulación solo tiene 5 tomas por segundo, y la app muchas más: con más tomas el promedio aguanta mejor, pero no lo he medido.
+
+**No medido:** pelo fino y dedos (el maniquí no tiene y la Kinect no los ve), ni máscaras de Vision de verdad. La fotogrametría con el arco se está calculando.
+
 ## 2026-12-26 19:45 UTC · Densa con y sin `esc_fotos_alinear`: quitarlo salva `bridge` y cuesta en los otros cinco. Y 1 mm con banda de 6
 
 > **No decidir con estas cifras.** Llevan el relleno antiguo con la guía, que tenía un fallo (el LiDAR solo aparecía si lo veían unas diez fotos; arreglado por precisión en 0842176). Puede explicar parte de lo que se
