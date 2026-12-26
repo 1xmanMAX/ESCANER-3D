@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.12.0 (sin publicar)
+
+- **«Máxima calidad» (experimental): Depth Anything 3 en el iPhone.** Una red mira las fotos en grupos de 8 y rehace la forma entera; las medidas las pone el
+  LiDAR. En el escritorio simulado, de 3,20 mm (LiDAR) a 1,44 con la red mediana y afinado, medido con los pasos de la app, y a 1,10 con la grande, medido
+  por piezas. Ejecutada en un Mac: unos 0,5 GB de pico. Sin tiempos en un iPhone. La app pasa de 200 a unos 800 MB.
+
 ## 0.11.0 (sin publicar)
 
 - **Fotogrametría propia a alta resolución (experimental):** botón «Rehacer con fotogrametría propia» en LiDAR + fotos y en Solo fotos. Compara las fotos entre sí

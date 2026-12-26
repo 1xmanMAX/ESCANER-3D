@@ -53,6 +53,7 @@ jobs:
           test -d Payload/Escaner3D.app/PromptDA_Objetos_756x1008.mlmodelc
           test -d Payload/Escaner3D.app/MobileSAM_PuntoCaja.mlmodelc
           test -d Payload/Escaner3D.app/Elementos.mlmodelc
+          for m in DA3-LARGE DA3-BASE; do for t in Fotos Vistas8 Cabeza; do test -d Payload/Escaner3D.app/${m}_${t}_8b.mlmodelc; done; done
           zip -qry Escaner3D.ipa Payload
           ls -la Escaner3D.ipa
       - uses: actions/upload-artifact@v4

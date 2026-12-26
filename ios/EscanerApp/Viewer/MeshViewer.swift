@@ -210,6 +210,12 @@ struct MeshResultView: View {
             }
             let ai = ScanSettings.shared.improveWithAI && ScanFolder(url: result.folder).isObject && DepthEnhancer.kind(voxelSize: 0.005) != nil
             let objects = ScanSettings.shared.fixElements && ElementCorrector.modelURL != nil
+            if ScanSettings.shared.multiview, MultiviewNetwork.best() != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { improve([.multiview]) } label: { HStack { Label("Máxima calidad", systemImage: "sparkles.rectangle.stack"); Badge("Experimental") } }
+                    Text("La IA mira las fotos en grupos y rehace la forma. Lo que mejor resultado da en las simulaciones. Tarda minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if ai, objects {
                 VStack(alignment: .leading, spacing: 4) {
                     Button { improve([.ai, .elements]) } label: { HStack { Label("Mejorar todo", systemImage: "wand.and.stars"); Badge("Experimental") } }
@@ -238,7 +244,7 @@ struct MeshResultView: View {
         if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
     }
 
-    private enum Step { case photos, ai, dense, elements }
+    private enum Step { case multiview, photos, ai, dense, elements }
 
     /// Los pasos en orden, cada uno sobre lo que deja el anterior. Si uno no puede, se sigue con lo que haya; si se cancela, se para.
     private func improve(_ steps: [Step]) {
@@ -254,9 +260,9 @@ struct MeshResultView: View {
                     let list = elements.found.map { "\($0.name): \($0.text)" }.joined(separator: "; ")
                     ScanReport.note(result.folder, "Reconocer objetos: \(note.isEmpty ? "cancelado" : note) \(list)")
                 } else {
-                    better = await refiner.refine(current, folder: result.folder, engine: s == .ai ? .network : s == .dense ? .dense : .photos)
+                    better = await refiner.refine(current, folder: result.folder, engine: s == .multiview ? .multiview : s == .ai ? .network : s == .dense ? .dense : .photos)
                     note = refiner.note
-                    ScanReport.note(result.folder, "\(s == .ai ? "Medir con IA y fotos" : s == .dense ? "Fotogrametría propia" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
+                    ScanReport.note(result.folder, "\(s == .multiview ? "Máxima calidad" : s == .ai ? "Medir con IA y fotos" : s == .dense ? "Fotogrametría propia" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
                 }
                 if let better { (current, fixed) = (better, s == .elements) }
                 if note.isEmpty { break }

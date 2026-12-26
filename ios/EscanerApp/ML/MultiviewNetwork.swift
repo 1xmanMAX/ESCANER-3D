@@ -1,5 +1,6 @@
 import CoreImage
 import CoreML
+import EscanerCore
 import Foundation
 import os
 
@@ -22,11 +23,21 @@ final class MultiviewNetwork {
         return Size.allCases.first { $0.isAvailable && ($0 == .base || free > 3_500_000_000) }
     }
 
+    let size: Size
     private let photos, views, head: MLModel
     private let ci = CIContext(options: [.cacheIntermediates: false])
     private var buffer: CVPixelBuffer?
     /// Vectores de cada foto, por su número.
     private var known: [UInt32: MLMultiArray] = [:]
+
+    /// La elegida en los ajustes si cabe; si no, la mayor que quepa. Bloqueante.
+    static func load() -> MultiviewNetwork? {
+        guard let size = ScanSettings.shared.multiviewBase && Size.base.isAvailable ? .base : best() else { return nil }
+        Diagnostics.aiRunning(true)
+        defer { Diagnostics.aiRunning(false) }
+        Diagnostics.note("cargando \(size.rawValue)")
+        return MultiviewNetwork(size) ?? (size == .large ? MultiviewNetwork(.base) : nil)
+    }
 
     /// Bloqueante: la primera vez Core ML los prepara para el chip.
     init?(_ size: Size) {
@@ -35,8 +46,41 @@ final class MultiviewNetwork {
         guard let a = size.url("Fotos"), let b = size.url("Vistas8"), let c = size.url("Cabeza"),
               let photos = try? MLModel(contentsOf: a, configuration: config), let views = try? MLModel(contentsOf: b, configuration: config),
               let head = try? MLModel(contentsOf: c, configuration: config) else { return nil }
-        (self.photos, self.views, self.head) = (photos, views, head)
+        (self.size, self.photos, self.views, self.head) = (size, photos, views, head)
         CVPixelBufferCreate(nil, Self.width, Self.height, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &buffer)
+    }
+
+    private final class Run {
+        let network: MultiviewNetwork
+        let progress: (Double) -> Bool
+        init(_ n: MultiviewNetwork, _ p: @escaping (Double) -> Bool) { (network, progress) = (n, p) }
+    }
+
+    /// Malla nueva desde las fotos de `dataset`, con las poses ya alineadas. `guide`: malla del escaneo, para las medidas; nil = solo fotos. Bloqueante.
+    /// Sin malla: el mensaje dice por qué, o va vacío si se ha cancelado.
+    func reconstruct(dataset: String, guide: ScanMesh?, progress: @escaping (Double) -> Bool) -> (ScanMesh?, String) {
+        Diagnostics.aiRunning(true)
+        defer {
+            Diagnostics.aiRunning(false)
+            known = [:]
+        }
+        let run = Run(self, progress)
+        var out: OpaquePointer?, info = EscMvInforme(), error = [CChar](repeating: 0, count: 512)
+        let code = withExtendedLifetime((run, guide)) {
+            dataset.withCString {
+                esc_multivista($0, guide?.handle, 0, UInt32(Self.window), { files, ids, n, poses, depth, confidence, cameras, user in
+                    let r = Unmanaged<Run>.fromOpaque(user!).takeUnretainedValue()
+                    guard let files, let ids, let poses, let depth, let confidence, let cameras else { return 0 }
+                    let urls = (0..<Int(n)).compactMap { files[$0].map { URL(fileURLWithPath: String(cString: $0)) } }
+                    return r.network.run(urls, ids: Array(UnsafeBufferPointer(start: ids, count: Int(n))), poses: poses, depth: depth, confidence: confidence, cameras: cameras) ? 1 : 0
+                }, { v, user in Unmanaged<Run>.fromOpaque(user!).takeUnretainedValue().progress(Double(v)) ? 1 : 0 },
+                Unmanaged.passUnretained(run).toOpaque(), &out, &info, &error, error.count)
+            }
+        }
+        if code == 1 { return (nil, "") }
+        guard code == 0, let out else { return (nil, "No se ha podido: \(String(cString: error))") }
+        let agree = String(format: "%.1f → %.1f mm por metro", info.desacuerdo_antes * 1000, info.desacuerdo_despues * 1000)
+        return (ScanMesh(handle: out), "IA \(size == .large ? "grande" : "mediana"): \(info.fotos) fotos en \(info.ventanas) grupos, desacuerdo \(agree),")
     }
 
     /// Un grupo. `poses`: 8×9. Salidas seguidas, foto a foto: 8×378×504 y `cameras` 8×9.

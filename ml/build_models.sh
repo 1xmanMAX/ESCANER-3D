@@ -35,3 +35,15 @@ python "$ROOT/ml/mobilesam/convert_coreml.py" --repo "$WORK/MobileSAM" --ckpt "$
 pip install -q "rfdetr==1.5.2" "torch==2.7.1" "torchvision==0.22.1" "coremltools==9.0" pillow --extra-index-url https://download.pytorch.org/whl/cpu
 # Descarga los pesos en la carpeta actual.
 (cd "$WORK" && python "$ROOT/ml/elementos/convert_coreml.py" --out "$ROOT/ios/Models/Elementos.mlpackage")
+
+# Depth Anything 3: mira varias fotos a la vez. LARGE-1.1 es CC BY-NC 4.0 (uso personal, no comercial); BASE, Apache-2.0. DA3="" para no incluirlas.
+python3 -m venv "$WORK/venv-da3"
+. "$WORK/venv-da3/bin/activate"
+pip install -q "torch==2.7.0" "torchvision==0.22.0" "coremltools==9.0" "numpy<2.4" safetensors einops omegaconf addict scipy pillow huggingface_hub opencv-python-headless imageio --extra-index-url https://download.pytorch.org/whl/cpu
+[ -d "$WORK/Depth-Anything-3" ] || git clone -q --depth 1 https://github.com/ByteDance-Seed/Depth-Anything-3 "$WORK/Depth-Anything-3"
+for v in ${DA3-"DA3-LARGE-1.1:da3-large DA3-BASE:da3-base"}; do
+  P="$WORK/${v%%:*}"
+  for i in 1 2 3; do [ -s "$P/model.safetensors" ] || hf download "depth-anything/${v%%:*}" model.safetensors --local-dir "$P" || sleep 60; done
+  python "$ROOT/ml/da3/convert_coreml.py" --codigo "$WORK/Depth-Anything-3/src" --pesos "$P" --nombre "${v##*:}" --vistas 8 --bits 8 --out "$ROOT/ios/Models"
+  rm -f "$P/model.safetensors"
+done

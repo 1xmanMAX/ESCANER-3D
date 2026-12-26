@@ -4,13 +4,14 @@ import SwiftUI
 /// Mejoras que salen de artículos científicos o ideas nuestras y aún no están comprobadas en un iPhone. Al comprobarse pasan a ser
 /// parte de los métodos normales.
 enum Experiment: String, CaseIterable, Identifiable {
-    case dense, improve, elements, thinParts, liveAI, splatGuide
+    case multiview, dense, improve, elements, thinParts, liveAI, splatGuide
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .improve: "Volver a medir con IA y fotos"
         case .dense: "Fotogrametría propia"
+        case .multiview: "Máxima calidad con IA"
         case .elements: "Reconocer objetos y corregirlos"
         case .thinParts: "Piezas finas sin agujeros"
         case .liveAI: "Profundidad IA en directo"
@@ -21,6 +22,7 @@ enum Experiment: String, CaseIterable, Identifiable {
         switch self {
         case .improve: "wand.and.stars"
         case .dense: "camera.metering.matrix"
+        case .multiview: "sparkles.rectangle.stack"
         case .elements: "rectangle.3.group"
         case .thinParts: "square.on.square"
         case .liveAI: "brain"
@@ -31,6 +33,7 @@ enum Experiment: String, CaseIterable, Identifiable {
         switch self {
         case .improve: "Al terminar, la IA mide cada foto y solo se queda lo que coincide desde varios ángulos. Para piezas finas, cables y bordes."
         case .dense: "Compara todas las fotos entre sí a alta resolución, en la GPU del iPhone y sin ninguna IA. Funciona en LiDAR + fotos y en Solo fotos."
+        case .multiview: "Una red mira las fotos de 8 en 8, entiende la forma completa y la rehace entera. Las medidas las pone el LiDAR o el movimiento del iPhone."
         case .elements: "Sabe qué es una pantalla, un portátil, un libro o una taza, y corrige cada uno según la forma que suele tener. Si las medidas no lo apoyan, no toca nada."
         case .thinParts: "Al escanear, guarda por separado las dos caras de lo fino: la tapa de un portátil, un balde. Usa más batería."
         case .liveAI: "La IA mejora la profundidad mientras escaneas. En una prueba la app se cerró: si pasa, se apaga sola."
@@ -41,6 +44,7 @@ enum Experiment: String, CaseIterable, Identifiable {
         switch self {
         case .improve: "Simulado, tal como funciona en la app: un casco pasa de 2,4 a 1,5 mm de error, y un escritorio con portátil, de 3,7 a 2,6 mm. Sin probar en un iPhone."
         case .dense: "Simulado, en un escritorio y solo con fotos: 1,56 mm de error frente a 3,22 del LiDAR, y el 76 % de la superficie a menos de 2 mm. Probado en un Mac; sin probar en un iPhone."
+        case .multiview: "Simulado, en un escritorio con portátil: 3,20 mm de error con el LiDAR; 1,44 con la red mediana y afinado; 1,10 con la grande. Funciona en un Mac; el tiempo en tu iPhone está por ver."
         case .elements: "Simulado: junto con «Volver a medir», un escritorio pasa del 51 al 75 % de superficie con menos de 2 mm de error, y la pantalla del portátil queda plana y completa. Sin probar en un iPhone."
         case .thinParts: "Simulado: un balde pasa del 21 al 7 % de huecos. Combina bien con «Reconocer objetos», pero no con «Mejorar todo», que da mejor resultado sin esto. Actívalo antes de escanear."
         case .liveAI: "Mejora en simulaciones. Sin confirmar en tu iPhone."
@@ -51,6 +55,7 @@ enum Experiment: String, CaseIterable, Identifiable {
         switch self {
         case .improve: "PromptDA (2025), PatchMatch estéreo (2011) y consenso entre vistas"
         case .dense: "PatchMatch estéreo (2011) y sus versiones en GPU, con implementación propia"
+        case .multiview: "Depth Anything 3 (2025). La red grande es solo para uso no comercial"
         case .elements: "RF-DETR-Seg (2025), con reglas de forma propias"
         case .thinParts: "TSDF por direcciones (2019), con implementación propia"
         case .liveAI: "PromptDA (2025)"
@@ -124,7 +129,7 @@ struct MethodsView: View {
         }
     }
 
-    private func isOn(_ e: Experiment) -> Bool { switch e { case .dense: settings.denseEngine; case .improve: settings.improveWithAI; case .elements: settings.fixElements; case .thinParts: settings.splitSides; case .liveAI: settings.aiDepth; case .splatGuide: false } }
+    private func isOn(_ e: Experiment) -> Bool { switch e { case .multiview: settings.multiview; case .dense: settings.denseEngine; case .improve: settings.improveWithAI; case .elements: settings.fixElements; case .thinParts: settings.splitSides; case .liveAI: settings.aiDepth; case .splatGuide: false } }
 
     private func big(_ mode: ScanMode, _ badge: String?) -> some View {
         NavigationLink(value: mode) {
@@ -195,6 +200,9 @@ struct ExperimentView: View {
             }
             Section {
                 switch experiment {
+                case .multiview:
+                    Toggle("Ofrecerlo al terminar", isOn: $settings.multiview)
+                    Toggle("Usar la red mediana (más rápida)", isOn: $settings.multiviewBase)
                 case .dense:
                     Toggle("Ofrecerlo al terminar", isOn: $settings.denseEngine)
                 case .improve:
@@ -208,7 +216,7 @@ struct ExperimentView: View {
                 case .splatGuide:
                     Text("Se activa al crear la escena, en «Guiar la geometría con el LiDAR».").font(.callout)
                 }
-            } footer: { if [.dense, .improve, .elements].contains(experiment) { Text("Aparece como botón en el resultado. Tarda minutos y se puede deshacer.") } }
+            } footer: { if [.multiview, .dense, .improve, .elements].contains(experiment) { Text("Aparece como botón en el resultado. Tarda minutos y se puede deshacer.") } }
         }
         .navigationTitle(experiment.title)
         .navigationBarTitleDisplayMode(.inline)
