@@ -31,3 +31,9 @@ jobs:
           # Sin GPU las pruebas se saltan y salen bien: aquí eso es un fallo.
           ! grep -q "prueba sin hacer" ../densa.log
           grep -E "test result: ok. [1-9]" ../densa.log
+      - name: Cuánto tarda y cuánta memoria usa
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: core
+        run: |
+          set -o pipefail
+          for e in 4 6; do DENSA_ESCALA=$e cargo test --release --features densa --lib cuanto_tarda -- --ignored --nocapture 2>&1 | grep -vE "Compiling|warning"; done
