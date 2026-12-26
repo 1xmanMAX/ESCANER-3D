@@ -1,5 +1,25 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-26 20:22 UTC · Corrimiento de la verdad proyectada: en bridge es la focal; en los demás no hay una causa común
+
+`corrimiento.py`: por foto, semejanza entre el contorno de la máscara y el real (`contorno.py`). «Focal»: cuánto se aleja el objeto del centro de la imagen según su distancia a él. «Escala»: separada de un inflado
+igual en todo el borde, que puede ser de mi contorno. «Tamaño»: el de la malla de densa frente a la verdad 3D; no usa máscaras.
+
+| | Escala en la foto | Focal | Inflado | Tamaño de densa |
+|---|---|---|---|---|
+| **bridge** | **−1,31 ± 0,09 %** | **−1,50 ± 0,39 %** | 1,2 px | **−1,12 %** |
+| audi | +1,33 ± 0,14 | −0,38 ± 0,18 | 2,5 | +0,58 |
+| camera | +1,62 ± 0,50 | +0,09 ± 0,27 | 1,0 | −0,47 |
+| jeep | +1,06 ± 0,35 | +0,46 ± 0,25 | 1,3 | −0,24 |
+| motorcycle | +0,50 ± 0,19 | +0,41 ± 0,27 | 0,1 | +0,26 |
+| cabin | +0,36 ± 0,09 | −0,27 ± 0,47 | 0,0 | +1,13 |
+
+- **bridge:** todo encoge hacia el centro de la imagen, y en la misma proporción. Es lo que hace una focal de los datos un 1,3–1,5 % larga, y daría una malla pequeña en esa medida, como la que sale.
+- **audi, camera y jeep:** el objeto se ve mayor de lo que dice la verdad, pero sin alejarse del centro: no es la focal. Puede ser la distancia de las poses, el tamaño del modelo o mi contorno. El tamaño de densa no lo acompaña.
+- **cabin:** la malla sale un 1,13 % grande y la foto no lo explica con la focal; su margen (± 0,47) no descarta un error pequeño.
+- **Corrección:** dije que en camera la máscara casa. Casa mejor a la vista, pero también tiene desvío: 4,7 px de mediana frente a mi contorno.
+- Los contornos de color fallan en lo negro sobre la alfombra (camera, motorcycle, jeep). Los de audi, bridge y cabin son los más limpios. Sin probar: repetir bridge con la focal corregida.
+
 ## 2026-12-26 20:16 UTC · Hinchazón junto a los cantos: existe, es pequeña y quitarla apenas baja el error. El shader no se toca
 
 **Medida con contornos fiables** (`contorno.py`: la máscara corregida con el color de cada foto y mirada encima; camera, con la suya). Profundidad contrastada fuera del contorno, sin lo pegado a la mesa:
