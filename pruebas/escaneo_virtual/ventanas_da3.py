@@ -49,12 +49,12 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument("capturas", nargs="+"); ap.add_argument("--codigo", required=True); ap.add_argument("--pesos", required=True); ap.add_argument("--nombre", required=True); ap.add_argument("--nucleo", required=True); ap.add_argument("--ventana", type=int, default=8)
 ap.add_argument("--bits", type=int, default=16, choices=[4, 6, 8, 16]); ap.add_argument("--sin-lidar", action="store_true"); ap.add_argument("--voxel", type=float, default=0.003); ap.add_argument("--guarda", type=Path); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = 0.5, 150, -1
 L, P = core(a.nucleo), C.c_void_p; red = None
-for n, r, t in [("new", P, [K4, u32, u32, f32p, u32, u32]), ("free", None, [P]), ("window_count", u32, [P]), ("window", C.c_int32, [P, u32, C.POINTER(u32), f32p]), ("add", C.c_int32, [P, u32, f32p, f32p, f32p]), ("lidar", C.c_int32, [P, u32, f32p, u8p, u32, u32]), ("solve", C.c_int32, [P, f32p]), ("depth", C.c_int32, [P, u32, f32p])]:
+for n, r, t in [("new", P, [K4, u32, u32, f32p, u32, u32]), ("free", None, [P]), ("window_count", u32, [P]), ("window", C.c_int32, [P, u32, C.POINTER(u32), P, f32p]), ("add", C.c_int32, [P, u32, f32p, f32p, f32p]), ("lidar", C.c_int32, [P, u32, f32p, u8p, u32, u32]), ("solve", C.c_int32, [P, f32p]), ("depth", C.c_int32, [P, u32, f32p])]:
     f = getattr(L, "esc_mv_" + n); f.restype, f.argtypes = r, t
 for cap in a.capturas:
     D = Path(cap); S = D / "app"; S.mkdir(exist_ok=True); k, poses, depths, photos, arkit, fu = carga(D, S, L); n, N = len(photos), a.ventana; mide = medidor(D, depths, poses, k, 0.005)
     m = L.esc_mv_new(K4(*(np.array(k) * 504 / photos[0].shape[1])), 504, 378, ptr(np.ascontiguousarray(arkit.transpose(0, 2, 1), np.float32), f32), n, N); vs = []
-    for v in range(L.esc_mv_window_count(m)): g, e = (u32 * N)(), np.empty((N, 9), np.float32); L.esc_mv_window(m, v, g, ptr(e, f32)); vs.append((list(g), e))
+    for v in range(L.esc_mv_window_count(m)): g, e = (u32 * N)(), np.empty((N, 9), np.float32); L.esc_mv_window(m, v, g, None, ptr(e, f32)); vs.append((list(g), e))
     cache = a.guarda and a.guarda / f"{D.name}_{Path(a.pesos).name}_{N}_{a.bits}.npz"; t0 = time.time()
     if cache and cache.exists(): z = np.load(cache); sale = list(zip(z["d"], z["c"], z["q"]))
     else:
