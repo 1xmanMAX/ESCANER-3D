@@ -46,7 +46,7 @@ pub struct Parametros {
 
 impl Default for Parametros {
     fn default() -> Self {
-        Self { voxel: 0.003, lado: 504, vueltas: 3, vecinas: 6, mejores: 3, delante: 0.04, detras: 0.03, guia: 0.04, coste_max: 0.45, acuerdo: 3, margen: 0.004, acuerdo_guia: 2, margen_guia: 0.006, max: 1.5, peso_guia: 0.3, peso_suelta: 0.03, peso_min: 0.3 }
+        Self { voxel: 0.003, lado: 504, vueltas: 3, vecinas: 6, mejores: 3, delante: 0.04, detras: 0.03, guia: 0.04, coste_max: 0.45, acuerdo: 3, margen: 0.004, acuerdo_guia: 2, margen_guia: 0.006, max: 1.5, peso_guia: 0.3, peso_suelta: 0.06, peso_min: 0.3 }
     }
 }
 
