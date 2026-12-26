@@ -38,16 +38,18 @@ fn main() {
     let veces: Vec<AtomicU32> = l.iter().map(|_| AtomicU32::new(0)).collect();
     let lee = |i: usize| Ok(if veces[i].fetch_add(1, Relaxed) == 0 { imgs[i].clone() } else { Imagen { w: imgs[i].w, h: imgs[i].h, rgb: mas[i].iter().flat_map(|m| [*m; 3]).collect() } });
     let (t, inf) = texturiza(&malla, &l, &lee, &Opciones { alinear: false, nivelar: false, ..Default::default() }, &|_| true).unwrap();
-    let r: Vec<[f64; 4]> = l.par_iter().enumerate().map(|(i, f)| {
+    let corte: f32 = std::env::var("CORTE").map_or(0.012, |x| x.parse().unwrap());
+    let r: Vec<[f64; 6]> = l.par_iter().enumerate().map(|(i, f)| {
         let (w, h) = (imgs[i].w, imgs[i].h);
         let m = notas::dibuja(&t.posiciones, &t.indices, f.cam_to_world, f.intrinsics, w, h);
         let mut s = vec![0u8; w * h];
-        let mut o = [0f64; 4];
+        let mut o = [0f64; 6];
         for j in 0..w * h {
+            if mas[i][j] > 0 { o[4] += 1.0; if m.cara[j] == u32::MAX { o[5] += 1.0 } }
             if m.cara[j] == u32::MAX { continue }
             let q = f.cam_to_world.transform_point3(f.intrinsics.unproject((j % w) as f32 + 0.5, (j / w) as f32 + 0.5, m.z[j]));
             // Sin la mesa: por encima de 12 mm, como el medidor común.
-            if q.y < lo.y + 0.012 || q.cmplt(lo - 0.02).any() || q.cmpgt(hi + 0.02).any() { continue }
+            if q.y < lo.y + corte || q.cmplt(lo - 0.02).any() || q.cmpgt(hi + 0.02).any() { continue }
             s[j] = 255;
             if mas[i][j] > 0 {
                 o[0] += 1.0;
@@ -59,6 +61,6 @@ fn main() {
         std::fs::write(sal.join(format!("s{i:03}.pgm")), b).unwrap();
         o
     }).collect();
-    let s = r.iter().fold([0f64; 4], |a, b| std::array::from_fn(|k| a[k] + b[k]));
-    println!("sobresale {:.1} % de la silueta · color ajeno {:.2} % del objeto · mm por píxel {:.3} · sin foto {:.2} %", 100.0 * s[2] / s[0], 100.0 * s[1] / s[0], 1e3 * s[3] / s[2], 100.0 * inf.sin_foto);
+    let s = r.iter().fold([0f64; 6], |a, b| std::array::from_fn(|k| a[k] + b[k]));
+    println!("sobresale {:.1} % de la silueta · color ajeno {:.2} % del objeto · mm por píxel {:.3} · sin foto {:.2} % · agujeros {:.2} %", 100.0 * s[2] / s[0], 100.0 * s[1] / s[0], 1e3 * s[3] / s[2], 100.0 * inf.sin_foto, 100.0 * s[5] / s[4]);
 }
