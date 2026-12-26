@@ -30,7 +30,7 @@ En 196 y 200 no: la superficie está repartida entre 0 y 5 cm por detrás, y ah�
 
 **Reservas:** algo pegado a la pantalla a menos de 3 cm (una nota adhesiva, una mano) desaparece de la malla; el color se conserva. El 70 %, los 3 cm y los 8 mm no están ajustados a estos datos, pero tampoco probados en otros monitores reales. No se ha probado en un iPhone.
 
-**Para precisión:** `Elementos::caras()` devuelve las caras que ha puesto el último `corrige` (`CaraPlana`: clase, centro, x, y, medio, n).
+**Caras:** no las expongo; precisión ya lo hace en su rama con `esc_elementos_caras`.
 
 ## 2026-12-26 19:30 UTC · «Menos peso a lo oscuro y lejano»: NO. Pierde superficie buena y con escaneos largos no arregla las pantallas. Retirado
 

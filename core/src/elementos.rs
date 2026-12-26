@@ -139,7 +139,7 @@ impl Elementos {
             v.dedup();
         });
         let arista = largo / malla.indices.len().max(1) as f32;
-        Self { malla, pos, nor, vecinos, arista, vistas: vec![], camaras: vec![], dataset: None, nombres: FxHashMap::default(), detectados: vec![], elementos: vec![], caras: vec![] }
+        Self { malla, pos, nor, vecinos, arista, vistas: vec![], camaras: vec![], dataset: None, nombres: FxHashMap::default(), detectados: vec![], elementos: vec![] }
     }
 
     /// Da de alta una foto (una vez por nombre) y calcula qué vértices ve.
