@@ -31,7 +31,7 @@ pub struct Ajustes {
     /// Rondas con consistencia geométrica en la primera escala.
     pub geometricas: usize,
     pub peso_geo: f32,
-    /// Corregir las poses con las propias fotos después de la primera escala.
+    /// Corregir las poses con las propias fotos después de cada escala, menos la última.
     pub ajusta_poses: bool,
     pub peso_previo: f32,
     /// Cuánto atan los planos propuestos para lo liso (0 = no se proponen).
@@ -397,7 +397,8 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
             mapas = nuevos;
             antes = (&e.gris, &e.ruido);
         }
-        if ne == 0 && a.ajusta_poses && poses::corrige(fotos, &mapas, &vec, &es, a).is_some() {
+        // Después de cada escala menos la última: con más resolución, más precisas.
+        if (ne == 0 || ne + 1 < es.len()) && a.ajusta_poses && poses::corrige(fotos, &mapas, &vec, &es[ne..], a).is_some() {
             cams = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
         }
     }
@@ -441,7 +442,7 @@ fn cruza(w: usize, h: usize, k: &Intrinsics, f: &Vista, (lo, hi): (Vec3, Vec3)) 
     }).collect()
 }
 
-/// Corrige las poses con una pasada ya hecha (a la primera escala o a otra).
+/// Corrige las poses con una pasada ya hecha, a la primera escala.
 pub fn corrige_poses(fotos: &mut [Vista], mapas: &[Mapa], vec: &[Vec<usize>], a: &Ajustes) -> Option<poses::Informe> {
     let es = escalas(fotos, a.menor);
     poses::corrige(fotos, mapas, vec, &es, a)
