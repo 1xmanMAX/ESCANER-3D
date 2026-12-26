@@ -6,6 +6,7 @@ import SwiftUI
 
 /// Modo «Solo fotos»: hacerlas con la app o traerlas, y reconstruir en el iPhone sin usar el LiDAR.
 struct PhotoScanView: View {
+    @State private var object = true
     @State private var items: [PhotosPickerItem] = []
     @State private var capturing = false
     @State private var status = ""
@@ -26,10 +27,17 @@ struct PhotoScanView: View {
                     Button("Cancelar", role: .destructive) { job?.cancel() }
                 }
             } else {
+                Section("¿Qué vas a escanear?") {
+                    Picker("Qué vas a escanear", selection: $object) {
+                        Text("Un objeto").tag(true)
+                        Text("Un espacio").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Section {
                     Button { capturing = true } label: { Label("Hacer fotos ahora", systemImage: "camera.fill").font(.headline) }
                         .disabled(!ARWorldTrackingConfiguration.isSupported)
-                } footer: { Text("Rodea lo que quieras escanear. La app dispara sola, te enseña qué lados faltan y saca las medidas del movimiento del iPhone. Son aproximadas: para medir, usa LiDAR + fotos.") }
+                } footer: { Text("Rodea lo que quieras escanear. La app dispara sola, te enseña qué lados faltan y saca las medidas del movimiento del iPhone. Son aproximadas: para medir, usa «Escanear un objeto».") }
                 Section {
                     PhotosPicker(selection: $items, maxSelectionCount: 200, matching: .any(of: [.videos, .images])) { Label("Traer fotos o un vídeo", systemImage: "photo.on.rectangle") }
                 } footer: { Text("Al menos 20 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. Sin medidas reales.") }
@@ -38,13 +46,14 @@ struct PhotoScanView: View {
             Section("Para que salga bien") {
                 Label("Luz repartida y sin sombras duras", systemImage: "sun.max")
                 Label("Dos vueltas: una a su altura y otra desde arriba", systemImage: "arrow.triangle.2.circlepath")
-                Label("Lo liso, brillante o transparente sale mejor con LiDAR + fotos", systemImage: "exclamationmark.circle")
+                Label("Lo liso, brillante o transparente sale mejor con «Escanear un objeto»", systemImage: "exclamationmark.circle")
             }
             .font(.callout)
         }
         .navigationTitle("Solo fotos")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $result) { MeshResultView(result: $0) }
+        .navigationDestination(item: $result) { MeshResultView(result: $0, isNew: true) }
+        .onChange(of: object, initial: true) { _, isObject in ScanSettings.shared.objectMode = isObject }
         .fullScreenCover(isPresented: $capturing) {
             PhotoCaptureView { folder, count in
                 capturing = false
@@ -157,6 +166,7 @@ struct PhotoScanView: View {
                 progress = 0.15
                 mesh = try await ownEngine(folder)
                 report.events.append("Hecho con la fotogrametría propia.")
+                ScanFolder(url: folder).markImproved(true) // es el mismo motor que la mejora del final
             }
             (report.triangles, report.seconds) = (mesh.triangleCount, Date().timeIntervalSince(start))
             report.save(folder)

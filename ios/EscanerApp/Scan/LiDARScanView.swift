@@ -4,27 +4,50 @@ import SwiftUI
 
 struct LiDARScanView: View {
     let recordKeyframes: Bool
+    /// Objeto o espacio. nil = preguntarlo antes de abrir la cámara.
+    var object: Bool?
+    @State private var chosen: Bool?
     /// Se crea al aparecer: SwiftUI repite el `init` de la vista cuando quiere, y con él crearía otra sesión y otra carpeta.
     @State private var session: LiDARScanSession?
 
     var body: some View {
         ZStack {
-            if let session { LiDARScanContent(session: session, recordKeyframes: recordKeyframes) } else { ProgressView("Abriendo la cámara…") }
+            if let session {
+                LiDARScanContent(session: session)
+            } else if kind == nil {
+                question
+            } else {
+                ProgressView("Abriendo la cámara…")
+            }
         }
-        .navigationTitle(recordKeyframes ? "LiDAR + fotos" : "Solo LiDAR")
+        .navigationTitle(!recordKeyframes ? "Solo LiDAR" : kind == false ? "Escanear un espacio" : "Escanear un objeto")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            guard session == nil else { return }
+        .task(id: chosen) {
+            guard session == nil, let isObject = kind else { return }
             await Task.yield() // que la pantalla se dibuje antes
+            ScanSettings.shared.objectMode = isObject // de aquí sale el detalle
             session = LiDARScanSession(voxelSize: ScanSettings.shared.scanVoxel, recordKeyframes: recordKeyframes, photos: recordKeyframes ? .dense : .sparse,
-                                       object: ScanSettings.shared.objectMode)
+                                       object: isObject)
         }
+    }
+
+    private var kind: Bool? { object ?? chosen }
+
+    private var question: some View {
+        VStack(spacing: 16) {
+            Text("¿Qué vas a escanear?").font(.title2.bold())
+            Button { chosen = true } label: { Label("Un objeto que puedo rodear", systemImage: "cube.fill").frame(maxWidth: .infinity) }
+            Button { chosen = false } label: { Label("Una habitación u otro espacio", systemImage: "sofa.fill").frame(maxWidth: .infinity) }
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .padding(24)
     }
 }
 
 private struct LiDARScanContent: View {
     let session: LiDARScanSession
-    let recordKeyframes: Bool
+    @State private var settings = ScanSettings.shared
     @State private var result: ScanResult?
     @State private var finishing = false
 
@@ -42,20 +65,29 @@ private struct LiDARScanContent: View {
                 }
                 if !session.aiStatus.isEmpty { Text(session.aiStatus).font(.caption).padding(6).background(.thinMaterial, in: Capsule()) }
                 LivePreviewView(live: session.live)
-                HStack(spacing: 16) {
-                    stat("Frames", "\(session.framesIntegrated)")
-                    stat("Bloques", "\(session.blockCount)")
-                    stat("Memoria", String(format: "%.0f MB", session.memoryMB))
-                    if session.markerCount > 0 { stat("Marcadores", "\(session.markerCount)") }
-                    if session.recordKeyframes { stat("Fotos", "\(session.keyframeCount)") }
+                if session.recordKeyframes, !settings.showTechnical {
+                    Label("\(session.keyframeCount) \(session.keyframeCount == 1 ? "foto" : "fotos")", systemImage: "camera.fill")
+                        .font(.headline.monospacedDigit()).padding(10).background(.ultraThinMaterial, in: Capsule())
                 }
-                .padding(10)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                if settings.showTechnical {
+                    HStack(spacing: 16) {
+                        stat("Fotogramas", "\(session.framesIntegrated)")
+                        stat("Bloques", "\(session.blockCount)")
+                        stat("Memoria", String(format: "%.0f MB", session.memoryMB))
+                        if session.markerCount > 0 { stat("Marcadores", "\(session.markerCount)") }
+                        if session.recordKeyframes { stat("Fotos", "\(session.keyframeCount)") }
+                    }
+                    .padding(10)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
                 if session.finished, !finishing {
                     VStack(spacing: 8) {
                         Text("Escaneo guardado. ¿Falta alguna parte o ha salido mal?").multilineTextAlignment(.center)
                         if session.canResume {
-                            Button("Añadir más datos") { session.addMoreData() }.buttonStyle(.borderedProminent)
+                            Button("Añadir más datos") {
+                                ScanFolder(url: session.folder).markImproved(false) // al terminar otra vez, se vuelve a mejorar
+                                session.addMoreData()
+                            }.buttonStyle(.borderedProminent)
                             Text("Apunta primero a algo ya escaneado, para que reconozca el sitio.").font(.caption)
                         } else {
                             Text("No se puede continuar: el iPhone no llegó a memorizar bien el sitio.").font(.caption)
@@ -88,7 +120,7 @@ private struct LiDARScanContent: View {
         }
         .onAppear { session.start() }
         .onDisappear { session.stop() }
-        .navigationDestination(item: $result) { r in MeshResultView(result: r) }
+        .navigationDestination(item: $result) { r in MeshResultView(result: r, isNew: true) }
     }
 
     private func stat(_ title: String, _ value: String) -> some View {
@@ -110,10 +142,12 @@ struct ScanResult: Identifiable, Hashable {
 /// Vista de cámara AR con la malla de reconstrucción de ARKit como guía de cobertura.
 struct ARPreview: UIViewRepresentable {
     let session: ARSession
+    /// Enseñar lo que ARKit va reconociendo.
+    var showMesh = true
     func makeUIView(context: Context) -> ARView {
         let view = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
         view.session = session
-        view.debugOptions.insert(.showSceneUnderstanding)
+        if showMesh { view.debugOptions.insert(.showSceneUnderstanding) }
         view.environment.sceneUnderstanding.options = []
         view.renderOptions = [.disableMotionBlur, .disableDepthOfField, .disablePersonOcclusion]
         return view

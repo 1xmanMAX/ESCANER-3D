@@ -46,6 +46,10 @@ import simd
         let report: @Sendable (Double) -> Void = { v in Task { @MainActor [weak self] in if self?.progress != nil { self?.progress = v } } }
         let (fixed, list, message) = await Task.detached(priority: .userInitiated) { Self.run(mesh, folder.appending(path: "dataset"), stop, report) }.value
         (progress, note, found) = (nil, message, list)
+        // Medido con cinco monitores reales: desde lejos el LiDAR falla sobre la pantalla y ni reconociéndola sale plana.
+        if !message.isEmpty, !ScanFolder(url: folder).isObject, list.contains(where: { $0.name == "Pantalla" || $0.name == "Portátil" }) {
+            note += " Para que una pantalla salga plana, escanéala aparte con «Escanear un objeto», a menos de 1,5 m."
+        }
         return fixed
     }
 
@@ -85,7 +89,7 @@ import simd
         guard let out else { return (nil, list, "No se ha podido corregir.") }
         let fixed = ScanMesh(handle: out)
         let done = list.filter { $0.state == UInt32(ESC_ELEMENTO_CORREGIDO) }.count
-        if done == 0 { return (nil, list, n == 0 ? "No he reconocido ningún objeto en las fotos." : "He reconocido \(n) objetos, pero ninguno necesitaba corrección.") }
+        if done == 0 { return (nil, list, n == 0 ? "No he reconocido ningún objeto en las fotos." : "He reconocido \(n) objetos, pero no he corregido ninguno.") }
         return (fixed, list, "Corregidos \(done) de \(n) objetos.")
     }
 

@@ -13,5 +13,6 @@ module EscanerCore {
     header "elementos.h"
     header "multivista.h"
     header "densa.h"
+    header "panorama.h"
     export *
 }

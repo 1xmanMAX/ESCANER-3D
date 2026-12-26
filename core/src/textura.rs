@@ -765,7 +765,7 @@ fn nivela(m: &Fina, ap: &[Vec<Aporte>], vars: &[(u32, u16)], color: impl Fn(u32,
 }
 
 /// Catmull-Rom: conserva la nitidez que la bilineal pierde.
-fn bicubica(img: &Imagen, u: f32, v: f32) -> [f32; 3] {
+pub(crate) fn bicubica(img: &Imagen, u: f32, v: f32) -> [f32; 3] {
     let (x, y) = (u - 0.5, v - 0.5);
     let (i, j) = (x.floor(), y.floor());
     let pesos = |t: f32| {
@@ -785,7 +785,7 @@ fn bicubica(img: &Imagen, u: f32, v: f32) -> [f32; 3] {
     o
 }
 
-fn bilineal(img: &Imagen, u: f32, v: f32) -> [f32; 3] {
+pub(crate) fn bilineal(img: &Imagen, u: f32, v: f32) -> [f32; 3] {
     let x = (u - 0.5).clamp(0.0, img.w as f32 - 1.001);
     let y = (v - 0.5).clamp(0.0, img.h as f32 - 1.001);
     let (i, j) = (x as usize, y as usize);
