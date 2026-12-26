@@ -36,6 +36,7 @@ fn main() {
             "banda" => a.banda = f(),
             "voxel" => a.voxel = f(),
             "desvio" => a.desvio = f(),
+            "huecos" => a.huecos = f(),
             _ => panic!("{c}"),
         }
     }
