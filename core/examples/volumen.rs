@@ -1,6 +1,6 @@
 //! Optimiza forma y color contra las fotos (`volumen_fotos`) y guarda la malla y las vistas apartadas (1 de cada 8).
 //!   cargo run --release --example volumen -- CASO salida x0,y0,z0,x1,y1,z1 [clave=valor…]
-//! CASO lo prepara pruebas/alineado/comparar.py. Claves: vox, pasos, beta0, beta1, lr0, lr1, eik, suave, rayos, malla (otra partida: solo fotos), inicio, poses=exactas|nada, afina, cadena, relieve, prolonga, tex.
+//! CASO lo prepara pruebas/alineado/comparar.py. Claves: vox, pasos, beta0, beta1, lr0, lr1, eik, suave, rayos, malla (otra partida: solo fotos), inicio, poses=exactas|nada|fichero, apego, limite, sobre, afina, cadena, relieve, prolonga, tex.
 mod comun;
 use comun::*;
 use escaner_core::colmap::{Photo, read_photos};
@@ -17,6 +17,21 @@ fn ppm(p: &Path, w: usize, h: usize, rgb: impl Iterator<Item = f32>) {
     let mut o = format!("P6\n{w} {h}\n255\n").into_bytes();
     o.extend(rgb.map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8));
     std::fs::write(p, o).unwrap();
+}
+
+/// Lo que cae en la caja (con 2 cm de margen).
+fn zona(m: &Mesh, lo: Vec3, hi: Vec3) -> Mesh {
+    let mut z = Mesh::default();
+    let mut id = vec![u32::MAX; m.positions.len()];
+    let cae = |i: u32| { let p = Vec3::from(m.positions[i as usize]); p.cmpge(lo - 0.02).all() && p.cmple(hi + 0.02).all() };
+    for t in m.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| cae(i))) {
+        for &i in t {
+            if id[i as usize] == u32::MAX { id[i as usize] = z.positions.len() as u32; z.positions.push(m.positions[i as usize]); z.colors.push(m.colors[i as usize]); }
+            z.indices.push(id[i as usize]);
+        }
+    }
+    z.recompute_normals();
+    z
 }
 
 fn main() {
@@ -39,6 +54,12 @@ fn main() {
     match kv.get("poses").copied() {
         Some("exactas") => l = real.clone(),
         Some("nada") => {}
+        // Fichero con una matriz 4×4 (cámara → mundo, por filas) por foto.
+        Some(p) => {
+            let t = std::fs::read_to_string(p).unwrap();
+            let todas: Vec<Vec<f32>> = t.lines().map(|l| l.split_whitespace().map(|x| x.parse().unwrap()).collect()).collect();
+            dentro.iter().zip(&mut l).for_each(|(&i, f)| f.cam_to_world = Mat4::from_cols_slice(&todas[i]).transpose());
+        }
         _ => poses_alineadas(&malla, &l.clone(), &|i| Ok(imgs[dentro[i]].clone()), &|_| true).unwrap().iter().zip(&mut l).for_each(|(p, f)| f.cam_to_world = mat(p)),
     }
     println!("poses {:.1} s", t.elapsed().as_secs_f32());
@@ -56,8 +77,11 @@ fn main() {
     let n = |v: f32, pixel: f32, p: f32, b: (f32, f32)| Nivel { voxel: v, pixel, pasos: (p * pasos as f32) as usize, beta: (b.0 * v, b.1 * v), lr: (l0, l1), suave: if v > 1.5 * vox { f("suave0", 0.04) } else { f("suave", 0.1) } };
     let mut niveles = vec![n(2.0 * vox, 0.9 * vox, 1.0, (b0, b1)), n(vox, 0.45 * vox, 1.0, (b0, b1))];
     if f("borroso", 0.0) > 0.0 { niveles.insert(0, n(2.0 * vox, 1.8 * vox, f("borroso", 1.0), (f("beta00", 1.0), b0))) }
-    let par = Parametros { niveles, eikonal: f("eik", 0.1), piso: f("piso", 1.0), rayos: f("rayos", 120_000.0) as usize };
-    let base = malla.clone();
+    // Con una partida buena basta el nivel fino.
+    if f("fino", 0.0) > 0.0 { niveles.drain(..niveles.len() - 1); }
+    let par = Parametros { niveles, eikonal: f("eik", 0.1), piso: f("piso", 1.0), apego: f("apego", 0.0), limite: f("limite", f32::INFINITY), sobre_partida: f("sobre", 0.0) > 0.0, rayos: f("rayos", 120_000.0) as usize };
+    // Las dos con textura, solo en la zona: la habitación entera no cabe en memoria a escala 2.
+    let base = zona(&malla, lo, hi);
     let fotos: Vec<acabado::Vista> = vistas.par_iter().map(|v| {
         let mut o = Vista { w: v.w, h: v.h, k: v.k, cam_to_world: v.cam_to_world, rgb: v.rgb.clone(), fondo: v.fondo.clone() };
         while o.w > 1100 { o = o.mitad() }
@@ -70,16 +94,7 @@ fn main() {
         malla = relieve::funde(&malla, &fotos, &[], &relieve::Parametros { vueltas: 5, delante: 0.10, ..Default::default() }, &|_| true).unwrap().0;
     }
     if f("afina", 1.0) > 0.0 {
-        // Solo la zona: lo demás no se va a usar.
-        let mut z = Mesh::default();
-        let mut id = vec![u32::MAX; malla.positions.len()];
-        for t in malla.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| { let p = Vec3::from(malla.positions[i as usize]); p.cmpge(lo - 0.02).all() && p.cmple(hi + 0.02).all() })) {
-            for &i in t {
-                if id[i as usize] == u32::MAX { id[i as usize] = z.positions.len() as u32; z.positions.push(malla.positions[i as usize]); z.colors.push(malla.colors[i as usize]); }
-                z.indices.push(id[i as usize]);
-            }
-        }
-        z.recompute_normals();
+        let z = zona(&malla, lo, hi);
         malla = z;
         let par = acabado::Parametros { alcance: f("alcance", 0.02), ..Default::default() };
         let (m, i) = acabado::acaba(&malla, &fotos, &par, &|_| true).unwrap();
@@ -103,7 +118,7 @@ fn main() {
         true
     };
     let afina = |m: &Mesh, alcance: f32| acabado::acaba(m, &fotos, &acabado::Parametros { alcance, ..Default::default() }, &|_| true).unwrap().0;
-    let v = if f("cadena", 1.0) > 0.0 {
+    let v = if f("cadena", 1.0) > 0.0 && par.niveles.len() > 1 {
         // Volumen grueso → afinar por parches → volumen fino.
         let u = par.niveles.len() - 1;
         let a = Parametros { niveles: par.niveles[..u].to_vec(), ..par.clone() };

@@ -90,6 +90,11 @@ pub struct Parametros {
     pub niveles: Vec<Nivel>,
     /// Que la distancia sea una distancia.
     pub eikonal: f32,
+    /// Con una partida buena: tirón hacia ella en cada paso, desvío máximo (m), y suavizar el desvío en vez de la superficie, que así no
+    /// encoge cantos ni piezas finas. Donde las fotos no dicen nada, se queda la partida.
+    pub apego: f32,
+    pub limite: f32,
+    pub sobre_partida: bool,
     /// Suelo de la normalización del paso, en veces la derivada típica: donde las fotos dicen poco, manda la suavidad.
     pub piso: f32,
     /// Rayos por paso.
@@ -104,6 +109,9 @@ impl Default for Parametros {
                 Nivel { voxel: 0.003, pixel: 0.00135, pasos: 100, beta: (0.0021, 0.0009), lr: (0.08, 0.02), suave: 0.1 },
             ],
             eikonal: 0.1,
+            apego: 0.0,
+            limite: f32::INFINITY,
+            sobre_partida: false,
             piso: 1.0,
             rayos: 120_000,
         }
@@ -468,6 +476,19 @@ impl Volumen {
         self.dentro = voto.iter().map(|v| *v < 0.0).collect();
     }
 
+    /// Distancias de otro volumen en los vértices de este.
+    fn muestrea(&self, de: &Volumen) -> Vec<f32> {
+        let mut o = vec![0.0; self.coords.len() * B3];
+        o.par_chunks_mut(B3).enumerate().for_each(|(s, d)| {
+            let base = self.coords[s] * B as i32;
+            for (i, d) in d.iter_mut().enumerate() {
+                let v = base + IVec3::new((i % B) as i32, (i / B % B) as i32, (i / B / B) as i32);
+                *d = de.lee(self.origen + (v.as_vec3() + 1e-3) * self.voxel)[0].clamp(-self.tope, self.tope);
+            }
+        });
+        o
+    }
+
     /// Centros de las celdas por las que pasa la superficie.
     fn cruces(&self) -> Vec<Vec3> {
         (0..self.coords.len()).into_par_iter().flat_map_iter(|s| {
@@ -633,6 +654,10 @@ pub fn optimiza(inicio: &Puntos, vistas: &[Vista], lo: Vec3, hi: Vec3, par: &Par
             None => Volumen::de_puntos(inicio, nivel.voxel, lo, hi),
             Some(v) => v.rehace(nivel.voxel, 0.0),
         };
+        // La partida en los mismos vértices, para no alejarse de ella.
+        let con_partida = par.apego > 0.0 || par.sobre_partida || par.limite.is_finite();
+        let partida = con_partida.then(|| Volumen::de_puntos(inicio, nivel.voxel, lo, hi));
+        let mut d0 = partida.as_ref().map(|p| v.muestrea(p));
         // Fotos a la resolución del vóxel: más fina no aporta y más gruesa pierde.
         let distancia = vistas.iter().map(|x| x.cam_to_world.w_axis.truncate().distance((lo + hi) * 0.5)).sum::<f32>() / vistas.len() as f32;
         let reducidas: Vec<Vista> = vistas.par_iter().map(|x| {
@@ -650,6 +675,7 @@ pub fn optimiza(inicio: &Puntos, vistas: &[Vista], lo: Vec3, hi: Vec3, par: &Par
                 v = v.rehace(nivel.voxel, 0.0);
                 ad = Adam { m: vec![0.0; v.datos.len()], v: vec![0.0; v.datos.len()] };
                 der = ceros(v.datos.len());
+                d0 = partida.as_ref().map(|p| v.muestrea(p));
                 local = 0;
             }
             local += 1;
@@ -769,11 +795,18 @@ pub fn optimiza(inicio: &Puntos, vistas: &[Vista], lo: Vec3, hi: Vec3, par: &Par
                     }
                     if let [Some(x0), Some(x1), Some(y0), Some(y1), Some(z0), Some(z1)] = l {
                         let [x0, x1, y0, y1, z0, z1] = [x0, x1, y0, y1, z0, z1].map(|j| antes[j]);
-                        let lap = (x0 + x1 + y0 + y1 + z0 + z1) / 6.0 - a;
+                        let mut lap = (x0 + x1 + y0 + y1 + z0 + z1) / 6.0 - a;
+                        if let (true, Some(d0)) = (par.sobre_partida, &d0) {
+                            lap -= l.iter().flatten().map(|j| d0[j / C]).sum::<f32>() / 6.0 - d0[o / C];
+                        }
                         d[i * C] += nivel.suave * lap;
                         // Hacia |gradiente| = 1: aleja o acerca al cero según sobre o falte pendiente.
                         let gr = Vec3::new(x1 - x0, y1 - y0, z1 - z0).length() / (2.0 * voxel);
                         d[i * C] += par.eikonal * a * (1.0 - gr).clamp(-1.0, 1.0);
+                    }
+                    if let Some(d0) = &d0 {
+                        let q = d0[o / C];
+                        d[i * C] = (d[i * C] + par.apego * (q - d[i * C])).clamp(q - par.limite, q + par.limite);
                     }
                     d[i * C] = d[i * C].clamp(-tope, tope);
                 }
