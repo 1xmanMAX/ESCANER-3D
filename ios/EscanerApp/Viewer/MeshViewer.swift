@@ -473,7 +473,7 @@ struct ScanFolder {
     var hasVolume: Bool { exists("tsdf.bin") }
     /// Terminados y listos para verse. Si se quedaron a medias, se abren como un escaneo normal.
     var isTour: Bool { exists("recorrido/recorrido.json") }
-    var isPhoto3D: Bool { exists("foto3d/foto3d.json") }
+    var isPhoto3D: Bool { exists("foto3d/capas.json") || exists("foto3d/foto3d.json") }
     /// Se puede abrir como malla: escaneo con LiDAR o modelo hecho solo con fotos.
     var hasMesh: Bool { hasVolume || exists("malla.ply") }
     /// Escaneado en modo objeto.

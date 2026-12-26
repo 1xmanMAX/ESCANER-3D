@@ -17,7 +17,10 @@ enum ScanStorage {
     }
 
     /// Tamaño legible de un archivo o de una carpeta entera.
-    static func sizeText(_ url: URL) -> String {
+    static func sizeText(_ url: URL) -> String { ByteCountFormatter.string(fromByteCount: Int64(size(url)), countStyle: .file) }
+
+    /// Bytes de un archivo o de una carpeta entera.
+    static func size(_ url: URL) -> Int {
         let keys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey]
         var total = (try? url.resourceValues(forKeys: keys))?.fileSize ?? 0
         if let all = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys)) {
@@ -25,7 +28,7 @@ enum ScanStorage {
             for case let f as URL in all { total += (try? f.resourceValues(forKeys: keys))?.fileSize ?? 0 }
             if total == 0 { total = (try? url.resourceValues(forKeys: keys))?.fileSize ?? 0 }
         }
-        return ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)
+        return total
     }
 
     static func allScans() -> [URL] {

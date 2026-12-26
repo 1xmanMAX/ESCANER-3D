@@ -23,7 +23,7 @@ struct ScanEntry: Identifiable, Hashable {
     /// nil si la carpeta no tiene nada que enseñar (se abrió la cámara y no se escaneó). Lee el disco: fuera del hilo principal.
     init?(_ url: URL) {
         let f = ScanFolder(url: url)
-        guard f.hasMesh || f.model != nil || f.splat != nil || f.hasDataset else { return nil }
+        guard f.hasMesh || f.model != nil || f.splat != nil || f.hasDataset || f.isPhoto3D else { return nil }
         self.url = url
         let base = url.lastPathComponent
         let k = Self.kinds.first { base.hasPrefix($0.prefix) }
