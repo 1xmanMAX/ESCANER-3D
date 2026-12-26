@@ -17,6 +17,7 @@ pub mod alinear_fotos;
 pub mod atlas;
 pub mod camera;
 pub mod caras;
+pub mod caras_lidar;
 pub mod colmap;
 #[cfg(feature = "densa")]
 pub mod densa;
