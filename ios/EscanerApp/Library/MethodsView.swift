@@ -34,7 +34,7 @@ enum Experiment: String, CaseIterable, Identifiable {
     var state: String {
         switch self {
         case .improve: "Simulado, tal como funciona en la app: un casco pasa de 2,4 a 1,5 mm de error, y un escritorio con portátil, de 3,7 a 2,6 mm. Sin probar en un iPhone."
-        case .elements: "Simulado: las ondas de la pantalla de un portátil bajan de 3,1 a 1,6 mm y se completa donde falta. Mejor justo después de escanear, sin volver a medir antes. Sin probar en un iPhone."
+        case .elements: "Simulado: junto con «Volver a medir», un escritorio pasa del 51 al 75 % de superficie con menos de 2 mm de error, y la pantalla del portátil queda plana y completa. Sin probar en un iPhone."
         case .liveAI: "Mejora en simulaciones. Sin confirmar en tu iPhone."
         case .splatGuide: "Sin mejora clara todavía."
         }

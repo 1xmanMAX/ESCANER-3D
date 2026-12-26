@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.9.8 (sin publicar)
+
+- **«Mejorar todo» (experimental):** vuelve a medir con IA y fotos y después corrige cada objeto reconocido. En el escritorio simulado, la superficie con menos
+  de 2 mm de error pasa del 51 al 75 % respecto a solo volver a medir, y la pantalla del portátil queda completa, plana y sin girar. Antes, juntar los dos pasos la torcía.
+
 ## 0.9.7 (sin publicar)
 
 - **«Reconocer objetos y corregirlos» (experimental):** sabe qué es una pantalla, un portátil, un libro o una taza y corrige cada uno según su forma, si las

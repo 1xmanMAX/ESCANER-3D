@@ -198,21 +198,18 @@ struct MeshResultView: View {
             if let old = beforeRefining {
                 Button { replace(old); beforeRefining = nil } label: { Label("Volver a la forma del LiDAR", systemImage: "arrow.uturn.backward") }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Button { refine(ai: false) } label: { Label("Afinar la forma con las fotos", systemImage: "wand.and.rays") }
-                Text("Recomendado para objetos. Se puede deshacer.").font(.caption).foregroundStyle(.secondary)
-            }
-            if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil {
+            let ai = ScanSettings.shared.improveWithAI && ScanFolder(url: result.folder).isObject && DepthEnhancer.kind(voxelSize: 0.005) != nil
+            let objects = ScanSettings.shared.fixElements && ElementCorrector.modelURL != nil
+            if ai, objects {
                 VStack(alignment: .leading, spacing: 4) {
-                    Button { fixElements() } label: { HStack { Label("Reconocer objetos y corregirlos", systemImage: "rectangle.3.group"); Badge("Experimental") } }
-                    Text("Endereza y completa pantallas, libros o tabletas. Si las medidas dicen que algo es curvo, no lo toca.").font(.caption).foregroundStyle(.secondary)
+                    Button { improve([.ai, .elements]) } label: { HStack { Label("Mejorar todo", systemImage: "wand.and.stars"); Badge("Experimental") } }
+                    Text("Vuelve a medir con IA y fotos, y después corrige cada objeto que reconoce. Tarda minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if ScanSettings.shared.improveWithAI, ScanFolder(url: result.folder).isObject, DepthEnhancer.kind(voxelSize: 0.005) != nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    Button { refine(ai: true) } label: { HStack { Label("Volver a medir con IA y fotos", systemImage: "wand.and.stars"); Badge("Experimental") } }
-                    Text("Para piezas finas y bordes. Tarda más, y también se puede deshacer.").font(.caption).foregroundStyle(.secondary)
-                }
+            DisclosureGroup("Solo un paso") {
+                Button { improve([.photos]) } label: { Label("Afinar con las fotos", systemImage: "wand.and.rays") }
+                if ai { Button { improve([.ai]) } label: { Label("Volver a medir con IA y fotos", systemImage: "brain") } }
+                if objects { Button { improve([.elements]) } label: { Label("Reconocer objetos y corregirlos", systemImage: "rectangle.3.group") } }
             }
         }
         if !elements.note.isEmpty {
@@ -225,28 +222,32 @@ struct MeshResultView: View {
         if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
     }
 
-    private func fixElements() {
-        texture.cancel()
-        let before = mesh
-        Task {
-            let better = await elements.correct(before, folder: result.folder)
-            let list = elements.found.map { "\($0.name): \($0.text)" }.joined(separator: "; ")
-            ScanReport.note(result.folder, "Reconocer objetos: \(elements.note.isEmpty ? "cancelado" : elements.note) \(list)")
-            guard let better else { texture.start(mesh: before, folder: result.folder); return }
-            beforeRefining = beforeRefining ?? before
-            replace(better)
-        }
-    }
+    private enum Step { case photos, ai, elements }
 
-    private func refine(ai: Bool) {
+    /// Los pasos en orden, cada uno sobre lo que deja el anterior. Si uno no puede, se sigue con lo que haya; si se cancela, se para.
+    private func improve(_ steps: [Step]) {
         texture.cancel() // comparten las poses de las fotos
         let before = mesh
         Task {
-            let better = await refiner.refine(before, folder: result.folder, ai: ai)
-            ScanReport.note(result.folder, "\(ai ? "Medir con IA y fotos" : "Afinar"): \(refiner.note.isEmpty ? "cancelado" : refiner.note)")
-            guard let better else { texture.start(mesh: before, folder: result.folder); return }
+            var current = before
+            for s in steps {
+                let better: ScanMesh?, note: String
+                if s == .elements {
+                    better = await elements.correct(current, folder: result.folder)
+                    note = elements.note
+                    let list = elements.found.map { "\($0.name): \($0.text)" }.joined(separator: "; ")
+                    ScanReport.note(result.folder, "Reconocer objetos: \(note.isEmpty ? "cancelado" : note) \(list)")
+                } else {
+                    better = await refiner.refine(current, folder: result.folder, ai: s == .ai)
+                    note = refiner.note
+                    ScanReport.note(result.folder, "\(s == .ai ? "Medir con IA y fotos" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
+                }
+                if let better { current = better }
+                if note.isEmpty { break }
+            }
+            guard current !== before else { texture.start(mesh: before, folder: result.folder); return }
             beforeRefining = beforeRefining ?? before
-            replace(better)
+            replace(current)
         }
     }
 
