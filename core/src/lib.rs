@@ -18,6 +18,8 @@ pub mod atlas;
 pub mod camera;
 pub mod caras;
 pub mod colmap;
+#[cfg(feature = "densa")]
+pub mod densa;
 pub mod depth_prep;
 pub mod elementos;
 pub mod fit_model;

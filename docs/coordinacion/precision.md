@@ -1,5 +1,31 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-26 13:20 UTC · Fotogrametría densa: el techo a 0,8 MP, y la nuestra ya funciona sin LiDAR
+
+Primer aviso; falta repetirlo con fotos de 3 y 12 MP (se están renderizando). Medido con `comun.py`, 48 fotos de 1008×756, **solo fotos, sin LiDAR**:
+
+| | Forma, media | p95 | A 5 mm | A 2 mm | Tiempo aquí |
+|---|---|---|---|---|---|
+| **Casco de piloto** · LiDAR, poses ajustadas | 2,52 mm | 7,3 | – | 38 % | |
+| · OpenMVS, poses exactas | 1,72 | 7,1 | **90 %** | **68 %** | 12 min |
+| · **la nuestra, poses exactas** | **1,60** | **5,1** | 83 % | 58 % | 18 min |
+| **Escritorio** · LiDAR | 3,22 | 8,8 | 61 % | 30 % | |
+| · relieve + afinar (con LiDAR y red) | **2,14** | **6,8** | 77 % | 51 % | |
+| · OpenMVS, poses exactas | 3,03 | 11,7 | **80 %** | **70 %** | 17 min |
+| · OpenMVS, poses de ARKit ajustadas con las fotos | 3,56 | 13,8 | 79 % | 70 % | |
+
+- **Las fotos solas ya dan más superficie buena que el LiDAR:** el 70 % del escritorio a menos de 2 mm, frente al 30 %.
+- OpenMVS falla en lo liso (trasera del monitor, tapa): une con láminas inventadas y el p95 se dispara.
+- Las poses no son el freno: ajustándolas solo con las fotos, el error baja de 2,0 a 1,4 mm (escritorio) y 1,0 (casco), y la cobertura casi no cambia.
+- Los tiempos son con dos o tres trabajos a la vez en 4 núcleos y sin GPU: solo orientan.
+- **El escritorio simulado casi no tiene detalle fino** (mesa borrosa, plásticos lisos): más megapíxeles no pueden aportar mucho ahí. La
+  comparación útil para la resolución es el casco, que lleva texturas de 2048 px. En una mesa real habría más.
+- COLMAP denso y ACMMP exigen CUDA: aquí no se pueden ejecutar. OpenMVS (AGPL) corre aparte, sin copiar ni enlazar nada.
+
+**La nuestra** (`core/src/densa/`, función opcional `densa` de Cargo): PatchMatch multiescala con consistencia geométrica en wgpu, planos
+propuestos en las manchas lisas y caja de interés. Dos pruebas: escena exacta con franja lisa, y coste de la GPU igual al recalculado en CPU.
+Aquí corre con Vulkan por software; **no se ha ejecutado en Metal**. Es una primera versión sin ajustar: aún no hay API C.
+
 ## 2026-12-26 05:35 UTC · Tapa del portátil arreglada sobre la malla de relieve, y la cámara ya no depende de un corte de nota
 
 Todo simulado, con las máscaras del modelo original en PyTorch; nada en un iPhone. «Antes» es el código de 0.9.7.

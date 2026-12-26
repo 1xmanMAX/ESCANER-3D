@@ -1,0 +1,134 @@
+//! Una mesa inclinada con dibujo, una caja encima y una franja lisa, vistas desde ocho sitios; todo exacto. Sin GPU (ni Vulkan por
+//! software) las pruebas avisan y no comprueban nada.
+
+use super::*;
+
+const W: usize = 320;
+const H: usize = 240;
+
+/// Primer punto que toca el rayo: el suelo inclinado o la tapa de una caja 6 cm más alta.
+fn toca(o: Vec3, d: Vec3) -> (f32, Vec3) {
+    let n = Vec3::new(0.1, 1.0, 0.05).normalize();
+    let suelo = -n.dot(o) / n.dot(d);
+    let tapa = (0.06 - o.y) / d.y;
+    let p = o + d * tapa;
+    if tapa > 0.0 && p.x.abs() < 0.1 && p.z.abs() < 0.08 { (tapa, p) } else { (suelo, o + d * suelo) }
+}
+
+/// Dibujo a varias escalas; en la franja, un gris liso.
+fn gris(p: Vec3) -> f32 {
+    if (0.16..0.24).contains(&p.x) && p.z.abs() < 0.12 {
+        return 150.0;
+    }
+    let f = |e: f32, a: f32| (p.x * e + a).sin() * (p.z * e * 1.3 + 2.0 * a).cos();
+    128.0 + 40.0 * f(60.0, 0.3) + 30.0 * f(170.0, 1.1) + 20.0 * f(410.0, 2.0) * f(90.0, 0.7)
+}
+
+fn escena() -> (Vec<Vista>, Vec<Vec<f32>>) {
+    let k = Intrinsics { fx: 260.0, fy: 260.0, cx: 160.0, cy: 120.0 };
+    (0..8).map(|i| {
+        let a = i as f32 * 0.22 - 0.77;
+        let ojo = Vec3::new(0.55 * a.sin(), 0.5 + 0.04 * (i % 2) as f32, 0.55 * a.cos());
+        let z = (Vec3::new(0.02, 0.0, 0.0) - ojo).normalize();
+        let x = z.cross(Vec3::Y).normalize();
+        let m = Mat3::from_cols(x, z.cross(x), z);
+        let (mut g, mut d) = (vec![0u8; W * H], vec![0f32; W * H]);
+        for p in 0..W * H {
+            let q = |dx: f32, dy: f32| m * rayo(&k, Vec2::new((p % W) as f32 + dx, (p / W) as f32 + dy));
+            d[p] = toca(ojo, q(0.5, 0.5)).0;
+            g[p] = ((0..4).map(|s| gris(toca(ojo, q(0.25 + 0.5 * (s % 2) as f32, 0.25 + 0.5 * (s / 2) as f32)).1)).sum::<f32>() / 4.0) as u8;
+        }
+        (Vista { w: W, h: H, gris: g, k, cam_a_mundo: Mat4::from_translation(ojo) * Mat4::from_mat3(m) }, d)
+    }).unzip()
+}
+
+fn gpu() -> Option<Gpu> {
+    Gpu::nueva().map_err(|e| eprintln!("prueba sin hacer: {e}")).ok()
+}
+
+fn ajustes() -> Ajustes {
+    Ajustes { lado: W, menor: 160, ..Default::default() }
+}
+
+#[test]
+fn mide_la_mesa_la_caja_y_la_franja_lisa() {
+    let Some(gpu) = gpu() else { return };
+    let (fotos, verdad) = escena();
+    let a = ajustes();
+    let (m, vec) = profundidades(&gpu, &fotos, &[], &a, &|_| true).unwrap();
+    let z = contrasta(&fotos, &m, &vec, 3, &a);
+    let (mut todo, mut lisa) = (vec![], vec![]);
+    for p in 0..W * H {
+        let (x, y) = (p % W, p / W);
+        if x < 20 || y < 20 || x >= W - 20 || y >= H - 20 { continue }
+        let e = if z[p] > 0.0 { (z[p] / verdad[3][p] - 1.0).abs() } else { 1.0 };
+        todo.push(e);
+        let q = fotos[3].cam_a_mundo.transform_point3(rayo(&fotos[3].k, Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) * verdad[3][p]);
+        if (0.175..0.225).contains(&q.x) && q.z.abs() < 0.1 { lisa.push(e) }
+    }
+    let bien = |e: &[f32], t: f32| e.iter().filter(|e| **e < t).count() as f32 / e.len() as f32;
+    assert!(lisa.len() > 300);
+    assert!(bien(&todo, 0.005) > 0.85, "a menos del 0,5 %: {}", bien(&todo, 0.005));
+    assert!(bien(&lisa, 0.005) > 0.8, "franja lisa: {}", bien(&lisa, 0.005));
+}
+
+/// Lo mismo que `coste` en plano.wgsl, sin plano previo ni consistencia.
+fn coste_cpu(e: &Escala, rel: &[Relativa], i: usize, x: i32, y: i32, z: f32, n: Vec3, mejores: usize) -> f32 {
+    let lee = |g: &[u8], x: i32, y: i32| g[y.clamp(0, e.h as i32 - 1) as usize * e.w + x.clamp(0, e.w as i32 - 1) as usize] as f32 / 255.0;
+    let bi = |g: &[u8], p: Vec2| {
+        let (q, f) = ((p - 0.5).floor(), (p - 0.5).fract_gl());
+        let v = |a: i32, b: i32| lee(g, q.x as i32 + a, q.y as i32 + b);
+        (v(0, 0) * (1.0 - f.x) + v(1, 0) * f.x) * (1.0 - f.y) + (v(0, 1) * (1.0 - f.x) + v(1, 1) * f.x) * f.y
+    };
+    let pasos: Vec<(i32, i32)> = (-5..=5).step_by(2).flat_map(|b| (-5..=5).step_by(2).map(move |a| (a, b))).collect();
+    let c = lee(&e.gris[i], x, y);
+    let g: Vec<f32> = pasos.iter().map(|(a, b)| lee(&e.gris[i], x + a, y + b)).collect();
+    let mut w: Vec<f32> = pasos.iter().zip(&g).map(|((a, b), g)| (-((g - c) * 8.5).powi(2) - (a * a + b * b) as f32 * 0.02).exp()).collect();
+    let s: f32 = w.iter().sum();
+    w.iter_mut().for_each(|w| *w /= s);
+    let m: f32 = w.iter().zip(&g).map(|(w, g)| w * g).sum();
+    let var: f32 = w.iter().zip(&g).map(|(w, g)| w * (g - m).powi(2)).sum();
+    let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+    let rho = z * n.dot(rayo(&e.k[i], q));
+    let mut l: Vec<f32> = rel.iter().filter_map(|r| {
+        let f = |a: usize, v: Vec3| r.f[a][0] * v.x + r.f[a][1] * v.y + r.f[a][2] * v.z + r.f[a][3];
+        let va = |d: Vec2| {
+            let u = rayo(&e.k[i], q + d);
+            let p = u * (rho / n.dot(u));
+            let c = Vec3::new(f(0, p), f(1, p), f(2, p));
+            Vec2::new(r.k[0] * c.x / c.z + r.k[2], r.k[1] * c.y / c.z + r.k[3])
+        };
+        let o = va(Vec2::ZERO);
+        if o.x < 4.0 || o.y < 4.0 || o.x > e.w as f32 - 4.0 || o.y > e.h as f32 - 4.0 { return None }
+        let area = ((va(Vec2::new(0.01, 0.0)) - o) / 0.01).perp_dot((va(Vec2::new(0.0, 0.01)) - o) / 0.01).abs();
+        if !(0.12..=8.0).contains(&area) { return None }
+        let v: Vec<f32> = pasos.iter().map(|(a, b)| bi(&e.gris[r.capa as usize], va(Vec2::new(*a as f32, *b as f32)))).collect();
+        let mv: f32 = w.iter().zip(&v).map(|(w, v)| w * v).sum();
+        let vv: f32 = w.iter().zip(&v).map(|(w, v)| w * (v - mv).powi(2)).sum();
+        let xy: f32 = w.iter().zip(&v).zip(&g).map(|((w, v), g)| w * v * (g - m)).sum();
+        Some((1.0 - xy / ((var + e.ruido[i].powi(2)) * (vv + r.ruido.powi(2))).sqrt()).clamp(0.0, 1.0))
+    }).collect();
+    l.sort_by(f32::total_cmp);
+    let m = mejores.min(l.len());
+    l[..m].iter().sum::<f32>() / m as f32 + 0.1 * (mejores - m) as f32
+}
+
+#[test]
+fn el_coste_de_la_gpu_es_el_de_la_cpu() {
+    let Some(gpu) = gpu() else { return };
+    let (fotos, _) = escena();
+    let a = Ajustes { menor: W, geometricas: 0, peso_liso: 0.0, ..ajustes() };
+    let (m, vec) = profundidades(&gpu, &fotos, &[], &a, &|_| true).unwrap();
+    let cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
+    let e = &escalas(&fotos, a.menor)[0];
+    let rel: Vec<Relativa> = vec[2].iter().map(|j| relativa(&cams, e, 2, *j)).collect();
+    let (mut peor, mut mal, mut n) = (vec![], 0, 0);
+    for p in (0..W * H).step_by(131) {
+        let (x, y) = ((p % W) as i32, (p / W) as i32);
+        if !(20..W as i32 - 20).contains(&x) || !(20..H as i32 - 20).contains(&y) || m[2].c[p] > 0.5 { continue }
+        n += 1;
+        let c = coste_cpu(e, &rel, 2, x, y, m[2].z[p], m[2].n[p], a.mejores);
+        if (c - m[2].c[p]).abs() > 0.02 { mal += 1; peor.push((x, y, c, m[2].c[p])) }
+    }
+    assert!(n > 200 && mal * 50 < n, "{mal} de {n} no coinciden: {peor:?}");
+}
