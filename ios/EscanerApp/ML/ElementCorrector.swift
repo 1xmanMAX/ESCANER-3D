@@ -31,6 +31,8 @@ import simd
     private(set) var progress: Double?
     private(set) var note = ""
     private(set) var found: [Found] = []
+    /// Pantallas y tapas que han quedado planas, para ponerlas en la malla hecha con las fotos.
+    @ObservationIgnored private(set) var faces: [EscCara] = []
     private var stop: Stop?
 
     private final class Stop: @unchecked Sendable { var now = false }
@@ -42,10 +44,10 @@ import simd
         guard progress == nil else { return nil }
         let stop = Stop()
         self.stop = stop
-        (progress, note, found) = (0, "", [])
+        (progress, note, found, faces) = (0, "", [], [])
         let report: @Sendable (Double) -> Void = { v in Task { @MainActor [weak self] in if self?.progress != nil { self?.progress = v } } }
-        let (fixed, list, message) = await Task.detached(priority: .userInitiated) { Self.run(mesh, folder.appending(path: "dataset"), stop, report) }.value
-        (progress, note, found) = (nil, message, list)
+        let (fixed, list, message, flat) = await Task.detached(priority: .userInitiated) { Self.run(mesh, folder.appending(path: "dataset"), stop, report) }.value
+        (progress, note, found, faces) = (nil, message, list, flat)
         // Medido con cinco monitores reales: desde lejos el LiDAR falla sobre la pantalla y ni reconociéndola sale plana.
         if !message.isEmpty, !ScanFolder(url: folder).isObject, list.contains(where: { $0.name == "Pantalla" || $0.name == "Portátil" }) {
             note += " Para que una pantalla salga plana, escanéala aparte con «Escanear un objeto», a menos de 1,5 m."
@@ -53,8 +55,8 @@ import simd
         return fixed
     }
 
-    private nonisolated static func run(_ mesh: ScanMesh, _ dataset: URL, _ stop: Stop, _ report: (Double) -> Void) -> (ScanMesh?, [Found], String) {
-        guard let url = modelURL else { return (nil, [], "El modelo no está incluido en esta compilación.") }
+    private nonisolated static func run(_ mesh: ScanMesh, _ dataset: URL, _ stop: Stop, _ report: (Double) -> Void) -> (ScanMesh?, [Found], String, [EscCara]) {
+        guard let url = modelURL else { return (nil, [], "El modelo no está incluido en esta compilación.", []) }
         Diagnostics.aiRunning(true)
         Diagnostics.note("reconocer objetos: cargando")
         defer { Diagnostics.aiRunning(false) }
@@ -62,7 +64,7 @@ import simd
         config.computeUnits = .cpuAndGPU
         guard let model = try? MLModel(contentsOf: url, configuration: config),
               let side = model.modelDescription.inputDescriptionsByName["image"]?.imageConstraint?.pixelsWide,
-              let elements = esc_elementos_new(mesh.handle) else { return (nil, [], "No se ha podido cargar el modelo.") }
+              let elements = esc_elementos_new(mesh.handle) else { return (nil, [], "No se ha podido cargar el modelo.", []) }
         defer { esc_elementos_free(elements) }
         let all = ((try? FileManager.default.contentsOfDirectory(at: dataset.appending(path: "images"), includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "jpg" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -72,10 +74,10 @@ import simd
         let ci = CIContext(options: [.cacheIntermediates: false])
         var buffer: CVPixelBuffer?
         let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
-        guard CVPixelBufferCreate(nil, side, side, kCVPixelFormatType_32BGRA, attributes, &buffer) == kCVReturnSuccess, let buffer else { return (nil, [], "Falta memoria.") }
+        guard CVPixelBufferCreate(nil, side, side, kCVPixelFormatType_32BGRA, attributes, &buffer) == kCVReturnSuccess, let buffer else { return (nil, [], "Falta memoria.", []) }
         let turns = Dictionary((KeyframeRecorder.read(dataset) ?? []).map { ($0.name, turn($0.camToWorld)) }, uniquingKeysWith: { a, _ in a })
         for (k, photo) in photos.enumerated() {
-            if stop.now { return (nil, [], "") }
+            if stop.now { return (nil, [], "", []) }
             autoreleasepool { look(at: photo, turns[photo.lastPathComponent] ?? 0, model, ci, buffer, side, elements, dataset) }
             report(Double(k + 1) / Double(photos.count) * 0.9)
         }
@@ -86,11 +88,13 @@ import simd
             guard esc_elementos_info(elements, i, &info) == 0 else { return nil }
             return Found(id: Int(i), name: names[info.clase] ?? "Objeto", state: info.estado, moved: info.movido_mm, filled: info.relleno_cm2)
         }
-        guard let out else { return (nil, list, "No se ha podido corregir.") }
+        guard let out else { return (nil, list, "No se ha podido corregir.", []) }
         let fixed = ScanMesh(handle: out)
         let done = list.filter { $0.state == UInt32(ESC_ELEMENTO_CORREGIDO) }.count
-        if done == 0 { return (nil, list, n == 0 ? "No he reconocido ningún objeto en las fotos." : "He reconocido \(n) objetos, pero no he corregido ninguno.") }
-        return (fixed, list, "Corregidos \(done) de \(n) objetos.")
+        if done == 0 { return (nil, list, n == 0 ? "No he reconocido ningún objeto en las fotos." : "He reconocido \(n) objetos, pero no he corregido ninguno.", []) }
+        var faces = [EscCara](repeating: EscCara(), count: 32)
+        let m = Int(esc_elementos_caras(elements, &faces, UInt32(faces.count)))
+        return (fixed, list, "Corregidos \(done) de \(n) objetos.", Array(faces.prefix(max(0, min(m, faces.count)))))
     }
 
     /// Cuartos de vuelta en sentido horario que hay que dar a la foto para verla derecha: con el iPhone en vertical, la del sensor sale tumbada.

@@ -258,6 +258,11 @@ final class ScanMesh {
         return esc_mesh_remove_loose(handle, fraction, 0, &n).map { (ScanMesh(handle: $0), Int(n)) }
     }
 
+    /// Con esas caras planas en lugar de lo que hubiera ahí. nil si está vacía. Bloqueante.
+    func placing(_ faces: [EscCara]) -> ScanMesh? {
+        esc_caras_poner(handle, faces, UInt32(faces.count)).map { ScanMesh(handle: $0) }
+    }
+
     /// Copia ligera: lo plano, plano, y con menos triángulos (entre 5 y 9 veces menos con el mismo error en
     /// pruebas/escaneo_virtual). `textured`: no conservar detalle por el color, que lo pondrán las fotos. Bloqueante.
     /// `elementsFixed`: ya se han corregido los objetos uno a uno; aplanar después no mejora y borra relieves recuperados.

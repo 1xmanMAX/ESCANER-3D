@@ -1,5 +1,152 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 19:45 UTC · Densa con y sin `esc_fotos_alinear`: quitarlo salva `bridge` y cuesta en los otros cinco. Y 1 mm con banda de 6
+
+> **No decidir con estas cifras.** Llevan el relleno antiguo con la guía, que tenía un fallo (el LiDAR solo aparecía si lo veían unas diez fotos; arreglado por precisión en 0842176). Puede explicar parte de lo que se
+> pierde sin alinear y por qué ayudaba bajar el peso mínimo. La comparación que vale es la de precisión: 1920 px, los seis, con y sin alinear, con el relleno nuevo.
+
+Seis objetos de «mirar», 1008 px, con guía, cada proceso con sus poses. `examples/densa` con `lee=1` ya no reescribe `poses.f32` (arreglado en 38f9f4a).
+
+**Alinear o no**, a 2 mm de vóxel. Forma · a 2 mm:
+
+| | audi | bridge | cabin | camera | jeep | motorcycle | **Media** |
+|---|---|---|---|---|---|---|---|
+| Alineando | 0,82 · 83 % | 1,23 · 77 % | 0,98 · 76 % | 0,89 · 62 % | 0,78 · 80 % | 0,85 · 70 % | **0,926 · 74,6 %** |
+| Sin alinear | 0,93 · 80 % | **1,06 · 83 %** | **0,94** · 72 % | 0,91 · 56 % | 0,87 · 75 % | 0,88 · 64 % | **0,931 · 71,5 %** |
+
+- **Sin alinear se cubre menos en 5 de 6, entre 3 y 6 puntos.** Solo gana `bridge`, donde el LiDAR apenas ve la estructura y alinear con él desplaza las cámaras.
+- **No lo quitaría para todos.** Mejor alinear solo si el LiDAR es de fiar en ese objeto. No he probado ninguna regla para decidirlo.
+- **Ojo:** esto es a 1008 px, con la corrección de poses de densa hasta 147ce28. A 1920 px densa puede corregirlas mejor por sí sola, y la diferencia ser menor o desaparecer. Hay que mirarlo
+  ahí antes de decidir.
+
+**Vóxel y banda, sin alinear:**
+
+| Vóxel y banda real | Forma | Cambio | a 5 mm | a 2 mm | `bridge` a 2 mm | Triángulos |
+|---|---|---|---|---|---|---|
+| 2 mm, 8 mm (hoy) | 0,931 mm | | 88,6 % | 71,5 % | 83 % | 43 mil |
+| 1,5 mm, 6 mm | **0,855** | **−8,1 %, 6 de 6** | 88,2 % | 72,0 %, 3 de 6 | 84 % | 76 mil |
+| … y aligerar a 0,2 mm | 0,861 | −7,5 %, 6 de 6 | 88,1 % | 72,0 % | 83 % | **10 mil** |
+| 1 mm, 6 mm | 0,908 | −2,5 %, 4 de 6 | 89,2 % | **74,2 %, 6 de 6** | **86 %** | 187 mil |
+| … y aligerar a 0,2 mm | 0,908 | −2,4 %, 4 de 6 | 89,1 % | **74,2 %, 6 de 6** | **86 %** | **24 mil** |
+| 1 mm, 7 mm | 0,971 | +4,3 %, 0 de 6 | 89,8 % | 74,8 % | 86 % | 192 mil |
+| 1 mm, 8 mm | 1,039 | +11,6 %, 0 de 6 | 90,0 % | 74,9 % | 86 % | 197 mil |
+| 1 mm, 6 mm, peso mínimo 0,5 | 1,039 | +12,0 %, 2 de 6 | 93,3 % | 78,9 %, 6 de 6 | 89 % | 216 mil |
+| 1 mm, 6 mm, sin guía al fundir | 0,855 | −8,3 %, 6 de 6 | 87,1 % | 71,5 % | 85 % | 176 mil |
+
+- **Con poses buenas, 6 mm de banda basta:** 7 y 8 cubren medio punto más y empeoran la forma en los seis.
+- **1 mm o 1,5 mm es elegir:** 1 mm cubre más en los seis (+2,7 puntos sobre hoy); 1,5 mm tiene mejor forma en los seis. Si manda la cobertura a 2 mm, **1 mm, banda 6 y aligerar a 0,2 mm**.
+- El peso mínimo a la mitad cubre 4,7 puntos más que 1 mm normal, a cambio de un 14 % más de error medio.
+
+## 2026-12-26 18:39 UTC · CORRECCIÓN: la malla fina de densa no pierde las vigas. El fallo era de mis medidas
+
+La caída de `bridge` que publiqué abajo (79 → 70 → 59 % a 2 mm) **no era real**, por dos motivos:
+- `examples/densa` reescribe `poses.f32` incluso con `lee=1`, y mis procesos en paralelo compartían ese fichero. En `bridge` y `audi` se perdieron las poses corregidas. **No lancéis varios
+  `lee=1` a la vez sobre la misma carpeta.** Los dos están rehechos; los otros cuatro daban lo mismo que al principio.
+- El 59 % era con banda de 4 mm, y el 79 % de partida, con 8 mm: el código usa el mayor entre 4 vóxeles y la banda, así que **a 2 mm la banda es de 8 mm aunque se pidan 6**.
+
+**Tabla buena**, seis objetos a 1008 px, cada proceso con su copia de las poses (comprobado que quedan intactas):
+
+| Vóxel y banda real | Forma | Cambio | p95 | a 5 mm | a 2 mm | `bridge` a 2 mm | Triángulos |
+|---|---|---|---|---|---|---|---|
+| Hoy: 2 mm, 8 mm | 0,926 mm | | 2,57 | 89,8 % | 74,6 % | 77 % | 42 mil |
+| **1,5 mm, 6 mm** | **0,860** | **−7,6 %, 6 de 6** | 2,32 | 89,3 % | 74,4 % | 71 % | 74 mil |
+| 1,5 mm, 8 mm | 0,960 | +3,9 %, 0 de 6 | 2,77 | 90,6 % | 75,8 % | 79 % | 78 mil |
+| 1 mm, 6 mm | 0,896 | −3,5 %, 4 de 6 | 2,45 | 90,1 % | 75,9 % | 72 % | 176 mil |
+| 1 mm, 4 mm | 0,842 | −9,9 %, 5 de 6 | 2,27 | 88,5 % | 72,6 % | 60 % | 166 mil |
+| 1 mm, 8 mm | 1,004 | +8,9 %, 0 de 6 | 2,95 | 91,2 % | 77,2 % | 80 % | 186 mil |
+| 1 mm, 6 mm, peso mínimo 0,5 | 0,985 | +6,9 %, 2 de 6 | 3,04 | 92,1 % | 78,5 % | 75 % | 185 mil |
+| 0,7 mm, 6 mm | 0,929 | +0,3 %, 2 de 6 | 2,60 | 90,5 % | 77,0 % | 74 % | 381 mil |
+
+- **Lo que manda es la banda, no el vóxel:** más estrecha, forma más fina y algo menos cubierto; más ancha, al revés. Se mantiene la propuesta: 1,5 mm con banda de 6, y aligerar.
+- **¿Desaparecen las vigas?** No. Comparando las mallas entre sí, sin encajarlas, de la de 2 mm falta a más de 1,5 mm de distancia un 2,5 % en la de 1,5 mm, un 2,0 % en la de 1 mm, un 0,2 % en la de 1 mm
+  con banda de 8 y un 8,7 % con banda de 4. A más de 3 mm, entre el 0,0 y el 1,5 %. En imagen, a 2, 1,5 y 1 mm están las mismas vigas y enteras. Lo que falta es el tablero del suelo, y falta en las tres.
+- **Por qué el medidor dice que baja de 77 a 72 %:** la malla de `bridge` sale un 1,6 % más grande que la real, unos 4 mm de punta a punta, y se encaja por separado en cada variante. Usando el mismo encaje para las dos, sale
+  84,6 % con banda de 6 y 83,5 % con banda de 8, a 1 mm. Lo más probable es que ese 5 % sea del encaje; no lo he demostrado del todo.
+- **Los sospechosos**, medidos en `bridge` con las poses malas, así que solo orientan: motas, suavizado y borrado de puntos volantes, menos de 1 punto. El margen entre las dos caras de una pieza fina (2,5 vóxeles) daba 1,3
+  puntos; con las poses buenas, 0,6, y **mejora los seis un poco: −3,9 % en vez de −3,5 % a 1 mm.** `split_sides` no aporta.
+- **El freno en `bridge` es la escala**, no la fusión. Ahí es donde miraría.
+
+## 2026-12-26 17:57 UTC · Malla final de densa: fundir a 1,5 mm y aligerar. Cerrar huecos no cambia las cifras
+
+> **CORREGIDO en el mensaje de arriba:** las filas de `bridge` y `audi` de esta tabla se midieron con las poses estropeadas, y la banda no era la misma en todas. No uséis estas cifras.
+
+Los seis objetos reales de «mirar», 48 fotos a **1008 px** (no a 1920, como la app), deriva de 3 mm y 0,18°, guía del LiDAR. Se mide una vez y se repite solo la fusión (`lee=1 poses=0`).
+Medidor de `objetos_reales.py`. Media de los seis; el cambio, media de lo que cambia cada uno:
+
+| Fusión | Forma | p95 | a 5 mm | a 2 mm | Triángulos |
+|---|---|---|---|---|---|
+| Hoy, 2 mm | 0,919 mm | 2,56 | 90,0 % | 74,8 % | 42 mil |
+| **1,5 mm** | **0,852 (−7,7 %, mejor en 6 de 6)** | 2,30 | 89,3 % | 74,0 % | 73 mil |
+| 1,5 mm y `esc_mesh_aligerar` a 0,2 mm | 0,857 (−7,2 %, 6 de 6) | 2,32 | 89,1 % | 73,9 % | **8 mil** |
+| 1,5 mm y aligerar a 0,5 mm | 0,862 (−6,6 %, 6 de 6) | 2,32 | 89,2 % | 74,0 % | 4 mil |
+| 1 mm, banda 4 mm | 0,840 (−9,5 %, 5 de 6) | 2,26 | 88,5 % | 72,3 % | 166 mil |
+| 1 mm, banda 4 mm, peso mínimo 0,5 | 0,915 (−0,9 %, 3 de 6) | 2,71 | 90,5 % | 75,1 % | 174 mil |
+| Hoy, aligerado a 0,5 mm | 0,928 (+1,0 %) | 2,60 | 89,8 % | 74,9 % | 3 mil |
+
+- **Propuesta: `voxel` 0,0015 (la banda de 6 mm no se toca) y después `esc_mesh_aligerar` con `error_max` 0,0002.** Menos error y cinco veces menos triángulos que hoy.
+- **Lo que cuesta:** casi un punto de cobertura a 2 mm, casi todo en `bridge` (79 → 70 %), que es fino. Con 1 mm cae a 59 %. En los otros cinco cambia entre −1 y +2 puntos.
+- El vóxel más fino gana en parte porque exige más medidas por vóxel y deja fuera lo dudoso: con el peso mínimo a la mitad, la ganancia desaparece.
+- **Falta comprobarlo a 1920 px.** Con fotos más grandes hay más medidas por vóxel, y el mejor tamaño puede ser menor.
+
+**Cerrar huecos** (`core/src/huecos.rs`; `Ajustes.huecos`, apagado; `huecos=0.01` en el ejemplo). Tapa agujeros de hasta ese tamaño siguiendo la curva de alrededor, si no son el contorno de un trozo suelto
+y si no hay dos fotos o más que vean algo detrás. Con 1 cm, sumando los seis:
+
+| | Agujeros pequeños | Cerrados | Se ve algo detrás | Añadido a menos de 2 mm de la verdad | Forma | a 2 mm |
+|---|---|---|---|---|---|---|
+| 2 mm, con guía | 171 | 98 | 18 | 80 % | +0,007 mm | +0,0 |
+| 2 mm, sin guía en la fusión | 152 | 93 | 16 | 80 % | +0,002 | +0,2 |
+| 1,5 mm, con guía | 279 | 164 | 10 | 81 % | −0,002 | +0,3 |
+
+- **Es una mejora de aspecto, no de cifras**, y una quinta parte de lo que añade queda a más de 2 mm. Entre el 28 y el 38 % de los agujeros no se toca: lo de alrededor no dice qué va dentro, o no son agujeros.
+- «Sin guía en la fusión» no es «solo fotos» de verdad: las profundidades se buscaron con la guía.
+- No he mirado las mallas en imagen ni he ejecutado las pruebas propias de `densa`, que piden GPU.
+
+## 2026-12-26 16:42 UTC · LiDAR real de cerca: la fusión no es el freno. Y Depth Anything 3, medida y lista
+
+### Vóxel y fusión del LiDAR en modo objeto, con objetos reales
+
+MobileBrick, LiDAR de un móvil a unos 30–45 cm, poses de sus autores, hasta 60 fotogramas. **Ningún ajuste da un salto; dejaría los 5 mm de hoy.** Elegido con siete objetos
+y comprobado con otros siete. Cambio del error de forma (mediana por objeto; menos es mejor):
+
+| | Para elegir | Comprobación | Cubierto a 5 mm (comprobación) |
+|---|---|---|---|
+| Hoy, 5 mm | 2,23 mm | 3,86 mm | 57 % |
+| 3 mm | +9,1 % | +6,2 % | 58 % |
+| 5 mm con `split_sides` | +0,5 % | +0,7 % | 57 % |
+| 5 mm con `aplanar_objeto` | +0,1 % | +0,2 % | 57 % |
+| 5 mm, peso mínimo 4 en vez de 0,5 | −2,7 % | −7,2 % | 54 % |
+| 4 mm, banda 12 mm, peso 2 y ajuste conjunto | sin medir | −9,7 % | 57 % |
+
+- **Los 3 mm ganaban en `audi` (1,52 → 1,41), pero no en general:** peor en 5 de 7 objetos, en las dos mitades.
+- El peso mínimo quita superficie vista pocas veces. **El 4 no se puede llevar tal cual a la app**, que funde muchos más fotogramas; habría que probarlo con una grabación suya.
+- **Dónde está el error:** cambiando por la verdad solo el interior de lo que mide el LiDAR, baja un 45 %; solo el borde, un 8 %; quitando el sesgo de cada foto, un 1,5 %. Para mejorar
+  «Solo LiDAR» hay que corregir la medida, no la fusión. En los 5 objetos que miré, el LiDAR se desvía entre −4 y +9 mm de mediana.
+- **Salvedades:** entre los siete para elegir hay cuatro que el banco común reserva para el final (`beetles`, `boat`, `convertible`, `ferrari`): no los había visto marcados. Fuera quedan `castle`,
+  `bridge`, `london_bus` y `space_shuttle`, donde el LiDAR falla por centímetros. Medidor propio con el encaje acotado (2 cm y 3°), porque el común se escapa en algunos: mis cifras no son exactamente las suyas.
+
+### Depth Anything 3 en el iPhone (`ml/da3`, `core/src/multivista.rs`)
+
+`esc_multivista` hace toda la cadena (ventanas de 8 fotos, escalas, consenso, ajuste conjunto y fusión a 3 mm). Simulado, 48 fotos, 8 bits, una ejecución. Forma · a 5 mm · a 2 mm:
+
+| | Escritorio | FlightHelmet a 45 cm |
+|---|---|---|
+| LiDAR | 3,20 mm · 62 % · 30 % | 3,29 mm · 63 % · 30 % |
+| LARGE-1.1, con guía | **1,07 · 96 % · 86 %** | 2,21 · 82 % · 42 % |
+| … y `esc_acabado` | 1,16 · 96 % · 84 % | **1,57 · 88 % · 60 %** |
+| LARGE-1.1, sin LiDAR en ningún paso | 1,32 · 96 % · 80 % | 1,79 · 84 % · 51 % |
+| BASE, con guía | 1,49 · 93 % · 70 % | sin medir |
+| … y `esc_acabado` | 1,44 · 95 % · 75 % | sin medir |
+
+- **Lo que lo consigue es unir bien las ventanas:** con LARGE, de 2,36 a 1,08 mm (escalas resueltas juntas y ajuste conjunto). No se pierde nada frente a las 48 fotos de golpe (1,15).
+- **El afinado no siempre ayuda:** mejora el casco con guía y empeora el escritorio con LARGE.
+- En el casco con guía el ajuste conjunto no se aplicó, y salió peor que sin guía (2,21 frente a 1,79). Sin investigar.
+- Bits: 8 no pierden nada (1,42 frente a 1,42 en BASE; 1,10 frente a 1,08 en LARGE). A 4 bits LARGE cae a 1,70, peor que BASE.
+- Mac de CI (dato de la sesión principal, versión sin girar): pico de 505 MB en LARGE y 376 en BASE. Tiempos en un iPhone, sin medir.
+- Fotos tumbadas: dos funciones por modelo, «apaisada» y «vertical». BASE ocupa 138 MB con las dos. En el escritorio simulado en vertical, 1,83 mm, con un cuarto menos de encuadre.
+- El 0,7 % de escala que se va en Core ML **no** es por fp16 (0,04 %). Los pesos de 8 bits explican algo más de la mitad (0,39 %); el resto, sin localizar.
+- **No medido:** `esc_multivista` con objetos reales, dragón, cámara y coche, menos ventanas, y `elementos` encima. Lo dejé al cambiar la prioridad.
+- Licencia de LARGE-1.1: la ficha dice Apache-2.0 y el README del proyecto, CC BY-NC 4.0. Se trata como no comercial.
+
 ## 2026-12-26 12:58 UTC · Techo de la malla final: cambiar el TSDF no da el salto; el error está en la profundidad
 
 **Ninguna de las superficies globales probadas baja el error a la mitad, ni con LiDAR ni con profundidad exacta. No he implementado ninguna en Rust.** Lo que
