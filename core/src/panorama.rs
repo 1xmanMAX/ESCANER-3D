@@ -50,6 +50,9 @@ pub struct Ajustes {
     pub margen: usize,
     /// Lo que solo se ve a través de lo que tapa, ¿se pinta con eso antes que inventarlo? No, si lo que tapa se va a ver delante.
     pub apura: bool,
+    /// Colocar cada foto con su propia profundidad, no con la de la malla vista desde la parada: los muebles cercanos no se ondulan. Con el sujeto
+    /// de una foto 3D no vale: volvería a pintarlo en el mural.
+    pub por_foto: bool,
 }
 
 pub struct Panorama {
@@ -173,10 +176,12 @@ fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usiz
     });
 }
 
-/// Distancia en cada dirección de la zona. Donde la malla no llega, la de alrededor si está cerca; si no, `lejos`.
-fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32) -> (usize, usize, Vec<f32>) {
-    let (w, h) = (W_PROF, tamano(W_PROF, z));
-    let cubo = Cubo::nuevo(m, c, 256);
+/// Distancia en cada dirección de la zona, a `w` de ancho. Donde la malla no llega, la de alrededor si está cerca; si no, `lejos`.
+fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32, w: usize) -> (usize, usize, Vec<f32>) {
+    let h = tamano(w, z);
+    // Una cara del cubo abarca un cuarto de vuelta.
+    let cubo = Cubo::nuevo(m, c, ((w as f32 / (z.lon.1 - z.lon.0) * FRAC_PI_2) as usize).clamp(256, 1024));
+    let fino = (w / W_PROF).max(1);
     let d: Vec<f32> = (0..w * h).into_par_iter().map(|i| cubo.mira(z.direccion(((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32))).collect();
     // Mediana de 5×5: el ruido y los puntos sueltos de la malla se verían como picos y remolinos.
     let d: Vec<f32> = (0..w * h).into_par_iter().map(|i| {
@@ -189,7 +194,7 @@ fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32) -> (usize, usize, Vec<f32>
     let ciclico = z == Zona::ENTERA;
     // Cuánta malla hay cerca de cada celda, a grandes rasgos: un hueco pequeño sigue a la pared; una ventana se abre a lo lejos.
     let mut cerca: Vec<[f32; 1]> = d.iter().map(|d| [d.is_finite() as u8 as f32]).collect();
-    for paso in [4usize, 8] {
+    for paso in [4 * fino, 8 * fino] {
         let a = cerca.clone();
         cerca.par_iter_mut().enumerate().for_each(|(i, o)| {
             let (x, y) = ((i % w) as isize, (i / w) as isize);
@@ -215,6 +220,24 @@ fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32) -> (usize, usize, Vec<f32>
     (w, h, d)
 }
 
+/// Ancho del mapa de distancias con el que se pinta. En una zona estrecha de un recorrido, las mismas celdas por vuelta que en la esfera entera.
+fn fina(z: Zona, a: &Ajustes) -> usize {
+    if a.por_foto { ((W_PROF as f32 * (z.lon.1 - z.lon.0) / (2.0 * PI)) as usize).max(6) } else { W_PROF }
+}
+
+/// Mapa más pequeño, para guardarlo: la mediana de cada bloque, que no inventa distancias entre lo de delante y lo de detrás.
+fn a_prof(d: &[f32], w: usize, h: usize, w2: usize) -> (usize, usize, Vec<f32>) {
+    if w <= w2 { return (w, h, d.to_vec()) }
+    let h2 = (h * w2 / w).max(2);
+    let o = (0..w2 * h2).map(|i| {
+        let (x, y) = (i % w2, i / w2);
+        let mut v: Vec<f32> = (y * h / h2..((y + 1) * h / h2).max(y * h / h2 + 1)).flat_map(|b| (x * w / w2..(x + 1) * w / w2).map(move |a| d[b * w + a])).collect();
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2]
+    }).collect();
+    (w2, h2, o)
+}
+
 fn tamano(ancho: usize, z: Zona) -> usize {
     ((ancho as f32 * (z.lat.1 - z.lat.0) / (z.lon.1 - z.lon.0)).round() as usize).max(2)
 }
@@ -233,23 +256,24 @@ fn lee_prof(p: &[f32], w: usize, h: usize, u: f32, v: f32, ciclico: bool) -> f32
 
 // ───────────────────────────── Fotos ─────────────────────────────
 
-/// Lo que se guarda de cada foto mientras se elige.
-struct Vista {
+/// Lo que se guarda de cada foto mientras se elige: se prepara una vez y sirve para todas las paradas.
+pub struct Vista {
     a_camara: Mat4,
-    centro: Vec3,
+    pub centro: Vec3,
     k: Intrinsics,
     w: f32,
     h: f32,
     /// Versión muy pequeña: el tono.
     tono: Imagen,
+    /// Distancia (profundidad) de cada píxel, a la escala de `tapa`, con los saltos en los bordes de color de la foto. En milímetros: hay cientos de fotos en memoria.
+    z: Vec<u16>,
     /// Lo más cercano que tapa, con margen, y a qué escala.
-    tapa: Vec<f32>,
+    tapa: Vec<u16>,
     tw: usize,
     th: usize,
     /// Tapado siempre: la máscara de lo que va delante.
     mascara: Option<Vec<bool>>,
     apura: bool,
-    ganancia: [f32; 3],
 }
 
 fn reduce(i: &Imagen, w: usize) -> Imagen {
@@ -287,6 +311,89 @@ fn lee_mascara(ruta: &Path, w: usize, h: usize, r: usize) -> Option<Vec<bool>> {
     Some(z.iter().map(|&v| v > 100.0).collect())
 }
 
+/// Profundidad de una foto con los saltos llevados a sus bordes de color. El LiDAR redondea los contornos y no ve lo negro: con los suyos,
+/// las mesas se ondulan y los monitores se derriten. Cada píxel toma la mediana de alrededor, pesando más lo de su mismo color.
+fn cinye(z: &[f32], img: &Imagen, w: usize, h: usize, lejos: f32) -> Vec<f32> {
+    let mut v: Vec<[f32; 1]> = z.iter().map(|z| [if z.is_finite() { 1.0 / z.max(0.05) } else { 0.0 }]).collect();
+    let mut hay: Vec<f32> = z.iter().map(|z| z.is_finite() as u8 as f32).collect();
+    if hay.iter().all(|&h| h == 0.0) { return vec![lejos; w * h] }
+    let sabe: Vec<f32> = hay.iter().map(|h| h.max(0.05)).collect();
+    completa(&mut v, &mut hay, w, h, false);
+    let d: Vec<f32> = v.iter().map(|v| 1.0 / v[0].max(1.0 / lejos.max(0.1) * 0.25)).collect();
+    let color: Vec<[f32; 3]> = (0..w * h).map(|i| { let (x, y) = ((i % w) * img.w / w, ((i / w) * img.h / h).min(img.h - 1)); let o = (y * img.w + x) * 3; [img.rgb[o] as f32, img.rgb[o + 1] as f32, img.rgb[o + 2] as f32] }).collect();
+    let (radio, sigma) = (8isize, 14.0f32);
+    let gauss: Vec<f32> = (0..256).map(|i| (-(i as f32 / 8.0)).exp()).collect();
+    (0..w * h).map(|i| {
+        let (x, y) = ((i % w) as isize, (i / w) as isize);
+        // Lejos de un salto no hay nada que mover.
+        let q = |a: isize, b: isize| d[(y + b).clamp(0, h as isize - 1) as usize * w + (x + a).clamp(0, w as isize - 1) as usize];
+        let e = [q(radio, 0), q(-radio, 0), q(0, radio), q(0, -radio), q(radio, radio), q(-radio, radio), q(radio, -radio), q(-radio, -radio)];
+        let (lo, hi) = e.iter().fold((d[i], d[i]), |m, v| (m.0.min(*v), m.1.max(*v)));
+        if hi < lo * 1.06 && sabe[i] > 0.5 { return d[i] }
+        let (mut v, mut total) = (Vec::<(f32, f32)>::with_capacity(25), 0.0f32);
+        for b in (-radio..=radio).step_by(4) {
+            for a in (-radio..=radio).step_by(4) {
+                let (xx, yy) = (x + a, y + b);
+                if xx < 0 || yy < 0 || xx >= w as isize || yy >= h as isize { continue }
+                let j = yy as usize * w + xx as usize;
+                let c: f32 = (0..3).map(|k| (color[j][k] - color[i][k]).powi(2)).sum::<f32>() / 3.0;
+                let s = sabe[j] * gauss[((c / (sigma * sigma) + (a * a + b * b) as f32 / (radio * radio) as f32) * 8.0).min(255.0) as usize];
+                if s > 1e-4 { v.push((d[j], s)); total += s }
+            }
+        }
+        if total < 0.02 { return d[i] }
+        v.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut s = 0.0;
+        v.iter().find(|q| { s += q.1; s >= 0.5 * total }).map_or(d[i], |q| q.0)
+    }).collect()
+}
+
+/// Distancia al punto de vista de lo que ve una foto, en cada celda de la panorámica (infinito donde no llega). Se rompe en los saltos: entre lo
+/// de delante y lo de detrás no hay superficie.
+fn proyecta(v: &Vista, p: &Punto, w: usize, h: usize) -> Vec<f32> {
+    let mut o = vec![f32::INFINITY; w * h];
+    let paso = 2usize;
+    let (nx, ny) = ((v.tw - 1) / paso + 1, (v.th - 1) / paso + 1);
+    let a_mundo = v.a_camara.inverse();
+    let k = v.k.scaled(v.tw as f32 / v.w, v.th as f32 / v.h);
+    let medio = 0.5 * (p.zona.lon.0 + p.zona.lon.1);
+    let (ancho, alto) = (p.zona.lon.1 - p.zona.lon.0, p.zona.lat.1 - p.zona.lat.0);
+    // Celda (con la longitud respecto al centro de la zona), distancia y profundidad en la foto.
+    let g: Vec<(Vec2, f32, f32)> = (0..nx * ny).map(|i| {
+        let (x, y) = ((i % nx) * paso, (i / nx) * paso);
+        let z = v.z[y * v.tw + x] as f32 * 1e-3;
+        let q = a_mundo.transform_point3(k.unproject(x as f32 + 0.5, y as f32 + 0.5, z)) - p.centro;
+        let (lon, lat) = angulos(q);
+        let l = (lon - medio + PI).rem_euclid(2.0 * PI) - PI;
+        (Vec2::new((l + 0.5 * ancho) / ancho * w as f32, (p.zona.lat.1 - lat) / alto * h as f32), q.length(), z)
+    }).collect();
+    let vuelta = 2.0 * PI / ancho * w as f32;
+    for y in 0..ny - 1 {
+        for x in 0..nx - 1 {
+            let i = y * nx + x;
+            let q = [i, i + 1, i + nx, i + nx + 1].map(|i| g[i]);
+            let (lo, hi) = q.iter().fold((f32::MAX, 0.0f32), |m, q| (m.0.min(q.2), m.1.max(q.2)));
+            if hi > lo * 1.12 + 0.02 { continue }
+            for t in [[q[0], q[1], q[2]], [q[1], q[3], q[2]]] {
+                let mut c = t.map(|t| t.0);
+                let (a, b) = (c.iter().map(|c| c.x).fold(f32::MAX, f32::min), c.iter().map(|c| c.x).fold(f32::MIN, f32::max));
+                let cruza = b - a > 0.5 * vuelta;
+                if cruza { c.iter_mut().filter(|c| c.x < 0.5 * (a + b)).for_each(|c| c.x += vuelta) }
+                // Sobre los polos el triángulo da la vuelta entera: ahí pinta la malla.
+                if cruza && c.iter().map(|c| c.x).fold(f32::MIN, f32::max) - c.iter().map(|c| c.x).fold(f32::MAX, f32::min) > 0.25 * vuelta { continue }
+                for d in if cruza { vec![0.0, -vuelta] } else { vec![0.0] } {
+                    crate::atlas::rasteriza(c.map(|c| Vec2::new(c.x + d, c.y)), w, h, 0.0, |x, y, b| {
+                        let z = b.x * t[0].1 + b.y * t[1].1 + b.z * t[2].1;
+                        let o = &mut o[y * w + x];
+                        *o = o.min(z);
+                    });
+                }
+            }
+        }
+    }
+    o
+}
+
 impl Vista {
     fn nueva(f: &Photo, img: &Imagen, tapa: &Mesh, mascara: Option<&Path>, a: &Ajustes) -> Self {
         let k = f.intrinsics.scaled(img.w as f32 / f.width.max(1) as f32, img.h as f32 / f.height.max(1) as f32);
@@ -294,10 +401,14 @@ impl Vista {
         let e = W_TAPA as f32 / img.w as f32;
         let (tw, th) = (W_TAPA, (img.h as f32 * e).ceil() as usize);
         let mut z = profundidad(tapa, &|p| a_camara.transform_point3(p), k.scaled(e, e), tw, th);
+        let mini = reduce(img, W_TAPA.min(img.w));
+        let mm = |z: &f32| (z * 1000.0).min(65535.0) as u16;
+        let suya = cinye(&z, &mini, tw, th, a.lejos);
         extremo(&mut z, tw, th, a.margen, f32::min);
         Self {
-            a_camara, centro: f.cam_to_world.w_axis.truncate(), k, w: img.w as f32, h: img.h as f32, tono: reduce(img, 48.min(img.w)), tapa: z, tw, th,
-            mascara: mascara.and_then(|m| lee_mascara(m, tw, th, a.margen)), apura: a.apura, ganancia: [1.0; 3],
+            z: suya.iter().map(mm).collect(),
+            a_camara, centro: f.cam_to_world.w_axis.truncate(), k, w: img.w as f32, h: img.h as f32, tono: reduce(img, 48.min(img.w)), tapa: z.iter().map(mm).collect(), tw, th,
+            mascara: mascara.and_then(|m| lee_mascara(m, tw, th, a.margen)), apura: a.apura,
         }
     }
 
@@ -314,12 +425,23 @@ impl Vista {
     fn libre(&self, x: f32, y: f32, z: f32, giro: f32) -> f32 {
         let i = ((y / self.h * self.th as f32) as usize).min(self.th - 1) * self.tw + ((x / self.w * self.tw as f32) as usize).min(self.tw - 1);
         if self.mascara.as_ref().is_some_and(|m| m[i]) { return 0.0 }
-        if giro < 0.035 && self.apura || z <= self.tapa[i] * 1.04 + 0.05 { 1.0 } else if self.apura && giro < 0.2 { 1e-5 } else { 0.0 }
+        if giro < 0.035 && self.apura || self.tapa[i] == u16::MAX || z <= self.tapa[i] as f32 * 1.04e-3 + 0.05 { 1.0 } else if self.apura && giro < 0.2 { 1e-5 } else { 0.0 }
     }
 
-    fn tono(&self, x: f32, y: f32) -> [f32; 3] {
+    fn tono(&self, x: f32, y: f32, g: &[f32; 3]) -> [f32; 3] {
         let c = bilineal(&self.tono, x / self.w * self.tono.w as f32, y / self.h * self.tono.h as f32);
-        [0, 1, 2].map(|k| c[k] * self.ganancia[k])
+        [0, 1, 2].map(|k| c[k] * g[k])
+    }
+
+    /// Como `nota`, para lo que se sabe que la foto ve porque sale de ella.
+    fn nota_libre(&self, p: Vec3, c: Vec3, por_rad: f32) -> Option<f32> {
+        let (x, y, _, borde) = self.cae(p)?;
+        let i = ((y / self.h * self.th as f32) as usize).min(self.th - 1) * self.tw + ((x / self.w * self.tw as f32) as usize).min(self.tw - 1);
+        if self.mascara.as_ref().is_some_and(|m| m[i]) { return None }
+        let giro = ((p - c).normalize_or_zero() - (p - self.centro).normalize_or_zero()).length();
+        if giro > 0.9 { return None }
+        let nitida = (self.k.fx * (p - c).length() / (p - self.centro).length().max(0.05) / por_rad).min(1.0);
+        Some(borde * borde * nitida / (giro * giro + 0.0025))
     }
 
     /// Cuánto vale esta foto para ver `p` como desde `c`. `por_rad`: píxeles por radián que se quieren pintar.
@@ -337,13 +459,13 @@ impl Vista {
 }
 
 /// Iguala la exposición entre fotos, con puntos que ven varias. Los tonos se comparan en logaritmo.
-fn iguala(vistas: &mut [Vista], puntos: &[(Vec3, Vec3)]) {
+fn iguala(vistas: &[&Vista], puntos: &[(Vec3, Vec3)]) -> Vec<[f32; 3]> {
     let n = vistas.len();
     // (foto a, foto b, log a − log b)
     let pares: Vec<(usize, usize, [f32; 3])> = puntos.par_iter().flat_map_iter(|&(p, c)| {
         let mut v: Vec<(f32, usize, [f32; 3])> = vistas.iter().enumerate().filter_map(|(i, f)| {
             let (x, y, s) = f.nota(p, c, 1.0)?;
-            let t = f.tono(x, y);
+            let t = f.tono(x, y, &[1.0; 3]);
             (s > 0.05 && t.iter().all(|&t| t > 8.0 && t < 247.0)).then_some((s, i, t.map(f32::ln)))
         }).collect();
         v.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -373,8 +495,9 @@ fn iguala(vistas: &mut [Vista], puntos: &[(Vec3, Vec3)]) {
             }
         }
     }
-    for (v, g) in vistas.iter_mut().zip(g) { v.ganancia = g.map(f32::exp) }
+    g.into_iter().map(|g| g.map(f32::exp)).collect()
 }
+
 
 // ───────────────────────────── Pintar ─────────────────────────────
 
@@ -384,30 +507,35 @@ pub struct Punto {
     pub zona: Zona,
 }
 
-/// Pinta varias panorámicas a la vez (cada foto se lee dos veces, no dos por panorámica).
-/// `fondo`: malla de lo que se ve; `tapa`: malla de todo lo que puede ponerse delante en las fotos. `mascara(i)`: archivo con lo que no debe
-/// salir en la foto `i`, si lo hay. `None` = cancelado.
-pub fn pinta(puntos: &[Punto], fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync), mascara: &(dyn Fn(usize) -> Option<std::path::PathBuf> + Sync),
-             fondo: &Mesh, tapa: &Mesh, a: &Ajustes, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Result<Option<Vec<Panorama>>, String> {
+/// Lee cada foto y deja lo que hace falta para elegir: tono, qué tapa a qué. `mascara(i)`: archivo con lo que no debe salir en la foto `i`, si
+/// lo hay. `tapa`: malla de todo lo que puede ponerse delante en las fotos. `None` = cancelado.
+pub fn prepara(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync), mascara: &(dyn Fn(usize) -> Option<std::path::PathBuf> + Sync), tapa: &Mesh, a: &Ajustes,
+               sigue: &(dyn Fn(f32) -> bool + Sync)) -> Result<Option<Vec<Vista>>, String> {
+    let mut vistas: Vec<Vista> = Vec::with_capacity(fotos.len());
+    // De cuatro en cuatro: cada foto de 12 MP ocupa 36 MB descomprimida.
+    for g in (0..fotos.len()).collect::<Vec<_>>().chunks(4) {
+        let v: Vec<Result<Vista, String>> = g.par_iter().map(|&i| Ok(Vista::nueva(&fotos[i], &lee(i)?, tapa, mascara(i).as_deref(), a))).collect();
+        for v in v { vistas.push(v?) }
+        if !sigue(vistas.len() as f32 / fotos.len() as f32) { return Ok(None) }
+    }
+    Ok(Some(vistas))
+}
+
+/// Pinta varias panorámicas a la vez (así cada foto se lee una vez, no una por panorámica). `lee(i)`: la foto de `vistas[i]`. `fondo`: malla de lo
+/// que se ve. `None` = cancelado.
+pub fn pinta(puntos: &[Punto], vistas: &[&Vista], lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync), fondo: &Mesh, a: &Ajustes, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Result<Option<Vec<Panorama>>, String> {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     let hechas = AtomicUsize::new(0);
     let paso = |base: f32, parte: f32, n: usize| sigue(base + parte * (hechas.fetch_add(1, Relaxed) + 1) as f32 / n as f32);
-    // De cuatro en cuatro: cada foto de 12 MP ocupa 36 MB descomprimida.
-    let grupos = |n: usize| (0..n).collect::<Vec<_>>().chunks(4).map(<[usize]>::to_vec).collect::<Vec<_>>();
-    let mut vistas: Vec<Vista> = Vec::with_capacity(fotos.len());
-    for g in grupos(fotos.len()) {
-        let v: Vec<Result<Vista, String>> = g.par_iter().map(|&i| Ok(Vista::nueva(&fotos[i], &lee(i)?, tapa, mascara(i).as_deref(), a))).collect();
-        for v in v { vistas.push(v?) }
-        if !g.iter().all(|_| paso(0.0, 0.35, fotos.len())) { return Ok(None) }
-    }
-    let prof: Vec<(usize, usize, Vec<f32>)> = puntos.iter().map(|p| distancias(fondo, p.centro, p.zona, a.lejos)).collect();
-    let muestras: Vec<(Vec3, Vec3)> = puntos.iter().zip(&prof).flat_map(|(p, (w, h, d))| {
-        (0..w * h).step_by(97).map(move |i| (p.centro + p.zona.direccion(((i % w) as f32 + 0.5) / *w as f32, ((i / w) as f32 + 0.5) / *h as f32) * d[i], p.centro))
+    let malla: Vec<(usize, usize, Vec<f32>)> = puntos.iter().map(|p| distancias(fondo, p.centro, p.zona, a.lejos, fina(p.zona, a))).collect();
+    let muestras: Vec<(Vec3, Vec3)> = puntos.iter().zip(&malla).flat_map(|(p, (w, h, d))| {
+        (0..w * h).step_by((w * h / 760).clamp(1, 97)).map(move |i| (p.centro + p.zona.direccion(((i % w) as f32 + 0.5) / *w as f32, ((i / w) as f32 + 0.5) / *h as f32) * d[i], p.centro))
     }).collect();
-    iguala(&mut vistas, &muestras);
+    let ganancia = iguala(vistas, &muestras);
+    let prof: Vec<(usize, usize, Vec<f32>)> = malla;
 
     // Quién pinta cada píxel (el detalle) y con qué tono. A un tercio de resolución: las notas cambian despacio.
-    struct Mapa { w: usize, h: usize, quien: Vec<u16>, tono: Vec<[f32; 3]> }
+    struct Mapa { w: usize, h: usize, quien: Vec<u16>, tono: Vec<[f32; 3]>, dist: Vec<f32> }
     const R: usize = 3;
     let punto = |j: usize, u: f32, v: f32| {
         let (p, (w, h, d)) = (&puntos[j], &prof[j]);
@@ -416,31 +544,71 @@ pub fn pinta(puntos: &[Punto], fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<I
     let mapas: Vec<Mapa> = puntos.iter().enumerate().map(|(j, p)| {
         let (w, h) = (a.ancho.div_ceil(R), tamano(a.ancho, p.zona).div_ceil(R));
         let por_rad = a.ancho as f32 / (p.zona.lon.1 - p.zona.lon.0);
-        let v: Vec<([(u16, f32); K], [f32; 3])> = (0..w * h).into_par_iter().map(|i| {
-            let q = punto(j, ((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32);
-            let mut m = [(0.0f32, 0usize, 0.0f32, 0.0f32); K];
-            for (f, v) in vistas.iter().enumerate() {
-                let Some((x, y, s)) = v.nota(q, p.centro, por_rad) else { continue };
-                if s <= m[K - 1].0 { continue }
-                m[K - 1] = (s, f, x, y);
-                let mut e = K - 1;
-                while e > 0 && m[e].0 > m[e - 1].0 { m.swap(e, e - 1); e -= 1 }
+        // Lo que ve cada foto cercana, llevado al punto de vista: nota y distancia en cada celda.
+        const N: usize = 8;
+        let mut cerca: Vec<usize> = (0..vistas.len()).filter(|&f| vistas[f].centro.distance(p.centro) < 2.5).collect();
+        if !a.por_foto { cerca.clear() }
+        cerca.sort_by(|&a, &b| vistas[a].centro.distance(p.centro).total_cmp(&vistas[b].centro.distance(p.centro)));
+        cerca.truncate(60);
+        let mut c: Vec<[(f32, u16, f32); N]> = vec![[(0.0, SIN, 0.0); N]; w * h];
+        for g in cerca.chunks(8) {
+            let pr: Vec<Vec<f32>> = g.par_iter().map(|&f| proyecta(vistas[f], p, w, h)).collect();
+            c.par_iter_mut().enumerate().for_each(|(i, c)| {
+                let dir = p.zona.direccion(((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32);
+                for (d, &f) in pr.iter().zip(g) {
+                    let d = d[i];
+                    if !d.is_finite() { continue }
+                    let Some(s) = vistas[f].nota_libre(p.centro + dir * d, p.centro, por_rad) else { continue };
+                    if s <= c[N - 1].0 { continue }
+                    c[N - 1] = (s, f as u16, d);
+                    let mut e = N - 1;
+                    while e > 0 && c[e].0 > c[e - 1].0 { c.swap(e, e - 1); e -= 1 }
+                }
+            });
+        }
+        #[allow(clippy::type_complexity)]
+        let v: Vec<([(u16, f32); K], [f32; 3], [f32; K])> = (0..w * h).into_par_iter().map(|i| {
+            let (u, t) = (((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32);
+            let mut m = [(0.0f32, 0usize, 0.0f32); K];
+            let total: f32 = c[i].iter().map(|c| c.0).sum();
+            if total > 0.0 {
+                // Si unas ven algo cerca y otras lo de detrás, lo de cerca tapa, siempre que lo digan bastantes.
+                let mut l: Vec<(f32, u16, f32)> = c[i].iter().filter(|c| c.0 > 0.0).copied().collect();
+                l.sort_unstable_by(|a, b| a.2.total_cmp(&b.2));
+                let d = l.iter().find(|q| { let s: f32 = l.iter().filter(|o| (o.2 / q.2 - 1.0).abs() < 0.12).map(|o| o.0).sum(); s > 0.35 * total }).map_or(c[i][0].2, |q| q.2);
+                let mut e = 0;
+                for q in c[i].iter().filter(|q| q.0 > 0.0 && q.2 < d * 1.25 && q.2 > d * 0.95) { if e < K { m[e] = (q.0, q.1 as usize, q.2); e += 1 } }
             }
-            if m[0].0 <= 0.0 { return ([(SIN, 0.0); K], [0.0; 3]) }
+            if m[0].0 <= 0.0 {
+                // Ninguna foto cercana llega aquí: con la malla.
+                let q = punto(j, u, t);
+                let d = q.distance(p.centro);
+                for (f, v) in vistas.iter().enumerate() {
+                    let Some((_, _, s)) = v.nota(q, p.centro, por_rad) else { continue };
+                    if s <= m[K - 1].0 { continue }
+                    m[K - 1] = (s, f, d);
+                    let mut e = K - 1;
+                    while e > 0 && m[e].0 > m[e - 1].0 { m.swap(e, e - 1); e -= 1 }
+                }
+            }
+            if m[0].0 <= 0.0 { return ([(SIN, 0.0); K], [0.0; 3], [0.0; K]) }
+            let dir = p.zona.direccion(u, t);
             let (mut s, mut n) = ([0.0; 3], 0.0);
-            for &(p, f, x, y) in m.iter().filter(|q| q.0 > 0.02 * m[0].0) {
-                let t = vistas[f].tono(x, y);
-                (0..3).for_each(|k| s[k] += p * t[k]);
-                n += p;
+            for &(q, f, d) in m.iter().filter(|q| q.0 > 0.02 * m[0].0) {
+                let Some((x, y, ..)) = vistas[f].cae(p.centro + dir * d) else { continue };
+                let t = vistas[f].tono(x, y, &ganancia[f]);
+                (0..3).for_each(|k| s[k] += q * t[k]);
+                n += q;
             }
-            (m.map(|q| if q.0 > 0.0 { (q.1 as u16, (m[0].0 / q.0).ln()) } else { (SIN, 0.0) }), s.map(|s| s / n))
+            (m.map(|q| if q.0 > 0.0 { (q.1 as u16, (m[0].0 / q.0).ln()) } else { (SIN, 0.0) }), s.map(|s| s / n.max(1e-9)), m.map(|q| q.2))
         }).collect();
-        let (cand, tono): (Vec<[(u16, f32); K]>, Vec<[f32; 3]>) = v.into_iter().unzip();
+        drop(c);
+        let cand: Vec<[(u16, f32); K]> = v.iter().map(|v| v.0).collect();
         let quien = reparte(&cand, w, h, p.zona == Zona::ENTERA);
-        Mapa { w, h, quien, tono }
+        let dist = v.iter().zip(&quien).map(|(v, q)| (0..K).find(|&k| v.0[k].0 == *q && *q != SIN).map_or(0.0, |k| v.2[k])).collect();
+        Mapa { w, h, quien, tono: v.iter().map(|v| v.1).collect(), dist }
     }).collect();
-    if !sigue(0.5) { return Ok(None) }
-    hechas.store(0, Relaxed);
+    if !sigue(0.25) { return Ok(None) }
 
     // Color sin redondear hasta el final: detalle de la foto elegida sobre el tono común.
     let mut salidas: Vec<Vec<u8>> = puntos.iter().map(|p| vec![0u8; a.ancho * tamano(a.ancho, p.zona) * 3]).collect();
@@ -448,7 +616,7 @@ pub fn pinta(puntos: &[Punto], fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<I
     let usadas: Vec<usize> = { let mut u: Vec<usize> = mapas.iter().flat_map(|m| &m.quien).filter(|q| **q != SIN).map(|&q| q as usize).collect(); u.sort_unstable(); u.dedup(); u };
     for g in usadas.chunks(4) {
         let img: Vec<Result<Imagen, String>> = g.par_iter().map(|&i| lee(i)).collect();
-        let mut de = vec![usize::MAX; fotos.len()];
+        let mut de = vec![usize::MAX; vistas.len()];
         let mut imgs = Vec::new();
         for (r, &i) in img.into_iter().zip(g) { de[i] = imgs.len(); imgs.push(r?) }
         for (j, m) in mapas.iter().enumerate() {
@@ -460,19 +628,20 @@ pub fn pinta(puntos: &[Punto], fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<I
                     let q = m.quien[c];
                     if q == SIN || de[q as usize] == usize::MAX { continue }
                     let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
-                    let (vista, img) = (&vistas[q as usize], &imgs[de[q as usize]]);
-                    let Some((px, py, ..)) = vista.cae(punto(j, u, v)) else { continue };
-                    let (n, t) = (bicubica(img, px, py), vista.tono(px, py));
+                    let (vista, img) = (vistas[q as usize], &imgs[de[q as usize]]);
+                    let d = if !a.por_foto { punto(j, u, v).distance(puntos[j].centro) } else { dist_en(&m.dist, &m.quien, m.w, m.h, u, v, c, ciclico) };
+                    let Some((px, py, ..)) = vista.cae(puntos[j].centro + puntos[j].zona.direccion(u, v) * d) else { continue };
+                    let (n, t) = (bicubica(img, px, py), vista.tono(px, py, &ganancia[q as usize]));
                     let comun = tono_en(&m.tono, &m.quien, m.w, m.h, u, v, ciclico);
                     for k in 0..3 {
-                        let detalle = n[k] * vista.ganancia[k] - t[k];
+                        let detalle = n[k] * ganancia[q as usize][k] - t[k];
                         f[x * 3 + k] = (comun[k] + detalle).round().clamp(0.0, 255.0) as u8;
                     }
                     l[x] = true;
                 }
             });
         }
-        if !g.iter().all(|_| paso(0.5, 0.45, usadas.len())) { return Ok(None) }
+        if !g.iter().all(|_| paso(0.25, 0.7, usadas.len())) { return Ok(None) }
     }
     Ok(Some(puntos.iter().zip(prof).zip(salidas.into_iter().zip(llenos)).map(|((p, (pw, ph, prof)), (mut rgb, lleno))| {
         let (w, h) = (a.ancho, tamano(a.ancho, p.zona));
@@ -481,6 +650,7 @@ pub fn pinta(puntos: &[Punto], fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<I
         let (mut si, mut no) = (0.0, 0.0);
         for y in 0..h { let n = lleno[y * w..(y + 1) * w].iter().filter(|&&l| l).count() as f32; si += n * peso(y); no += (w as f32 - n) * peso(y) }
         rellena(&mut rgb, &lleno, w, h, p.zona == Zona::ENTERA);
+        let (pw, ph, prof) = a_prof(&prof, pw, ph, W_PROF);
         Panorama { w, h, rgb, pw, ph, prof, visto: si / (si + no).max(1e-6) }
     }).collect()))
 }
@@ -506,6 +676,23 @@ fn reparte(cand: &[[(u16, f32); K]], w: usize, h: usize, ciclico: bool) -> Vec<u
         });
     }
     q
+}
+
+/// Distancia en un punto, suave dentro de lo que pinta la misma foto a parecida distancia; entre superficies, la de la celda.
+#[allow(clippy::too_many_arguments)]
+fn dist_en(d: &[f32], q: &[u16], w: usize, h: usize, u: f32, v: f32, c: usize, ciclico: bool) -> f32 {
+    let (x, y) = (u * w as f32 - 0.5, v * h as f32 - 0.5);
+    let (i, j) = (x.floor() as isize, y.floor() as isize);
+    let (tx, ty) = (x - i as f32, y - j as f32);
+    let (mut s, mut n) = (0.0, 0.0);
+    for (a, b, p) in [(0, 0, (1.0 - tx) * (1.0 - ty)), (1, 0, tx * (1.0 - ty)), (0, 1, (1.0 - tx) * ty), (1, 1, tx * ty)] {
+        let xx = if ciclico { (i + a).rem_euclid(w as isize) } else { (i + a).clamp(0, w as isize - 1) } as usize;
+        let e = (j + b).clamp(0, h as isize - 1) as usize * w + xx;
+        if q[e] != q[c] || (d[e] / d[c] - 1.0).abs() > 0.06 { continue }
+        s += p * d[e];
+        n += p;
+    }
+    if n > 0.0 { s / n } else { d[c] }
 }
 
 /// Tono común en un punto, bilineal, sin contar las celdas vacías.
@@ -642,16 +829,19 @@ pub fn recorrido(dataset: &Path, malla: &Mesh, salida: &Path, paso: f32, ancho: 
     let mut donde = paradas(&miran, paso);
     while donde.len() > 60 { paso *= 1.25; donde = paradas(&miran, paso) }
     std::fs::create_dir_all(salida).map_err(|e| e.to_string())?;
-    let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true };
+    let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: true };
     let puntos: Vec<Punto> = donde.iter().map(|&i| Punto { centro: camaras[i], zona: Zona::ENTERA }).collect();
     let (mut visto, mut prof) = (Vec::new(), Vec::new());
     const LOTE: usize = 6;
     let lotes = puntos.len().div_ceil(LOTE);
+    // Solo las fotos que pueden aportar: las hechas a menos de 8 m de alguna parada.
+    let fotos: Vec<Photo> = fotos.iter().zip(&camaras).filter(|(_, c)| puntos.iter().any(|p| p.centro.distance(**c) < 8.0)).map(|(f, _)| f.clone()).collect();
+    let lee = |i: usize| lee_jpeg(&dataset.join("images").join(&fotos[i].name));
+    let Some(vistas) = prepara(&fotos, &lee, &|_| None, malla, &a, &|x| sigue(0.3 * x))? else { return Ok(None) };
     for (l, p) in puntos.chunks(LOTE).enumerate() {
-        // Solo las fotos que pueden aportar: las hechas a menos de 8 m de alguna parada del lote.
-        let cerca: Vec<usize> = (0..fotos.len()).filter(|&i| p.iter().any(|p| p.centro.distance(camaras[i]) < 8.0)).collect();
-        let f: Vec<Photo> = cerca.iter().map(|&i| fotos[i].clone()).collect();
-        let Some(v) = pinta(p, &f, &|i| lee_jpeg(&dataset.join("images").join(&f[i].name)), &|_| None, malla, malla, &a, &|x| sigue((l as f32 + x) / lotes as f32))? else { return Ok(None) };
+        let cerca: Vec<usize> = (0..fotos.len()).filter(|&i| p.iter().any(|p| p.centro.distance(vistas[i].centro) < 8.0)).collect();
+        let v: Vec<&Vista> = cerca.iter().map(|&i| &vistas[i]).collect();
+        let Some(v) = pinta(p, &v, &|i| lee(cerca[i]), malla, &a, &|x| sigue(0.3 + 0.7 * (l as f32 + x) / lotes as f32))? else { return Ok(None) };
         for (i, v) in v.into_iter().enumerate() {
             let n = l * LOTE + i;
             escribe_jpeg(&salida.join(format!("pano_{n:03}.jpg")), &v.rgb, v.w, v.h, 88, true)?;
@@ -663,7 +853,7 @@ pub fn recorrido(dataset: &Path, malla: &Mesh, salida: &Path, paso: f32, ancho: 
     let p: Vec<Vec3> = puntos.iter().map(|p| p.centro).collect();
     let e = enlaces(&p, &prof.iter().map(|(w, h, d)| (*w, *h, &d[..])).collect::<Vec<_>>(), paso);
     let filas: Vec<String> = (0..p.len()).map(|i| {
-        let rumbo = angulos(fotos[donde[i]].cam_to_world.z_axis.truncate()).0;
+        let rumbo = angulos(miran[donde[i]].1).0;
         format!("{{\"archivo\":\"pano_{i:03}\",\"posicion\":[{},{},{}],\"rumbo\":{rumbo},\"suelo\":{},\"visto\":{},\"enlaces\":{:?}}}", p[i].x, p[i].y, p[i].z, suelo(&prof[i]), visto[i], e[i])
     }).collect();
     std::fs::write(salida.join("recorrido.json"), format!("{{\"version\":1,\"paradas\":[{}]}}", filas.join(",\n"))).map_err(|e| e.to_string())?;
@@ -786,9 +976,11 @@ pub fn foto3d(dataset: &Path, malla: &Mesh, salida: &Path, ancho: usize, sigue: 
     // Con máscaras se sabe qué es la figura: lo demás que haya delante (suelo, muebles) se pinta también en el mural, y si a la malla le
     // falta un trozo se ve la foto detrás. Sin ellas no se distingue, y pintarlo dejaría un doble de la figura.
     let con_mascara = (0..fotos.len()).filter(|&i| mascara(i).is_some()).count() * 3 > fotos.len() * 2;
-    let a = Ajustes { ancho, lejos: (hondo * 3.0).clamp(4.0, 12.0), margen: 4, apura: con_mascara };
+    let a = Ajustes { ancho, lejos: (hondo * 3.0).clamp(4.0, 12.0), margen: 4, apura: con_mascara, por_foto: false };
     let p = [Punto { centro: e.ojo, zona }];
-    let Some(mut v) = pinta(&p, &fotos, &|i| lee_jpeg(&dataset.join("images").join(&fotos[i].name)), &mascara, &detras, &delante_y_fondo(&delante, &detras), &a, sigue)? else { return Ok(None) };
+    let lee = |i: usize| lee_jpeg(&dataset.join("images").join(&fotos[i].name));
+    let Some(vistas) = prepara(&fotos, &lee, &mascara, &delante_y_fondo(&delante, &detras), &a, &|x| sigue(0.35 * x))? else { return Ok(None) };
+    let Some(mut v) = pinta(&p, &vistas.iter().collect::<Vec<_>>(), &lee, &detras, &a, &|x| sigue(0.35 + 0.65 * x))? else { return Ok(None) };
     let v = v.pop().unwrap();
     escribe_jpeg(&salida.join("mural.jpg"), &v.rgb, v.w, v.h, 92, false)?;
     escribe_prof(&salida.join("mural.prof"), &v)?;
@@ -965,8 +1157,10 @@ mod pruebas {
     fn hace(e: &Escena, f: &[(Photo, Imagen)], c: Vec3, z: Zona, ancho: usize) -> Panorama {
         let m = e.malla();
         let fotos: Vec<Photo> = f.iter().map(|f| f.0.clone()).collect();
-        let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true };
-        pinta(&[Punto { centro: c, zona: z }], &fotos, &|i| Ok(f[i].1.clone()), &|_| None, &m, &m, &a, &|_| true).unwrap().unwrap().pop().unwrap()
+        let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: true };
+        let lee = |i: usize| Ok(f[i].1.clone());
+        let v = prepara(&fotos, &lee, &|_| None, &m, &a, &|_| true).unwrap().unwrap();
+        pinta(&[Punto { centro: c, zona: z }], &v.iter().collect::<Vec<_>>(), &lee, &m, &a, &|_| true).unwrap().unwrap().pop().unwrap()
     }
 
     #[test]
