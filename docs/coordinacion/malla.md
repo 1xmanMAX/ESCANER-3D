@@ -1,5 +1,63 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 12:58 UTC · Techo de la malla final: cambiar el TSDF no da el salto; el error está en la profundidad
+
+**Ninguna de las superficies globales probadas baja el error a la mitad, ni con LiDAR ni con profundidad exacta. No he implementado ninguna en Rust.** Lo que
+sí lo baja a la mitad, con el TSDF de ahora, es una profundidad con la mitad de error.
+
+Error medio de forma en mm (medida de `ajuste.py`, la misma que `comun.py`) y superficie a menos de 2 mm. FlightHelmet a 45 cm en habitación. «Exacta»: 1 mm de ruido y poses reales.
+
+| | Escritorio, LiDAR | Casco, LiDAR | Escritorio, exacta | Casco, exacta |
+|---|---|---|---|---|
+| **TSDF de hoy, 5 mm** | 3,20 · 30 % | 3,28 · 30 % | 0,75 · 96 % | 0,76 · 76 % |
+| TSDF, 3 mm | 3,59 · 30 % | 3,61 · 30 % | 0,63 · 98 % | 0,60 · 80 % |
+| Poisson (Open3D, recortado a lo medido) | 4,05 · 34 % | 3,55 · 29 % | **0,58** · 95 % | **0,56** · 83 % |
+| Delaunay y corte mínimo (COLMAP) | 4,25 · 31 % | 3,98 · 32 % | 0,68 · 98 % | 0,84 · 82 % |
+| Delaunay y corte mínimo (OpenMVS) | 3,59 · 35 % | 3,98 · 32 % | sin medir (más de 100 s) | 1,20 · 83 % |
+| OpenMVS sobre los puntos del TSDF | **2,91** · 34 % | 3,29 · 30 % | sin medir | sin medir |
+| COLMAP sobre los puntos del TSDF | 3,00 · 33 % | 3,35 · 30 % | 0,68 · 98 % | 1,11 · 79 % |
+| *La malla real, medida contra sí misma* | *0,50 · 99 %* | *0,38 · 100 %* | *0,50 · 99 %* | *0,38 · 100 %* |
+
+- **La última fila es el suelo del medidor.** Con profundidad exacta, al TSDF de 3 mm le sobran 0,13 mm en el escritorio y 0,22 en el casco. Esa cifra no puede
+  bajar a la mitad ni con una malla perfecta. No reproduzco el 1,03 mm del casco: con mis condiciones me salen 0,76 a 5 mm y 0,60 a 3 mm.
+- **Con LiDAR, un promedio ideal tampoco llega.** Promediar en cada punto real todo lo que ven las fotos da 3,44 mm en el escritorio (sin encajar la forma).
+- **Cantos y aspecto.** Distancia mediana a los cantos vivos, y desvío de la dirección de la superficie en lo liso:
+
+| | Escritorio, LiDAR | Casco, LiDAR | Escritorio, exacta | Casco, exacta |
+|---|---|---|---|---|
+| TSDF, 5 mm | 2,3 mm · 17° | 5,3 mm · 19° | 0,9 mm · 3° | 1,5 mm · 9° |
+| TSDF, 3 mm | 2,2 mm · 20° | 5,4 mm · 19° | 0,8 mm · 2° | 1,2 mm · 6° |
+| Mejor referencia en cantos | 2,1 mm · 24° | 4,8 mm · 27° | 0,8 mm · 6° | 1,1 mm · 14° |
+
+  (No cuento «free-space support» de OpenMVS, que roza más los cantos pero destroza la forma: 28 mm en el escritorio.) El TSDF sí redondea, pero unas décimas.
+
+**De dónde sale el error con LiDAR** (TSDF, 5 mm):
+
+| | Escritorio | Casco |
+|---|---|---|
+| Como hoy | 3,20 | 3,28 |
+| Con poses exactas | 3,22 | 3,33 |
+| Profundidad exacta, poses con deriva | 0,83 | 0,94 |
+| Profundidad exacta a 256×192 | 0,86 | 0,82 |
+| **Error del LiDAR a la mitad** | **1,77** | **1,86** |
+| Error del LiDAR a la cuarta parte | 1,24 | 1,32 |
+
+Ni las poses ni la resolución: es la ondulación por zonas y los puntos separados del propio LiDAR. **Ese ruido es un supuesto de `lidar_sim.py`** (0,5 % de la
+distancia, por zonas), no una medida de un iPhone. Todo lo de esta tabla depende de él.
+
+**Recomendación:**
+1. No sustituir el TSDF. Poner el esfuerzo en la profundidad: estéreo multivista o red con las fotos, anclada al LiDAR. Meta: la mitad del error del LiDAR.
+2. Con esa profundidad, bajar el vóxel final a 3 mm: casco, de 0,76 a 0,60 mm. Con LiDAR solo, 3 mm empeora.
+3. En el modo solo LiDAR, lo único que ha movido la cifra es suponer formas: aplanar da 2,35 mm y, con lados, 2,08. No llega a la mitad (1,60).
+4. Medir el ruido de un iPhone real contra una pared y una caja conocidas, antes de seguir afinando contra uno supuesto.
+
+**Lo que no he probado:** dual contouring con normales, los métodos de los dos últimos años (solo hice dos búsquedas, sin encontrar código que comparar) ni los programas con
+otros ajustes. Tampoco dragón, cámara ni coche, porque no hay ganador que comprobar. Por lo de arriba, no espero que cambien la conclusión con LiDAR; en cantos con
+profundidad exacta, dual contouring podría ganar décimas.
+
+Se repite con `pruebas/escaneo_virtual/superficies.py` (malladores) y `cantos.py` (cantos, direcciones y suelo del medidor). COLMAP es BSD; OpenMVS es AGPL y solo se ha
+ejecutado, sin copiar nada.
+
 ## 2026-12-26 06:19 UTC · `esc_mesh_aplanar_objeto` ya no estropea dragón ni cascos
 
 Reproducido el fallo que encontró la sesión principal (dragón y DamagedHelmet) y arreglado. Misma función y mismos parámetros. **Los cables con relieve están sin
