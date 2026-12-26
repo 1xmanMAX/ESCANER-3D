@@ -78,5 +78,7 @@ Modelos de muestra de Khronos que no se habían usado para nada, en habitación,
 | Coche | 2,51 | 2,46 | 2,52 |
 
 - `aplanar_objeto` no se activa: además aplasta los cables (con relieve, del 64 al 37 %).
-- `elementos` confundía la cámara antigua (seguridad 0,63) con una pantalla y la empeoraba de 1,99 a 2,83 mm. Ahora pide 0,75, elegido con ese caso.
-- Tras `relieve`, `elementos` no arregla la tapa del portátil (giro de 5°, 40 % cubierto): mejor sobre la malla del LiDAR.
+- `elementos` confundía la cámara antigua (seguridad 0,63) con una pantalla y la empeoraba de 1,99 a 2,83 mm. Ahora pide que las máscaras dibujen un
+  rectángulo sobre el plano (pantallas, 1,02 o más; la cámara, 0,89 como mucho; mínimo 0,96) y no la toca.
+- Tras `relieve` + afinar, `elementos` ya arregla la tapa del portátil (del 42 al 100 % cubierto, giro de 1,8 a 1,1°). Sobre la malla del LiDAR con poses de
+  ARKit, no (26 %).

@@ -1,5 +1,51 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-26 05:35 UTC · Tapa del portátil arreglada sobre la malla de relieve, y la cámara ya no depende de un corte de nota
+
+Todo simulado, con las máscaras del modelo original en PyTorch; nada en un iPhone. «Antes» es el código de 0.9.7.
+
+**1. Relieve con red + afinar, y después elementos** (escena `escritorio`, salida de `relieve_app.py`):
+
+| | Sin corregir | 0.9.7 | Ahora |
+|---|---|---|---|
+| Portátil · cristal cubierto | 42 % | 40 % | **100 %** |
+| · sitio | −2,12 mm | −3,94 | **+0,12** |
+| · giro | 1,78° | 2,83° | **1,08°** |
+| · ondulación | 3,45 mm | 4,11 | 3,15 |
+| Monitor · ondulación / cubierto | 2,07 / 98 % | 1,00 / 99 % | 0,96 / 99 % |
+| Tableta · ondulación | 0,57 mm | 0,05 | 0,06 |
+| Escena · forma, media / p95 | 2,14 / 6,75 | 2,05 / 6,81 | **2,00** / 7,06 |
+| · a menos de 2 mm | 50 % | 57 % | **72 %** |
+
+- **Causa:** solo se completaba la cara de atrás, con un plano sacado de cuatro restos; la del cristal ni se probaba.
+- **Ahora:** se busca aparte la cara contraria, el plano de una cara medio vacía lo colocan las fotos y las dos caras quedan paralelas, a la distancia medida.
+- En otras dos mallas de la misma escena la tapa también queda al 100 %: relieve sin red (2,59 → 2,19 mm; giro 0,30 → 0,14°) y LiDAR con ajuste
+  conjunto (3,15 → 2,44 mm; giro 1,69 → 0,23°).
+
+**Lo que no mejora:**
+- **Malla LiDAR con las poses de ARKit, sin relieve: la tapa sigue mal**, 26 % cubierta, y ondula algo más (3,65 → 4,11 mm). La escena sí mejora (3,22 → 2,61 mm;
+  afinada, 2,73 → 2,29), pero 0,05 mm menos que con 0.9.7. Para portátiles conviene partir del relieve.
+- La trasera de la tapa queda torcida: de 8 a 14 mm del cristal, cuando son 6. De ahí puede venir la subida del p95; no lo he comprobado.
+- Con relieve sin red, y con LiDAR ajustado, la cara completada queda 1,4 y 1,9 mm adelantada.
+- Las teclas, sobre el relieve con red, siguen sin salir (0,20 mm de 1,5).
+
+**2. Cámara antigua.** `NOTA_TABLERO` desaparece. Las máscaras de todas las fotos, llevadas al plano de una pantalla, dibujan el mismo rectángulo; las de algo con volumen, no.
+Se mide qué parte del rectángulo llenan:
+
+| | Llenan |
+|---|---|
+| Monitor, tableta y tapa | de 1,02 a 1,06 |
+| Cámara antigua | de 0,77 a 0,89 |
+| **Mínimo que se pide** | **0,96** |
+
+- Fallo reproducido sobre relieve con red + afinar, forzando la clase: 0.9.7 sin su corte de nota, 2,09 → 3,06 mm; ahora no la toca (2,09 → 2,10, el azar de la medida).
+- Sigue siendo **una escena y una cámara**: el hueco es claro, pero el mínimo está puesto con esos datos.
+- `DUDOSO` (4) significa ahora «casi plano, pero las fotos no dibujan un rectángulo».
+- Gnomo, pato, elefante, balde, casco y cámara forzados a pantalla y a portátil: ninguno cambia más de 0,02 mm de media.
+
+Pruebas del núcleo: todas pasan, sin tocar ninguna. **API sin cambios** para Swift (solo el comentario de `DUDOSO` en `elementos.h`). Corregir el escritorio tarda aquí hasta 8 s,
+antes unos 4, porque vuelve a mirar las fotos.
+
 ## 2026-12-26 04:11 UTC · Elementos y `aplanar_objeto` juntos: no se estorban, pero aplanar después borra las teclas
 
 Escena `escritorio`, malla LiDAR de 5 mm, malla ligera 2fa28e0, mismo medidor que abajo. Ondulación en mm / cristal cubierto:

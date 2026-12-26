@@ -455,7 +455,8 @@ impl Elementos {
         }
         let caja = Rectangulo::nuevo(&p, plano, n);
         let area = 4.0 * caja.medio.x * caja.medio.y;
-        if caja.medio.min_element() < 0.04 || (p.len() as f32) * PASO * PASO < 0.92 * area {
+        // Medido: pantallas y tapas de verdad, de 1,02 a 1,06; una cámara antigua, hasta 0,89.
+        if caja.medio.min_element() < 0.04 || (p.len() as f32) * PASO * PASO < 0.96 * area {
             return (false, None);
         }
         // Qué parte tiene superficie, y si cubre el rectángulo a lo ancho y a lo alto.
