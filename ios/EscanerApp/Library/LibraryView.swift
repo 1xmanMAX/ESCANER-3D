@@ -1,4 +1,5 @@
 import SceneKit
+import simd
 import SwiftUI
 
 /// Un escaneo guardado, tal como se enseña en la biblioteca.

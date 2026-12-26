@@ -1,5 +1,6 @@
 import EscanerCore
 import Foundation
+import simd
 import SwiftUI
 
 /// Informe de cada escaneo: qué ha salido bien, qué mal y con qué ajustes. Se guarda solo en `informe.json`, sin fotos ni ubicación,
