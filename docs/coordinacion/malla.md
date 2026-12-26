@@ -1,5 +1,51 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 16:42 UTC · LiDAR real de cerca: la fusión no es el freno. Y Depth Anything 3, medida y lista
+
+### Vóxel y fusión del LiDAR en modo objeto, con objetos reales
+
+MobileBrick, LiDAR de un móvil a unos 30–45 cm, poses de sus autores, hasta 60 fotogramas. **Ningún ajuste da un salto; dejaría los 5 mm de hoy.** Elegido con siete objetos
+y comprobado con otros siete. Cambio del error de forma (mediana por objeto; menos es mejor):
+
+| | Para elegir | Comprobación | Cubierto a 5 mm (comprobación) |
+|---|---|---|---|
+| Hoy, 5 mm | 2,23 mm | 3,86 mm | 57 % |
+| 3 mm | +9,1 % | +6,2 % | 58 % |
+| 5 mm con `split_sides` | +0,5 % | +0,7 % | 57 % |
+| 5 mm con `aplanar_objeto` | +0,1 % | +0,2 % | 57 % |
+| 5 mm, peso mínimo 4 en vez de 0,5 | −2,7 % | −7,2 % | 54 % |
+| 4 mm, banda 12 mm, peso 2 y ajuste conjunto | sin medir | −9,7 % | 57 % |
+
+- **Los 3 mm ganaban en `audi` (1,52 → 1,41), pero no en general:** peor en 5 de 7 objetos, en las dos mitades.
+- El peso mínimo quita superficie vista pocas veces. **El 4 no se puede llevar tal cual a la app**, que funde muchos más fotogramas; habría que probarlo con una grabación suya.
+- **Dónde está el error:** cambiando por la verdad solo el interior de lo que mide el LiDAR, baja un 45 %; solo el borde, un 8 %; quitando el sesgo de cada foto, un 1,5 %. Para mejorar
+  «Solo LiDAR» hay que corregir la medida, no la fusión. En los 5 objetos que miré, el LiDAR se desvía entre −4 y +9 mm de mediana.
+- **Salvedades:** entre los siete para elegir hay cuatro que el banco común reserva para el final (`beetles`, `boat`, `convertible`, `ferrari`): no los había visto marcados. Fuera quedan `castle`,
+  `bridge`, `london_bus` y `space_shuttle`, donde el LiDAR falla por centímetros. Medidor propio con el encaje acotado (2 cm y 3°), porque el común se escapa en algunos: mis cifras no son exactamente las suyas.
+
+### Depth Anything 3 en el iPhone (`ml/da3`, `core/src/multivista.rs`)
+
+`esc_multivista` hace toda la cadena (ventanas de 8 fotos, escalas, consenso, ajuste conjunto y fusión a 3 mm). Simulado, 48 fotos, 8 bits, una ejecución. Forma · a 5 mm · a 2 mm:
+
+| | Escritorio | FlightHelmet a 45 cm |
+|---|---|---|
+| LiDAR | 3,20 mm · 62 % · 30 % | 3,29 mm · 63 % · 30 % |
+| LARGE-1.1, con guía | **1,07 · 96 % · 86 %** | 2,21 · 82 % · 42 % |
+| … y `esc_acabado` | 1,16 · 96 % · 84 % | **1,57 · 88 % · 60 %** |
+| LARGE-1.1, sin LiDAR en ningún paso | 1,32 · 96 % · 80 % | 1,79 · 84 % · 51 % |
+| BASE, con guía | 1,49 · 93 % · 70 % | sin medir |
+| … y `esc_acabado` | 1,44 · 95 % · 75 % | sin medir |
+
+- **Lo que lo consigue es unir bien las ventanas:** con LARGE, de 2,36 a 1,08 mm (escalas resueltas juntas y ajuste conjunto). No se pierde nada frente a las 48 fotos de golpe (1,15).
+- **El afinado no siempre ayuda:** mejora el casco con guía y empeora el escritorio con LARGE.
+- En el casco con guía el ajuste conjunto no se aplicó, y salió peor que sin guía (2,21 frente a 1,79). Sin investigar.
+- Bits: 8 no pierden nada (1,42 frente a 1,42 en BASE; 1,10 frente a 1,08 en LARGE). A 4 bits LARGE cae a 1,70, peor que BASE.
+- Mac de CI (dato de la sesión principal, versión sin girar): pico de 505 MB en LARGE y 376 en BASE. Tiempos en un iPhone, sin medir.
+- Fotos tumbadas: dos funciones por modelo, «apaisada» y «vertical». BASE ocupa 138 MB con las dos. En el escritorio simulado en vertical, 1,83 mm, con un cuarto menos de encuadre.
+- El 0,7 % de escala que se va en Core ML **no** es por fp16 (0,04 %). Los pesos de 8 bits explican algo más de la mitad (0,39 %); el resto, sin localizar.
+- **No medido:** `esc_multivista` con objetos reales, dragón, cámara y coche, menos ventanas, y `elementos` encima. Lo dejé al cambiar la prioridad.
+- Licencia de LARGE-1.1: la ficha dice Apache-2.0 y el README del proyecto, CC BY-NC 4.0. Se trata como no comercial.
+
 ## 2026-12-26 12:58 UTC · Techo de la malla final: cambiar el TSDF no da el salto; el error está en la profundidad
 
 **Ninguna de las superficies globales probadas baja el error a la mitad, ni con LiDAR ni con profundidad exacta. No he implementado ninguna en Rust.** Lo que
