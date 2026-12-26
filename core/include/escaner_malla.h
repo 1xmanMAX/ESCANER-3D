@@ -29,6 +29,10 @@ typedef struct {
 // Copia con menos triángulos. Llamar después de `esc_mesh_aplanar`. NULL si `m` está vacía.
 EscMesh *esc_mesh_aligerar(const EscMesh *m, EscLigeraParams params);
 
+// En prueba, apagado: guardar por separado los dos lados de las paredes finas, para que no salgan agujereadas. Antes de escanear y
+// después de esc_scanner_set_object_mode, que lo apaga. No se guarda en tsdf.bin: hay que sacar la malla antes de cerrar.
+void esc_scanner_set_split_sides(EscScanner *s, uint8_t on);
+
 // `tsdf.bin` ⇄ comprimido. `perdida` 0: idéntico al descomprimir; 1: redondea por debajo del ruido. Octetos escritos, o -1.
 int64_t esc_tsdf_comprimir(const char *tsdf, const char *salida, uint8_t perdida);
 int64_t esc_tsdf_descomprimir(const char *comprimido, const char *salida);
