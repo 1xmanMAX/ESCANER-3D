@@ -130,29 +130,47 @@ fn vista(img: &Imagen, f: &Photo) -> Vista {
     Vista { k, w: img.w as f32, h: img.h as f32, piramide, e, mini, em, borroso }
 }
 
-/// Desenfoque (σ en píxeles) por el cociente de gradientes entre la foto y su mitad: en un borde de anchura
-/// σ² + a, el cociente al cuadrado vale (σ²/4 + a) / (σ² + a), con a ≈ 0,35 px² por el propio píxel.
+/// Desenfoque (σ en píxeles) por la energía del gradiente de la foto y de su mitad junto a los bordes. La energía de un borde es
+/// inversa a su anchura √(σ² + a), con a ≈ 0,35 px² por el propio píxel; por eso (2 · cociente)² = (σ²/4 + a) / (σ² + a). Sin elevar
+/// al cuadrado no serviría: la suma del gradiente a través de un borde es su salto, esté nítido o no.
+/// Se mide en cuatro direcciones y cuenta la peor: una foto movida deja nítidos los bordes paralelos al movimiento.
 fn desenfoque(g: &Gris) -> f32 {
     let m = g.mitad();
     let grad = |g: &Gris, x: usize, y: usize| {
         let i = y * g.w + x;
-        ((g.d[i + 1] as f32 - g.d[i - 1] as f32).powi(2) + (g.d[i + g.w] as f32 - g.d[i - g.w] as f32).powi(2)).sqrt()
+        (g.d[i + 1] as f32 - g.d[i - 1] as f32, g.d[i + g.w] as f32 - g.d[i - g.w] as f32)
     };
-    let (mut a, mut b) = (0.0f64, 0.0f64);
-    for y in (2..m.h - 2).step_by(2) {
-        for x in (2..m.w - 2).step_by(2) {
+    const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let dir = [(1.0, 0.0), (D, D), (0.0, 1.0), (-D, D)];
+    let (mut a, mut b, mut n) = ([0.0f64; 4], [0.0f64; 4], [0u32; 4]);
+    for y in (3..m.h.saturating_sub(3)).step_by(2) {
+        for x in 3..m.w.saturating_sub(3) {
             let q = grad(&m, x, y);
-            if q > 50.0 {
-                b += q as f64;
-                a += [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|o| grad(g, 2 * x + o.0, 2 * y + o.1)).sum::<f32>() as f64 / 4.0;
+            let l = q.0.hypot(q.1);
+            if l <= 50.0 {
+                continue;
+            }
+            for k in 0..4 {
+                let energia = |q: (f32, f32)| (q.0 * dir[k].0 + q.1 * dir[k].1).powi(2);
+                if energia(q) < (0.92 * l).powi(2) {
+                    continue;
+                }
+                n[k] += 1;
+                // Con los vecinos: un borde nítido ocupa menos píxeles que su versión borrosa.
+                for (x, y) in [(x, y), (x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                    b[k] += energia(grad(&m, x, y)) as f64;
+                    a[k] += [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|o| energia(grad(g, 2 * x + o.0, 2 * y + o.1))).sum::<f32>() as f64 / 4.0;
+                }
             }
         }
     }
-    if b < 2e4 {
-        return 0.0; // sin bordes no se puede juzgar
-    }
-    let r2 = ((a / b).powi(2) as f32).clamp(0.27, 1.0);
-    (0.35 * (1.0 - r2) / (r2 - 0.25)).sqrt()
+    (0..4)
+        .filter(|&k| n[k] >= 150) // sin bordes no se puede juzgar
+        .map(|k| {
+            let r2 = (4.0 * (a[k] / b[k]).powi(2) as f32).clamp(0.26, 1.0);
+            (0.35 * (1.0 - r2) / (r2 - 0.25)).sqrt()
+        })
+        .fold(0.0, f32::max)
 }
 
 /// Mapa de profundidad de la malla visto desde una foto, con mínimo y máximo locales.
@@ -1333,5 +1351,29 @@ mod tests {
             }
         }
         assert_eq!(pinta(false).1.reversos, 0);
+    }
+}
+
+#[cfg(test)]
+mod prueba_desenfoque {
+    use super::*;
+
+    /// Una foto movida en horizontal conserva los bordes horizontales: tiene que contar como movida, no como media.
+    #[test]
+    fn una_foto_movida_cuenta_como_borrosa() {
+        let foto = |dx: i32, dy: i32| {
+            // Cuadros con bordes en las dos direcciones, promediados a lo largo del movimiento.
+            let v = |x: i32, y: i32| if (x.div_euclid(23) + y.div_euclid(23)) % 2 == 0 { 220.0 } else { 30.0 };
+            let (nx, ny) = (2 * dx + 1, 2 * dy + 1);
+            let d = (0..300 * 300).map(|i| {
+                let (x, y) = (i % 300 + 50, i / 300 + 50);
+                let s: f32 = (-dx..=dx).flat_map(|a| (-dy..=dy).map(move |b| (a, b))).map(|(a, b)| v(x + a, y + b)).sum();
+                (s / (nx * ny) as f32) as u8
+            }).collect();
+            desenfoque(&Gris { w: 300, h: 300, d })
+        };
+        let (quieta, movida, desenfocada) = (foto(0, 0), foto(4, 0), foto(4, 4));
+        assert!(quieta < 0.5 && movida > 1.5, "{quieta} {movida}");
+        assert!(desenfocada > 1.5, "{desenfocada}");
     }
 }
