@@ -1,5 +1,38 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 18:21 UTC · Pantallas REALES con iPhone: reproducida la queja del usuario, y «elementos» la arregla en cuatro de cinco si la foto se endereza
+
+**Datos:** sala `computer` de [MuSHRoom](https://xuqianren.github.io/publications/MuSHRoom/) (X. Ren y otros, WACV 2024, arXiv 2311.02778, CC BY 4.0), iPhone 12 Pro Max con LiDAR y Polycam, en vertical. Cinco monitores
+negros apagados distintos, a 0,8–1,5 m, y un trozo de tablero junto a cada uno, con el contorno marcado a mano. Solo 10–20 fotos por puesto (la app usa hasta 60). Guiones: `mushroom.py` y `planitud.py`.
+Desviación respecto a su mejor plano; «saltos»: a más de 2 cm de él; «falta»: sin malla. Media de los cinco:
+
+| Pantallas | RMS | p95 | Saltos | Falta |
+|---|---|---|---|---|
+| LiDAR, modo objeto (la app hoy) | 4,7 mm | 9,9 mm | 14 % | 21 % |
+| LiDAR, modo normal | 4,4 | 9,4 | 14 % | 15 % |
+| LiDAR normal + `aplanar_objeto` | 3,3 | 6,3 | 15 % | 13 % |
+| DA3 (motor D, sin cambiar nada) | 4,1 | 7,9 | 10 % | 5 % |
+
+**Con `elementos` sobre el LiDAR normal, p95 en mm · falta en %, pantalla por pantalla:**
+
+| | Sin corregir | Foto como sale del sensor | **Foto enderezada para reconocer** |
+|---|---|---|---|
+| 13 | 8,2 · 16 | 5,1 · 16 | **0,1 · 0** |
+| 23 | 6,8 · 5 | 3,6 · 5 | **0,7 · 5** |
+| 196 | 9,9 · 41 | 9,9 · 41 (no la corrige) | **0,1 · 0** (quedan trozos sueltos delante, 16 %) |
+| 200 | 16,0 · 14 | sin cambio («dudoso») | sin cambio («dudoso») |
+| 430 | 6,0 · 1 | **0,3 · 1** | 0,4 · 1 |
+
+1. **`elementos` es la solución para las pantallas,** no cambiar de red. **RF-DETR también necesita la foto derecha:** la nota media de «pantalla» sube de 0,33–0,41 a 0,46–0,55 y aparecen el doble o más. Hay que girar la foto
+   y devolver la máscara girada. En mi prueba, un `rot90`.
+2. **`aplanar_objeto` casi no actúa en pantallas reales:** su media mejora por una sola (200), y a costa de dejar la mitad del contorno en otro plano.
+3. **DA3 ve cada pantalla con la mitad de ondas que el LiDAR,** foto a foto (p95 6,6 frente a 11,7 mm), pero no plana, y al fundir salen escalones. En tableros, 3,4 mm frente a 7,0 de p95, aunque en dos puestos deja un 21–22 % a más de 2 cm.
+4. **`elementos` sobre DA3 va peor que sobre el LiDAR:** 1,0 · 1,0 · 0,1 mm en tres, y en 200 y 430 dice «otra forma». El alineado y el acabado no cambian nada en pantallas.
+5. **Falta por arreglar:** la 200, con otros monitores justo detrás, y los trozos de malla que quedan delante del plano corregido. Es de la sesión de precisión.
+
+**Límites:** cinco pantallas de una sala, mates y apagadas; las poses son las de Polycam; la planitud no dice si el plano está en su sitio (no comparado con el láser); LiDAR ampliado y sin confianza. No he medido densa (la GPU está en
+el Mac) ni cables. RF-DETR en PyTorch.
+
 ## 2026-12-26 17:56 UTC · Propuesta: tres pruebas reales para pantallas, brillos, objetos lisos y piezas finas
 
 Descarga pública, sin cuenta. **No he bajado datos**, solo páginas, artículos e índices de los zip. Por orden:
