@@ -289,6 +289,113 @@ pub fn recorta(m: &Mesh, s: &[Silueta], o: &Opciones) -> Option<Mesh> {
     remata(crate::edit::remove_loose_parts(&corta(m, &suaviza(m, campo, 2)), 0.05, 100).0)
 }
 
+/// Caja de la figura en metros, con sitio para los brazos y piernas que el LiDAR no vio.
+pub fn caja(m: &Mesh, s: &[Silueta]) -> Option<(Vec3, Vec3)> {
+    let f = recorta(m, s, &Opciones { pies: 0.0, ..Default::default() })?;
+    let (lo, hi) = f.positions.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(Vec3::from(*p)), h.max(Vec3::from(*p))));
+    Some((lo - Vec3::new(0.15, 0.03, 0.15), hi + Vec3::new(0.15, 0.10, 0.15)))
+}
+
+/// La malla del escaneo con la figura cambiada por la de `nueva`. `nueva` puede traer también suelo y muebles: se recorta igual.
+pub fn cambia(m: &Mesh, nueva: &Mesh, s: &[Silueta]) -> Option<Mesh> {
+    let o = Opciones { pies: 0.0, ..Default::default() };
+    let f = recorta(nueva, s, &o)?;
+    // De la malla del escaneo, todo lo que no es la figura.
+    let fuera: Vec<f32> = suaviza(m, dentro(m, s, &o), 3).into_iter().map(|d| -d).collect();
+    let mut r = corta(m, &fuera);
+    let n = r.positions.len() as u32;
+    r.positions.extend(&f.positions);
+    r.colors.extend(&f.colors);
+    r.indices.extend(f.indices.iter().map(|i| i + n));
+    r.recompute_normals();
+    Some(r)
+}
+
+/// Foto en color ya reducida.
+pub struct Color {
+    pub w: usize,
+    pub h: usize,
+    pub rgb: Vec<u8>,
+    pub k: Intrinsics,
+    pub cam_a_mundo: Mat4,
+}
+
+/// Color de cada vértice: media de las tres fotos que lo ven mejor (de frente, de cerca y con la postura de la central).
+pub fn colorea(m: &mut Mesh, fotos: &[Color]) {
+    let pos: Vec<Vec3> = m.positions.iter().map(|p| Vec3::from(*p)).collect();
+    let mut mejor: Vec<[(f32, [f32; 3]); 3]> = vec![[(0.0, [180.0; 3]); 3]; pos.len()];
+    for (n, f) in fotos.iter().enumerate() {
+        let cerca = (-0.5 * ((n as f32 - 0.5 * fotos.len() as f32) / (0.3 * fotos.len() as f32)).powi(2)).exp();
+        let (w2c, ojo) = (f.cam_a_mundo.inverse(), f.cam_a_mundo.w_axis.truncate());
+        let cam: Vec<Vec3> = pos.par_iter().map(|p| w2c.transform_point3(*p)).collect();
+        let e = 0.5;
+        let (dw, dh) = ((f.w as f32 * e) as usize, (f.h as f32 * e) as usize);
+        let z = crate::recorte::rasterize(m, &cam, f.k.scaled(e, e), dw, dh);
+        mejor.par_iter_mut().enumerate().for_each(|(i, b)| {
+            let Some((x, y)) = f.k.project(cam[i]).filter(|(x, y)| cam[i].z > 0.05 && *x >= 1.0 && *y >= 1.0 && *x < f.w as f32 - 1.0 && *y < f.h as f32 - 1.0) else { return };
+            if z[((y * e) as usize).min(dh - 1) * dw + ((x * e) as usize).min(dw - 1)] < cam[i].z - 0.012 {
+                return;
+            }
+            let d = ojo - pos[i];
+            let nota = (Vec3::from(m.normals[i]).dot(d) / d.length()).max(0.02) * cerca / d.length_squared();
+            let peor = (0..3).min_by(|&a, &c| b[a].0.total_cmp(&b[c].0)).unwrap();
+            if nota > b[peor].0 {
+                let j = (y as usize * f.w + x as usize) * 3;
+                b[peor] = (nota, std::array::from_fn(|k| f.rgb[j + k] as f32));
+            }
+        });
+    }
+    m.colors = mejor.into_iter().map(|b| {
+        let t: f32 = b.iter().map(|b| b.0).sum();
+        if t > 0.0 { std::array::from_fn(|k| (b.iter().map(|b| b.0 * b.1[k]).sum::<f32>() / t) as u8) } else { [180; 3] }
+    }).collect();
+}
+
+/// Rehace la figura con fotogrametría y devuelve la malla del escaneo con ella puesta. `Ok(None)` = cancelado.
+#[cfg(feature = "densa")]
+pub fn afina(dataset: &std::path::Path, m: &Mesh, sigue: &dyn Fn(f32) -> bool) -> Result<Option<Mesh>, String> {
+    use crate::densa;
+    let s = lee_siluetas(dataset, &dataset.join("masks"))?;
+    let Some(c) = caja(m, &s) else { return Err("no se distingue la figura con las máscaras".into()) };
+    let a = densa::Ajustes { caja: Some(c), ..Default::default() };
+    let quienes = crate::colmap::read_photos(dataset)?;
+    let mut fotos = densa::lee_fotos(dataset, a.lado)?;
+    if fotos.len() < 6 || fotos.len() > 60 || fotos.iter().any(|f| (f.w, f.h) != (fotos[0].w, fotos[0].h)) {
+        return Err("hacen falta entre 6 y 60 fotos del mismo tamaño".into());
+    }
+    let gpu = densa::gpu::Gpu::nueva()?;
+    let Some(d) = densa::reconstruye(&gpu, &mut fotos, Some(m), &[], &a, &|x| sigue(0.9 * x)) else { return Ok(None) };
+    drop(gpu);
+    if d.indices.is_empty() {
+        return Err("las fotos no coinciden en ninguna superficie".into());
+    }
+    termina(m, &d, &s, &quienes, &fotos.iter().map(|f| f.cam_a_mundo).collect::<Vec<_>>(), dataset, &|x| sigue(0.9 + 0.1 * x))
+}
+
+/// Después de la fotogrametría: aligera, colorea con las fotos (`poses`: las que ha dejado ella) y cambia la figura.
+pub fn termina(m: &Mesh, densa: &Mesh, s: &[Silueta], quienes: &[crate::colmap::Photo], poses: &[Mat4], dataset: &std::path::Path, sigue: &dyn Fn(f32) -> bool) -> Result<Option<Mesh>, String> {
+    let mut d = crate::simplificar::simplificar(densa, crate::simplificar::ParamsLigera { error_max: 0.0005, color_max: -1.0, ..Default::default() });
+    d.recompute_normals();
+    if !sigue(0.3) {
+        return Ok(None);
+    }
+    let color: Vec<Color> = quienes.par_iter().zip(poses).map(|(q, pose)| {
+        let i = crate::textura::lee_jpeg(&dataset.join("images").join(&q.name))?;
+        let p = (i.w.max(i.h) / 1000).max(1);
+        let (w, h) = (i.w / p, i.h / p);
+        let rgb = (0..w * h * 3).map(|j| {
+            let (x, y) = (j / 3 % w * p, j / 3 / w * p);
+            ((0..p * p).map(|t| i.rgb[((y + t / p) * i.w + x + t % p) * 3 + j % 3] as u32).sum::<u32>() / (p * p) as u32) as u8
+        }).collect();
+        Ok(Color { w, h, rgb, k: q.intrinsics.scaled(w as f32 / q.width as f32, h as f32 / q.height as f32), cam_a_mundo: *pose })
+    }).collect::<Result<_, String>>()?;
+    colorea(&mut d, &color);
+    if !sigue(0.7) {
+        return Ok(None);
+    }
+    cambia(m, &d, s).map(Some).ok_or("la figura ha salido casi vacía".into())
+}
+
 /// Las tomas de un arco, para fundirlas al terminar con una postura.
 #[derive(Default)]
 pub struct Tomas {
@@ -384,6 +491,41 @@ pub unsafe extern "C" fn esc_figura_recorta(dataset: *const c_char, malla: *cons
     }
     let Ok(s) = lee_siluetas(d, &d.join("masks")) else { return nada };
     recorta(&m, &s, &o).map_or(nada, |m| crate::planos::entregar(&m))
+}
+
+/// # Safety
+/// Punteros como dice `figura.h`.
+#[cfg(feature = "densa")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_figura_afina(
+    dataset: *const c_char, malla: *const crate::ffi::EscMesh, progreso: crate::textura_ffi::EscTexturaProgreso, usuario: *mut std::ffi::c_void,
+    salida: *mut *mut crate::ffi::EscMesh, error: *mut c_char, cabe: usize,
+) -> i32 {
+    let falla = |t: &str| {
+        if !error.is_null() && cabe > 0 {
+            let n = (0..=t.len().min(cabe - 1)).rev().find(|n| t.is_char_boundary(*n)).unwrap_or(0);
+            unsafe {
+                std::ptr::copy_nonoverlapping(t.as_ptr(), error.cast(), n);
+                *error.add(n) = 0;
+            }
+        }
+        -1
+    };
+    if dataset.is_null() || malla.is_null() || salida.is_null() {
+        return falla("faltan datos");
+    }
+    unsafe { *salida = std::ptr::null_mut() };
+    let (Ok(d), Some(mut m)) = (unsafe { CStr::from_ptr(dataset) }.to_str(), unsafe { crate::planos::leer(malla) }) else { return falla("faltan datos") };
+    m.recompute_normals();
+    let sigue = |x: f32| progreso.is_none_or(|f| unsafe { f(x, usuario) } != 0);
+    match afina(std::path::Path::new(d), &m, &sigue) {
+        Ok(Some(m)) => {
+            unsafe { *salida = crate::planos::entregar(&m) };
+            0
+        }
+        Ok(None) => 1,
+        Err(e) => falla(&e),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -492,6 +634,26 @@ mod tests {
         let r = g.positions.iter().filter(|p| p[1] < 0.02).map(radio).fold(0.0, f32::max);
         assert!((0.27..0.40).contains(&r), "{r}");
         assert!(recorta(&m, &s[..2], &Opciones::default()).is_none());
+    }
+
+    #[test]
+    fn cambia_la_figura_y_deja_lo_demas() {
+        let (m, s) = escena();
+        let c = caja(&m, &s).unwrap();
+        assert!(c.0.x < -0.3 && c.1.x > 0.3 && c.1.y > 1.2 && c.1.x < 0.45, "{c:?}");
+        // La nueva: la misma, 1 cm más gruesa y en rojo.
+        let mut n = m.clone();
+        for (p, c) in n.positions.iter_mut().zip(&mut n.colors) {
+            let r = p[0].hypot(p[2]);
+            if r < 0.24 && p[1] > 0.05 { (p[0], p[2]) = (p[0] * 1.05, p[2] * 1.05) }
+            *c = [255, 0, 0];
+        }
+        n.recompute_normals();
+        let f = cambia(&m, &n, &s).unwrap();
+        let rojo = |i: usize| f.colors[i] == [255, 0, 0];
+        // Rojo solo el poste; el suelo y la caja, los de antes, y ni rastro del poste viejo.
+        assert!((0..f.positions.len()).all(|i| { let p = f.positions[i]; let r = p[0].hypot(p[2]); if rojo(i) { r < 0.27 } else { r > 0.2 || p[1] < 0.03 } }));
+        assert!((0..f.positions.len()).filter(|&i| rojo(i)).count() > 1000 && (0..f.positions.len()).filter(|&i| !rojo(i)).count() > 1000);
     }
 
     #[test]
