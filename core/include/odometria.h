@@ -1,0 +1,75 @@
+// Posición de la cámara SIN ARKit (core/src/odometria.rs): giroscopio + profundidad del LiDAR + las dos cámaras traseras a la vez.
+// Para AVCaptureMultiCamSession. El interior puede cambiar; esta cabecera, no.
+#ifndef ESCANER_ODOMETRIA_H
+#define ESCANER_ODOMETRIA_H
+#include "escaner_core.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct EscOdometria EscOdometria;
+
+// Una muestra de CMDeviceMotion, tal cual sale (ejes del teléfono; no hay que girar nada). 100 Hz.
+typedef struct {
+    double tiempo;          // CMDeviceMotion.timestamp, en segundos
+    float giro[3];          // rotationRate, rad/s
+    float gravedad[3];      // gravity, en g
+    float aceleracion[3];   // userAcceleration, en g
+} EscOdoImu;
+
+// Imagen en gris de 8 bits: vale el plano Y de un búfer 420. Unos 640 px de ancho, SIN GIRAR (como sale del sensor, apaisada) y sin distorsión de lente
+// (`isGeometricDistortionCorrectionEnabled`, que en la ultra gran angular viene activado).
+typedef struct {
+    const uint8_t *gris;    // NULL = en este fotograma no hay
+    uint32_t ancho, alto, paso;   // paso = bytes por fila
+    EscIntrinsics k;        // en píxeles de ESTA imagen (los de AVCameraCalibrationData o los del búfer, escalados)
+    double tiempo;          // el SUYO: las dos cámaras no disparan a la vez, y girando 10 ms son varios píxeles. 0 = el del fotograma
+} EscOdoImagen;
+
+typedef struct {
+    double tiempo;          // el de la profundidad (o el de la principal si no hay). Mismo reloj que el IMU: presentationTimeStamp en el reloj del sistema
+    const float *profundidad;     // metros a lo largo del eje de la principal, Float32, alineada con ella; 0 o NaN = sin medida. NULL = sin LiDAR en este
+    uint32_t prof_ancho, prof_alto, prof_paso;   // paso = bytes por fila
+    const uint8_t *confianza;     // 0–2, `prof_ancho` bytes por fila. NULL si no hay (AVFoundation no la da)
+    EscIntrinsics prof_k;         // en píxeles del mapa de profundidad
+    EscOdoImagen principal;       // sin ella funciona, pero peor
+    EscOdoImagen ultra;           // la que más ayuda en un pasillo y al girar
+} EscOdoFotograma;
+
+enum {
+    ESC_ODO_ARRANCANDO = 0,   // aún no hay pose (falta IMU o profundidad)
+    ESC_ODO_BIEN = 1,
+    ESC_ODO_DUDOSA = 2,       // sigue, pero con poco apoyo: pedir ir más despacio o más luz
+    ESC_ODO_PERDIDA = 3       // solo gira con el giroscopio, sin avanzar. Se recupera al volver a ver algo conocido
+};
+
+typedef struct {
+    double tiempo;
+    float pose[16];         // cámara PRINCIPAL → mundo, por columnas. Como ARFrame.camera.transform: metros, y del mundo hacia arriba; ejes de la cámara: x a la
+                            // derecha de la imagen, y hacia arriba, z hacia atrás. El mundo empieza en la primera cámara
+    int32_t estado;
+    float apoyo;            // 0–1: cuánto se fía
+    uint32_t version;       // sube cuando se corrigen las poses ya dadas (al cerrar una vuelta): entonces, volver a pedirlas con esc_odo_poses
+} EscOdoPose;
+
+// `principal_a_ultra`: 4×4 por columnas, en metros: lleva un punto de los ejes de la principal a los de la ultra gran angular, en los de Apple (x a la
+// derecha, y hacia abajo, z hacia delante). Es AVCaptureDevice.extrinsicMatrix(from: principal, to: ultra), que viene en MILÍMETROS y de 4 columnas × 3 filas:
+// dividir la traslación entre 1000 y añadir la fila 0 0 0 1. NULL = no se usará la ultra gran angular.
+EscOdometria *esc_odo_new(const float *principal_a_ultra);
+void esc_odo_free(EscOdometria *o);
+
+// Las tres, desde una misma cola en serie. El IMU, siempre antes que el fotograma de su mismo instante (o de lo contrario se predice sin él).
+int32_t esc_odo_imu(EscOdometria *o, const EscOdoImu *muestras, uint32_t n);                 // 0, o -1
+// Copia lo que necesita. A 15 fotogramas por segundo basta; si uno tarda, se salta el siguiente. Devuelve el estado, o -1 si los datos no valen.
+int32_t esc_odo_fotograma(EscOdometria *o, const EscOdoFotograma *f, EscOdoPose *sale);
+// Todas las poses dadas, en orden, ya corregidas. Escribe hasta `cabe` y devuelve cuántas hay (con `sale` NULL, solo cuenta).
+int32_t esc_odo_poses(const EscOdometria *o, EscOdoPose *sale, uint32_t cabe);
+// Al terminar la captura: último ajuste con todo a la vez. Bloqueante, unos segundos: fuera del hilo principal. Después, esc_odo_poses. 0, o -1.
+int32_t esc_odo_terminar(EscOdometria *o);
+// Para depurar: desde ahora guarda en `ruta` todo lo que entra (unos 150 MB por minuto), y se puede repetir en el ordenador. 0, o -1.
+int32_t esc_odo_grabar(EscOdometria *o, const char *ruta);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
