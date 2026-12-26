@@ -6,21 +6,23 @@ use std::io::Write;
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let mut o = Ajustes::default();
-    let (mut sin_ultra, mut sin_principal, mut confia, mut salta) = (false, false, false, 1);
+    let (mut sin_ultra, mut sin_principal, mut confia, mut salta, mut final_) = (false, false, false, 1, true);
+    let mut refe = None;
     for kv in &a[3..] {
         let (k, v) = kv.split_once('=').expect("clave=valor");
+        if k == "ref" { refe = Some(v.to_string()); continue }
         let f: f32 = v.parse().unwrap();
         match k {
             "puntos" => o.puntos = f as usize, "lidar" => o.lidar = f as usize, "vale" => o.lidar_vale = f, "px" => o.s_px = f, "slidar" => o.s_lidar = f, "avance" => o.s_avance = f,
-            "gravedad" => o.s_gravedad = f, "giro" => o.s_giro.0 = f, "giro2" => o.s_giro.1 = f, "lectura" => o.lectura = f, "retraso" => o.retraso = f as f64, "afina" => o.afina = f > 0.0, "voxel" => o.voxel = f,
-            "ultra" => sin_ultra = f == 0.0, "principal" => sin_principal = f == 0.0, "confianza" => confia = f > 0.0, "salta" => salta = f as usize,
+            "gravedad" => o.s_gravedad = f, "giro" => o.s_giro.0 = f, "giro2" => o.s_giro.1 = f, "lectura" => o.lectura = f, "clave" => o.clave = (f, f), "retraso" => o.retraso = f as f64, "afina" => o.afina = f > 0.0, "voxel" => o.voxel = f,
+            "ultra" => sin_ultra = f == 0.0, "principal" => sin_principal = f == 0.0, "confianza" => confia = f > 0.0, "salta" => salta = f as usize, "final" => final_ = f > 0.0,
             _ => panic!("no conozco {k}"),
         }
     }
     let (mut l, ext) = Lectora::nueva(std::io::BufReader::new(std::fs::File::open(&a[1]).unwrap())).unwrap();
     let mut odo = Odometria::nueva(ext.filter(|_| !sin_ultra), o);
     let mut s = std::io::BufWriter::new(std::fs::File::create(&a[2]).unwrap());
-    let (mut n, mut ms, mut cuenta) = (0, vec![], [0usize; 4]);
+    let (mut n, mut ms, mut cuenta, mut filas) = (0, vec![], [0usize; 4], vec![]);
     while let Some(r) = l.sigue().unwrap() {
         match r {
             Registro::Imu(m) => odo.imu(m),
@@ -35,10 +37,33 @@ fn main() {
                 ms.push(t.elapsed().as_secs_f32() * 1e3);
                 cuenta[p.estado as usize] += 1;
                 let i = odo.informe;
-                let m = p.m.transpose().to_cols_array();
-                writeln!(s, "{} {} {} {} {} {:.3} {}", p.t, p.estado as i32, i.vistos, i.buenos, i.puntos, i.solape, m.map(|x| format!("{x:.6}")).join(" ")).unwrap();
+                filas.push(format!("{} {} {} {} {:.3}", p.estado as i32, i.vistos, i.buenos, i.puntos, i.solape));
             }
         }
+    }
+    if final_ {
+        let t = std::time::Instant::now();
+        println!("{}", odo.termina());
+        println!("ajuste final: {:.1} s", t.elapsed().as_secs_f32());
+    }
+    if let Some(r) = refe {
+        // Trayectoria de ARKitScenes: t, eje·ángulo y traslación, mundo → cámara.
+        let v: Vec<(f64, glam::Quat, glam::Vec3)> = std::fs::read_to_string(r).unwrap().lines().map(|l| {
+            let x: Vec<f64> = l.split_whitespace().map(|x| x.parse().unwrap()).collect();
+            let q = glam::Quat::from_scaled_axis(glam::DVec3::new(x[1], x[2], x[3]).as_vec3()).inverse();
+            (x[0], q, -(q * glam::DVec3::new(x[4], x[5], x[6]).as_vec3()))
+        }).collect();
+        let en = |v: &[(f64, glam::Quat, glam::Vec3)], t: f64| {
+            let i = v.partition_point(|x| x.0 <= t);
+            let (a, b) = (v.get(i.checked_sub(1)?)?, v.get(i)?);
+            let f = ((t - a.0) / (b.0 - a.0)) as f32;
+            (b.0 - a.0 < 0.35).then(|| glam::Mat4::from_rotation_translation(a.1.slerp(b.1, f), a.2.lerp(b.2, f)))
+        };
+        let mia: Vec<_> = odo.poses.iter().map(|p| (p.t, glam::Quat::from_mat4(&p.m), p.m.w_axis.truncate())).collect();
+        println!("juez, px (menos de 2 s, más de 10 s): ARKit {:?} | esta {:?}", odo.juzga(&|t| en(&v, t)), odo.juzga(&|t| en(&mia, t)));
+    }
+    for (p, f) in odo.poses.iter().zip(&filas) {
+        writeln!(s, "{} {f} {}", p.t, p.m.transpose().to_cols_array().map(|x| format!("{x:.6}")).join(" ")).unwrap();
     }
     ms.sort_by(f32::total_cmp);
     println!("{} fotogramas: {:.0} ms de mediana, {:.0} el 5 % peor; arrancando {}, bien {}, dudosa {}, perdida {}", ms.len(), ms[ms.len() / 2], ms[ms.len() * 95 / 100], cuenta[0], cuenta[1], cuenta[2], cuenta[3]);
