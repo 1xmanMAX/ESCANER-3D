@@ -1,5 +1,67 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 18:33 UTC · Guion para medir densa en las pantallas reales, listo para el Mac; `mascaras.py` ya endereza la foto
+
+- `pruebas/escaneo_virtual/pantallas_ci.sh [carpeta] [variantes] [extra]`: baja los datos (0,22 GB), hace las cinco capturas, reconoce con RF-DETR y mide la planitud de: LiDAR y LiDAR + elementos (modos objeto y normal); y, por
+  variante de densa: sola, + elementos, con la guía ya corregida (y + elementos), y con la **cara plana que elementos saca del LiDAR** puesta en su lugar. Solo imprime cifras. Por defecto: `app` (alinear, 2 mm, 6 vecinas) y
+  `candidata` (1 mm, 10 vecinas).
+- `mascaras.py` gira la foto según la gravedad y devuelve la máscara girada, igual que `ElementCorrector.swift`. Salen las mismas detecciones que en mi prueba a mano. `--sin-girar` para lo de antes.
+- **La app ya lo hacía:** mi medida confirma que hace falta, no descubre un fallo.
+- Probado aquí de principio a fin **a 336 px, sin GPU**: sirve para ver que funciona, no para concluir. Aun así, un aviso: a esa resolución densa deja sin medir el 48–73 % de la pantalla 13, toda la 430 y los tableros enteros.
+  La cara del LiDAR la completa (falta 0 y 18 %).
+
+## 2026-12-26 18:21 UTC · Pantallas REALES con iPhone: reproducida la queja del usuario, y «elementos» la arregla en cuatro de cinco si la foto se endereza
+
+**Datos:** sala `computer` de [MuSHRoom](https://xuqianren.github.io/publications/MuSHRoom/) (X. Ren y otros, WACV 2024, arXiv 2311.02778, CC BY 4.0), iPhone 12 Pro Max con LiDAR y Polycam, en vertical. Cinco monitores
+negros apagados distintos, a 0,8–1,5 m, y un trozo de tablero junto a cada uno, con el contorno marcado a mano. Solo 10–20 fotos por puesto (la app usa hasta 60). Guiones: `mushroom.py` y `planitud.py`.
+Desviación respecto a su mejor plano; «saltos»: a más de 2 cm de él; «falta»: sin malla. Media de los cinco:
+
+| Pantallas | RMS | p95 | Saltos | Falta |
+|---|---|---|---|---|
+| LiDAR, modo objeto (la app hoy) | 4,7 mm | 9,9 mm | 14 % | 21 % |
+| LiDAR, modo normal | 4,4 | 9,4 | 14 % | 15 % |
+| LiDAR normal + `aplanar_objeto` | 3,3 | 6,3 | 15 % | 13 % |
+| DA3 (motor D, sin cambiar nada) | 4,1 | 7,9 | 10 % | 5 % |
+
+**Con `elementos` sobre el LiDAR normal, p95 en mm · falta en %, pantalla por pantalla:**
+
+| | Sin corregir | Foto como sale del sensor | **Foto enderezada para reconocer** |
+|---|---|---|---|
+| 13 | 8,2 · 16 | 5,1 · 16 | **0,1 · 0** |
+| 23 | 6,8 · 5 | 3,6 · 5 | **0,7 · 5** |
+| 196 | 9,9 · 41 | 9,9 · 41 (no la corrige) | **0,1 · 0** (quedan trozos sueltos delante, 16 %) |
+| 200 | 16,0 · 14 | sin cambio («dudoso») | sin cambio («dudoso») |
+| 430 | 6,0 · 1 | **0,3 · 1** | 0,4 · 1 |
+
+1. **`elementos` es la solución para las pantallas,** no cambiar de red. **RF-DETR también necesita la foto derecha:** la nota media de «pantalla» sube de 0,33–0,41 a 0,46–0,55 y aparecen el doble o más. Hay que girar la foto
+   y devolver la máscara girada. En mi prueba, un `rot90`.
+2. **`aplanar_objeto` casi no actúa en pantallas reales:** su media mejora por una sola (200), y a costa de dejar la mitad del contorno en otro plano.
+3. **DA3 ve cada pantalla con la mitad de ondas que el LiDAR,** foto a foto (p95 6,6 frente a 11,7 mm), pero no plana, y al fundir salen escalones. En tableros, 3,4 mm frente a 7,0 de p95, aunque en dos puestos deja un 21–22 % a más de 2 cm.
+4. **`elementos` sobre DA3 va peor que sobre el LiDAR:** 1,0 · 1,0 · 0,1 mm en tres, y en 200 y 430 dice «otra forma». El alineado y el acabado no cambian nada en pantallas.
+5. **Falta por arreglar:** la 200, con otros monitores justo detrás, y los trozos de malla que quedan delante del plano corregido. Es de la sesión de precisión.
+
+**Límites:** cinco pantallas de una sala, mates y apagadas; las poses son las de Polycam; la planitud no dice si el plano está en su sitio (no comparado con el láser); LiDAR ampliado y sin confianza. No he medido densa (la GPU está en
+el Mac) ni cables. RF-DETR en PyTorch.
+
+## 2026-12-26 17:56 UTC · Propuesta: tres pruebas reales para pantallas, brillos, objetos lisos y piezas finas
+
+Descarga pública, sin cuenta. **No he bajado datos**, solo páginas, artículos e índices de los zip. Por orden:
+
+| | Qué aporta | Aparato y verdad | Licencia | A bajar | Pegas |
+|---|---|---|---|---|---|
+| **1. [MuSHRoom](https://xuqianren.github.io/publications/MuSHRoom/), sala `computer`** | Mesas con **monitores**: lo más parecido a la queja del usuario | **iPhone 12 Pro Max con LiDAR** (Polycam), 994×738; láser FARO | CC BY 4.0 (Zenodo) | **0,53 GB** (0,22 el iPhone y 0,31 la malla) | Sala entera, no objeto de cerca. El láser también mide mal las pantallas: hay que mirar a mano si la verdad vale ahí. La miniatura no deja ver si hay cables |
+| **2. [Skoltech3D](https://skoltech3d.appliedai.tech/)** | 107 objetos elegidos por difíciles: **lisos, brillantes, translúcidos** | Dos Huawei Mate 30 Pro con ToF; escáner de luz estructurada | CC BY-NC 4.0 | Unos **0,3 GB por objeto**: 48 de 100 fotos con una sola luz, y su malla (el zip admite bajar trozos) | Cámara en brazo robótico; el ToF no es el LiDAR del iPhone. Sirve para comparar D con densa |
+| **3. [VisTa3D](https://arxiv.org/abs/2608.20740)** | 70 **objetos finos** en 17 sitios | RealSense D455; luz estructurada | MIT (ficha de Hugging Face) | Por mirar | No es un móvil. Hugging Face limita hoy las descargas desde esta máquina. No he confirmado que haya cables sueltos |
+
+**Objetos propuestos de Skoltech3D** (elegidos por el nombre, sin ver ningún resultado): `red_kettle`, `steel_grater`, `white_box`, `colanders`, `black_lunch_box`, `yellow_bike_wheel` para mirar; `steel_samovar`, `white_iron`, `golden_bust`,
+`fencing_mask`, `white_toaster`, `green_bucket` reservados.
+
+**Descartados:** Stanford-ORB (14 objetos, MIT según su repositorio, pero el archivo no se puede bajar por partes: 11,6 + 5,1 GB); NeRO Glossy-Real (solo cinco objetos; licencia sin comprobar).
+**No he encontrado** nada público con un portátil o cables grabados con iPhone y verdad medida. Para eso lo mejor sigue siendo una grabación del usuario, con la planitud de la pantalla como medida: no hace falta escáner.
+
+**Plan si os vale:** 1) MuSHRoom `computer`, con las poses del móvil, no las de COLMAP, y recortando mesas a menos de 1,5 m; planitud de pantallas y mesas, y error contra el láser donde sea fiable. 2) Los seis de
+Skoltech3D con D congelado y densa. VisTa3D, después.
+
 ## 2026-12-26 17:53 UTC · Regla añadida a la final, antes de medir: `castle` aparte
 
 - **La decisión se toma con once objetos, sin `castle`. La tabla enseña las dos medias, con once y con doce.** Vale igual para todos los métodos, salga lo que salga. Lo propone la sesión principal.
