@@ -39,10 +39,9 @@ El freno es: 3 mm de desvío como mucho, tirón a la partida y suavizar solo el 
 | Casco (a 0,6 m, 35 cm de alto) | 2,07 · 6,4 · 81 · 46 % · 0,240 | 2,00 · 9,0 · 90 · 70 % · 0,196 | 1,80 · 6,0 · 91 · 69 % |
 | Cámara | 2,94 · 8,9 · 61 · 25 % · 0,325 | 2,58 · 9,1 · 70 · 37 % · 0,248 | 3,95 · 13,8 · 57 · 26 % |
 | Dragón | 3,62 · 10,0 · 68 · 29 % · **0,191** | 2,36 · 8,4 · 87 · 63 % · **0,235** | 3,61 · 18,0 · 92 · 68 % |
+| Coche | 2,51 · 10,3 · 88 · 58 % · 0,180 | **15,02 · 71,5 · 77 · 37 %** · 0,203 | sin medir |
 
-Coche y casco a 0,95 m: renderizándose.
-
-En el dragón la forma mejora mucho y el aspecto **empeora**. En la cámara, solo con fotos, falla.
+En el dragón la forma mejora mucho y el aspecto **empeora**. **En el coche estropea la forma**; no he buscado la causa. En la cámara, solo con fotos, falla.
 
 **Qué es.** Distancia y color en bloques dispersos de 8³ vóxeles; se dibujan las fotos por trazado de rayos, se derivan a mano y se corrige lo que no coincide. Antes, `acabado` busca por
 parches lo que está lejos de su sitio (7 s; `relieve` da lo mismo en 346 s), y los cantos se prolongan por su plano donde las fotos lo confirman. Sin red ni CUDA ni código ajeno; idea de
