@@ -50,7 +50,7 @@ final class DualRecorder {
         let n = frames
         frames += 1
         var photo = false
-        if let a = attitude, a.speed < 0.9 {
+        if let a = attitude, a.speed < 0.4 {
             let turned = lastPhoto.map { 2 * acos(min(1, abs(simd_dot($0.vector, a.q.vector)))) } ?? .infinity
             if turned > 0.21 || (f.time - lastPhotoTime > 1 && turned > 0.02) { (photo, lastPhoto, lastPhotoTime) = (true, a.q, f.time) }
         }

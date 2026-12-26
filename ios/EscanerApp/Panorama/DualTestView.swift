@@ -79,7 +79,7 @@ struct DualTestView: View {
             camera.onMotion = { m in
                 r.motion(m)
                 odo?.add(m)
-                let quick = simd_length(m.rotation) > 0.9
+                let quick = simd_length(m.rotation) > 0.4
                 Task { @MainActor [weak self] in if self?.fast != quick { self?.fast = quick } }
             }
             var path: Float = 0, last: SIMD3<Float>?, turned: Float = 0, look: Float?, spent = 0.0, count = 0

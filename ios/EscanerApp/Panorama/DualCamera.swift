@@ -126,7 +126,7 @@ final class DualCamera: NSObject {
         let rate = CMTime(value: 1, timescale: 30)
         (device.activeVideoMinFrameDuration, device.activeVideoMaxFrameDuration) = (rate, rate)
         // Mejor algo de ruido que una foto movida: se dispara girando.
-        let longest = CMTime(value: 1, timescale: 90)
+        let longest = CMTime(value: 1, timescale: 125)
         if longest >= format.minExposureDuration, longest <= format.maxExposureDuration { device.activeMaxExposureDuration = longest }
         // Líneas rectas también en los bordes de la ultra gran angular.
         if device.isGeometricDistortionCorrectionSupported { device.isGeometricDistortionCorrectionEnabled = true }
