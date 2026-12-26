@@ -4,11 +4,42 @@
 #ifndef ESC_MULTIVISTA_H
 #define ESC_MULTIVISTA_H
 
+#include <stddef.h>
 #include <stdint.h>
+#include "escaner_core.h"
+#include "textura.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// ── Todo seguido: lo que usa la app ──
+
+// Ejecuta la red en UNA ventana de `n` fotos. `fotos`: rutas de los JPEG a su tamaño (hay que llevarlos a 504×378, estirando si no son 4:3 justas);
+// `ids`: su número, siempre el mismo para la misma foto, para guardar los vectores de «Fotos» de una ventana a otra; con menos fotos que `n`, alguna
+// se repite. `poses`: n×9, la entrada de VistasN. Salidas, en este orden de fotos: `profundidad` y `confianza`, n×378×504; `camaras`, n×9.
+// Devolver 0 = ha fallado.
+typedef uint8_t (*EscMvRed)(const char *const *fotos, const uint32_t *ids, uint32_t n, const float *poses, float *profundidad, float *confianza,
+                            float *camaras, void *usuario);
+
+typedef struct {
+    uint32_t fotos, ventanas;
+    uint32_t con_guia;                              // fotos con guía para poner los metros; 0 = los ponen las poses
+    float desacuerdo_antes, desacuerdo_despues;     // mediana entre fotos, relativa a la distancia
+    uint32_t ajustado;                              // 1 = el ajuste conjunto ha mejorado el resultado
+} EscMvInforme;
+
+// Malla desde las fotos con una red multivista. Bloqueante: fuera del hilo principal; `red` y `progreso` llegan en el hilo que llama (`progreso` NULL =
+// sin avisos; devolver 0 cancela, entre ventanas).
+//   dataset  carpeta con images/ y sparse/0/, con las poses ya pasadas por esc_fotos_alinear. 4 fotos o más, apaisadas; si hay más de 60, se reparten.
+//   guia     malla del escaneo: solo ancla los metros. NULL = solo fotos; los metros los ponen las poses.
+//   voxel    detalle de la malla en metros; 0 = 3 mm.      ventana  fotos del modelo VistasN; 0 = 8.
+//   salida   malla nueva con color (esc_mesh_free), en el mismo sitio que las poses del dataset. informe y error pueden ser NULL.
+// 0 = bien, 1 = cancelado, -1 = no se ha podido (`error` dice por qué).
+int32_t esc_multivista(const char *dataset, const EscMesh *guia, float voxel, uint32_t ventana, EscMvRed red, EscTexturaProgreso progreso, void *usuario,
+                       EscMesh **salida, EscMvInforme *informe, char *error, size_t cabe);
+
+// ── Por piezas ──
 
 typedef struct EscMultivista EscMultivista;
 typedef struct { float fx, fy, cx, cy; } EscMvCamara;

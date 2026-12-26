@@ -1,6 +1,7 @@
 import ARKit
 import CoreImage
 import Foundation
+import ImageIO
 
 /// Guarda fotogramas clave nítidos con su pose ARKit y exporta un dataset en formato COLMAP
 /// (cameras.txt / images.txt / points3D.txt). Con poses conocidas se evita el SfM:
@@ -92,7 +93,9 @@ final class KeyframeRecorder {
                 try? raw.write(to: dir.appending(path: name + ".lidar"))
             }
         }
-        let image = CIImage(cvPixelBuffer: frame.capturedImage)
+        // La focal, para la fotogrametría de Apple.
+        let focal = [kCGImagePropertyExifFocalLenIn35mmFilm as String: Int((k.columns.0.x / Float(res.width) * 36).rounded())]
+        let image = CIImage(cvPixelBuffer: frame.capturedImage).settingProperties([kCGImagePropertyExifDictionary as String: focal])
         let url = imagesFolder.appending(path: name)
         writeQueue.async { [ci, slots] in
             defer { slots.signal() }
@@ -114,6 +117,11 @@ final class KeyframeRecorder {
     func finish() throws {
         writeQueue.sync {}
         guard !keyframes.isEmpty else { return }
+        try Self.write(keyframes, to: folder)
+    }
+
+    /// Escribe `sparse/0` con esas fotos.
+    static func write(_ keyframes: [Keyframe], to folder: URL) throws {
         let sparse = folder.appending(path: "sparse/0", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: sparse, withIntermediateDirectories: true)
 
@@ -136,5 +144,22 @@ final class KeyframeRecorder {
         try images.write(to: sparse.appending(path: "images.txt"), atomically: true, encoding: .utf8)
         // Vacío: la inicialización viene de init.ply (nube LiDAR), no de puntos SfM.
         try "".write(to: sparse.appending(path: "points3D.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// Lee lo que escribe `write`.
+    static func read(_ folder: URL) -> [Keyframe]? {
+        func lines(_ f: String) -> [[Substring]] {
+            ((try? String(contentsOf: folder.appending(path: "sparse/0/" + f), encoding: .utf8)) ?? "").split(separator: "\n").filter { !$0.hasPrefix("#") }.map { $0.split(separator: " ") }
+        }
+        let cameras = Dictionary(lines("cameras.txt").filter { $0.count >= 8 }.map { ($0[0], $0) }, uniquingKeysWith: { a, _ in a })
+        let out = lines("images.txt").compactMap { f -> Keyframe? in
+            guard f.count >= 10, let c = cameras[f[8]], let w = Int(c[2]), let h = Int(c[3]) else { return nil }
+            let v = f[1...7].compactMap { Float($0) }, k = c[4...7].compactMap { Float($0) }
+            guard v.count == 7, k.count == 4 else { return nil }
+            var m = simd_float4x4(simd_quatf(ix: v[1], iy: v[2], iz: v[3], r: v[0]))
+            m.columns.3 = SIMD4(v[4], v[5], v[6], 1)
+            return Keyframe(name: String(f[9]), camToWorld: m.inverse, fx: k[0], fy: k[1], cx: k[2], cy: k[3], width: w, height: h)
+        }
+        return out.isEmpty ? nil : out
     }
 }

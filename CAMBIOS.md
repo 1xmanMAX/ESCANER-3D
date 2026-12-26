@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.11.0 (sin publicar)
+
+- **Fotogrametría propia a alta resolución (experimental):** botón «Rehacer con fotogrametría propia» en LiDAR + fotos y en Solo fotos. Compara las fotos entre sí
+  en la GPU, sin IA. En el escritorio simulado, solo con fotos de 0,8 MP y poses ajustadas aparte: 1,56 mm frente a 3,22 del LiDAR, y del 30 al 76 % de la superficie
+  a menos de 2 mm. Probada en la GPU de un Mac, no en un iPhone. Si la de Apple falla en Solo fotos, se usa esta.
+
+## 0.10.0 (sin publicar)
+
+- **Tres modos: LiDAR + fotos, solo fotos y solo LiDAR.**
+- **Solo fotos, nuevo de principio a fin:** la app dispara sola a resolución completa mientras rodeas el objeto y enseña qué lados faltan. La forma la saca la
+  fotogrametría de Apple; las medidas, el movimiento del iPhone; y el color, las fotos sin reducir. También con fotos o un vídeo que ya tengas (sin medidas).
+  Luego se puede medir, recortar, afinar o crear una escena, como en los demás. Sin comparar con cifras: Apple no deja ejecutarla en nuestros equipos de prueba.
+- **Solo LiDAR** ya no guarda fotos: más rápido y ligero, con color aproximado.
+
 ## 0.9.8 (sin publicar)
 
 - **Mesas y pantallas más rectas al escanear un objeto, sin tocar ningún botón.** En el escritorio simulado, el error medio baja de 3,20 a 2,35 mm, y ni el

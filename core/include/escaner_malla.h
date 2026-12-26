@@ -13,6 +13,10 @@ typedef struct {
     float lado_minimo;  // m; 0 = 4 cm o 6 aristas
 } EscPlanosParams;
 
+// Prepara una malla de fuera: suelda los vértices repetidos a menos de `soldar` m (0 = no) y parte las aristas de más de `arista` m (0 = no)
+// hasta pasar de `max_triangulos`. NULL si no queda nada. Se libera con esc_mesh_free.
+EscMesh *esc_mesh_montar(const EscMesh *m, float soldar, float arista, uint32_t max_triangulos);
+
 // Copia con las zonas planas aplanadas y los cantos entre ellas afilados. `planos` puede ser NULL. NULL si `m` está vacía.
 EscMesh *esc_mesh_aplanar(const EscMesh *m, EscPlanosParams params, uint32_t *planos);
 // Para el modo objeto: aguanta las ondas del LiDAR en pantallas y cristales (hasta 1,4 cm en zonas rectangulares de 13 cm o más),
