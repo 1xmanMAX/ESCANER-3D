@@ -46,6 +46,7 @@ pub mod plane_check;
 pub mod planos;
 pub mod pointcloud;
 pub mod recorte;
+pub mod relieve;
 pub mod simplificar;
 pub mod spatial;
 #[cfg(feature = "splat")]

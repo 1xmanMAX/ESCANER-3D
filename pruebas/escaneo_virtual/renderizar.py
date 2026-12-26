@@ -1,5 +1,5 @@
 """«Hace las fotos» de un modelo 3D con Blender, como un iPhone que lo rodea.
-  python renderizar.py <modelo.gltf | pieza | balde> <salida> --distancia 1.3 [--fotos 48]   (pip install bpy, Python 3.13)
+  python renderizar.py <modelo.gltf | pieza | balde | escritorio> <salida> --distancia 1.3 [--fotos 48]   (pip install bpy, Python 3.13)
 Escribe foto_NNN.png, prof_NNN.npy (metros, exacta), camaras.npz y verdad.npz (malla original; y vertical, en metros)."""
 import argparse
 import math
@@ -60,6 +60,55 @@ elif a.modelo == "balde":
     parts = [body, handle]; white = bpy.data.materials.new("blanco"); white.use_nodes = True
     q = next(x for x in white.node_tree.nodes if x.type == "BSDF_PRINCIPLED"); q.inputs["Base Color"].default_value = (0.85, 0.86, 0.88, 1); q.inputs["Roughness"].default_value = 0.35
     for o in parts: o.data.materials.append(white)
+elif a.modelo == "escritorio":
+    # Lo que falla en un escaneo real: pantallas encendidas y con brillo (portátil y monitor), una tableta de 6,5 mm, cables de 4 y 6 mm,
+    # un ratón y un estuche curvo. La mesa es el suelo de la escena.
+    parts, pantallas = [], []
+
+    def liso(nombre, color, rough):
+        m = bpy.data.materials.new(nombre); m.use_nodes = True; q = next(x for x in m.node_tree.nodes if x.type == "BSDF_PRINCIPLED")
+        q.inputs["Base Color"].default_value = (*color, 1); q.inputs["Roughness"].default_value = rough; return m
+
+    def encendida(nombre, semilla):
+        """Fondo de pantalla: colores vivos que dan luz, bajo un cristal con reflejos."""
+        m = material(nombre, (0.02, 0.05, 0.35), (0.9, 0.25, 0.1), 5 + semilla, 0.06); n, l = m.node_tree.nodes, m.node_tree.links
+        q = next(x for x in n if x.type == "BSDF_PRINCIPLED"); c = q.inputs["Base Color"].links[0].from_socket
+        l.new(c, q.inputs["Emission Color"]); q.inputs["Emission Strength"].default_value = 0.8; return m
+
+    def caja(dim, mat, donde, giro=(0, 0, 0), padre=None):
+        bpy.ops.mesh.primitive_cube_add(size=1); o = bpy.context.object; o.scale = dim; bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        b = o.modifiers.new("canto", "BEVEL"); b.width = min(0.002, min(dim) / 4); b.segments = 2
+        o.data.materials.append(mat); o.location, o.rotation_euler = donde, giro
+        if padre: o.parent = padre
+        parts.append(o); return o
+
+    gris, negro, blanco = liso("aluminio", (0.55, 0.56, 0.58), 0.35), liso("negro", (0.03, 0.03, 0.035), 0.4), liso("blanco", (0.85, 0.85, 0.85), 0.4)
+    def pantalla(ancho, alto, grueso, donde, giro, semilla, mat):
+        marco = caja((ancho, grueso, alto), mat, donde, giro); bpy.context.view_layer.update()
+        o = caja((ancho - 0.012, 0.0006, alto - 0.012), encendida(f"pantalla{semilla}", semilla), (0, 0, 0)); o.modifiers.clear()
+        o.matrix_world = marco.matrix_world @ o.matrix_world; bpy.context.view_layer.update(); o.location = marco.matrix_world @ Vector((0, -grueso / 2, 0)); bpy.context.view_layer.update()
+        pantallas.append([list(o.matrix_world @ Vector(v)) for v in ((0, 0, 0), ((ancho - 0.012) / 2, 0, 0), (0, 0, (alto - 0.012) / 2))])
+
+    # Portátil abierto 110°.
+    caja((0.32, 0.22, 0.016), gris, (-0.18, -0.05, 0.008))
+    for f in range(5):
+        for c in range(13): caja((0.019, 0.017, 0.0015), negro, (-0.18 + (c - 6) * 0.0225, 0.03 - f * 0.021, 0.0167))
+    g = math.radians(20); pantalla(0.32, 0.21, 0.006, (-0.18, 0.062 + 0.105 * math.sin(g), 0.016 + 0.105 * math.cos(g)), (-g, 0, 0), 0, gris)
+    # Monitor con pie.
+    pantalla(0.52, 0.31, 0.02, (0.22, 0.27, 0.27), (0, 0, math.radians(-12)), 1, negro)
+    caja((0.05, 0.02, 0.2), negro, (0.223, 0.295, 0.11), (0, 0, math.radians(-12))); caja((0.22, 0.16, 0.012), negro, (0.22, 0.28, 0.006), (0, 0, math.radians(-12)))
+    # Tableta apagada, tumbada.
+    caja((0.25, 0.17, 0.0065), negro, (0.2, -0.12, 0.00325), (0, 0, math.radians(15))); t_ = liso("cristal", (0.02, 0.02, 0.025), 0.05)
+    o = caja((0.235, 0.157, 0.0004), t_, (0.2, -0.12, 0.0067), (0, 0, math.radians(15))); o.modifiers.clear(); bpy.context.view_layer.update()
+    pantallas.append([list(o.matrix_world @ Vector(v)) for v in ((0, 0, 0), (0.1175, 0, 0), (0, 0.0785, 0))])
+    # Cables: uno blanco de 4 mm y otro negro de 6.
+    for mat, rad, pts in ((blanco, 0.002, [(-0.02, -0.02), (0.04, 0.05), (0.0, 0.12), (0.06, 0.18), (0.16, 0.12), (0.34, 0.05)]), (negro, 0.003, [(-0.34, -0.02), (-0.42, -0.1), (-0.36, -0.2), (-0.2, -0.24), (-0.05, -0.2), (0.02, -0.26)])):
+        cu = bpy.data.curves.new("cable", "CURVE"); cu.dimensions = "3D"; cu.bevel_depth = rad; cu.bevel_resolution = 4; sp = cu.splines.new("NURBS"); sp.points.add(len(pts) - 1); sp.use_endpoint_u = True; sp.order_u = 4
+        for q, (x, y) in zip(sp.points, pts): q.co = (x, y, rad, 1)
+        o = bpy.data.objects.new("cable", cu); sc.collection.objects.link(o); o.data.materials.append(mat); parts.append(o)
+    # Ratón y estuche.
+    for dim, donde, mat in (((0.032, 0.055, 0.03), (0.42, -0.12, 0.004), blanco), ((0.11, 0.04, 0.032), (-0.1, -0.31, 0.03), material("estuche", (0.1, 0.35, 0.5), (0.8, 0.5, 0.15), 30))):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=32); o = bpy.context.object; o.scale = dim; o.location = donde; o.data.materials.append(mat); parts.append(o)
 else:
     before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=a.modelo)
     new = set(bpy.data.objects) - before
@@ -94,6 +143,8 @@ for o in {(o if o.parent is None else next(p for p in [o.parent] if p)) for o in
 bpy.context.view_layer.update()
 t = triangles(); size = t.reshape(-1, 3).max(0) - t.reshape(-1, 3).min(0)
 Y = lambda v: np.stack([v[..., 0], v[..., 2], -v[..., 1]], -1)  # Blender (z vertical) → app (y vertical)
+if a.modelo == "escritorio":  # centro y dos medios lados de cada cristal: ahí el LiDAR mide mal (ajuste.py)
+    p = np.array(pantallas); p[:, 1:] -= p[:, :1]; p[:, 0] += np.array(shift); np.save(out / "pantallas.npy", Y(p).astype(np.float32))
 np.savez(out / "verdad.npz", triangulos=Y(t).astype(np.float32))
 print("tamaño (m):", size.round(4), "triángulos:", len(t))
 
