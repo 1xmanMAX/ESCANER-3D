@@ -34,6 +34,7 @@ fn main() {
             "margeng" => p.margen_guia = v,
             "pguia" => p.peso_guia = v,
             "psuelta" => p.peso_suelta = v,
+            "lados" => p.lados = v > 0.0,
             "pmin" => p.peso_min = v,
             _ => panic!("no conozco {k}"),
         }

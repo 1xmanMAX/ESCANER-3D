@@ -7,7 +7,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve()
 exec(compile(AQUI.with_name("complejos.py").read_text().split("\nap = argparse")[0], "complejos", "exec"))
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("capturas", nargs="+"); ap.add_argument("--nucleo", required=True); ap.add_argument("--promptda-repo", required=True); ap.add_argument("--ckpt", required=True)
+ap.add_argument("capturas", nargs="+"); ap.add_argument("--nucleo", required=True); ap.add_argument("--promptda-repo", required=True); ap.add_argument("--ckpt", required=True); ap.add_argument("--lados", action="store_true", help="guardar aparte las dos caras de lo fino, al escanear")
 a = ap.parse_args(); L = core(a.nucleo); PESO, MOTAS, PLANO = 0.5, 150, -1; a.objeto = True; P, PP = C.c_void_p, C.POINTER(C.c_void_p)
 RED = C.CFUNCTYPE(C.c_uint8, C.c_char_p, f32p, f32p, P)
 for n, r, t in [("mesh_load", P, [C.c_char_p]), ("fotos_alinear", C.c_int32, [C.c_char_p, C.c_char_p, P, P, P, C.c_char_p, C.c_size_t]),

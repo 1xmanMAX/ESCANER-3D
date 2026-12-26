@@ -62,6 +62,7 @@ def scan(L, frames, k, voxel, out):
     """Igual que RustScanner.swift: mismos parámetros, y malla con 3 suavizados."""
     s = L.esc_scanner_new(Params(voxel, max(4 * voxel, 0.015), 0.15, 4.0, 128))
     if a.objeto: L.esc_scanner_set_object_mode(s, 1)
+    if getattr(a, "lados", False): L.esc_scanner_set_split_sides.argtypes = [C.c_void_p, C.c_uint8]; L.esc_scanner_set_split_sides(s, 1)
     for depth, conf, rgb, T in frames:
         h, w = depth.shape; depth = np.ascontiguousarray(depth, np.float32); sx = w / rgb.shape[1]
         bgra = np.ascontiguousarray(np.dstack([rgb[..., ::-1], np.full(rgb.shape[:2], 255, np.uint8)]))

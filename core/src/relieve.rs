@@ -42,11 +42,13 @@ pub struct Parametros {
     pub peso_suelta: f32,
     /// Peso mínimo para que haya superficie.
     pub peso_min: f32,
+    /// Fundir por separado las caras opuestas de una pared fina (FusionOptions::split_sides).
+    pub lados: bool,
 }
 
 impl Default for Parametros {
     fn default() -> Self {
-        Self { voxel: 0.003, lado: 504, vueltas: 3, vecinas: 6, mejores: 3, delante: 0.04, detras: 0.03, guia: 0.04, coste_max: 0.45, acuerdo: 3, margen: 0.004, acuerdo_guia: 2, margen_guia: 0.006, max: 1.5, peso_guia: 0.3, peso_suelta: 0.06, peso_min: 0.3 }
+        Self { voxel: 0.003, lado: 504, vueltas: 3, vecinas: 6, mejores: 3, delante: 0.04, detras: 0.03, guia: 0.04, coste_max: 0.45, acuerdo: 3, margen: 0.004, acuerdo_guia: 2, margen_guia: 0.006, max: 1.5, peso_guia: 0.3, peso_suelta: 0.06, peso_min: 0.3, lados: false }
     }
 }
 
@@ -549,7 +551,7 @@ pub fn funde(malla: &Mesh, fotos: &[Vista], guias: &[Option<Guia>], par: &Parame
 /// Segunda mitad de `funde`, con las profundidades ya medidas.
 pub fn funde_con(malla: &Mesh, fotos: &[Vista], v: &[Nivel], z: &[Medida], par: &Parametros, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Option<Mesh> {
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: par.voxel, truncation: (4.0 * par.voxel).max(0.015), min_depth: 0.1, max_depth: 4.0, ..Default::default() });
-    vol.options = FusionOptions { confidence_weight: [par.peso_suelta, par.peso_guia, 1.0], ..FusionOptions::object() };
+    vol.options = FusionOptions { confidence_weight: [par.peso_suelta, par.peso_guia, 1.0], split_sides: par.lados, ..FusionOptions::object() };
     for (n, (v, z)) in v.iter().zip(z).enumerate() {
         vol.integrate(&DepthFrame { depth: &z.z, width: v.w, height: v.h, stride: v.w, confidence: Some((&z.conf, v.w)), min_confidence: 0, intrinsics: v.k, cam_to_world: fotos[n].cam_a_mundo, color: None });
         if !sigue(0.85 + 0.12 * (n + 1) as f32 / fotos.len() as f32) {
