@@ -1,5 +1,23 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 13:52 UTC · DA3 en grupos de 8 fotos: igual o mejor que con 48, y BASE ya convertido a Core ML
+
+Simulado, una ejecución. Forma · p95 · a 5 mm · a 2 mm, DA3-LARGE-1.1 con poses, sin LiDAR:
+
+| | Forma | p95 | a 5 mm | a 2 mm |
+|---|---|---|---|---|
+| Escritorio, 48 fotos a la vez | 1,42 mm | 3,1 | 98 % | 64 % |
+| **Escritorio, 15 grupos de 8** | **1,22** | 2,9 | 96 % | **81 %** |
+| Escritorio, grupos de 4 | 2,27 | 8,5 | 92 % | 53 % |
+| Casco de piloto, grupos de 8 | 1,52 | 4,8 | 79 % | 50 % |
+| **Casco, grupos de 8 + alinear y afinar** | **1,37** | 4,0 | **85 %** | 58 % |
+| Casco, mejor cadena anterior (dato de la sesión principal) | 1,45 | – | 78 % | – |
+
+- En el casco la mejora frente a la mejor cadena anterior es pequeña (6 %) en error y de 7 puntos en cobertura; frente a «LiDAR + afinar» (2,38 mm, 76 %), un 42 %.
+- **Core ML, intentado:** `ml/da3/convert_coreml.py`, 8 fotos de 504×378 más sus poses. En PyTorch da lo mismo que el original (0,0002 %). **BASE se convierte: 293 MB en fp16.** Sin ejecutar en
+  Core ML (hace falta un Mac) ni medir en el iPhone. LARGE, en marcha.
+- En marcha: dragón, cámara, coche, y BASE en grupos de 8.
+
 ## 2026-12-26 12:55 UTC · Depth Anything 3 Large: solo con fotos ya gana al LiDAR; con las poses y el afinado, a «Mejorar todo» (primera escena)
 
 Escena `escritorio` (distancia 0,9), 48 fotos a 504×378, simulada, una ejecución. Medida con `comun.py` o su mismo medidor. Forma · p95 · a 5 mm · a 2 mm:
