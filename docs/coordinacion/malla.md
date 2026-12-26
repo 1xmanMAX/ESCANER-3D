@@ -16,7 +16,7 @@ Medidor de `objetos_reales.py`. Media de los seis; el cambio, media de lo que ca
 | Hoy, aligerado a 0,5 mm | 0,928 (+1,0 %) | 2,60 | 89,8 % | 74,9 % | 3 mil |
 
 - **Propuesta: `voxel` 0,0015 (la banda de 6 mm no se toca) y después `esc_mesh_aligerar` con `error_max` 0,0002.** Menos error y cinco veces menos triángulos que hoy.
-- **Lo que cuesta:** casi un punto de cobertura a 2 mm, casi todo en `bridge` (79 → 70 %), que es fino. Con 1 mm cae a 59 %. En los otros cinco se cubre lo mismo o más.
+- **Lo que cuesta:** casi un punto de cobertura a 2 mm, casi todo en `bridge` (79 → 70 %), que es fino. Con 1 mm cae a 59 %. En los otros cinco cambia entre −1 y +2 puntos.
 - El vóxel más fino gana en parte porque exige más medidas por vóxel y deja fuera lo dudoso: con el peso mínimo a la mitad, la ganancia desaparece.
 - **Falta comprobarlo a 1920 px.** Con fotos más grandes hay más medidas por vóxel, y el mejor tamaño puede ser menor.
 
@@ -29,7 +29,7 @@ y si no hay dos fotos o más que vean algo detrás. Con 1 cm, sumando los seis:
 | 2 mm, sin guía en la fusión | 152 | 93 | 16 | 80 % | +0,002 | +0,2 |
 | 1,5 mm, con guía | 279 | 164 | 10 | 81 % | −0,002 | +0,3 |
 
-- **Es una mejora de aspecto, no de cifras**, y una quinta parte de lo que añade queda a más de 2 mm. Los 40–45 % restantes no se tocan: lo de alrededor no dice qué va dentro, o no son agujeros.
+- **Es una mejora de aspecto, no de cifras**, y una quinta parte de lo que añade queda a más de 2 mm. Entre el 28 y el 38 % de los agujeros no se toca: lo de alrededor no dice qué va dentro, o no son agujeros.
 - «Sin guía en la fusión» no es «solo fotos» de verdad: las profundidades se buscaron con la guía.
 - No he mirado las mallas en imagen ni he ejecutado las pruebas propias de `densa`, que piden GPU.
 
