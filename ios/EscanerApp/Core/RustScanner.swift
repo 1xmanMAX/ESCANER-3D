@@ -260,11 +260,12 @@ final class ScanMesh {
 
     /// Copia ligera: lo plano, plano, y con menos triángulos (entre 5 y 9 veces menos con el mismo error en
     /// pruebas/escaneo_virtual). `textured`: no conservar detalle por el color, que lo pondrán las fotos. Bloqueante.
-    func lightened(textured: Bool, object: Bool) -> ScanMesh? {
+    /// `elementsFixed`: ya se han corregido los objetos uno a uno; aplanar después no mejora y borra relieves recuperados.
+    func lightened(textured: Bool, object: Bool, elementsFixed: Bool = false) -> ScanMesh? {
         // Con la profundidad IA el ruido es menor: tolerancia automática. Un relieve menor que ella se pierde.
-        let planes = EscPlanosParams(tolerancia: ScanSettings.shared.aiDepth ? 0 : 0.006, angulo: 0, lado_minimo: 0)
-        // En objetos no se endereza nada: un balde se quedaba con caras planas.
-        let flat = object ? nil : esc_mesh_aplanar(handle, planes, nil)
+        let planes = EscPlanosParams(tolerancia: ScanSettings.shared.aiDepth || object ? 0 : 0.006, angulo: 0, lado_minimo: 0)
+        // En objetos, la versión que respeta lo curvo: la otra dejaba un balde con caras.
+        let flat = elementsFixed ? nil : object ? esc_mesh_aplanar_objeto(handle, planes, nil) : esc_mesh_aplanar(handle, planes, nil)
         defer { esc_mesh_free(flat) }
         let options = EscLigeraParams(error_max: 0.001, color_max: textured ? -1 : 0, triangulos: 0, angulo_canto: textured ? 0 : 40)
         return esc_mesh_aligerar(flat ?? handle, options).map { ScanMesh(handle: $0) }

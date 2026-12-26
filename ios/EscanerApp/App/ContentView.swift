@@ -30,7 +30,7 @@ struct SettingsView: View {
                 Toggle("Modelos ligeros y planos rectos", isOn: $settings.lightModels)
                 Toggle("Corregir la posición mientras escaneo", isOn: $settings.refinePoses)
             } header: { Text("Calidad") } footer: {
-                Text("Al escanear un objeto, el detalle nunca es peor de 5 mm. «Modelos ligeros» reduce mucho el peso de lo que se comparte y, en espacios, deja planas las paredes; el escaneo original se conserva.")
+                Text("Al escanear un objeto, el detalle nunca es peor de 5 mm. «Modelos ligeros» reduce mucho el peso de lo que se comparte y endereza paredes, mesas y pantallas; el escaneo original se conserva.")
             }
             Section {
                 Toggle("Grabar datos para mejorar la app", isOn: $settings.recordData)

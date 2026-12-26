@@ -472,7 +472,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         guard canResume else { return }
         (worldMap, relocalized, restart, finished) = (resumeMap, false, true, false)
         // Lo hecho con la malla anterior ya no vale. El splat se conserva: cuesta minutos y se puede volver a entrenar.
-        for f in ["modelo_fotos.usdz", "modelo_fotos.glb", "modelo.usdz", "malla_editada.ply"] {
+        for f in ["modelo_fotos.usdz", "modelo_fotos.glb", "modelo.usdz", "malla_editada.ply", "elementos.txt"] {
             try? FileManager.default.removeItem(at: folder.appending(path: f))
         }
         queue.async { [self] in

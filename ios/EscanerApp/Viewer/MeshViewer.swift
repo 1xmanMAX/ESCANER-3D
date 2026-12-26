@@ -160,7 +160,7 @@ struct MeshResultView: View {
             texture.cancel() // la que estuviera a medias era de la malla sin editar
             if ScanFolder(url: result.folder).hasDataset { texturedVersion = version; texture.start(mesh: mesh, folder: result.folder) }
             folderSize = await Task.detached { [folder = result.folder] in ScanStorage.sizeText(folder) }.value
-            if ScanSettings.shared.lightModels { let (m, object) = (mesh, ScanFolder(url: result.folder).isObject); light = await Task.detached { m.lightened(textured: false, object: object) }.value }
+            if ScanSettings.shared.lightModels { let (m, f) = (mesh, ScanFolder(url: result.folder)); light = await Task.detached { m.lightened(textured: false, object: f.isObject, elementsFixed: f.elementsFixed) }.value }
         }
         .onDisappear { texture.cancel(); refiner.cancel(); elements.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
         .onChange(of: texture.state) {
@@ -196,7 +196,7 @@ struct MeshResultView: View {
             }
         } else {
             if let old = beforeRefining {
-                Button { replace(old); beforeRefining = nil } label: { Label("Volver a la forma del LiDAR", systemImage: "arrow.uturn.backward") }
+                Button { ScanFolder(url: result.folder).markElements(false); replace(old); beforeRefining = nil } label: { Label("Volver a la forma del LiDAR", systemImage: "arrow.uturn.backward") }
             }
             let ai = ScanSettings.shared.improveWithAI && ScanFolder(url: result.folder).isObject && DepthEnhancer.kind(voxelSize: 0.005) != nil
             let objects = ScanSettings.shared.fixElements && ElementCorrector.modelURL != nil
@@ -229,7 +229,7 @@ struct MeshResultView: View {
         texture.cancel() // comparten las poses de las fotos
         let before = mesh
         Task {
-            var current = before
+            var current = before, fixed = ScanFolder(url: result.folder).elementsFixed
             for s in steps {
                 let better: ScanMesh?, note: String
                 if s == .elements {
@@ -242,11 +242,12 @@ struct MeshResultView: View {
                     note = refiner.note
                     ScanReport.note(result.folder, "\(s == .ai ? "Medir con IA y fotos" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
                 }
-                if let better { current = better }
+                if let better { (current, fixed) = (better, s == .elements) }
                 if note.isEmpty { break }
             }
             guard current !== before else { texture.start(mesh: before, folder: result.folder); return }
             beforeRefining = beforeRefining ?? before
+            ScanFolder(url: result.folder).markElements(fixed)
             replace(current)
         }
     }
@@ -288,6 +289,12 @@ struct ScanFolder {
     var hasVolume: Bool { exists("tsdf.bin") }
     /// Escaneado en modo objeto.
     var isObject: Bool { exists("objeto.txt") }
+    /// La malla ya se ha corregido objeto a objeto.
+    var elementsFixed: Bool { exists("elementos.txt") }
+    func markElements(_ fixed: Bool) {
+        let mark = url.appending(path: "elementos.txt")
+        if fixed { try? Data("Corregido por objetos\n".utf8).write(to: mark) } else { try? FileManager.default.removeItem(at: mark) }
+    }
     var recording: [URL] { ScanRecording.parts(url) }
     /// Lo que se envía para mejorar la app: el informe y las grabaciones del sensor.
     var shareData: [URL] { (exists("informe.json") ? [ScanReport.url(url)] : []) + recording }

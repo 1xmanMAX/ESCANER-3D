@@ -2,6 +2,8 @@
 
 ## 0.9.8 (sin publicar)
 
+- **Mesas y pantallas más rectas al escanear un objeto, sin tocar ningún botón.** En el escritorio simulado, el error medio baja de 3,20 a 2,35 mm, y ni el
+  dragón ni los cascos ni el coche empeoran. La tapa del portátil necesita además «Mejorar todo».
 - **«Mejorar todo» (experimental):** vuelve a medir con IA y fotos y después corrige cada objeto reconocido. En el escritorio simulado, la superficie con menos
   de 2 mm de error pasa del 51 al 75 % respecto a solo volver a medir, y la pantalla del portátil queda completa, plana y sin girar. Antes, juntar los dos pasos la torcía.
 
