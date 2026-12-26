@@ -1,0 +1,26 @@
+// Fotogrametría densa en la GPU (core/src/densa): malla a la resolución de las fotos, con LiDAR o sin él. Con el escaneo terminado.
+// Solo si el núcleo se compila con la función `densa` de Cargo.
+#ifndef ESCANER_DENSA_H
+#define ESCANER_DENSA_H
+#include "escaner_core.h"
+#include "textura.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Bloqueante: fuera del hilo principal; `progreso` llega en el mismo hilo que llama (NULL = sin avisos; devolver 0 cancela). La app tiene que
+// estar en primer plano: iOS niega la GPU en segundo plano.
+//   dataset  carpeta con images/ y sparse/0/, con las poses YA ajustadas. De 4 a 60 fotos del mismo tamaño; si hay más, se reparten.
+//   guia     malla del LiDAR por donde empezar, y que tapa lo que las fotos no miden. NULL = solo fotos (quedan huecos).
+//   caja     6 números: mínimo y máximo (m, en el mundo) de lo que interesa. Mucho más rápido. NULL = todo.
+//   lado     lado mayor al que se miden las fotos; 0 = 2016.
+//   voxel    detalle de la malla en metros; 0 = 2 mm.
+//   salida   malla nueva, en gris (esc_mesh_free). El color, después, con textura.h.
+// 0 = bien, 1 = cancelado, -1 = no se ha podido (`error` dice por qué; puede ser NULL).
+int32_t esc_densa(const char *dataset, const EscMesh *guia, const float *caja, uint32_t lado, float voxel, EscTexturaProgreso progreso, void *usuario,
+                  EscMesh **salida, char *error, size_t cabe);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

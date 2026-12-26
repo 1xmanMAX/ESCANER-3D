@@ -55,7 +55,7 @@ fn mide_la_mesa_la_caja_y_la_franja_lisa() {
     let Some(gpu) = gpu() else { return };
     let (fotos, verdad) = escena();
     let a = ajustes();
-    let (m, vec) = profundidades(&gpu, &fotos, &[], &a, &|_| true).unwrap();
+    let (m, vec) = profundidades(&gpu, &fotos, None, &[], &a, &|_| true).unwrap();
     let z = contrasta(&fotos, &m, &vec, 3, &a);
     let (mut todo, mut lisa) = (vec![], vec![]);
     for p in 0..W * H {
@@ -118,7 +118,7 @@ fn el_coste_de_la_gpu_es_el_de_la_cpu() {
     let Some(gpu) = gpu() else { return };
     let (fotos, _) = escena();
     let a = Ajustes { menor: W, geometricas: 0, peso_liso: 0.0, ..ajustes() };
-    let (m, vec) = profundidades(&gpu, &fotos, &[], &a, &|_| true).unwrap();
+    let (m, vec) = profundidades(&gpu, &fotos, None, &[], &a, &|_| true).unwrap();
     let cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
     let e = &escalas(&fotos, a.menor)[0];
     let rel: Vec<Relativa> = vec[2].iter().map(|j| relativa(&cams, e, 2, *j)).collect();
@@ -131,4 +131,38 @@ fn el_coste_de_la_gpu_es_el_de_la_cpu() {
         if (c - m[2].c[p]).abs() > 0.02 { mal += 1; peor.push((x, y, c, m[2].c[p])) }
     }
     assert!(n > 200 && mal * 50 < n, "{mal} de {n} no coinciden: {peor:?}");
+}
+
+/// De la carpeta de la app a la malla por la API C, sin guía y con la caja puesta.
+#[test]
+fn la_api_entrega_la_malla() {
+    if gpu().is_none() { return }
+    let dir = std::env::temp_dir().join(format!("densa_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("images")).unwrap();
+    std::fs::create_dir_all(dir.join("sparse/0")).unwrap();
+    let (fotos, _) = escena();
+    let k = fotos[0].k;
+    let mut t = String::new();
+    for (i, f) in fotos.iter().enumerate() {
+        let rgb: Vec<u8> = f.gris.iter().flat_map(|g| [*g; 3]).collect();
+        jpeg_encoder::Encoder::new_file(dir.join(format!("images/{i}.jpg")), 95).unwrap().encode(&rgb, W as u16, H as u16, jpeg_encoder::ColorType::Rgb).unwrap();
+        let m = f.cam_a_mundo.inverse();
+        let (q, p) = (glam::Quat::from_mat4(&m), m.w_axis);
+        t += &format!("{} {} {} {} {} {} {} {} 1 {i}.jpg\n\n", i + 1, q.w, q.x, q.y, q.z, p.x, p.y, p.z);
+    }
+    std::fs::write(dir.join("sparse/0/images.txt"), t).unwrap();
+    std::fs::write(dir.join("sparse/0/cameras.txt"), format!("1 PINHOLE {W} {H} {} {} {} {}\n", k.fx, k.fy, k.cx, k.cy)).unwrap();
+    let ruta = std::ffi::CString::new(dir.to_str().unwrap()).unwrap();
+    let (caja, mut sale, mut error) = ([-0.15f32, -0.1, -0.12, 0.25, 0.1, 0.12], std::ptr::null_mut(), [0 as std::ffi::c_char; 200]);
+    let r = unsafe { esc_densa(ruta.as_ptr(), std::ptr::null(), caja.as_ptr(), 0, 0.003, None, std::ptr::null_mut(), &mut sale, error.as_mut_ptr(), 200) };
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(r, 0, "{:?}", unsafe { std::ffi::CStr::from_ptr(error.as_ptr()) });
+    let m = unsafe { crate::planos::leer(sale) }.unwrap();
+    unsafe { crate::ffi::esc_mesh_free(sale) };
+    let n = Vec3::new(0.1, 1.0, 0.05).normalize();
+    // Al suelo o a la tapa (flota: por debajo también se ve el suelo), lejos de los cantos.
+    let e: Vec<f32> = m.positions.iter().map(|p| Vec3::from(*p)).filter(|p| (p.x.abs() - 0.1).abs() > 0.015 && (p.z.abs() - 0.08).abs() > 0.015)
+        .map(|p| if p.x.abs() < 0.1 && p.z.abs() < 0.08 { (p.y - 0.06).abs().min(n.dot(p).abs()) } else { n.dot(p).abs() }).collect();
+    let bien = e.iter().filter(|e| **e < 0.002).count();
+    assert!(m.positions.len() > 3000 && bien * 10 > 9 * e.len(), "{bien} de {} a menos de 2 mm", e.len());
 }

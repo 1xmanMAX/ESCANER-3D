@@ -10,6 +10,7 @@ mod pruebas;
 
 use crate::acabado::Vista;
 use crate::camera::Intrinsics;
+use crate::mesh::Mesh;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use gpu::{Gpu, Par};
@@ -41,13 +42,18 @@ pub struct Ajustes {
     pub acuerdo: usize,
     pub margen: f32,
     pub desvio: f32,
-    /// Solo interesa lo de dentro (m, en el mundo): fuera se queda en la primera escala.
+    /// Solo interesa lo de dentro (m, en el mundo). Lo demás apenas se busca.
     pub caja: Option<(Vec3, Vec3)>,
+    /// De la malla: vóxel (m), peso de lo que confirman 2, 3 y 4 o más vecinas, el de la guía donde las fotos no miden y el mínimo para que haya superficie.
+    pub voxel: f32,
+    pub pesos: [f32; 3],
+    pub peso_guia: f32,
+    pub peso_min: f32,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.5, acuerdo: 2, margen: 0.005, desvio: 1.5, caja: None }
+        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0 }
     }
 }
 
@@ -197,8 +203,8 @@ fn a16(z: f32, a: &Ajustes) -> u16 {
 }
 
 /// Profundidad de cada foto de `cuales` (todas si está vacío; las demás solo se calculan a las escalas anteriores).
-/// `sigue(avance)` puede cancelar.
-pub fn profundidades(gpu: &Gpu, fotos: &[Vista], cuales: &[usize], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Vec<Mapa>, Vec<Vec<usize>>)> {
+/// `guia`: una malla (la del LiDAR) por donde empezar; ata poco. `sigue(avance)` puede cancelar.
+pub fn profundidades(gpu: &Gpu, fotos: &[Vista], guia: Option<&Mesh>, cuales: &[usize], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Vec<Mapa>, Vec<Vec<usize>>)> {
     let cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
     let es = escalas(fotos, a.menor);
     let mut mapas: Vec<Mapa> = vec![];
@@ -207,6 +213,7 @@ pub fn profundidades(gpu: &Gpu, fotos: &[Vista], cuales: &[usize], a: &Ajustes, 
     let total: f32 = es.iter().enumerate().map(|(i, e)| coste(e) * if i == 0 { 1.0 + a.geometricas as f32 } else { 1.0 }).sum::<f32>() * fotos.len() as f32;
     let mut hecho = 0.0;
     let mut lisas: Vec<Vec<(f32, Vec3)>> = vec![];
+    let guias: Vec<Vec<(f32, Vec3)>> = guia.map_or(vec![], |g| (0..fotos.len()).into_par_iter().map(|i| ve_malla(g, &cams[i], &es[0].k[i], es[0].w, es[0].h)).collect());
     for (ne, e) in es.iter().enumerate() {
         for ronda in 0..if ne == 0 { 1 + a.geometricas } else { 1 } {
             if !mapas.is_empty() {
@@ -226,21 +233,33 @@ pub fn profundidades(gpu: &Gpu, fotos: &[Vista], cuales: &[usize], a: &Ajustes, 
                 let mut rel: Vec<Relativa> = vec[i].iter().map(|j| relativa(&cams, e, i, *j)).collect();
                 rel.push(relativa(&cams, e, i, i));
                 let k = e.k[i];
-                let previo: Option<Vec<[f32; 4]>> = mapas.get(i).map(|m| {
-                    let si = if ne > 0 { a.caja.map(|c| dentro(m, &fotos[i], c)) } else { None };
-                    (0..m.z.len()).map(|p| match lisas.get(i).map(|l| l[p]) {
-                        _ if si.as_ref().is_some_and(|s| !s[p]) => [0.0, 0.0, -1.0, -1.0],
-                        Some((z, n)) if z > 0.0 => [n.x + 4.0, n.y, n.z, z],
-                        _ => [m.n[p].x, m.n[p].y, m.n[p].z, m.z[p]],
-                    }).collect()
+                let previo: Option<Vec<[f32; 4]>> = match mapas.get(i) {
+                    Some(m) => {
+                        let si = a.caja.map(|c| if ne > 0 { dentro(m, &fotos[i], c) } else { cruza(m.w, m.h, &e.k[i], &fotos[i], c) });
+                        Some((0..m.z.len()).map(|p| match lisas.get(i).map(|l| l[p]) {
+                            _ if si.as_ref().is_some_and(|s| !s[p]) => [0.0, 0.0, -1.0, -1.0],
+                            Some((z, n)) if z > 0.0 => [n.x + 4.0, n.y, n.z, z],
+                            _ => [m.n[p].x, m.n[p].y, m.n[p].z, m.z[p]],
+                        }).collect())
+                    }
+                    None if !guias.is_empty() => {
+                        let si = a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fotos[i], c));
+                        Some(guias[i].iter().enumerate().map(|(p, (z, n))| if si.as_ref().is_some_and(|s| !s[p]) { [0.0, 0.0, -1.0, -1.0] } else { [n.x, n.y, n.z, *z] }).collect())
+                    }
+                    None => a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fotos[i], c).iter().map(|s| [0.0, 0.0, -1.0, if *s { 0.0 } else { -1.0 }]).collect()),
+                };
+                // Entre qué profundidades está la caja vista desde aquí.
+                let (cerca1, lejos1) = a.caja.map_or((a.cerca, a.lejos), |(lo, hi)| {
+                    let z = (0..8).map(|n| (cams[i].r * Vec3::select(glam::BVec3::new(n & 1 > 0, n & 2 > 0, n & 4 > 0), hi, lo) + cams[i].t).z);
+                    (z.clone().fold(f32::MAX, f32::min).max(a.cerca), z.fold(0.0, f32::max).clamp(a.cerca * 1.1, a.lejos))
                 });
-                let (pw, ph) = mapas.get(i).map_or((1, 1), |m| (m.w as u32, m.h as u32));
+                let (pw, ph) = mapas.get(i).map_or(if previo.is_some() { (e.w as u32, e.h as u32) } else { (1, 1) }, |m| (m.w as u32, m.h as u32));
                 // La misma escala otra vez: se sigue desde donde estaba, sin atarse a ello.
                 let nueva = ronda == 0;
                 let par = Par {
-                    w: e.w as u32, h: e.h as u32, nv: vec[i].len() as u32, y0: 0, color: 0, vuelta: 0, modo: previo.is_some() as u32 * 3, semilla: (i + 97 * ronda + 991 * ne) as u32,
+                    w: e.w as u32, h: e.h as u32, nv: vec[i].len() as u32, y0: 0, color: 0, vuelta: 0, modo: previo.is_some() as u32 + if mapas.is_empty() { 4 } else { 2 }, semilla: (i + 97 * ronda + 991 * ne) as u32,
                     cerca: a.cerca, lejos: a.lejos, paso: if mapas.is_empty() { 0.05 } else if nueva { 0.01 } else { 0.015 }, ruido: e.ruido[i], k: [k.fx, k.fy, k.cx, k.cy],
-                    pw, ph, peso_previo: if nueva { a.peso_previo } else { 0.0 }, peso_geo: a.peso_geo, mejores: a.mejores as u32, dw: pw, dh: ph, libre: 0.01, peso_liso: a.peso_liso, nada: [0.0; 3],
+                    pw, ph, peso_previo: if nueva { a.peso_previo } else { 0.0 }, peso_geo: a.peso_geo, mejores: a.mejores as u32, dw: pw, dh: ph, libre: 0.01, peso_liso: a.peso_liso, cerca1, lejos1, nada: 0.0,
                 };
                 let (p, c) = gpu.mide(&capas, &rel, previo.as_deref(), par, if mapas.is_empty() { a.vueltas.0 } else { a.vueltas.1 });
                 nuevos[i] = Mapa { w: e.w, h: e.h, z: p.iter().map(|p| p[3].max(0.0)).collect(), n: p.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect(), c };
@@ -272,6 +291,34 @@ pub fn profundidades(gpu: &Gpu, fotos: &[Vista], cuales: &[usize], a: &Ajustes, 
     Some((mapas, vec))
 }
 
+/// Profundidad y normal de una malla vista desde una cámara; 0 = nada.
+fn ve_malla(m: &Mesh, c: &Camara, k: &Intrinsics, w: usize, h: usize) -> Vec<(f32, Vec3)> {
+    let mut out = vec![(0f32, Vec3::NEG_Z); w * h];
+    let p: Vec<Vec3> = m.positions.iter().map(|p| c.r * Vec3::from(*p) + c.t).collect();
+    for t in m.indices.chunks_exact(3) {
+        let v = [p[t[0] as usize], p[t[1] as usize], p[t[2] as usize]];
+        if v.iter().any(|v| v.z < 0.05) { continue }
+        let n = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero();
+        let n = if n.dot(v[0]) > 0.0 { -n } else { n };
+        crate::atlas::rasteriza(v.map(|v| pon(k, v)), w, h, 0.0, |x, y, b| {
+            let d = 1.0 / (b.x / v[0].z + b.y / v[1].z + b.z / v[2].z);
+            let o = &mut out[y * w + x];
+            if o.0 == 0.0 || d < o.0 { *o = (d, n) }
+        });
+    }
+    out
+}
+
+/// Píxeles cuyo rayo cruza la caja.
+fn cruza(w: usize, h: usize, k: &Intrinsics, f: &Vista, (lo, hi): (Vec3, Vec3)) -> Vec<bool> {
+    let o = f.cam_a_mundo.w_axis.truncate();
+    (0..w * h).into_par_iter().map(|p| {
+        let d = f.cam_a_mundo.transform_vector3(rayo(k, Vec2::new((p % w) as f32 + 0.5, (p / w) as f32 + 0.5)));
+        let (a, b) = ((lo - o) / d, (hi - o) / d);
+        a.min(b).max_element().max(0.0) <= a.max(b).min_element()
+    }).collect()
+}
+
 /// Píxeles que caen en la caja, y los de alrededor: el fondo pegado al contorno también hace falta.
 fn dentro(m: &Mapa, f: &Vista, (lo, hi): (Vec3, Vec3)) -> Vec<bool> {
     let k = f.k.scaled(m.w as f32 / f.w as f32, m.h as f32 / f.h as f32);
@@ -293,6 +340,11 @@ fn relativa(cams: &[Camara], e: &Escala, i: usize, j: usize) -> Relativa {
 
 /// Deja solo lo que miden igual al menos `acuerdo` vecinas, promediado con ellas.
 pub fn contrasta(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, a: &Ajustes) -> Vec<f32> {
+    acuerdos(fotos, mapas, vec, i, a).into_iter().map(|(z, n)| if n as usize >= a.acuerdo { z } else { 0.0 }).collect()
+}
+
+/// Profundidad promediada con las vecinas que miden lo mismo, y cuántas son.
+pub fn acuerdos(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, a: &Ajustes) -> Vec<(f32, u8)> {
     let m = &mapas[i];
     let esc = |j: usize| fotos[j].k.scaled(mapas[j].w as f32 / fotos[j].w as f32, mapas[j].h as f32 / fotos[j].h as f32);
     let k = esc(i);
@@ -300,7 +352,7 @@ pub fn contrasta(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, 
     let rel: Vec<(usize, Intrinsics, Mat4, Mat4)> = vec[i].iter().map(|j| { let r = fotos[*j].cam_a_mundo.inverse() * ci; (*j, esc(*j), r, r.inverse()) }).collect();
     (0..m.z.len()).into_par_iter().map(|p| {
         if m.c[p] > a.coste_max || m.z[p] <= 0.0 {
-            return 0.0;
+            return (0.0, 0);
         }
         let q = Vec2::new((p % m.w) as f32 + 0.5, (p / m.w) as f32 + 0.5);
         let x = rayo(&k, q) * m.z[p];
@@ -321,20 +373,114 @@ pub fn contrasta(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, 
             n += 1;
             s += y.z;
         }
-        if n >= a.acuerdo { s / (n + 1) as f32 } else { 0.0 }
+        (s / (n + 1) as f32, n as u8)
     }).collect()
 }
 
-/// Malla con lo contrastado, sin nada más: donde las fotos no miden, queda hueco.
-pub fn funde(fotos: &[Vista], mapas: &[Mapa], z: &[Vec<f32>], voxel: f32) -> crate::mesh::Mesh {
+/// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco, o la guía si la hay.
+pub fn funde(fotos: &[Vista], mapas: &[Mapa], z: &[Vec<(f32, u8)>], guia: Option<&Mesh>, a: &Ajustes) -> Mesh {
     use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
-    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: voxel, truncation: (4.0 * voxel).max(0.006), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
-    vol.options = FusionOptions::object();
+    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(0.006), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
+    vol.options = FusionOptions { confidence_weight: a.pesos, ..FusionOptions::object() };
     for ((f, m), z) in fotos.iter().zip(mapas).zip(z) {
-        vol.integrate(&DepthFrame { depth: z, width: m.w, height: m.h, stride: m.w, confidence: None, min_confidence: 0, intrinsics: f.k.scaled(m.w as f32 / f.w as f32, m.h as f32 / f.h as f32), cam_to_world: f.cam_a_mundo, color: None });
+        let k = f.k.scaled(m.w as f32 / f.w as f32, m.h as f32 / f.h as f32);
+        let conf: Vec<u8> = z.iter().map(|z| z.1.clamp(2, 4) - 2).collect();
+        let d: Vec<f32> = z.iter().map(|z| if z.1 >= 2 { z.0 } else { 0.0 }).collect();
+        vol.integrate(&DepthFrame { depth: &d, width: m.w, height: m.h, stride: m.w, confidence: Some((&conf, m.w)), min_confidence: 0, intrinsics: k, cam_to_world: f.cam_a_mundo, color: None });
+        if let Some(g) = guia {
+            // A un cuarto de resolución: la malla no tiene más.
+            let (w, h) = (m.w / 4, m.h / 4);
+            let r = ve_malla(g, &Camara::nueva(f.cam_a_mundo), &k.scaled(0.25, 0.25), w, h);
+            let d: Vec<f32> = r.iter().enumerate().map(|(p, r)| {
+                let hay = (0..16).any(|q| d[(p / w * 4 + q / 4) * m.w + p % w * 4 + q % 4] > 0.0);
+                if hay || !en_caja(a, f, &k.scaled(0.25, 0.25), p % w, p / w, r.0) { 0.0 } else { r.0 }
+            }).collect();
+            let peso = std::mem::replace(&mut vol.options.confidence_weight, [a.peso_guia; 3]);
+            vol.integrate(&DepthFrame { depth: &d, width: w, height: h, stride: w, confidence: Some((&vec![0; w * h], w)), min_confidence: 0, intrinsics: k.scaled(0.25, 0.25), cam_to_world: f.cam_a_mundo, color: None });
+            vol.options.confidence_weight = peso;
+        }
     }
-    let m = crate::surface_nets::extract_mesh(&vol, 1.5);
+    let m = crate::surface_nets::extract_mesh(&vol, a.peso_min);
     let (mut m, _) = crate::edit::remove_loose_parts(&m, 0.0, 200);
     m.taubin_smooth(2, 0.5, -0.53);
     m
+}
+
+fn en_caja(a: &Ajustes, f: &Vista, k: &Intrinsics, x: usize, y: usize, z: f32) -> bool {
+    a.caja.is_none_or(|(lo, hi)| {
+        let p = f.cam_a_mundo.transform_point3(rayo(k, Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) * z);
+        p.cmpge(lo).all() && p.cmple(hi).all()
+    })
+}
+
+/// Todo seguido. `None` = cancelado.
+pub fn reconstruye(gpu: &Gpu, fotos: &[Vista], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
+    let (m, vec) = profundidades(gpu, fotos, guia, &[], a, &|x| sigue(0.9 * x))?;
+    let mut z = vec![];
+    for i in 0..m.len() {
+        z.push(contrasta_en_caja(fotos, &m, &vec, i, a));
+        if !sigue(0.9 + 0.06 * (i + 1) as f32 / m.len() as f32) { return None }
+    }
+    Some(funde(fotos, &m, &z, guia, a))
+}
+
+pub fn contrasta_en_caja(fotos: &[Vista], m: &[Mapa], vec: &[Vec<usize>], i: usize, a: &Ajustes) -> Vec<(f32, u8)> {
+    let k = fotos[i].k.scaled(m[i].w as f32 / fotos[i].w as f32, m[i].h as f32 / fotos[i].h as f32);
+    let mut z = acuerdos(fotos, m, vec, i, a);
+    z.par_iter_mut().enumerate().for_each(|(p, z)| if !en_caja(a, &fotos[i], &k, p % m[i].w, p / m[i].w, z.0) { *z = (0.0, 0) });
+    z
+}
+
+// ───────────────────────────── API C (core/include/densa.h) ─────────────────────────────
+
+/// Fotos como mucho.
+const MAX_FOTOS: usize = 60;
+
+/// # Safety
+/// Punteros como dice `densa.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_densa(
+    dataset: *const std::ffi::c_char, guia: *const crate::ffi::EscMesh, caja: *const f32, lado: u32, voxel: f32,
+    progreso: crate::textura_ffi::EscTexturaProgreso, usuario: *mut std::ffi::c_void, salida: *mut *mut crate::ffi::EscMesh, error: *mut std::ffi::c_char, cabe: usize,
+) -> i32 {
+    let falla = |t: &str| {
+        if !error.is_null() && cabe > 0 {
+            let n = t.len().min(cabe - 1);
+            unsafe { std::ptr::copy_nonoverlapping(t.as_ptr(), error.cast(), n); *error.add(n) = 0 }
+        }
+        -1
+    };
+    if dataset.is_null() || salida.is_null() {
+        return falla("faltan datos");
+    }
+    unsafe { *salida = std::ptr::null_mut() };
+    let Ok(dir) = unsafe { std::ffi::CStr::from_ptr(dataset) }.to_str() else { return falla("ruta no válida") };
+    let mut a = Ajustes::default();
+    if lado > 0 { a.lado = lado as usize }
+    if voxel > 0.0 { a.voxel = voxel }
+    if !caja.is_null() {
+        let c = unsafe { std::slice::from_raw_parts(caja, 6) };
+        a.caja = Some((Vec3::from_slice(c), Vec3::from_slice(&c[3..])));
+    }
+    let guia = if guia.is_null() { None } else { unsafe { crate::planos::leer(guia) } };
+    let mut fotos = match lee_fotos(Path::new(dir), a.lado) { Ok(f) => f, Err(e) => return falla(&e) };
+    // Repartidas a lo largo del recorrido.
+    let n = fotos.len();
+    if n > MAX_FOTOS {
+        let mut i = 0;
+        fotos.retain(|_| { i += 1; (i - 1) * MAX_FOTOS / n != i * MAX_FOTOS / n });
+    }
+    if fotos.len() < 4 || fotos.iter().any(|f| (f.w, f.h) != (fotos[0].w, fotos[0].h)) {
+        return falla("hacen falta al menos 4 fotos del mismo tamaño");
+    }
+    let gpu = match Gpu::nueva() { Ok(g) => g, Err(e) => return falla(&e) };
+    let u = usuario as usize;
+    let sigue = move |x: f32| progreso.is_none_or(|f| unsafe { f(x, u as *mut std::ffi::c_void) } != 0);
+    let Some(mut m) = reconstruye(&gpu, &fotos, guia.as_ref(), &a, &sigue) else { return 1 };
+    if m.indices.is_empty() {
+        return falla("las fotos no coinciden en ninguna superficie");
+    }
+    m.colors.resize(m.positions.len(), [180; 3]);
+    unsafe { *salida = crate::planos::entregar(&m) };
+    0
 }

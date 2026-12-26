@@ -1,11 +1,11 @@
 //! cargo run --release --features densa --example densa -- <dataset> <salida> [lado=1008] [fotos=5,20] [clave=valor …]
 //! Escribe `z_NNN.f32` (contrastada), `b_NNN.f32` (sin contrastar) y `c_NNN.f32` (coste) de cada foto, a la última escala.
-use escaner_core::densa::{Ajustes, Mapa, contrasta, funde, gpu::Gpu, lee_fotos, profundidades};
+use escaner_core::densa::{Ajustes, Mapa, contrasta_en_caja, funde, gpu::Gpu, lee_fotos, profundidades};
 use std::{io::Write, path::Path, time::Instant};
 
 fn main() {
     let v: Vec<String> = std::env::args().skip(1).collect();
-    let (mut a, mut cuales, mut voxel, mut lee) = (Ajustes::default(), vec![], 0.002, false);
+    let (mut a, mut cuales, mut guia, mut lee) = (Ajustes::default(), vec![], None, false);
     for x in &v[2..] {
         let (c, n) = x.split_once('=').expect("clave=valor");
         let f = || n.parse::<f32>().unwrap();
@@ -26,8 +26,12 @@ fn main() {
             "acuerdo" => a.acuerdo = f() as usize,
             "margen" => a.margen = f(),
             "caja" => { let q: Vec<f32> = n.split(',').map(|n| n.parse().unwrap()).collect(); a.caja = Some((glam::Vec3::from_slice(&q), glam::Vec3::from_slice(&q[3..]))) }
+            "pesos" => a.pesos = std::array::from_fn(|i| n.split(',').nth(i).unwrap().parse().unwrap()),
+            "pmin" => a.peso_min = f(),
             "lee" => lee = true,
-            "voxel" => voxel = f(),
+            "guia" => guia = Some(escaner_core::mesh::Mesh::read_ply(n).unwrap()),
+            "pguia" => a.peso_guia = f(),
+            "voxel" => a.voxel = f(),
             "desvio" => a.desvio = f(),
             _ => panic!("{c}"),
         }
@@ -44,30 +48,19 @@ fn main() {
     } else {
         let gpu = Gpu::nueva().unwrap();
         println!("{}, {} fotos de {}×{}, {:.1} s en leer", gpu.nombre, fotos.len(), fotos[0].w, fotos[0].h, t.elapsed().as_secs_f32());
-        profundidades(&gpu, &fotos, &cuales, &a, &|x| { let _ = std::fs::write(sal.join("avance"), format!("{:.1} % a {:.0} s\n", 100.0 * x, t.elapsed().as_secs_f32())); true }).unwrap()
+        profundidades(&gpu, &fotos, guia.as_ref(), &cuales, &a, &|x| { let _ = std::fs::write(sal.join("avance"), format!("{:.1} % a {:.0} s\n", 100.0 * x, t.elapsed().as_secs_f32())); true }).unwrap()
     };
     println!("medido en {:.1} s; vecinas de la 0: {:?}", t.elapsed().as_secs_f32(), vec[0]);
-    let z: Vec<Vec<f32>> = (0..m.len()).map(|i| {
-        let mut z = contrasta(&fotos, &m, &vec, i, &a);
-        // Solo la caja: lo demás no se mide aquí.
-        if let Some((lo, hi)) = a.caja {
-            let (k, c) = (fotos[i].k, fotos[i].cam_a_mundo);
-            z.iter_mut().enumerate().for_each(|(p, z)| {
-                let x = c.transform_point3(glam::Vec3::new(((p % m[i].w) as f32 + 0.5 - k.cx) / k.fx, ((p / m[i].w) as f32 + 0.5 - k.cy) / k.fy, 1.0) * *z);
-                if !(x.cmpge(lo).all() && x.cmple(hi).all()) { *z = 0.0 }
-            });
-        }
-        z
-    }).collect();
+    let z: Vec<Vec<(f32, u8)>> = (0..m.len()).map(|i| contrasta_en_caja(&fotos, &m, &vec, i, &a)).collect();
     if cuales.is_empty() {
-        let malla = funde(&fotos, &m, &z, voxel);
+        let malla = funde(&fotos, &m, &z, guia.as_ref(), &a);
         malla.write_ply(&sal.join("malla.ply")).unwrap();
         println!("fundido en {:.1} s: {} triángulos", t.elapsed().as_secs_f32(), malla.indices.len() / 3);
     }
     let guarda = |n: String, z: &[f32]| std::fs::File::create(sal.join(n)).unwrap().write_all(bytemuck::cast_slice(z)).unwrap();
     for i in 0..m.len() {
         if cuales.is_empty() || cuales.contains(&i) {
-            guarda(format!("z_{i:03}.f32"), &z[i]);
+            guarda(format!("z_{i:03}.f32"), &z[i].iter().map(|z| if z.1 as usize >= a.acuerdo { z.0 } else { 0.0 }).collect::<Vec<_>>());
             if lee { continue }
             guarda(format!("v_{i:03}.f32"), &vec[i].iter().map(|v| *v as f32).collect::<Vec<_>>());
             guarda(format!("n_{i:03}.f32"), &m[i].n.iter().flat_map(|n| n.to_array()).collect::<Vec<_>>());

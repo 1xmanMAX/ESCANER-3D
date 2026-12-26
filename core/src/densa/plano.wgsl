@@ -8,9 +8,10 @@ struct Par {
     k: vec4<f32>,
     pw: u32, ph: u32, peso_previo: f32, peso_geo: f32,
     mejores: u32, dw: u32, dh: u32, libre: f32,
-    peso_liso: f32, nada0: f32, nada1: f32, nada2: f32,
+    peso_liso: f32, cerca1: f32, lejos1: f32, nada: f32,
 }
-// modo: 1 = hay plano previo (con profundidad negativa, ese píxel no se busca); 2 = hay profundidad de las vecinas.
+// modo: 1 = hay plano previo (con profundidad negativa, ese píxel no se busca); 2 = hay profundidad de las vecinas;
+// 4 = se siguen probando planos al azar. cerca1 y lejos1: donde más se busca.
 struct Cam { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, k: vec4<f32>, capa: u32, ruido: f32, x0: u32, x1: u32 }
 
 @group(0) @binding(0) var<uniform> par: Par;
@@ -141,7 +142,11 @@ fn previo(x: vec2<i32>) -> vec4<f32> {
 }
 
 fn mueve(n: vec3<f32>, cuanto: f32) -> vec3<f32> { return normalize(n + vec3(dos(), dos(), dos()) * cuanto + vec3(1e-6)); }
-fn suelta() -> f32 { return 1.0 / mix(1.0 / par.lejos, 1.0 / par.cerca, azar()); }
+fn suelta() -> f32 {
+    let u = azar();
+    if (azar() < 0.75) { return 1.0 / mix(1.0 / par.lejos1, 1.0 / par.cerca1, u); }
+    return 1.0 / mix(1.0 / par.lejos, 1.0 / par.cerca, u);
+}
 
 @compute @workgroup_size(8, 8)
 fn inicia(@builtin(global_invocation_id) g: vec3<u32>) {
@@ -208,6 +213,6 @@ fn propaga(@builtin(global_invocation_id) g: vec3<u32>) {
         if (dot(n, u) > -0.12) { continue; }
         let d = coste(x, z, n); if (d < c) { c = d; e = vec4(n, z); }
     }
-    if ((par.modo & 1u) == 0u) { let z = suelta(); let n = mueve(-u, 0.7); let d = coste(x, z, n); if (d < c) { c = d; e = vec4(n, z); } }
+    if ((par.modo & 4u) != 0u) { let z = suelta(); let n = mueve(-u, 0.7); let d = coste(x, z, n); if (d < c) { c = d; e = vec4(n, z); } }
     planos[i] = e; costes[i] = c;
 }

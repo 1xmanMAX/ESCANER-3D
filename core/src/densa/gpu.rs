@@ -13,7 +13,7 @@ pub struct Par {
     pub k: [f32; 4],
     pub pw: u32, pub ph: u32, pub peso_previo: f32, pub peso_geo: f32,
     pub mejores: u32, pub dw: u32, pub dh: u32, pub libre: f32,
-    pub peso_liso: f32, pub nada: [f32; 3],
+    pub peso_liso: f32, pub cerca1: f32, pub lejos1: f32, pub nada: f32,
 }
 
 pub struct Gpu {
