@@ -1,5 +1,23 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-26 17:46 UTC · Bordes hinchados: es forma, no color. El arreglo barato en la textura no se nota y no se activa
+
+Malla de densa (variante `app`), todas las fotos, máscaras reales. Sin lo que queda a menos de 12 mm de la mesa.
+
+| | audi | camera | jeep |
+|---|---|---|---|
+| Malla fuera de la silueta, frente al área del objeto | 6,1 % | 3,4 % | 3,6 % |
+| Distancia a la que sobresale, mediana / p95 | 1,4 / **6,0 mm** | 0,8 / 2,5 | 0,8 / 2,7 |
+| Parte del sobrante a más de 2 mm | 37 % | 10 % | 11 % |
+| **Objeto pintado con píxeles del fondo** | 1,16 % | 0,07 % | 0,57 % |
+
+- Un milímetro escaso de sobrante es poco más que el error de la propia malla. **Lo malo es el alerón del audi: hasta unos 12 mm.**
+- **Castigar más las fotos junto a un salto de profundidad (0,5 → 0,1):** 1,16 → 0,92, 0,07 → 0,07 y 0,57 → 0,52 %. LPIPS y nitidez, iguales. En las imágenes no se distingue. No activado.
+- También probado: franja más ancha y umbral de salto proporcional a la distancia (jeep baja a 0,38 %, audi sube a 1,27 %). Acercar la tolerancia de «tapado» deja más caras sin foto (audi, de 2,35 a 3,0 %).
+- El color del fondo aparece porque ahí hay malla donde no hay objeto. Quitarla es cosa de la fusión de densa. Fotos y píxeles, pasados a la sesión de precisión.
+
+Repetir: `cargo run --release --example bordes_real` y `pruebas/volumen/silueta.py`.
+
 ## 2026-12-26 17:26 UTC · Fotos reales: las poses de densa no mejoran la textura; sí había un fallo al elegir foto
 
 **1. No hace falta que densa devuelva sus poses.** Con el alineado que ya hace `esc_textura_exportar`, la textura sale igual. Malla de densa (variante `app`, unos 3 MP) de tres maquetas de
