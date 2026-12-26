@@ -494,11 +494,12 @@ pub fn aplanar(mesh: &mut Mesh, params: ParamsPlanos) -> Vec<Plano> {
     }
     let c = contexto(mesh, &pos, params);
     let (planos, zona) = detectar_en(&c);
-    aplicar(mesh, &c, planos, zona)
+    aplicar(mesh, &c, planos, zona, usize::MAX)
 }
 
-/// Lleva cada zona a su plano y afila los cantos entre ellas.
-fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>) -> Vec<Plano> {
+/// Lleva cada zona a su plano y afila los cantos entre ellas. Desde el plano `ondas`, la superficie puede venir plegada: en vez de
+/// renunciar al plano donde un triángulo se da la vuelta, se quita el triángulo, que tapa a otro.
+fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>, ondas: usize) -> Vec<Plano> {
     if planos.is_empty() {
         return planos;
     }
@@ -577,10 +578,11 @@ fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>) ->
         let [a, b, c] = [f(t[0] as usize), f(t[1] as usize), f(t[2] as usize)];
         (b - a).cross(c - a)
     };
+    let con_ondas = |z: u32| z != NADA && z as usize >= ondas;
     for vuelta in 0..4 {
         let mut mal: Vec<u32> = mesh.indices.par_chunks_exact(3).flat_map_iter(|t| {
             let (v, n) = (normal(t, &|i| pos[i]), normal(t, &|i| nuevo[i].0));
-            let gira = v.dot(n) < 0.0 && n.length() > 0.05 * v.length();
+            let gira = v.dot(n) < 0.0 && n.length() > 0.05 * v.length() && !t.iter().all(|&i| con_ondas(nuevo[i as usize].1[0]));
             t.iter().copied().filter(move |_| gira)
         }).collect();
         if mal.is_empty() {
@@ -594,6 +596,13 @@ fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>) ->
             // Primero se renuncia al canto; si no basta, al plano.
             nuevo[i] = if vuelta < 2 && z != NADA { (planos[z as usize].proyectar(pos[i]), [z, NADA, NADA]) } else if z == NADA || vuelta == 3 { (pos[i], [NADA; 3]) } else { nuevo[i] };
         }
+    }
+    if ondas < planos.len() {
+        mesh.indices = mesh.indices.par_chunks_exact(3).flat_map_iter(|t| {
+            let z = nuevo[t[0] as usize].1[0];
+            let pliegue = con_ondas(z) && t.iter().all(|&i| nuevo[i as usize].1[0] == z) && normal(t, &|i| nuevo[i].0).dot(planos[z as usize].normal) <= 0.0;
+            t.iter().copied().filter(move |_| !pliegue)
+        }).collect();
     }
     mesh.positions = nuevo.into_iter().map(|(p, _)| p.to_array()).collect();
     mesh.recompute_normals();
@@ -620,10 +629,21 @@ struct Celda {
 /// Planos grandes a través de ondas de hasta 1,4 cm, en los vértices que aún no son de ninguno. Se crece por celdas de 2,5 cm, en
 /// las que la normal media ya no ondula. Se acepta si no es una curva y llena un rectángulo: es lo que distingue una pantalla,
 /// una tapa o un libro de un trozo liso de una figura.
-fn detectar_ondas(c: &Contexto, planos: &mut Vec<Plano>, zona: &mut [u32]) {
+///
+/// Los planos pequeños ya encontrados ceden ante uno así: en una pantalla ondulada cada ladera parece un plano. Los grandes no, ni
+/// el que por sí solo ya explica la mayor parte de la zona.
+fn detectar_ondas(c: &Contexto, mesh: &Mesh, planos: &mut Vec<Plano>, zona: &mut [u32]) -> (Mesh, Vec<bool>) {
+    let mut parches = Mesh::default();
+    let mut hojas: Vec<(Plano, Hoja, Vec<u32>, u32)> = Vec::new();
+    const FIRME: f32 = 0.06;
+    let firme: Vec<bool> = {
+        let mut area = vec![0f32; planos.len()];
+        zona.iter().zip(&c.area).filter(|x| *x.0 != NADA).for_each(|(z, a)| area[*z as usize] += a);
+        area.into_iter().map(|a| a > FIRME).collect()
+    };
     let mut indice: rustc_hash::FxHashMap<glam::IVec3, Vec<usize>> = rustc_hash::FxHashMap::default();
     let mut celdas: Vec<Celda> = Vec::new();
-    for i in (0..c.pos.len()).filter(|&i| zona[i] == NADA && c.area[i] > 0.0) {
+    for i in (0..c.pos.len()).filter(|&i| (zona[i] == NADA || !firme[zona[i] as usize]) && c.area[i] > 0.0) {
         let k = (c.pos[i] / CELDA).floor().as_ivec3();
         let aqui = indice.entry(k).or_default();
         // Las dos caras de algo fino caen en la misma celda.
@@ -648,90 +668,179 @@ fn detectar_ondas(c: &Contexto, planos: &mut Vec<Plano>, zona: &mut [u32]) {
     let vecinas: Vec<Vec<usize>> = celdas.par_iter().map(|q| {
         let k = (q.p / CELDA).floor().as_ivec3();
         let mut v = Vec::new();
-        for o in 0..27 {
-            if let Some(l) = indice.get(&(k + glam::IVec3::new(o % 3 - 1, o / 3 % 3 - 1, o / 9 - 1))) {
-                v.extend(l.iter().copied().filter(|&e| celdas[e].n.dot(q.n) > 0.5));
+        // Dos celdas alrededor: una tapa fina llega de la fusión llena de agujeros.
+        for o in 0..125 {
+            if let Some(l) = indice.get(&(k + glam::IVec3::new(o % 5 - 2, o / 5 % 5 - 2, o / 25 - 2))) {
+                v.extend(l.iter().copied().filter(|&e| celdas[e].n.dot(q.n) > 0.3));
             }
         }
         v
     }).collect();
-    // Normal de cada celda con sus vecinas: unos 7 cm, casi una onda entera.
-    let normal: Vec<Vec3> = vecinas.iter().map(|v| v.iter().map(|&e| celdas[e].n * celdas[e].area).sum::<Vec3>().normalize_or_zero()).collect();
-    let mut libre = vec![true; celdas.len()];
-    let crece = |s: usize, libre: &[bool]| {
-        let mut pl = Plano { normal: normal[s], d: normal[s].dot(celdas[s].p), area: 0.0, rms: 0.0 };
+    let crece = |s: usize| {
+        // Plano de partida: por las posiciones de lo que hay a menos de 7 cm, porque la normal ondula hasta 30°.
+        let (mut disco, mut k, mut visto) = (vec![s], 0, vec![false; celdas.len()]);
+        visto[s] = true;
+        let mut mom = Momentos::new(celdas[s].p);
+        let mut hacia = Vec3::ZERO;
+        while k < disco.len() {
+            let e = disco[k];
+            k += 1;
+            mom.mas(celdas[e].p, celdas[e].area);
+            hacia += celdas[e].n * celdas[e].area;
+            for &j in &vecinas[e] {
+                if !visto[j] && celdas[j].p.distance(celdas[s].p) < 0.07 {
+                    visto[j] = true;
+                    disco.push(j);
+                }
+            }
+        }
         let mut dentro: Vec<usize> = Vec::new();
-        for pasada in 0..6 {
-            let mut visto = vec![false; celdas.len()];
+        if disco.len() < 12 {
+            return (Plano { normal: hacia, d: 0.0, area: 0.0, rms: 0.0 }, dentro);
+        }
+        let mut pl = mom.plano(hacia).0;
+        for pasada in 0..8 {
+            visto.fill(false);
             let mut mom = Momentos::new(celdas[s].p);
             dentro.clear();
             dentro.push(s);
             visto[s] = true;
-            let (mut k, mut proximo) = (0, 9);
+            let mut k = 0;
             while k < dentro.len() {
                 let e = dentro[k];
                 k += 1;
                 mom.mas(celdas[e].p, celdas[e].area);
-                if pasada == 0 && k == proximo {
-                    proximo = proximo * 3 / 2;
-                    pl = mom.plano(pl.normal).0;
-                }
                 for &j in &vecinas[e] {
                     // La media de una celda ondula menos que sus vértices.
-                    if !visto[j] && libre[j] && normal[j].dot(pl.normal) > 0.94 && pl.dist(celdas[j].p).abs() < 0.7 * TOL_ONDAS {
+                    if !visto[j] && celdas[j].n.dot(pl.normal) > 0.7 && pl.dist(celdas[j].p).abs() < 0.7 * TOL_ONDAS {
                         visto[j] = true;
                         dentro.push(j);
                     }
                 }
             }
-            if dentro.len() < 9 {
+            if dentro.len() < 12 {
                 break;
             }
             let antes = pl.area;
             pl = mom.plano(pl.normal).0;
-            if pasada > 0 && (pl.area - antes).abs() < 0.01 * antes {
+            if pasada > 0 && (pl.area - antes).abs() < 0.005 * antes {
                 break;
             }
         }
         (pl, dentro)
     };
-    loop {
-        // La zona mayor de las que quedan. Una semilla por zona basta: las ya alcanzadas no se vuelven a probar.
-        let mut probada = vec![false; celdas.len()];
-        let mut mejor: Option<(Plano, Vec<usize>)> = None;
-        for s in 0..celdas.len() {
-            if !libre[s] || probada[s] || vecinas[s].len() < 5 {
-                continue;
+    // Candidatos, de mayor a menor. Una celda ya incluida en uno parecido a su alrededor no hace falta probarla.
+    let mut candidatos: Vec<(Plano, Vec<usize>)> = Vec::new();
+    let mut cubierta = vec![0u8; celdas.len()];
+    let mut s = 0;
+    while s < celdas.len() {
+        // Por tandas, para repartirlas entre los núcleos.
+        let mut tanda = Vec::new();
+        while s < celdas.len() && tanda.len() < 16 {
+            // Una de cada cinco celdas: donde cabe un cuadrado de 10 cm hay de sobra.
+            if s % 5 == 0 && cubierta[s] < 2 && vecinas[s].len() >= 12 {
+                tanda.push(s);
             }
-            let r = crece(s, &libre);
-            probada[s] = true;
-            r.1.iter().for_each(|&e| probada[e] = true);
-            if r.0.area > 0.8 * LADO_ONDAS * LADO_ONDAS && mejor.as_ref().is_none_or(|m| r.0.area > m.0.area) {
-                mejor = Some(r);
+            s += 1;
+        }
+        for r in tanda.into_par_iter().map(&crece).collect::<Vec<_>>() {
+            let vale = r.0.area > 0.8 * LADO_ONDAS * LADO_ONDAS;
+            r.1.iter().for_each(|&e| cubierta[e] = cubierta[e].saturating_add(if vale && celdas[e].n.dot(r.0.normal) > 0.8 { 2 } else { 1 }));
+            if vale {
+                candidatos.push(r);
             }
         }
-        let Some((pl, dentro)) = mejor else { break };
-        dentro.iter().for_each(|&e| libre[e] = false);
+    }
+    candidatos.sort_by(|a, b| b.0.area.total_cmp(&a.0.area));
+    let mut tomado = vec![false; c.pos.len()];
+    let mut fallidos: Vec<(Vec3, rustc_hash::FxHashSet<usize>)> = Vec::new();
+    for (pl, dentro) in candidatos {
+        // Casi igual que otro que no valió: tampoco vale.
+        if fallidos.iter().any(|(n, f)| n.dot(pl.normal) > 0.98 && dentro.iter().filter(|e| f.contains(e)).count() * 10 > dentro.len() * 8) {
+            continue;
+        }
+        fallidos.push((pl.normal, dentro.iter().copied().collect()));
         // De celdas a vértices.
         let vert: Vec<u32> = dentro.iter().flat_map(|&e| celdas[e].vert.iter().copied())
-            .filter(|&i| pl.dist(c.pos[i as usize]).abs() < TOL_ONDAS && c.nor[i as usize].dot(pl.normal) > 0.3).collect();
+            .filter(|&i| !tomado[i as usize] && pl.dist(c.pos[i as usize]).abs() < TOL_ONDAS && c.nor[i as usize].dot(pl.normal) > 0.3).collect();
         if vert.len() < 50 {
             continue;
         }
-        let mut mom = Momentos::new(c.pos[vert[0] as usize]);
-        vert.iter().for_each(|&i| mom.mas(c.pos[i as usize], c.area[i as usize]));
-        let (pl, _, _) = mom.plano(pl.normal);
-        let (lado, lleno) = rectangulo(c, &vert, &pl);
-        let r2 = curvatura(c, &vert, &pl);
-        if std::env::var("DBG").is_ok() {
-            eprintln!("ondas n {:.2?} centro {:.2?} area {:.4} rms {:.1} lado {lado:.3} lleno {lleno:.2} r2 {r2:.2}", pl.normal.to_array(), (mom.o + (mom.s / mom.w).as_vec3()).to_array(), pl.area, pl.rms * 1e3);
+        // Reajuste sin las colas: el faldón que une una tableta con la mesa inclina el plano.
+        let mut pl = pl;
+        let mut vert = vert;
+        for _ in 0..4 {
+            let mut mom = Momentos::new(c.pos[vert[0] as usize]);
+            let mut lejos: Vec<f32> = vert.iter().map(|&i| pl.dist(c.pos[i as usize]).abs()).collect();
+            let k = lejos.len() * 85 / 100;
+            let tope = *lejos.select_nth_unstable_by(k, f32::total_cmp).1;
+            vert.iter().filter(|&&i| pl.dist(c.pos[i as usize]).abs() <= tope).for_each(|&i| mom.mas(c.pos[i as usize], c.area[i as usize]));
+            pl = mom.plano(pl.normal).0;
         }
-        if lado < LADO_ONDAS || lleno < 0.8 || r2 > 0.5 {
+        // Y lo que se aparta mucho más que el resto no es de aquí.
+        let mut lejos: Vec<f32> = vert.iter().map(|&i| pl.dist(c.pos[i as usize]).abs()).collect();
+        let k = lejos.len() / 2;
+        let tope = (4.0 * 1.48 * *lejos.select_nth_unstable_by(k, f32::total_cmp).1).max(0.003);
+        vert.retain(|&i| pl.dist(c.pos[i as usize]).abs() < tope);
+        if vert.len() < 50 {
             continue;
         }
-        vert.iter().for_each(|&i| zona[i as usize] = planos.len() as u32);
+        let hoja = Hoja::new(c, &vert, &pl);
+        let (lado, lleno) = hoja.rectangulo();
+        let (r2, perfil) = (curvatura(c, &vert, &pl), hoja.perfil(c, &vert, &pl));
+        if lado < LADO_ONDAS || lleno < 0.8 || hoja.macizo() < 0.45 || r2 > 0.5 || perfil > 0.5 {
+            continue;
+        }
+        let mut cuenta: rustc_hash::FxHashMap<u32, usize> = rustc_hash::FxHashMap::default();
+        vert.iter().filter(|&&i| zona[i as usize] != NADA).for_each(|&i| *cuenta.entry(zona[i as usize]).or_default() += 1);
+        if cuenta.values().any(|&n| 10 * n > 6 * vert.len()) {
+            continue;
+        }
+        // En un cristal, también los picos que quedaron fuera por poco: si no, asoman a través del plano.
+        if pl.rms > 0.002 {
+            vert = (0..c.pos.len() as u32).into_par_iter().filter(|&i| {
+                let k = i as usize;
+                !tomado[k] && c.area[k] > 0.0 && pl.dist(c.pos[k]).abs() < TOL_ONDAS && c.nor[k].dot(pl.normal) > 0.0 && hoja.contiene(c.pos[k])
+            }).collect();
+        }
+        for &i in &vert {
+            zona[i as usize] = planos.len() as u32;
+            tomado[i as usize] = true;
+        }
         planos.push(pl);
+        hojas.push((pl, hoja, vert, planos.len() as u32 - 1));
     }
+    // Entre las dos caras de una pantalla fina quedan restos de las ondas que no se ven desde fuera: láminas sueltas y las paredes
+    // de los túneles que van de una cara a la otra.
+    let mut sobra = vec![false; mesh.indices.len() / 3];
+    for k in 0..hojas.len() {
+        for l in k + 1..hojas.len() {
+            let (x, y) = hojas.split_at_mut(l);
+            let ((p, a, _, zp), (q, b, _, zq)) = (&mut x[k], &mut y[0]);
+            let grueso = p.d + q.d; // caras opuestas: separación entre ellas
+            if p.normal.dot(q.normal) > -0.97 || !(0.0..0.04).contains(&grueso) {
+                continue;
+            }
+            for (t, sobra) in mesh.indices.chunks_exact(3).zip(&mut sobra) {
+                let lado = |z: u32| t.iter().any(|&i| zona[i as usize] == z);
+                let v = |i: u32| c.pos[i as usize];
+                let tunel = lado(*zp) && lado(*zq) && t.iter().all(|&i| a.interior(v(i)) && b.interior(v(i)));
+                let lamina = t.iter().any(|&i| !tomado[i as usize] && p.dist(v(i)) < 0.0 && q.dist(v(i)) < 0.0 && a.contiene(v(i)) && b.contiene(v(i)));
+                if tunel || lamina {
+                    *sobra = true;
+                    t.iter().for_each(|&i| {
+                        a.vacia(v(i));
+                        b.vacia(v(i));
+                    });
+                }
+            }
+        }
+    }
+    // Agujeros en un cristal: ahí el LiDAR falla. En un plano limpio (una reja, un marco) son huecos de verdad.
+    for (pl, hoja, vert, _) in hojas.iter().filter(|h| h.0.rms > 0.002 && h.1.macizo() < 0.998) {
+        hoja.parche(c, mesh, vert, pl, &mut parches);
+    }
+    (parches, sobra)
 }
 
 /// Plano robusto de unos vértices elegidos por otro (p. ej. los de una pantalla reconocida en las fotos).
@@ -772,23 +881,157 @@ pub(crate) fn ajustar(mesh: &Mesh, grupos: &[(&[u32], f32)]) -> Vec<Option<Ajust
     }).collect()
 }
 
-/// Lado menor del rectángulo que mejor encierra la zona (sin contar el 2 % de cada extremo) y qué parte de él está llena.
-fn rectangulo(c: &Contexto, vert: &[u32], pl: &Plano) -> (f32, f32) {
-    let (u, v) = pl.normal.any_orthonormal_pair();
-    let q: Vec<Vec2> = vert.iter().map(|&i| Vec2::new(c.pos[i as usize].dot(u), c.pos[i as usize].dot(v))).collect();
-    let paso = (1.6 * c.arista).max(0.008);
-    let llenas: rustc_hash::FxHashSet<glam::IVec2> = q.iter().map(|p| (*p / paso).floor().as_ivec2()).collect();
-    let area = llenas.len() as f32 * paso * paso;
-    (0..30).map(|k| {
-        let e = Vec2::from_angle((k as f32 * 3.0).to_radians());
-        let ancho = |d: Vec2| {
-            let mut x: Vec<f32> = q.iter().step_by((q.len() / 4000).max(1)).map(|p| p.dot(d)).collect();
-            x.sort_by(f32::total_cmp);
-            (x[x.len() - 1 - x.len() / 50] - x[x.len() / 50]) / 0.96
+/// La zona vista de frente, en casillas de ~1 cm, con los agujeros de hasta 5 cm cerrados.
+struct Hoja {
+    u: Vec3,
+    v: Vec3,
+    paso: f32,
+    esquina: glam::IVec2,
+    ancho: i32,
+    alto: i32,
+    llena: Vec<bool>,
+    cerrada: Vec<bool>,
+}
+
+impl Hoja {
+    fn new(c: &Contexto, vert: &[u32], pl: &Plano) -> Self {
+        let (u, v) = pl.normal.any_orthonormal_pair();
+        let paso = (1.6 * c.arista).max(0.008);
+        let q: Vec<glam::IVec2> = vert.iter().map(|&i| (Vec2::new(c.pos[i as usize].dot(u), c.pos[i as usize].dot(v)) / paso).floor().as_ivec2()).collect();
+        let r = (0.025 / paso).round() as i32;
+        let (lo, hi) = q.iter().fold((glam::IVec2::MAX, glam::IVec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+        let (esquina, t) = (lo - r - 1, hi - lo + 2 * r + 3);
+        let mut llena = vec![false; (t.x * t.y) as usize];
+        q.iter().for_each(|p| llena[((p.y - esquina.y) * t.x + p.x - esquina.x) as usize] = true);
+        // Dilatar y encoger, por filas y por columnas.
+        let pasa = |m: &[bool], valor: bool| {
+            let mut m = m.to_vec();
+            for (dx, dy) in [(1, 0), (0, 1)] {
+                let antes = m.clone();
+                for y in 0..t.y {
+                    for x in 0..t.x {
+                        let hay = (-r..=r).any(|k| {
+                            let (a, b) = (x + k * dx, y + k * dy);
+                            a >= 0 && b >= 0 && a < t.x && b < t.y && antes[(b * t.x + a) as usize] == valor
+                        });
+                        if hay {
+                            m[(y * t.x + x) as usize] = valor;
+                        }
+                    }
+                }
+            }
+            m
         };
-        let (a, b) = (ancho(e), ancho(e.perp()));
-        (a.min(b), area / (a * b).max(1e-9))
-    }).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
+        let cerrada = pasa(&pasa(&llena, true), false);
+        Self { u, v, paso, esquina, ancho: t.x, alto: t.y, llena, cerrada }
+    }
+
+    fn casilla(&self, p: Vec3) -> glam::IVec2 {
+        (Vec2::new(p.dot(self.u), p.dot(self.v)) / self.paso).floor().as_ivec2() - self.esquina
+    }
+
+    fn contiene(&self, p: Vec3) -> bool {
+        let q = self.casilla(p);
+        q.x >= 0 && q.y >= 0 && q.x < self.ancho && q.y < self.alto && self.cerrada[(q.y * self.ancho + q.x) as usize]
+    }
+
+    /// Dentro de la hoja y a 2 cm de su contorno: el canto del aparato no se toca.
+    fn interior(&self, p: Vec3) -> bool {
+        let e = 0.02;
+        [(e, 0.0), (-e, 0.0), (0.0, e), (0.0, -e)].iter().all(|(x, y)| self.contiene(p + self.u * *x + self.v * *y))
+    }
+
+    fn vacia(&mut self, p: Vec3) {
+        if self.contiene(p) {
+            let q = self.casilla(p);
+            self.llena[(q.y * self.ancho + q.x) as usize] = false;
+        }
+    }
+
+    /// Qué parte de la separación al plano depende solo de una dirección (la que más). Mucho en un cilindro o en el faldón entre
+    /// dos caras; poco en unas ondas.
+    fn perfil(&self, c: &Contexto, vert: &[u32], pl: &Plano) -> f32 {
+        let q: Vec<(Vec2, f32)> = vert.iter().map(|&i| {
+            let p = c.pos[i as usize];
+            (Vec2::new(p.dot(self.u), p.dot(self.v)), pl.dist(p))
+        }).collect();
+        let total: f32 = q.iter().map(|x| x.1 * x.1).sum::<f32>().max(1e-12);
+        (0..18).map(|k| {
+            let e = Vec2::from_angle((k as f32 * 10.0).to_radians());
+            let mut bandas: rustc_hash::FxHashMap<i32, (f32, f32)> = rustc_hash::FxHashMap::default();
+            for (p, d) in &q {
+                let b = bandas.entry((p.dot(e) / 0.012).floor() as i32).or_default();
+                *b = (b.0 + d, b.1 + 1.0);
+            }
+            bandas.values().map(|(d, n)| d * d / n).sum::<f32>() / total
+        }).fold(0.0, f32::max)
+    }
+
+    /// Qué parte de la hoja cerrada tenía superficie.
+    fn macizo(&self) -> f32 {
+        self.llena.iter().filter(|x| **x).count() as f32 / self.cerrada.iter().filter(|x| **x).count().max(1) as f32
+    }
+
+    /// Lado menor del rectángulo que mejor la encierra (sin contar el 1 % de cada extremo) y qué parte de él llena.
+    fn rectangulo(&self) -> (f32, f32) {
+        let total = self.cerrada.iter().filter(|x| **x).count();
+        let q: Vec<Vec2> = (0..self.cerrada.len()).filter(|&i| self.cerrada[i]).step_by((total / 3000).max(1)).map(|i| Vec2::new((i as i32 % self.ancho) as f32, (i as i32 / self.ancho) as f32)).collect();
+        if q.len() < 4 {
+            return (0.0, 0.0);
+        }
+        (0..30).map(|k| {
+            let e = Vec2::from_angle((k as f32 * 3.0).to_radians());
+            let ancho = |d: Vec2| {
+                let mut x: Vec<f32> = q.iter().map(|p| p.dot(d)).collect();
+                x.sort_unstable_by(f32::total_cmp);
+                x[x.len() - 1 - x.len() / 100] - x[x.len() / 100] + 1.0
+            };
+            let (a, b) = (ancho(e), ancho(e.perp()));
+            (a.min(b) * self.paso, total as f32 / (a * b))
+        }).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
+    }
+
+    /// Superficie que tapa los agujeros, en el plano. Se monta una casilla sobre lo que hay para que no quede rendija.
+    fn parche(&self, c: &Contexto, mesh: &Mesh, vert: &[u32], pl: &Plano, out: &mut Mesh) {
+        let en = |x: i32, y: i32| (y * self.ancho + x) as usize;
+        let falta = |x: i32, y: i32| self.cerrada[en(x, y)] && !self.llena[en(x, y)];
+        // Color: el del vértice más cercano de la zona, extendido casilla a casilla.
+        let mut color: Vec<Option<[u8; 3]>> = vec![None; self.llena.len()];
+        let mut cola = VecDeque::new();
+        for &i in vert {
+            let p = (Vec2::new(c.pos[i as usize].dot(self.u), c.pos[i as usize].dot(self.v)) / self.paso).floor().as_ivec2() - self.esquina;
+            if color[en(p.x, p.y)].is_none() {
+                color[en(p.x, p.y)] = Some(mesh.colors[i as usize]);
+                cola.push_back((p.x, p.y));
+            }
+        }
+        while let Some((x, y)) = cola.pop_front() {
+            for (a, b) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                if a >= 0 && b >= 0 && a < self.ancho && b < self.alto && color[en(a, b)].is_none() {
+                    color[en(a, b)] = color[en(x, y)];
+                    cola.push_back((a, b));
+                }
+            }
+        }
+        let mut id: rustc_hash::FxHashMap<(i32, i32), u32> = rustc_hash::FxHashMap::default();
+        for y in 1..self.alto - 1 {
+            for x in 1..self.ancho - 1 {
+                let cerca = (-1..=1).any(|a| (-1..=1).any(|b| falta(x + a, y + b)));
+                if !self.cerrada[en(x, y)] || !cerca {
+                    continue;
+                }
+                let e = [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)].map(|(a, b)| *id.entry((a, b)).or_insert_with(|| {
+                    let q = Vec2::new((a + self.esquina.x) as f32, (b + self.esquina.y) as f32) * self.paso;
+                    out.positions.push((self.u * q.x + self.v * q.y + pl.normal * pl.d).to_array());
+                    out.colors.push(color[en(x, y)].unwrap_or([128; 3]));
+                    out.positions.len() as u32 - 1
+                }));
+                // u × v mira hacia la normal o en contra, según el par.
+                let t = if self.u.cross(self.v).dot(pl.normal) > 0.0 { [e[0], e[1], e[2], e[0], e[2], e[3]] } else { [e[0], e[2], e[1], e[0], e[3], e[2]] };
+                out.indices.extend(t);
+            }
+        }
+    }
 }
 
 /// Como `aplanar`, para objetos sueltos: aguanta las ondas del LiDAR en pantallas y cristales, y deja como está lo que sobresale
@@ -814,8 +1057,20 @@ pub fn aplanar_objeto(mesh: &mut Mesh, params: ParamsPlanos) -> Vec<Plano> {
             *z = NADA;
         }
     }
-    detectar_ondas(&c, &mut planos, &mut zona);
-    aplicar(mesh, &c, planos, zona)
+    let ondas = planos.len();
+    let (parches, sobra) = detectar_ondas(&c, mesh, &mut planos, &mut zona);
+    if sobra.contains(&true) {
+        mesh.indices = mesh.indices.chunks_exact(3).zip(&sobra).filter(|x| !x.1).flat_map(|x| x.0).copied().collect();
+    }
+    let planos = aplicar(mesh, &c, planos, zona, ondas);
+    if !parches.indices.is_empty() {
+        let base = mesh.positions.len() as u32;
+        mesh.positions.extend(parches.positions);
+        mesh.colors.extend(parches.colors);
+        mesh.indices.extend(parches.indices.iter().map(|i| i + base));
+        mesh.recompute_normals();
+    }
+    planos
 }
 
 /// `aplanar_objeto` sobre una copia. Igual que `esc_mesh_aplanar`, para el modo objeto.
@@ -888,6 +1143,42 @@ mod tests {
         }
         m.recompute_normals();
         m
+    }
+
+    /// Separación RMS (mm) de la malla a su mejor plano.
+    fn ondula(m: &Mesh) -> f32 {
+        let mut mom = Momentos::new(Vec3::ZERO);
+        m.indices.iter().for_each(|&i| mom.mas(m.positions[i as usize].into(), 1.0));
+        mom.plano(Vec3::Z).0.rms * 1000.0
+    }
+
+    #[test]
+    fn una_pantalla_ondulada_queda_plana_y_sin_agujeros() {
+        let mut m = pantalla(None);
+        // Agujeros de 3 cm, como los que deja el LiDAR.
+        let fuera = |p: [f32; 3]| [(-0.08, 0.03), (0.02, -0.04), (0.09, 0.02)].iter().any(|(x, y)| (p[0] - x).hypot(p[1] - y) < 0.015);
+        m.indices = m.indices.chunks_exact(3).filter(|t| !t.iter().any(|&i| fuera(m.positions[i as usize]))).flatten().copied().collect();
+        m.recompute_normals();
+        assert!(ondula(&m) > 2.0);
+        assert_eq!(aplanar_objeto(&mut m, ParamsPlanos::default()).len(), 1);
+        assert!(ondula(&m) < 0.05, "{}", ondula(&m));
+        for (x, y) in [(-0.08f32, 0.03f32), (0.02, -0.04), (0.09, 0.02)] {
+            assert!(m.indices.iter().any(|&i| (m.positions[i as usize][0] - x).hypot(m.positions[i as usize][1] - y) < 0.009), "sigue el agujero");
+        }
+        // Todo mira hacia el mismo lado.
+        assert!(m.indices.chunks_exact(3).all(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            (b - a).cross(c - a).z > -1e-9
+        }));
+    }
+
+    #[test]
+    fn un_monitor_curvo_sigue_curvo() {
+        // Radio de 1 m y solo 2 mm de ruido: la flecha en 32 cm es de 13 mm.
+        let mut m = pantalla(Some(1.0));
+        let antes = ondula(&m);
+        aplanar_objeto(&mut m, ParamsPlanos::default());
+        assert!(ondula(&m) > 0.6 * antes, "{} de {antes}", ondula(&m));
     }
 
     #[test]
