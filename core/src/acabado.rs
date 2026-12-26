@@ -456,6 +456,68 @@ fn reparte(m: &[Medida], ya: &[f32], normales: &[Vec3], vec: &Vecinos, par: &Par
     d
 }
 
+/// Coloca un plano con las fotos: cada punto busca por la normal dónde coinciden, y con los que lo encuentran se ajusta otro. `None` si no
+/// hay bastante dibujo, si no se ponen de acuerdo o si se va más de 1,2 cm o 4°.
+pub(crate) fn plano_por_fotos(malla: &Mesh, fotos: &[Vista], puntos: &[Vec3], n: Vec3) -> Option<(Vec3, f32)> {
+    const ALCANCE: f32 = 0.012;
+    if fotos.len() < 3 || puntos.len() < 50 {
+        return None;
+    }
+    let par = Parametros::default();
+    let vistas: Vec<Nivel> = fotos.par_iter().map(|f| Nivel::nuevo(f, malla, FINO)).collect();
+    let (mut n1, mut centro) = (n, puntos.iter().sum::<Vec3>() / puntos.len() as f32);
+    for vuelta in 0..2 {
+        // En el plano de esta vuelta.
+        let p: Vec<Vec3> = puntos.iter().map(|p| *p - n1 * n1.dot(*p - centro)).collect();
+        let m: Vec<(Vec3, f32)> = p.par_iter().with_min_len(16).filter_map(|p| {
+            let m = mide(&vistas, *p, n1, if vuelta == 0 { ALCANCE } else { 0.5 * ALCANCE }, &par);
+            (m.sigma > 0.0 && m.sigma < 0.002).then(|| (*p + n1 * m.d, m.sigma))
+        }).collect();
+        if m.len() * 5 < p.len() {
+            return None;
+        }
+        // Plano robusto: mínimos cuadrados con pesos que se van cerrando.
+        let (a, b) = (n1.any_orthonormal_vector(), n1.cross(n1.any_orthonormal_vector()));
+        let (mut s, mut k) = ([0f64; 3], 0.008f32);
+        for _ in 0..15 {
+            let mut h = [[0f64; 4]; 3];
+            for (q, sigma) in &m {
+                let d = *q - centro;
+                let j = [d.dot(a), d.dot(b), 0.1].map(f64::from);
+                let z = d.dot(n1) as f64;
+                let e = (z - (0..3).map(|i| s[i] * j[i]).sum::<f64>()) as f32;
+                let w = ((1.0 + (e / k).powi(2)).powi(-2) / (sigma * sigma + 1e-7)) as f64;
+                for r in 0..3 {
+                    (0..3).for_each(|c| h[r][c] += w * j[r] * j[c]);
+                    h[r][3] += w * j[r] * z;
+                }
+            }
+            for i in 0..3 {
+                if h[i][i].abs() < 1e-12 {
+                    return None;
+                }
+                for r in 0..3 {
+                    if r != i {
+                        let f = h[r][i] / h[i][i];
+                        (0..4).for_each(|c| h[r][c] -= f * h[i][c]);
+                    }
+                }
+            }
+            s = std::array::from_fn(|i| h[i][3] / h[i][i]);
+            k = (0.7 * k).max(0.001);
+        }
+        let nuevo = (n1 - a * s[0] as f32 - b * s[1] as f32).normalize();
+        centro += n1 * (s[2] * 0.1) as f32;
+        let cerca = m.iter().filter(|(q, _)| nuevo.dot(*q - centro).abs() < 0.0015).count();
+        n1 = nuevo;
+        if 2 * cerca < m.len() {
+            return None;
+        }
+    }
+    let c0 = puntos.iter().sum::<Vec3>() / puntos.len() as f32;
+    (n1.dot(n) > 0.9976 && n1.dot(centro - c0).abs() < ALCANCE).then(|| (n1, n1.dot(centro)))
+}
+
 /// Devuelve a unos vértices ya aplanados el relieve que las fotos sí ven (unas teclas): hasta 5 mm, bien medido y respaldado por
 /// los vértices de alrededor. Los demás se quedan en el plano.
 pub(crate) fn confirma_relieve(malla: &mut Mesh, fotos: &[Vista], planos: &[u32]) {

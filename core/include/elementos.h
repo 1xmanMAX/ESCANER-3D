@@ -9,7 +9,8 @@ extern "C" {
 typedef struct EscElementos EscElementos;
 
 enum { ESC_TIPO_NADA = 0, ESC_TIPO_PANTALLA = 1, ESC_TIPO_PORTATIL = 2, ESC_TIPO_FINO = 3, ESC_TIPO_REVOLUCION = 4 };
-// Qué ha hecho esc_elementos_corregir: su tipo no se corrige; corregido; las medidas dicen que tiene otra forma; faltan medidas; no está claro qué es.
+// Qué ha hecho esc_elementos_corregir: su tipo no se corrige; corregido; las medidas dicen que tiene otra forma; faltan medidas; es casi
+// plano, pero en las fotos no se ve un rectángulo.
 enum { ESC_ELEMENTO_SIN_REGLA = 0, ESC_ELEMENTO_CORREGIDO = 1, ESC_ELEMENTO_OTRA_FORMA = 2, ESC_ELEMENTO_POCOS_DATOS = 3, ESC_ELEMENTO_DUDOSO = 4 };
 
 typedef struct {
