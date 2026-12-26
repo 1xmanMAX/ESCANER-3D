@@ -1,5 +1,38 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 17:57 UTC · Malla final de densa: fundir a 1,5 mm y aligerar. Cerrar huecos no cambia las cifras
+
+Los seis objetos reales de «mirar», 48 fotos a **1008 px** (no a 1920, como la app), deriva de 3 mm y 0,18°, guía del LiDAR. Se mide una vez y se repite solo la fusión (`lee=1 poses=0`).
+Medidor de `objetos_reales.py`. Media de los seis; el cambio, media de lo que cambia cada uno:
+
+| Fusión | Forma | p95 | a 5 mm | a 2 mm | Triángulos |
+|---|---|---|---|---|---|
+| Hoy, 2 mm | 0,919 mm | 2,56 | 90,0 % | 74,8 % | 42 mil |
+| **1,5 mm** | **0,852 (−7,7 %, mejor en 6 de 6)** | 2,30 | 89,3 % | 74,0 % | 73 mil |
+| 1,5 mm y `esc_mesh_aligerar` a 0,2 mm | 0,857 (−7,2 %, 6 de 6) | 2,32 | 89,1 % | 73,9 % | **8 mil** |
+| 1,5 mm y aligerar a 0,5 mm | 0,862 (−6,6 %, 6 de 6) | 2,32 | 89,2 % | 74,0 % | 4 mil |
+| 1 mm, banda 4 mm | 0,840 (−9,5 %, 5 de 6) | 2,26 | 88,5 % | 72,3 % | 166 mil |
+| 1 mm, banda 4 mm, peso mínimo 0,5 | 0,915 (−0,9 %, 3 de 6) | 2,71 | 90,5 % | 75,1 % | 174 mil |
+| Hoy, aligerado a 0,5 mm | 0,928 (+1,0 %) | 2,60 | 89,8 % | 74,9 % | 3 mil |
+
+- **Propuesta: `voxel` 0,0015 (la banda de 6 mm no se toca) y después `esc_mesh_aligerar` con `error_max` 0,0002.** Menos error y cinco veces menos triángulos que hoy.
+- **Lo que cuesta:** casi un punto de cobertura a 2 mm, casi todo en `bridge` (79 → 70 %), que es fino. Con 1 mm cae a 59 %. En los otros cinco se cubre lo mismo o más.
+- El vóxel más fino gana en parte porque exige más medidas por vóxel y deja fuera lo dudoso: con el peso mínimo a la mitad, la ganancia desaparece.
+- **Falta comprobarlo a 1920 px.** Con fotos más grandes hay más medidas por vóxel, y el mejor tamaño puede ser menor.
+
+**Cerrar huecos** (`core/src/huecos.rs`; `Ajustes.huecos`, apagado; `huecos=0.01` en el ejemplo). Tapa agujeros de hasta ese tamaño siguiendo la curva de alrededor, si no son el contorno de un trozo suelto
+y si no hay dos fotos o más que vean algo detrás. Con 1 cm, sumando los seis:
+
+| | Agujeros pequeños | Cerrados | Se ve algo detrás | Añadido a menos de 2 mm de la verdad | Forma | a 2 mm |
+|---|---|---|---|---|---|---|
+| 2 mm, con guía | 171 | 98 | 18 | 80 % | +0,007 mm | +0,0 |
+| 2 mm, sin guía en la fusión | 152 | 93 | 16 | 80 % | +0,002 | +0,2 |
+| 1,5 mm, con guía | 279 | 164 | 10 | 81 % | −0,002 | +0,3 |
+
+- **Es una mejora de aspecto, no de cifras**, y una quinta parte de lo que añade queda a más de 2 mm. Los 40–45 % restantes no se tocan: lo de alrededor no dice qué va dentro, o no son agujeros.
+- «Sin guía en la fusión» no es «solo fotos» de verdad: las profundidades se buscaron con la guía.
+- No he mirado las mallas en imagen ni he ejecutado las pruebas propias de `densa`, que piden GPU.
+
 ## 2026-12-26 16:42 UTC · LiDAR real de cerca: la fusión no es el freno. Y Depth Anything 3, medida y lista
 
 ### Vóxel y fusión del LiDAR en modo objeto, con objetos reales
