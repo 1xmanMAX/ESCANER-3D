@@ -19,6 +19,7 @@ typedef struct {
     float nota;          // parte de los votos que se lleva la clase (0–1)
     float movido_mm;     // movimiento medio de lo corregido
     float medida_mm;     // alto sobre su mesa (FINO) o radio medio (REVOLUCION); 0 = no aplica
+    float relleno_cm2;   // superficie añadida para cerrar huecos de una pantalla o una tapa
     float centro[3];
 } EscElementoInfo;
 
@@ -34,7 +35,8 @@ uint32_t esc_elementos_resolver(EscElementos *e);
 int32_t esc_elementos_info(const EscElementos *e, uint32_t i, EscElementoInfo *info);        // 0, o -1
 int32_t esc_elementos_clase(EscElementos *e, uint32_t i, uint32_t clase);                    // el usuario la cambia (0 = no corregir)
 int32_t esc_elementos_vertices(const EscElementos *e, int32_t *de);                          // por vértice: su objeto, o -1
-// Malla nueva con los mismos vértices, movidos. Se libera con esc_mesh_free. Después, `info` dice qué se ha hecho.
+// Malla nueva: los vértices, movidos, y si a una pantalla le faltaban trozos, su cara entera añadida al final. Donde las fotos ven
+// relieve (unas teclas), se respeta. Se libera con esc_mesh_free. Después, `info` dice qué se ha hecho.
 EscMesh *esc_elementos_corregir(EscElementos *e);
 
 #ifdef __cplusplus

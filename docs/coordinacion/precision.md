@@ -1,5 +1,43 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-26 04:06 UTC · La pantalla del portátil se completa, las fotos recuperan parte de las teclas y el balde ya no empeora
+
+Mismas condiciones que el mensaje de abajo: escena `escritorio` simulada, máscaras del modelo original en PyTorch, nada en un iPhone. Cifras antes → después de
+`esc_elementos_corregir`. El medidor de `elementos.py` es nuevo (toda la superficie a menos de 25 mm del cristal), así que no se compara con la tabla de abajo.
+
+| | Ondulación (mm) | Sitio (mm) | Giro | Cristal cubierto |
+|---|---|---|---|---|
+| **Malla LiDAR, 5 mm** · portátil | 3,88 → **1,56** | −0,4 → **+2,6** | 1,69 → 1,43° | 24 → **86 %** |
+| · monitor | 3,76 → 1,38 | −0,2 → +0,2 | 0,24 → 0,25° | 91 → 97 % |
+| · tableta | 2,52 → 0,18 | −0,2 → +0,2 | 1,06 → 0,23° | 99 → 100 % |
+| **Malla de relieve, 3 mm, sin red** · portátil | 1,80 → **1,37** | +0,2 → +0,2 | 0,30 → 0,28° | 88 → **100 %** |
+| · monitor | 2,16 → 0,73 | +1,1 → +1,1 | 0,05 → 0,05° | 89 → 89 % |
+| · tableta | 2,24 → 0,16 | −0,2 → −0,2 | 0,93 → 0,17° | 100 → 100 % |
+
+Escena entera: LiDAR 3,15 → 2,48 mm (a 2 mm, 31 → 54 %); relieve 2,59 → 2,30 mm (47 → 62 %).
+
+**1. Completar la cara.** Las máscaras de las fotos que la miran de frente votan, sobre el plano medido, hasta dónde llega. Se completa solo si (a) lo votado es un
+rectángulo, (b) hay superficie medida en al menos la cuarta parte y (c) lo medido abarca el 70 % del ancho y del alto. Entonces se quitan los trozos de esa cara y
+se pone entera. `relleno_cm2` dice cuánto se ha añadido (448 cm² en la malla LiDAR), para que la app pueda contarlo. Hay prueba de que no rellena con
+solo una esquina medida, ni donde las fotos no ven pantalla.
+- **La cara completada queda donde diga lo poco medido:** en la malla LiDAR, 2,6 mm adelantada y girada 1,4°. Con la de relieve, bien.
+- Solo se completó la cara de delante: la trasera de la tapa tenía poco medido y sigue a trozos.
+
+**2. Teclas.** La malla del LiDAR no las tenía (sobresalen −0,05 mm, cuando son 1,5): el aplanado no las borraba. Ahora, tras aplanar una cara horizontal, las fotos
+comprueban vértice a vértice si hay relieve: **recuperan 0,6 mm de los 1,5** en la malla LiDAR y 0,15 en la de relieve. Es parcial y con ruido
+(desviación 0,7 mm; el plano liso daba 0,07). No se hace en caras de pie: los reflejos y la imagen de la pantalla del monitor inventaban 1 mm de bulto.
+
+**3. Balde y casco.**
+- El p95 del balde subía por el pie: ahí la malla hace rampa hacia la mesa y el radio de esa altura no significa nada. Ahora no se tocan las alturas con radios
+  muy dispersos. **1,88 → 1,76 mm y p95 6,36 → 5,97.**
+- **Casco** (FlightHelmet de Khronos, CC0, a 35 cm de alto): el modelo no lo reconoce (persona, pájaro…) y no se toca. Forzado a pantalla, libro y taza, `OTRA_FORMA`.
+- Repetido con el código final: gnomo, pato, elefante y balde como pantalla, portátil, libro y taza; ninguno empeora (±0,02 mm, el azar de la medida).
+
+**Cambios en la API** (`elementos.h`): `EscElementoInfo` tiene un campo más, `relleno_cm2`, antes de `centro`: **hay que recompilar la app con la cabecera nueva**. La malla
+corregida puede tener más vértices que la original. Lee otra vez las fotos del dataset para las teclas: corregir pasa de menos de 1 s a unos 3 s aquí.
+
+**Sin hacer:** la malla de relieve con la red (PromptDA); combinarlo con `aplanar_objeto` de malla ligera, que ya cierra agujeros de hasta 5 cm, y ver el orden mejor.
+
 ## 2026-12-26 03:38 UTC · Corregir sabiendo qué es cada cosa: el monitor y la tableta salen planos; la tapa del portátil, no
 
 Todo con LiDAR y fotos **simulados** (escena `escritorio`, 48 fotos, vóxel 5 mm, ajuste conjunto, modo objeto). Nada en un iPhone ni con fotos reales. El

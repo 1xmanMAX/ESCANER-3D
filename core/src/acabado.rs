@@ -456,6 +456,31 @@ fn reparte(m: &[Medida], ya: &[f32], normales: &[Vec3], vec: &Vecinos, par: &Par
     d
 }
 
+/// Devuelve a unos vértices ya aplanados el relieve que las fotos sí ven (unas teclas): hasta 5 mm, bien medido y respaldado por
+/// los vértices de alrededor. Los demás se quedan en el plano.
+pub(crate) fn confirma_relieve(malla: &mut Mesh, fotos: &[Vista], planos: &[u32]) {
+    const ALCANCE: f32 = 0.005;
+    const MIN: f32 = 0.0007;
+    if fotos.len() < 3 {
+        return;
+    }
+    let par = Parametros { apoyo: 0.2, ..Default::default() };
+    malla.recompute_normals();
+    let vistas: Vec<Nivel> = fotos.par_iter().map(|f| Nivel::nuevo(f, malla, FINO)).collect();
+    let nor: Vec<Vec3> = malla.normals.iter().map(|n| Vec3::from(*n)).collect();
+    let medidas: Vec<(u32, Medida)> = planos.par_iter().with_min_len(32).map(|i| (*i, mide(&vistas, malla.positions[*i as usize].into(), nor[*i as usize], ALCANCE, &par))).collect();
+    let mut m = vec![Medida::default(); nor.len()];
+    medidas.iter().for_each(|(i, x)| m[*i as usize] = *x);
+    let vec = Vecinos::nuevo(malla);
+    let m = respalda(&m, &nor, &vec, &par);
+    for i in planos {
+        let (x, i) = (m[*i as usize], *i as usize);
+        if x.sigma > 0.0 && x.d.abs() > MIN.max(3.0 * x.sigma) {
+            malla.positions[i] = (Vec3::from(malla.positions[i]) + nor[i] * x.d).to_array();
+        }
+    }
+}
+
 /// Afina `malla` con las fotos. `sigue(avance)` puede cancelar devolviendo `false`: entonces `None`.
 pub fn acaba(malla: &Mesh, fotos: &[Vista], par: &Parametros, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Option<(Mesh, Informe)> {
     let mut out = malla.clone();
