@@ -256,3 +256,61 @@ fn las_fotos_corrigen_la_focal() {
         assert!(e.abs() < tope, "partiendo de {mal}: error de focal {e}, {inf:?}");
     }
 }
+
+/// Tres fotos de frente a una pared de 60×40 cm en y = 0…0,4, z = `fondo`. Con `z`, lo que miden: un plano a esa profundidad del mundo.
+fn pared(mide: Option<f32>) -> (Vec<Vista>, Vec<Mapa>, Vec<Vec<usize>>, Mesh, Ajustes) {
+    let a = Ajustes { voxel: 0.004, banda: 0.012, ..Default::default() };
+    let k = Intrinsics { fx: 260.0, fy: 260.0, cx: 160.0, cy: 120.0 };
+    let fotos: Vec<Vista> = [-0.12f32, 0.0, 0.12].iter().map(|x| Vista {
+        // Mira hacia −z desde 60 cm.
+        w: W, h: H, gris: vec![20; W * H], k, cam_a_mundo: Mat4::from_cols_array(&[1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, *x, 0.2, 0.6, 1.0]),
+    }).collect();
+    let mapas = fotos.iter().map(|_| match mide {
+        Some(z) => Mapa::nuevo(W, H, &vec![[0.0, 0.0, -1.0, 0.6 - z]; W * H], &vec![0.1; W * H], &a),
+        None => Mapa::vacio(W, H, &a),
+    }).collect();
+    let mut guia = Mesh::default();
+    for i in 0..31u32 * 21 {
+        guia.positions.push([(i % 31) as f32 * 0.02 - 0.3, (i / 31) as f32 * 0.02, 0.0]);
+        if i % 31 < 30 && i / 31 < 20 { guia.indices.extend([i, i + 1, i + 31, i + 1, i + 32, i + 31]) }
+    }
+    (fotos, mapas, vec![vec![1, 2], vec![0, 2], vec![0, 1]], guia, Ajustes { acuerdo: 2, ..a })
+}
+
+/// Parte de una rejilla de la pared, hasta `x` a cada lado, con malla a menos de 4 mm.
+fn cubierto(m: &Mesh, z: f32, x: f32) -> f32 {
+    let pts: Vec<Vec3> = (0..24 * 16).map(|i| Vec3::new(((i % 24) as f32 / 11.5 - 1.0) * x, (i / 24) as f32 * 0.02 + 0.05, z)).collect();
+    pts.iter().filter(|p| m.positions.iter().any(|q| (Vec3::from(*q) - **p).length() < 0.006 && (q[2] - z).abs() < 0.004)).count() as f32 / pts.len() as f32
+}
+
+/// Una pared negra y lisa: las fotos no miden nada. Tiene que salir la del LiDAR, entera, con solo tres fotos.
+#[test]
+fn lo_que_las_fotos_no_miden_lo_pone_la_guia() {
+    let (fotos, mapas, vec, guia, a) = pared(None);
+    let m = funde(&fotos, &mapas, &vec, Some(&guia), &a, &|_| true).unwrap();
+    assert!(cubierto(&m, 0.0, 0.23) > 0.98, "solo sale el {:.0} %", 100.0 * cubierto(&m, 0.0, 0.23));
+    // Aunque la vea una sola foto.
+    let m = funde(&fotos[..1], &mapas[..1], &[vec![]], Some(&guia), &a, &|_| true).unwrap();
+    assert!(cubierto(&m, 0.0, 0.23) > 0.98, "con una foto solo sale el {:.0} %", 100.0 * cubierto(&m, 0.0, 0.23));
+    // Sin guía, hueco.
+    assert!(funde(&fotos, &mapas, &vec, None, &a, &|_| true).unwrap().indices.is_empty());
+}
+
+/// Las fotos ven la pared 5 cm más atrás, o 5 cm más adelante, que un LiDAR equivocado: manda lo de las fotos y lo otro desaparece.
+#[test]
+fn lo_que_las_fotos_contradicen_se_quita() {
+    for z in [-0.05, 0.05] {
+        let (fotos, mapas, vec, guia, a) = pared(Some(z));
+        // Se mira donde alcanzan las tres. Con solo tres fotos, su peso normal no llegaría a hacer superficie; aquí se mira otra cosa.
+        let a = Ajustes { pesos: [1.0; 3], ..a };
+        let m = funde(&fotos, &mapas, &vec, Some(&guia), &a, &|_| true).unwrap();
+        assert!(cubierto(&m, z, 0.19) > 0.98, "de las fotos, el {:.0} %", 100.0 * cubierto(&m, z, 0.19));
+        assert!(cubierto(&m, 0.0, 0.23) < 0.02, "del LiDAR equivocado queda el {:.0} %", 100.0 * cubierto(&m, 0.0, 0.23));
+    }
+}
+
+#[test]
+fn el_detalle_de_fabrica_cabe_en_un_telefono() {
+    let v = |l: f32| voxel_para(Some((Vec3::ZERO, Vec3::X * l)));
+    assert_eq!((v(0.3), v(0.6), v(1.2), v(2.7), voxel_para(None)), (0.001, 0.001, 0.002, 0.002, 0.002));
+}
