@@ -241,6 +241,21 @@ fn drifted(root: &Path, truth: &[Mat4], used: &[Mat4], vol: &TsdfVolume) {
     }
 }
 
+/// BORROSO=1: las fotos del último tramo salen movidas (salvo una de cada 6). FALTAN=1: no hay fotos del último tercio.
+fn spoil(ds: &Path, n: usize) {
+    if std::env::var("BORROSO").is_ok() {
+        for i in (n * 6 / 10..n * 9 / 10).filter(|i| i % 6 != 0) {
+            let path = ds.join(format!("images/{:05}.png", i + 1));
+            image::imageops::blur(&image::open(&path).unwrap().to_rgb8(), W as f32 / 80.0).save(path).unwrap();
+        }
+    }
+    if std::env::var("FALTAN").is_ok() {
+        let path = ds.join("sparse/0/images.txt");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(path, text.split("\n\n").take(n * 2 / 3).map(|l| format!("{l}\n\n")).collect::<String>()).unwrap();
+    }
+}
+
 /// `video`: (fotos, grados) de un barrido frontal en vez de la vuelta completa.
 fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f32)>) -> Scene {
     let path = |per_ring: usize, shift: f32, dist: f32| match video {
@@ -273,6 +288,7 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     write_views(&root.join("prueba"), &path(4, 0.5, 1.1), k, fondo, |_, _, _| ());
     write_views(&root.join("cerca"), &path(4, 0.5, 0.6), k, fondo, |_, _, _| ());
     drifted(&root, &truth, &used, &vol);
+    spoil(&ds, truth.len());
     let lidar = PointCloud::from_mesh(&extract_mesh(&vol, 0.05));
     lidar.write_ply(root.join("puntos.ply")).unwrap();
     // Las paredes se ven de 3 a 4 veces más lejos: semilla más separada, unos 2 píxeles como en la esfera.
@@ -290,6 +306,16 @@ fn scene(root: PathBuf, fondo: Fondo, real_lidar: bool, video: Option<(usize, f3
     seed.colors.extend(walls.colors);
     if let Some(r) = &rapido {
         seed = lidar.remove_statistical_outliers(16, 2.0).voxel_downsample(if r == "app" { 0.008 } else { std::env::var("INICIO").map_or(0.004, |v| v.parse::<f32>().unwrap() / 1000.0) } * RAPIDO);
+    }
+    // HUECO=1: la semilla no cubre un trozo de la cara visible de la esfera ni otro de la pared del fondo.
+    if std::env::var("HUECO").is_ok() {
+        let gone = |p: &Vec3| p.distance(Vec3::new(0.95, 0.3, 0.1).normalize() * R) < 0.12 || p.distance(Vec3::new(-*ROOM, 0.2, 0.7)) < 0.4;
+        let keep: Vec<usize> = (0..seed.len()).filter(|i| !gone(&seed.positions[*i])).collect();
+        seed = PointCloud {
+            positions: keep.iter().map(|i| seed.positions[*i]).collect(),
+            normals: keep.iter().map(|i| seed.normals[*i]).collect(),
+            colors: keep.iter().map(|i| seed.colors[*i]).collect(),
+        };
     }
     seed.write_gaussian_init_ply(ds.join("init.ply"), 0.6).unwrap();
     vol.save(&root.join("tsdf.bin")).unwrap();
@@ -355,6 +381,47 @@ fn lidar_to_trained_gaussian_splat() {
     assert!(mean_err < 0.02);
 }
 
+/// Zonas malas según las fotos de entrenamiento, y su error de verdad en vistas nuevas sin estropear.
+fn print_zones(ds: &Path, test: &Path, ply: &Path) {
+    use escaner_core::zonas_error::{samples, zones};
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+    let start = std::time::Instant::now();
+    let (seen, edge) = samples(ds, ply).unwrap();
+    let found = zones(&seen, edge);
+    println!("zonas en {:.1} s, vóxel de {:.0} mm", start.elapsed().as_secs_f32(), edge * 1e3);
+    let (truth, _) = samples(test, ply).unwrap();
+    println!("  error medio en vistas nuevas: {:.3}", mean(&truth.iter().map(|s| s.error).collect::<Vec<_>>()));
+    for z in &found {
+        let c = Vec3::from(z.zone.center);
+        let there: Vec<f32> = truth.iter().filter(|s| s.p.distance(c) < 0.5 * z.zone.size).map(|s| s.error).collect();
+        println!("  zona {c:.2} de {:.0} cm, error {:.3}, desde {:.2}: en vistas nuevas {:.3} ({} puntos)",
+            z.zone.size * 100.0, z.error, Vec3::from(z.zone.eye), mean(&there), there.len());
+    }
+    for z in zones(&truth, edge) {
+        println!("  de verdad: {:.2} de {:.0} cm, error {:.3}", Vec3::from(z.zone.center), z.zone.size * 100.0, z.error);
+    }
+}
+
+/// CARPETA = lo que deja `evolucion` con GUARDAR=1: repite solo la búsqueda de zonas.
+#[test]
+#[ignore = "necesita un entrenamiento guardado"]
+fn zonas_de_carpeta() {
+    let root = PathBuf::from(std::env::var("CARPETA").unwrap());
+    let ply = std::fs::read_dir(root.join("exports")).unwrap().map(|e| e.unwrap().path()).max().unwrap();
+    print_zones(&root.join("dataset"), &root.join("prueba"), &ply);
+    // Lo mismo por la función de C.
+    unsafe extern "C" {
+        fn esc_splat_error_zones(ds: *const std::ffi::c_char, ply: *const std::ffi::c_char, out: *mut escaner_core::que_falta::Zone, errors: *mut f32) -> i32;
+    }
+    let c = |p: &Path| std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+    let mut out = std::mem::MaybeUninit::<[escaner_core::que_falta::Zone; 5]>::uninit();
+    let mut errors = [0f32; 5];
+    let n = unsafe { esc_splat_error_zones(c(&root.join("dataset")).as_ptr(), c(&ply).as_ptr(), out.as_mut_ptr().cast(), errors.as_mut_ptr()) };
+    println!("por C: {n} zonas, errores {errors:?}");
+    assert!((0..=5).contains(&n) && errors.iter().take(n as usize).all(|e| *e > 0.0));
+    assert_eq!(unsafe { esc_splat_error_zones(c(Path::new("/no")).as_ptr(), c(&ply).as_ptr(), out.as_mut_ptr().cast(), std::ptr::null_mut()) }, -1);
+}
+
 /// Banco de pruebas: evolución de un entrenamiento, medida en vistas que no se usan para entrenar.
 /// ESCENA=negro|habitacion PASOS=3000 GUIA=0|1 cargo test --release --features splat --test splat_pipeline -- --ignored --nocapture
 /// CADA = pasos entre medidas, REFINAR = pasos entre densificaciones, DESDE = primer paso que se mide, GUARDAR=1 no borra nada, MALLA=1 mide también las mallas,
@@ -414,6 +481,9 @@ fn evolucion() {
                 Err(e) => println!("  malla {}: {e}", ply.display()),
             }
         }
+    }
+    if var("ZONAS", "0") == "1" {
+        print_zones(&ds, &test, plys.last().unwrap());
     }
     for ply in plys {
         let p = PlyVertices::read(&ply).unwrap();

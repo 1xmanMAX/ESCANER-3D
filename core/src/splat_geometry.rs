@@ -85,7 +85,7 @@ pub fn enable_guide(tsdf: &Path, min_weight: f32) -> std::io::Result<GuideGuard>
     Ok(GuideGuard)
 }
 
-fn camera(p: &Photo) -> Camera {
+pub(crate) fn camera(p: &Photo) -> Camera {
     let (_, r, t) = p.cam_to_world.to_scale_rotation_translation();
     let (w, h, k) = (p.width, p.height, p.intrinsics);
     Camera::new(
@@ -98,11 +98,17 @@ fn camera(p: &Photo) -> Camera {
     )
 }
 
-fn load_splats(rt: &tokio::runtime::Runtime, ply: &Path) -> Result<Splats, String> {
+pub(crate) fn load_splats(rt: &tokio::runtime::Runtime, ply: &Path) -> Result<Splats, String> {
     let device = crate::splat::device(rt);
     let bytes = std::fs::read(ply).map_err(|e| e.to_string())?;
     let msg = rt.block_on(brush_serde::load_splat_from_ply(&bytes[..], None)).map_err(|e| e.to_string())?;
     Ok(msg.data.into_splats(&device, SplatRenderMode::Default))
+}
+
+/// Imagen de los splats (RGBA en coma flotante) desde una cámara.
+pub(crate) async fn render_rgba(splats: &Splats, cam: &Camera, size: UVec2) -> Result<Vec<f32>, String> {
+    let r = brush_render::gaussian_splats::render_splats(splats.clone(), cam, size, Vec3::ZERO, None, TextureMode::Float);
+    r.await.0.into_data_async().await.map_err(|e| format!("{e:?}"))?.try_to_vec().map_err(|e| format!("{e:?}"))
 }
 
 /// Parecido con las fotos (PSNR en dB, media de como mucho `max_views`).
@@ -116,12 +122,7 @@ pub fn psnr(dataset: &Path, ply: &Path, max_views: usize) -> Result<f32, String>
         let s = (960.0 / v.width.max(v.height) as f32).min(1.0);
         let size = UVec2::new((v.width as f32 * s) as u32, (v.height as f32 * s) as u32);
         let photo = photo.resize_exact(size.x, size.y, image::imageops::FilterType::Triangle).into_rgb8();
-        let img = rt.block_on(async {
-            let cam = camera(v);
-            let r = brush_render::gaussian_splats::render_splats(splats.clone(), &cam, size, Vec3::ZERO, None, TextureMode::Float);
-            r.await.0.into_data_async().await
-        });
-        let img: Vec<f32> = img.map_err(|e| format!("{e:?}"))?.try_to_vec().map_err(|e| format!("{e:?}"))?;
+        let img = rt.block_on(render_rgba(&splats, &camera(v), size))?;
         let mse = img.chunks_exact(4).zip(photo.pixels())
             .map(|(a, b)| (0..3).map(|k| (a[k].clamp(0.0, 1.0) - b[k] as f32 / 255.0).powi(2)).sum::<f32>() / 3.0)
             .sum::<f32>() / (size.x * size.y) as f32;
