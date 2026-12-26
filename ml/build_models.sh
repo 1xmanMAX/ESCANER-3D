@@ -28,3 +28,10 @@ pip install -q timm pillow --index-url https://pypi.org/simple
 pip install -q "torchvision==0.22.0" --extra-index-url https://download.pytorch.org/whl/cpu
 python "$ROOT/ml/mobilesam/convert_coreml.py" --repo "$WORK/MobileSAM" --ckpt "$WORK/MobileSAM/weights/mobile_sam.pt" \
   --out "$ROOT/ios/Models/MobileSAM_PuntoCaja.mlpackage"
+
+# RF-DETR-Seg (Apache-2.0): qué es cada cosa. En su propio entorno: pide otras versiones de torch.
+[ -d "$WORK/venv-elementos" ] || python3 -m venv "$WORK/venv-elementos"
+. "$WORK/venv-elementos/bin/activate"
+pip install -q "rfdetr==1.5.2" "torch==2.7.1" "torchvision==0.22.1" "coremltools==9.0" pillow --extra-index-url https://download.pytorch.org/whl/cpu
+# Descarga los pesos en la carpeta actual.
+(cd "$WORK" && python "$ROOT/ml/elementos/convert_coreml.py" --out "$ROOT/ios/Models/Elementos.mlpackage")

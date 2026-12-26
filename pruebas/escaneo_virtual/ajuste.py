@@ -64,7 +64,7 @@ def error_poses(T, G):
 
 
 def medidor(D, depths, poses, k, voxel):
-    gt = np.load(D / "verdad.npz")["triangulos"].astype(np.float64); lo, hi = gt.reshape(-1, 3).min(0), gt.reshape(-1, 3).max(0)
+    gt = np.load(D / "verdad.npz")["triangulos"].astype(np.float64); lo, hi = gt.reshape(-1, 3).min(0), gt.reshape(-1, 3).max(0); lo[1] = max(lo[1], 0)  # el suelo está en 0: lo de debajo no se ve
     step = max((hi - lo).max() / 800, 0.0003); rng = np.random.default_rng(5); g = sample(gt, step, rng); g = g[seen(g, depths, poses, k, 0.002 + 2 * step)]
     tree, base = cKDTree(g), lo[1] + max(2 * voxel, 0.012); q = g[g[:, 1] > base]
 

@@ -1,0 +1,228 @@
+import ARKit
+import SwiftUI
+
+/// Mejoras que salen de artículos científicos o ideas nuestras y aún no están comprobadas en un iPhone. Al comprobarse pasan a ser
+/// parte de los métodos normales.
+enum Experiment: String, CaseIterable, Identifiable {
+    case improve, elements, liveAI, splatGuide
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .improve: "Volver a medir con IA y fotos"
+        case .elements: "Reconocer objetos y corregirlos"
+        case .liveAI: "Profundidad IA en directo"
+        case .splatGuide: "Escena guiada por el LiDAR"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .improve: "wand.and.stars"
+        case .elements: "rectangle.3.group"
+        case .liveAI: "brain"
+        case .splatGuide: "sparkles"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .improve: "Al terminar, la IA mide cada foto y solo se queda lo que coincide desde varios ángulos. Para piezas finas, cables y bordes."
+        case .elements: "Sabe qué es una pantalla, un portátil, un libro o una taza, y corrige cada uno según la forma que suele tener. Si las medidas no lo apoyan, no toca nada."
+        case .liveAI: "La IA mejora la profundidad mientras escaneas. En una prueba la app se cerró: si pasa, se apaga sola."
+        case .splatGuide: "Al crear una escena con calidad de foto, aparece la opción de guiarla con el LiDAR. Más lento."
+        }
+    }
+    var state: String {
+        switch self {
+        case .improve: "Simulado, tal como funciona en la app: un casco pasa de 2,4 a 1,5 mm de error, y un escritorio con portátil, de 3,7 a 2,6 mm. Sin probar en un iPhone."
+        case .elements: "Simulado: las ondas de un monitor bajan de 4,0 a 1,3 mm y una tableta queda plana. La pantalla de un portátil aún no mejora. Borra relieves pequeños, como las teclas."
+        case .liveAI: "Mejora en simulaciones. Sin confirmar en tu iPhone."
+        case .splatGuide: "Sin mejora clara todavía."
+        }
+    }
+    var source: String {
+        switch self {
+        case .improve: "PromptDA (2025), PatchMatch estéreo (2011) y consenso entre vistas"
+        case .elements: "RF-DETR-Seg (2025), con reglas de forma propias"
+        case .liveAI: "PromptDA (2025)"
+        case .splatGuide: "3D Gaussian Splatting (2023)"
+        }
+    }
+}
+
+struct MethodsView: View {
+    @State private var settings = ScanSettings.shared
+    /// Modos que este dispositivo no admite. Se consulta después de dibujar: cargar RoomPlan y Object Capture cuesta.
+    @State private var unavailable: Set<ScanMode> = []
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if !ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+                    Label("Este dispositivo no tiene LiDAR: solo están disponibles los modos de fotos e IA.", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("¿Qué vas a escanear?").font(.title3.bold())
+                    Picker("Qué vas a escanear", selection: $settings.objectMode) {
+                        Label("Objeto", systemImage: "cube").tag(true)
+                        Label("Espacio", systemImage: "square.split.bottomrightquarter").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    Text(settings.objectMode ? "Algo que puedes rodear: una taza, un portátil, una silla. Máximo detalle a menos de 1,5 m."
+                         : "Una mesa grande, una habitación o un patio. Hasta 4 m, con paredes y suelos rectos.").font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(spacing: 12) {
+                    big(.hybrid, "Recomendado")
+                    big(.lidar, nil)
+                    big(.quick, nil)
+                }
+                section("Otras formas de escanear") {
+                    ForEach([ScanMode.guided, .room, .photo]) { row($0) }
+                    NavigationLink { Lazy { ProjectListView() } } label: {
+                        MethodRow(title: "Proyecto por partes", detail: "Edificios o sitios grandes: varias secciones y varios días en el mismo sistema de medidas.", symbol: "building.2")
+                    }
+                    .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
+                }
+                section("Experimentales") {
+                    ForEach(Experiment.allCases) { e in
+                        NavigationLink { ExperimentView(experiment: e) } label: {
+                            MethodRow(title: e.title, detail: e.detail, symbol: e.symbol, badge: isOn(e) ? "Activado" : nil)
+                        }
+                    }
+                    row(.ai)
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("Escanear")
+        .task {
+            try? await Task.sleep(for: .milliseconds(300))
+            for mode in ScanMode.allCases where !mode.isAvailable { unavailable.insert(mode); await Task.yield() }
+            // Adelantar la carga del modelo mientras se elige modo.
+            if settings.aiDepth, !unavailable.contains(.lidar) { _ = DepthEnhancer.shared(voxelSize: settings.scanVoxel) }
+        }
+        .navigationDestination(for: ScanMode.self) { mode in
+            switch mode {
+            case .quick: QuickScanView()
+            case .lidar: LiDARScanView(recordKeyframes: false)
+            case .hybrid: LiDARScanView(recordKeyframes: true)
+            case .guided: ObjectCaptureFlowView()
+            case .room: RoomScanView()
+            case .photo: PhotoScanView()
+            case .ai: AIGenerateView()
+            }
+        }
+    }
+
+    private func isOn(_ e: Experiment) -> Bool { switch e { case .improve: settings.improveWithAI; case .elements: settings.fixElements; case .liveAI: settings.aiDepth; case .splatGuide: false } }
+
+    private func big(_ mode: ScanMode, _ badge: String?) -> some View {
+        NavigationLink(value: mode) {
+            HStack(spacing: 14) {
+                Image(systemName: mode.symbol).font(.title2).frame(width: 48, height: 48).background(.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack { Text(mode.title).font(.headline); if let badge { Badge(badge) } }
+                    Text(mode.subtitle).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+        .disabled(unavailable.contains(mode))
+        .opacity(unavailable.contains(mode) ? 0.4 : 1)
+    }
+
+    private func row(_ mode: ScanMode) -> some View {
+        NavigationLink(value: mode) { MethodRow(title: mode.title, detail: mode.subtitle, symbol: mode.symbol) }
+            .disabled(unavailable.contains(mode))
+            .opacity(unavailable.contains(mode) ? 0.4 : 1)
+    }
+
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.title3.bold())
+            VStack(spacing: 0) { content() }.buttonStyle(.plain).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+        }
+    }
+}
+
+struct Badge: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.caption2.bold()).padding(.horizontal, 7).padding(.vertical, 3).background(.tint.opacity(0.18), in: Capsule()) }
+}
+
+private struct MethodRow: View {
+    let title: String, detail: String, symbol: String
+    var badge: String?
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).font(.body).frame(width: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack { Text(title).font(.subheadline.weight(.semibold)); if let badge { Badge(badge) } }
+                Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .contentShape(Rectangle())
+    }
+}
+
+struct ExperimentView: View {
+    let experiment: Experiment
+    @State private var settings = ScanSettings.shared
+    var body: some View {
+        Form {
+            Section { Text(experiment.detail) }
+            Section("Qué sabemos") {
+                Text(experiment.state)
+                LabeledContent("Basado en") { Text(experiment.source).multilineTextAlignment(.trailing) }
+            }
+            Section {
+                switch experiment {
+                case .improve:
+                    Toggle("Ofrecerlo al terminar", isOn: $settings.improveWithAI)
+                case .elements:
+                    Toggle("Ofrecerlo al terminar", isOn: $settings.fixElements)
+                case .liveAI:
+                    AIDepthOptions()
+                case .splatGuide:
+                    Text("Se activa al crear la escena, en «Guiar la geometría con el LiDAR».").font(.callout)
+                }
+            } footer: { if experiment == .improve || experiment == .elements { Text("Aparece como botón en el resultado. Tarda minutos y se puede deshacer.") } }
+        }
+        .navigationTitle(experiment.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Encender la IA en directo, y qué hacer si se ha cerrado la app con ella.
+struct AIDepthOptions: View {
+    @State private var settings = ScanSettings.shared
+    var body: some View {
+        Toggle("Profundidad IA en directo", isOn: $settings.aiDepth)
+        if settings.aiCrashed {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("La app se cerró usando la IA y la he apagado. El LiDAR funciona sin ella.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Button("Probar otra vez, en el \(settings.aiUnits.next.label)") {
+                    settings.aiUnits = settings.aiUnits.next
+                    settings.aiCrashed = false
+                    settings.aiDepth = true
+                }
+            }
+            .font(.callout)
+        }
+        if !Diagnostics.reports.isEmpty {
+            ShareLink(items: Diagnostics.reports) { Label("Enviar informe de la IA", systemImage: "paperplane") }
+        }
+        if settings.aiDepth || settings.improveWithAI {
+            Picker("Modelo de profundidad", selection: $settings.aiModel) {
+                ForEach(AIDepthModel.allCases) { Text($0.label).tag($0) }
+            }
+        }
+    }
+}

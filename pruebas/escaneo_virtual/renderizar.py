@@ -107,7 +107,7 @@ elif a.modelo == "escritorio":
         for q, (x, y) in zip(sp.points, pts): q.co = (x, y, rad, 1)
         o = bpy.data.objects.new("cable", cu); sc.collection.objects.link(o); o.data.materials.append(mat); parts.append(o)
     # Ratón y estuche.
-    for dim, donde, mat in (((0.032, 0.055, 0.03), (0.42, -0.12, 0.004), blanco), ((0.11, 0.04, 0.032), (-0.1, -0.31, 0.03), material("estuche", (0.1, 0.35, 0.5), (0.8, 0.5, 0.15), 30))):
+    for dim, donde, mat in (((0.032, 0.055, 0.018), (0.42, -0.12, 0.018), blanco), ((0.11, 0.04, 0.032), (-0.1, -0.31, 0.032), material("estuche", (0.1, 0.35, 0.5), (0.8, 0.5, 0.15), 30))):
         bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=32); o = bpy.context.object; o.scale = dim; o.location = donde; o.data.materials.append(mat); parts.append(o)
 else:
     before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=a.modelo)
@@ -138,7 +138,8 @@ def triangles():
 if a.alto:
     z = triangles().reshape(-1, 3)[:, 2]; root.scale = (a.alto / np.ptp(z),) * 3; bpy.context.view_layer.update()
 t = triangles(); lo, hi = t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)
-shift = Vector((-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
+# En el escritorio, z = 0 ya es la mesa: el ratón se hunde en ella a propósito, y con -lo[2] todo lo demás quedaría en el aire.
+shift = Vector((-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, 0 if a.modelo == "escritorio" else -lo[2]))
 for o in {(o if o.parent is None else next(p for p in [o.parent] if p)) for o in parts}: o.location += shift
 bpy.context.view_layer.update()
 t = triangles(); size = t.reshape(-1, 3).max(0) - t.reshape(-1, 3).min(0)

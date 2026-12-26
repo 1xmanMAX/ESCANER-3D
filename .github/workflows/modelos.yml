@@ -2,7 +2,7 @@ name: Modelos Core ML
 on:
   push:
     branches: [claude/admiring-babbage-4kjctf] # las demás ramas solo pasan CI: macOS admite pocos a la vez
-    paths: ["ml/build_models.sh", "ml/comprobar_coreml.py", "ml/promptda/**", "ml/mobilesam/**", ".github/workflows/modelos.yml"]
+    paths: ["ml/build_models.sh", "ml/comprobar_coreml.py", "ml/promptda/**", "ml/mobilesam/**", "ml/elementos/**", ".github/workflows/modelos.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,3 +21,8 @@ jobs:
         run: |
           . ml/.work/venv/bin/activate
           python ml/comprobar_coreml.py --work ml/.work --models ios/Models
+      - name: Reconocer objetos en Core ML y comparar con PyTorch
+        if: always()
+        run: |
+          . ml/.work/venv-elementos/bin/activate
+          cd ml/.work && python ../elementos/comprobar_coreml.py --modelo ../../ios/Models/Elementos.mlpackage --fotos MobileSAM/app/assets

@@ -5,9 +5,11 @@ module EscanerCore {
     header "escaner_precision.h"
     header "ajuste.h"
     header "preview.h"
+    header "relieve.h"
     header "que_falta.h"
     header "acabado.h"
     header "recorte.h"
     header "objeto.h"
+    header "elementos.h"
     export *
 }

@@ -47,3 +47,22 @@ Con la fusión de docs/coordinacion/precision.md (2026-12-25), error medio en mm
 - No subir el peso mínimo de la malla para quitar motas: con 1,5 desaparecían las paredes de la habitación.
 - Límites: ruido del LiDAR y deriva de poses (3 mm, 0,1°) simulados; PromptDA en PyTorch, no en Core ML; 48 fotos sueltas, no un
   escaneo continuo. No sustituye a probar con un iPhone.
+
+## Modelos complejos (2026-12-26)
+
+Modelos de muestra de Khronos que no se habían usado para nada, en habitación, 48 fotos, 3 mm de deriva. Forma: error medio en mm · cubierto a 5 mm.
+`complejos.py` (0.9.1 y 0.9.4) y `relieve_app.py` (los pasos de la app; la red es PromptDA en PyTorch).
+
+| | 0.9.1 | 0.9.4 | + afinar | IA y fotos + afinar |
+|---|---|---|---|---|
+| Casco de piloto | 3,50 · 64 % | 3,29 · 63 % | 2,38 · 76 % | **1,45 · 78 %** |
+| Cámara con trípode | 3,85 · 59 % | 2,94 · 60 % | 2,62 · 68 % | **1,99** · 64 % |
+| Dragón | 4,14 · 61 % | 3,63 · 68 % | 3,14 · 74 % | – |
+| Coche de juguete | 2,60 · 76 % | 2,52 · 88 % | 2,31 · 91 % | – |
+| Casco futurista | 3,61 · 72 % | 2,67 · 74 % | 1,98 · 81 % | – |
+
+- **Con poses exactas el error es casi el mismo** (casco de piloto 3,22 y 3,23): el límite es la profundidad del LiDAR, no la alineación.
+- Vóxel de 3 mm: cubre algo más, pero el error medio sube en cuatro de los cinco. No va por defecto.
+- Relieve (`relieve.py`, con el LiDAR de cada foto como entrada de la red): ajustado con el casco de piloto. Frente a «LiDAR + afinar»: 2,27 → 1,33;
+  sin usar para ajustar, cámara 2,57 → 1,50, dragón 3,01 → 1,91 y coche 2,13 → 1,29. En la cámara y el coche cubría algo menos.
+- Peso de la guía suelta 0,03 → 0,06, elegido después con la cámara: 1,50 → 1,65 mm, y de 64 a 68 % cubierto. Falta repetirlo en los demás.

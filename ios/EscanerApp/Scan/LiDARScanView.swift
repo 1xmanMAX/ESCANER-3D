@@ -11,7 +11,7 @@ struct LiDARScanView: View {
         ZStack {
             if let session { LiDARScanContent(session: session, recordKeyframes: recordKeyframes) } else { ProgressView("Abriendo la cámara…") }
         }
-        .navigationTitle(recordKeyframes ? "LiDAR + Fotos" : "LiDAR")
+        .navigationTitle(recordKeyframes ? "Alta calidad" : "Sencillo")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard session == nil else { return }
