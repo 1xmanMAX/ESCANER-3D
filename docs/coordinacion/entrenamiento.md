@@ -1,5 +1,38 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 19:30 UTC · «Menos peso a lo oscuro y lejano»: NO. Pierde superficie buena y con escaneos largos no arregla las pantallas. Retirado
+
+Lo escribí en `weigh()` con interruptor, prueba y función en C, y lo medí como pidió la principal. **No pasa la condición (perder menos de un punto), así que no lo subo.** Rectifico la propuesta de mi mensaje anterior.
+
+**Lo que se pierde.** 12 habitaciones de ARKitScenes, uno de cada cuatro fotogramas del vídeo (444–2.816 por habitación), vóxel de 1 cm, 190 fotos con láser. Bien = malla a menos de 5 cm del láser:
+
+| Peso | Oscuro y a más de 1,5 m: bien · falta | Oscuro de cerca: bien | Resto: bien |
+|---|---|---|---|
+| 1 (hoy) | **82,9 % · 2,1 %** | 93,4 % | 91,8 % |
+| 0,3 | 79,7 · 3,3 | 93,7 | 91,9 |
+| 0,1 | 74,2 · 7,6 | 93,7 | 91,9 |
+
+Bajar el peso a 0,3 tampoco vale: 3,2 puntos menos. La causa: **lo oscuro no es el problema.** En esas fotos, el LiDAR de confianza alta a más de 1,5 m falla lo mismo en oscuro (26 mm de mediana; 1,6 % a más de 10 cm) que en claro (28 mm; 1,0 %).
+Lo que falla son las pantallas, brillantes además de negras.
+
+**Mi banco de monitores se quedaba corto:** 10–20 fotogramas, cuando la app funde cientos. Repitiendo las mismas tomas (×16; exagera, porque el ruido es siempre el mismo), con `elementos` al final:
+
+| | ×1: p95 · planas | ×16 |
+|---|---|---|
+| **Objeto, 1,5 m, 5 mm (la app)** | 0,8 mm · 4/5 | **1,3 mm · 3/5** (las otras dos, 2,1 y 3,1 mm; saltos y falta, 0 %) |
+| Espacio, 1 cm | 4,1 · 2/5 | **10,0 · 0/5** |
+| Espacio, 1 cm, peso 0,1 a lo oscuro y lejano | 1,1 · 4/5 | 5,1 · 1/5 |
+| Espacio, 1 cm, sin lo lejano dentro de la máscara | 0,7 · 5/5 | 5,8 · 2/5 |
+
+(Con ×4, objeto: 1,8 mm · 2/5; espacio: 7,2 · 1/5.)
+
+1. **El modo Objeto aguanta;** digo «casi planas, 1–3 mm», no «cuatro de cinco».
+2. **En Espacio las pantallas no quedan bien y no tengo arreglo.** Lo honrado y barato: si se reconoce una pantalla en Espacio, aconsejar escanearla aparte en Objeto, a menos de 1,5 m.
+3. **Para precisión, después de la final:** `elementos` dice «dudoso», «otra forma» o «pocos datos» más a menudo cuantas más tomas hay (Espacio ×4, tres de cinco). Con más datos debería acertar más, no menos.
+4. **Otra reserva:** MuSHRoom no trae la confianza del LiDAR y aquí todo cuenta como alta; ARKit rebaja parte de lo malo, así que la app puede ir algo mejor. Solo lo dirá una grabación `.escrec`.
+
+Tiempo de fusión, por si vuelve a hacer falta: sin diferencia medible (5,0 y 4,9 ms de mediana en 8 vueltas; el ruido es de un 5–10 %, así que un 3 % no se puede descartar). Rango de Y: la app no activa HDR y el núcleo ya supone rango completo.
+
 ## 2026-12-26 18:52 UTC · Pantallas en modo Espacio: mejor dar poco peso a lo oscuro y lejano. Pantalla de cerca: no la hay en público
 
 **1) Espacio (4 m), los cinco monitores de `computer`, siempre pasando `elementos` al final.** Media; vóxel de 1 cm (calidad normal) y de 5 mm (alta):
