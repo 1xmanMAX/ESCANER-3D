@@ -36,7 +36,7 @@ máximo de 4096. Falta probarlo con fotos de 12 MP de verdad: solo he duplicado 
 
 ## 2026-12-26 16:02 UTC · Forma y color a la vez contra las fotos: gran salto desde el LiDAR, pero ninguno desde la malla nueva
 
-**No activar en la app.** El volumen de fotos (`core/src/volumen_fotos.rs`) arregla lo que el LiDAR hace mal. Partiendo de la malla de la sesión de malla
+**No activar en la app.** El volumen de fotos (`core/src/volumen_fotos.rs`, solo en la rama `claude/textura-fotos`) arregla lo que el LiDAR hace mal. Partiendo de la malla de la sesión de malla
 (Depth Anything 3 LARGE por ventanas + LiDAR + ajuste conjunto), la textura de siempre ya se ve igual (escritorio) o mejor (casco).
 
 Escritorio a escala 2 (2016×1512), 48 fotos, 3 mm de deriva, todo simulado. Forma con `comun.py`; LPIPS y PSNR en 6 fotos apartadas, solo en la zona, con la malla texturizada por el
