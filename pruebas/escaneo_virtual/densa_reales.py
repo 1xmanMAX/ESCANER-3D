@@ -20,22 +20,32 @@ class Ks:
 def mide_malla(v, t, G):
     """Forma tras encajarla con un giro y un desplazamiento: medio, p95, y parte del objeto a 5 y 2 mm. Igual que en objetos_reales.py."""
     lo, hi = G.reshape(-1, 3).min(0), G.reshape(-1, 3).max(0); rng = np.random.default_rng(5); step = max((hi - lo).max() / 500, .0004); g = sample(G, step, rng); base = lo[1] + .012; tree = cKDTree(g); q = g[g[:, 1] > base]
-    near = ((v > lo - .05) & (v < hi + .05)).all(1); p0 = sample(v[t[near[t].all(1)]], step * 1.5, rng); corta = lambda p: p[((p > lo - .025) & (p < hi + .025)).all(1) & (p[:, 1] > base)]
+    near = ((v > lo - .05) & (v < hi + .05)).all(1); p0 = sample(v[t[near[t].all(1)]], step * 1.5, rng); p00 = p0; corta = lambda p: p[((p > lo - .025) & (p < hi + .025)).all(1) & (p[:, 1] > base)]
     for _ in range(30):
         p = corta(p0); p = p[:: max(1, len(p) // 30000)]; d, i = tree.query(p, workers=-1); u = d < max(np.percentile(d, 85), .002); R, s = encaja(p[u], g[i[u]]); p0 = p0 @ R.T + s
-    p = corta(p0); e = 1000 * tree.query(p, workers=-1)[0]; c = 1000 * cKDTree(p).query(q, workers=-1)[0]; return e.mean(), np.percentile(e, 95), (c < 5).mean() * 100, (c < 2).mean() * 100
+    p = corta(p0); e = 1000 * tree.query(p, workers=-1)[0]; c = 1000 * cKDTree(p).query(q, workers=-1)[0]
+    # Escala que mejor encaja (1 = medidas exactas) y cuánto había que moverla para que encajara.
+    z, esc = p[:: max(1, len(p) // 40000)], 1.0
+    for _ in range(40):
+        d, i = tree.query(z, workers=-1); u = d < max(np.percentile(d, 80), .001); R, s = encaja(z[u], g[i[u]]); A, B = z[u] - z[u].mean(0), g[i[u]] - g[i[u]].mean(0); f = np.clip(((A @ R.T) * B).sum() / (A**2).sum(), .98, 1.02); z = f * (z - z[u].mean(0)) @ R.T + g[i[u]].mean(0); esc *= f
+    sitio = 1000 * np.linalg.norm(np.median(p0 - p00, 0)); return e.mean(), np.percentile(e, 95), (c < 5).mean() * 100, (c < 2).mean() * 100, 100 / esc - 100, sitio
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("datos"); ap.add_argument("objetos"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--salida", required=True); ap.add_argument("--fotos", type=int, default=48)
+ap.add_argument("--deriva", default="0,0", help="mm y grados que se añaden a las poses, suaves a lo largo del recorrido, como en ajuste.py"); ap.add_argument("--semilla", type=int, default=0)
 ap.add_argument("--variantes", default="app:guia,alinea;solo fotos:"); ap.add_argument("--extra", default="lado=2016"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo)
 L.esc_fotos_alinear.argtypes = [C.c_char_p] * 2 + [C.c_void_p] * 3 + [C.c_char_p, C.c_size_t]; L.esc_fotos_alinear.restype = C.c_int32
 for ob in a.objetos.split(","):
-    D, S = Path(a.datos) / ob, Path(a.salida) / ob; S.mkdir(parents=True, exist_ok=True); G = trimesh.load(D / "mesh/gt_mesh.ply", process=False); G = np.asarray(G.vertices)[np.asarray(G.faces)].astype(float)
+    mm, gr = map(float, a.deriva.split(",")); D, S = Path(a.datos) / ob, Path(a.salida) / (ob + (f"_{mm:g}_{gr:g}_{a.semilla}" if mm or gr else "")); S.mkdir(parents=True, exist_ok=True); G = trimesh.load(D / "mesh/gt_mesh.ply", process=False); G = np.asarray(G.vertices)[np.asarray(G.faces)].astype(float)
     ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; ns = [ns[i] for i in np.unique(np.linspace(0, len(ns) - 1, a.fotos).round().astype(int))]
     T = np.stack([np.loadtxt(D / f"pose/{n}.txt") for n in ns]); ks = [np.loadtxt(D / f"intrinsic/{n}.txt") for n in ns]; ks = [np.array([k[0, 0], k[1, 1], k[0, 2], k[1, 2]]) for k in ks]; w, h = Image.open(D / f"image/{ns[0]}.jpg").size
 
-    def fila(n, v, t, x=""): m = mide_malla(v, t, G); print(f"{ob:11s} {n:28s} forma {m[0]:5.2f} (p95 {m[1]:4.1f}) mm  a 5 mm {m[2]:3.0f} %, a 2 mm {m[3]:3.0f} %  {x}", flush=True)
+    if mm or gr:
+        rng = np.random.default_rng(a.semilla); suave = lambda s: (lambda e: e / e.std() * s)(gaussian_filter1d(rng.normal(size=(len(T), 3)), 8 / 2.35, axis=0, mode="wrap"))
+        T[:, :3, 3] += suave(mm / 1000 / 3**0.5); T[:, :3, :3] = Rotation.from_rotvec(suave(np.radians(gr) / 3**0.5)).as_matrix() @ T[:, :3, :3]
+
+    def fila(n, v, t, x=""): m = mide_malla(v, t, G); print(f"{S.name:13s} {n:28s} forma {m[0]:5.2f} (p95 {m[1]:4.1f}) mm  a 5 mm {m[2]:3.0f} %, a 2 mm {m[3]:3.0f} %, tamaño {m[4]:+.2f} %, movida {m[5]:.1f} mm  {x}", flush=True)
 
     base = S / "base"
     if not (base / "sparse/0/cameras.txt").exists():
