@@ -113,7 +113,7 @@ impl Cubo {
 
 /// Profundidad de la malla vista por una cámara; infinito donde no hay. Recorta los triángulos que cruzan el plano de la cámara: en una
 /// panorámica las paredes pasan pegadas a los lados.
-fn profundidad(m: &Mesh, a_camara: &dyn Fn(Vec3) -> Vec3, k: Intrinsics, w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn profundidad(m: &Mesh, a_camara: &dyn Fn(Vec3) -> Vec3, k: Intrinsics, w: usize, h: usize) -> Vec<f32> {
     const CERCA: f32 = 0.05;
     let mut z = vec![f32::INFINITY; w * h];
     let c: Vec<Vec3> = m.positions.iter().map(|&p| a_camara(Vec3::from(p))).collect();
@@ -140,7 +140,7 @@ fn profundidad(m: &Mesh, a_camara: &dyn Fn(Vec3) -> Vec3, k: Intrinsics, w: usiz
 
 /// Completa los huecos de una rejilla con lo de alrededor, de lejos a cerca. `ciclico`: el borde derecho sigue en el izquierdo.
 /// `v`: `N` valores por celda; `c`: cuánto se sabe de cada una (0 a 1).
-fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usize, ciclico: bool) {
+pub(crate) fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usize, ciclico: bool) {
     if w < 2 || h < 2 { return }
     let (w2, h2) = (w.div_ceil(2), h.div_ceil(2));
     let (mut v2, mut c2) = (vec![[0.0; N]; w2 * h2], vec![0.0f32; w2 * h2]);
@@ -177,7 +177,7 @@ fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usiz
 }
 
 /// Distancia en cada dirección de la zona, a `w` de ancho. Donde la malla no llega, la de alrededor si está cerca; si no, `lejos`.
-fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32, w: usize) -> (usize, usize, Vec<f32>) {
+pub(crate) fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32, w: usize) -> (usize, usize, Vec<f32>) {
     let h = tamano(w, z);
     // Una cara del cubo abarca un cuarto de vuelta.
     let cubo = Cubo::nuevo(m, c, ((w as f32 / (z.lon.1 - z.lon.0) * FRAC_PI_2) as usize).clamp(256, 1024));
@@ -276,7 +276,7 @@ pub struct Vista {
     apura: bool,
 }
 
-fn reduce(i: &Imagen, w: usize) -> Imagen {
+pub(crate) fn reduce(i: &Imagen, w: usize) -> Imagen {
     let h = (i.h * w / i.w).max(1);
     let mut rgb = vec![0u8; w * h * 3];
     rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, f)| {
@@ -376,7 +376,7 @@ fn al_suelo(c: Vec3, q: Vec3, suelo: f32) -> Option<f32> {
 
 /// Distancia al punto de vista de lo que ve una foto, en cada celda de la panorámica (infinito donde no llega). Se rompe en los saltos: entre lo
 /// de delante y lo de detrás no hay superficie.
-fn proyecta(v: &Vista, p: &Punto, suelo: Option<f32>, w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn proyecta(v: &Vista, p: &Punto, suelo: Option<f32>, w: usize, h: usize) -> Vec<f32> {
     let mut o = vec![f32::INFINITY; w * h];
     let paso = 2usize;
     let (nx, ny) = ((v.tw - 1) / paso + 1, (v.th - 1) / paso + 1);
@@ -425,7 +425,7 @@ fn proyecta(v: &Vista, p: &Punto, suelo: Option<f32>, w: usize, h: usize) -> Vec
 }
 
 impl Vista {
-    fn nueva(f: &Photo, img: &Imagen, tapa: &Mesh, mascara: Option<&Path>, a: &Ajustes) -> Self {
+    pub(crate) fn nueva(f: &Photo, img: &Imagen, tapa: &Mesh, mascara: Option<&Path>, a: &Ajustes) -> Self {
         let k = f.intrinsics.scaled(img.w as f32 / f.width.max(1) as f32, img.h as f32 / f.height.max(1) as f32);
         let a_camara = f.cam_to_world.inverse();
         let e = W_TAPA as f32 / img.w as f32;
@@ -885,7 +885,7 @@ fn enlaces(p: &[Vec3], prof: &[(usize, usize, &[f32])], paso: f32) -> Vec<Vec<us
     }).collect()
 }
 
-fn escribe_jpeg(ruta: &Path, rgb: &[u8], w: usize, h: usize, calidad: u8, esfera: bool) -> Result<(), String> {
+pub fn escribe_jpeg(ruta: &Path, rgb: &[u8], w: usize, h: usize, calidad: u8, esfera: bool) -> Result<(), String> {
     use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
     let mut b = Vec::new();
     let mut e = Encoder::new(&mut b, calidad);
