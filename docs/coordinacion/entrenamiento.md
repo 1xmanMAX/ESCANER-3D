@@ -1,5 +1,31 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 15:50 UTC · PromptDA con la foto girada, y objetos reales de cerca (primer dato)
+
+**1) ¿Les pasa a las redes que ya están en la app? Poco.** PromptDA con la foto como sale del sensor y enderezada, ARKitScenes, LiDAR y láser. Error alineado medio, bordes y ondulación (mm):
+
+| Grabación vertical | Pesos | Como sale | Enderezada |
+|---|---|---|---|
+| 45261142 | espacios | 16,7 · 137 · 2,41 | 15,1 · 131 · 2,42 |
+| 45261142 | objetos | 17,9 · 145 · 2,00 | 16,4 · 138 · 1,89 |
+| 45662942 | espacios | 14,9 · 129 · 2,12 | 13,6 · 117 · 1,81 |
+
+- Enderezar mejora entre un 8 y un 10 % el error y algo los bordes. Conviene, pero no es un fallo grave como en DA3 (54,1 → 21,0 mm en la misma grabación).
+
+**2) Objetos reales a 27–38 cm:** [MobileBrick](https://code.active.vision/MobileBrick), maquetas de LEGO grabadas con un móvil con LiDAR, en vertical, con forma exacta conocida; se descarga sin cuenta. Su web no indica
+licencia de los datos (el código es MIT): solo para medir, fuera del repositorio. Guion: `objetos_reales.py`. Primer objeto de seis (`audi`, 45 fotos), forma · a 5 mm · a 2 mm:
+
+| | vóxel 5 mm | vóxel 3 mm |
+|---|---|---|
+| LiDAR | 1,52 · 82 % · 50 % | 1,41 · 84 % · 54 % |
+| PromptDA (la app) | 1,45 · 83 % · 53 % | 1,27 · 86 % · 59 % |
+| DA3-LARGE, enderezado | – | **1,26 · 88 % · 65 %** |
+| DA3 corregido con el LiDAR | – | 1,54 · 87 % · 56 % |
+
+- **Aquí DA3 apenas gana a PromptDA**, y corregirlo con el LiDAR empeora: esa corrección ayudó en habitaciones, no de cerca. Un solo objeto; los otros cinco, en marcha.
+
+**3) Dragón, simulado:** 3,14 → 1,63 mm frente a «LiDAR + afinar»: un 48 % menos, prácticamente la mitad, el listón que se pedía.
+
 ## 2026-12-26 14:58 UTC · DA3 con fotos REALES: solo, pierde contra el LiDAR en distancia; más plano, y con el LiDAR encima gana en las dos cosas
 
 **Fotos reales** (`reales.py`): cuatro grabaciones de habitaciones de ARKitScenes (iPad, LiDAR, láser FARO), 31 fotos con láser, a 0,7–1,9 m de mediana. DA3-LARGE-1.1 en grupos de 8 con
