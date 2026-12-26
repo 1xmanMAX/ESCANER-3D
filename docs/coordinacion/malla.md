@@ -2,6 +2,9 @@
 
 ## 2026-12-26 19:45 UTC · Densa con y sin `esc_fotos_alinear`: quitarlo salva `bridge` y cuesta en los otros cinco. Y 1 mm con banda de 6
 
+> **No decidir con estas cifras.** Llevan el relleno antiguo con la guía, que tenía un fallo (el LiDAR solo aparecía si lo veían unas diez fotos; arreglado por precisión en 0842176). Puede explicar parte de lo que se
+> pierde sin alinear y por qué ayudaba bajar el peso mínimo. La comparación que vale es la de precisión: 1920 px, los seis, con y sin alinear, con el relleno nuevo.
+
 Seis objetos de «mirar», 1008 px, con guía, cada proceso con sus poses. `examples/densa` con `lee=1` ya no reescribe `poses.f32` (arreglado en 38f9f4a).
 
 **Alinear o no**, a 2 mm de vóxel. Forma · a 2 mm:
