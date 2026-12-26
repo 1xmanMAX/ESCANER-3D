@@ -25,6 +25,10 @@ extern "C" {
 int32_t esc_densa(const char *dataset, const EscMesh *guia, const float *caja, uint32_t lado, float voxel, EscTexturaProgreso progreso, void *usuario,
                   EscMesh **salida, char *error, size_t cabe);
 
+// 1 = `ahora` puede sustituir a `antes`; 0 = no: tiene paredes dobles, más ruido o le falta superficie. `medidas` (puede ser NULL) recibe 4 números: parte de la
+// superficie con capa doble y rugosidad (m) de antes, y las de ahora. Siempre está, también sin la función `densa`.
+uint8_t esc_mesh_vale(const EscMesh *antes, const EscMesh *ahora, float *medidas);
+
 #ifdef __cplusplus
 }
 #endif

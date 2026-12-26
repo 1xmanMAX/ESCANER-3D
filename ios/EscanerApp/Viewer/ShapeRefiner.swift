@@ -159,6 +159,12 @@ import simd
         let code = dataset.withCString { esc_densa($0, mesh.handle, box, side, voxel, step, user, &out, &error, error.count) }
         if code == 1 { return (nil, "") }
         guard code == 0, let out else { return (nil, "No se ha podido: \(String(cString: error))") }
-        return (ScanMesh(handle: out), "Medido comparando las fotos a \(side) píxeles, en \(Int(Date().timeIntervalSince(start))) s.")
+        // Nunca cambiar un escaneo por algo peor: en una habitación real salieron paredes dobles.
+        let made = ScanMesh(handle: out)
+        var seen = [Float](repeating: 0, count: 4)
+        let good = esc_mesh_vale(mesh.handle, made.handle, &seen) == 1
+        let measured = String(format: "(capas dobles %.0f → %.0f %%, rugosidad %.1f → %.1f mm)", seen[0] * 100, seen[2] * 100, seen[1] * 1000, seen[3] * 1000)
+        guard good else { return (nil, "Las fotos no casan bien con lo que midió el LiDAR: se queda la forma del LiDAR \(measured).") }
+        return (made, "Medido comparando las fotos a \(side) píxeles, en \(Int(Date().timeIntervalSince(start))) s \(measured).")
     }
 }
