@@ -5,6 +5,8 @@
 - **«Máxima calidad» (experimental): Depth Anything 3 en el iPhone.** Una red mira las fotos en grupos de 8 y rehace la forma entera; las medidas las pone el
   LiDAR. En el escritorio simulado, de 3,20 mm (LiDAR) a 1,44 con la red mediana y afinado, medido con los pasos de la app, y a 1,10 con la grande, medido
   por piezas. Ejecutada en un Mac: unos 0,5 GB de pico. Sin tiempos en un iPhone. La app pasa de 200 a unos 800 MB.
+- **Reconocer objetos con el iPhone en vertical:** la foto llegaba tumbada a la red. Ahora se le da derecha.
+- Fotogrametría propia: corrige ella misma la posición de las fotos. En el escritorio simulado, con los pasos de la app, 1,79 mm frente a 3,22 del LiDAR.
 
 ## 0.11.0 (sin publicar)
 
