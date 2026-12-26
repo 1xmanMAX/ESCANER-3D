@@ -1,0 +1,39 @@
+name: Depth Anything 3 en Core ML
+# Convierte y ejecuta la red en un Mac: error contra PyTorch, tiempo y memoria. Los pesos se descargan aquí y no se guardan en ningún sitio.
+on:
+  workflow_dispatch:
+    inputs:
+      rama: { description: "Rama con ml/da3", default: "claude/admiring-babbage-4kjctf" }
+permissions:
+  contents: read
+jobs:
+  ejecutar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: da3-base, pesos: DA3-BASE }
+          - { nombre: da3-large, pesos: DA3-LARGE-1.1 }
+    name: ${{ matrix.pesos }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.rama }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Código, pesos y dependencias
+        run: |
+          mkdir -p "$RUNNER_TEMP/da3" && cd "$RUNNER_TEMP/da3"
+          git clone -q --depth 1 https://github.com/ByteDance-Seed/Depth-Anything-3 codigo
+          pip install -q torch==2.7.0 torchvision==0.22.0 coremltools==9.0 "numpy<2.4" safetensors einops omegaconf addict scipy pillow huggingface_hub opencv-python-headless imageio psutil
+          for i in 1 2 3; do hf download "depth-anything/${{ matrix.pesos }}" --local-dir pesos --include "*.safetensors" "*.json" && break; sleep 60; done
+          ls -la pesos; sysctl hw.memsize hw.model machdep.cpu.brand_string
+      - name: Convertir
+        run: |
+          D="$RUNNER_TEMP/da3"
+          python ml/da3/convert_coreml.py --codigo $D/codigo/src --pesos $D/pesos --nombre ${{ matrix.nombre }} --vistas 8 --bits 8 --out $D/modelos
+      - name: Ejecutar en Core ML y comparar con PyTorch
+        run: |
+          D="$RUNNER_TEMP/da3"
+          python ml/da3/comprobar_coreml.py --codigo $D/codigo/src --pesos $D/pesos --nombre ${{ matrix.nombre }} --modelos $D/modelos --vistas 8 --sufijo _8b
