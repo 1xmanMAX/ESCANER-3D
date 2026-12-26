@@ -55,7 +55,7 @@ fn mide_la_mesa_la_caja_y_la_franja_lisa() {
     let Some(gpu) = gpu() else { return };
     let (fotos, verdad) = escena();
     let a = ajustes();
-    let (m, vec) = profundidades(&gpu, &fotos, None, &[], &a, &|_| true).unwrap();
+    let (m, vec) = profundidades(&gpu, &fotos, None, &[], &[], &a, &|_| true).unwrap();
     let z = contrasta(&fotos, &m, &vec, 3, &a);
     let (mut todo, mut lisa) = (vec![], vec![]);
     for p in 0..W * H {
@@ -118,17 +118,17 @@ fn el_coste_de_la_gpu_es_el_de_la_cpu() {
     let Some(gpu) = gpu() else { return };
     let (fotos, _) = escena();
     let a = Ajustes { menor: W, geometricas: 0, peso_liso: 0.0, ..ajustes() };
-    let (m, vec) = profundidades(&gpu, &fotos, None, &[], &a, &|_| true).unwrap();
+    let (m, vec) = profundidades(&gpu, &fotos, None, &[], &[], &a, &|_| true).unwrap();
     let cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
     let e = &escalas(&fotos, a.menor)[0];
     let rel: Vec<Relativa> = vec[2].iter().map(|j| relativa(&cams, e, 2, *j)).collect();
     let (mut peor, mut mal, mut n) = (vec![], 0, 0);
     for p in (0..W * H).step_by(131) {
         let (x, y) = ((p % W) as i32, (p / W) as i32);
-        if !(20..W as i32 - 20).contains(&x) || !(20..H as i32 - 20).contains(&y) || m[2].c[p] > 0.5 { continue }
+        if !(20..W as i32 - 20).contains(&x) || !(20..H as i32 - 20).contains(&y) || m[2].c(p) > 0.5 { continue }
         n += 1;
-        let c = coste_cpu(e, &rel, 2, x, y, m[2].z[p], m[2].n[p], a.mejores);
-        if (c - m[2].c[p]).abs() > 0.02 { mal += 1; peor.push((x, y, c, m[2].c[p])) }
+        let c = coste_cpu(e, &rel, 2, x, y, m[2].z(p), m[2].n(p), a.mejores);
+        if (c - m[2].c(p)).abs() > 0.02 { mal += 1; peor.push((x, y, c, m[2].c(p))) }
     }
     assert!(n > 200 && mal * 50 < n, "{mal} de {n} no coinciden: {peor:?}");
 }
