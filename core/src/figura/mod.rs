@@ -146,6 +146,15 @@ fn dentro(m: &Mesh, s: &[Silueta], o: &Opciones) -> Vec<f32> {
     }).collect()
 }
 
+/// La malla sin la figura, ni lo que la rodea a menos de `margen` metros.
+pub fn sin_figura(m: &Mesh, s: &[Silueta], margen: f32) -> Mesh {
+    if s.is_empty() || m.indices.is_empty() {
+        return m.clone();
+    }
+    let campo: Vec<f32> = suaviza(m, dentro(m, s, &Opciones { holgura: margen, ..Default::default() }), 3).into_iter().map(|d| -d).collect();
+    corta(m, &campo)
+}
+
 /// Corta la malla donde `campo` (por vértice) cruza cero y se queda con lo positivo.
 pub fn corta(m: &Mesh, campo: &[f32]) -> Mesh {
     let mut out = Mesh::default();

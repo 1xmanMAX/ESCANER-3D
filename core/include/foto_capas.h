@@ -15,7 +15,7 @@ extern "C" {
 typedef struct {
     int32_t central;  // número de foto (orden de images.txt) que manda; -1 = la más centrada de las que tienen máscara
     uint32_t lado;    // píxeles del lado mayor de la foto central en las capas; 0 = 2048 (nunca más que la foto)
-    float margen;     // lo que se añade alrededor de la foto con las demás, en partes de su lado; negativo = 0,12
+    float margen;     // lo que se añade alrededor de la foto con las demás, en partes de su lado; negativo = 0,15
 } EscCapasAjustes;
 
 // Crea en `salida`: capas.json, capas.bin (relieves) y una imagen por capa (fondo.jpg, figura.png…). Bloqueante, fuera del hilo principal; `progreso` llega
@@ -35,7 +35,7 @@ typedef struct {
     float ojo[3], derecha[3], arriba[3], delante[3]; // la cámara de la foto central, en metros, en los ejes del escaneo
     float sujeto[3];          // punto alrededor del que girar
     float campo[2];           // campo de la foto central (ancho y alto, radianes). Desde `ojo` y con este campo se ve la foto tal cual
-    float giro;               // hasta dónde conviene girar a cada lado (radianes)
+    float giro;               // hasta dónde girar en cada sentido sin que se acabe el fondo (radianes, de 3 a 12 grados)
     float visto;              // parte de lo destapado que sale de otras fotos (0 a 1); lo demás está rellenado
     uint32_t capas;
 } EscCapasInfo;

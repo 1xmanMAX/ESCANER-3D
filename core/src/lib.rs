@@ -25,6 +25,7 @@ pub mod densa;
 pub mod depth_prep;
 pub mod elementos;
 pub mod figura;
+pub mod foto_capas;
 pub mod fit_model;
 pub mod geodesy;
 pub mod georef;
