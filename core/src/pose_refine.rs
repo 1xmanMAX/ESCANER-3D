@@ -139,7 +139,7 @@ fn distance(near: &mut NearBlock, p: Vec3, voxel: f32, truncation: f32) -> Optio
 /// Un punto que con el ruido cae detrás de la superficie puede no tener ahí distancia guardada o
 /// estar más cerca de la otra cara de una pared fina. Descartarlo dejaría solo los que caen delante, y todos empujarían la pose
 /// hacia el mismo lado: se busca desde más cerca de la cámara y se descuenta lo andado.
-fn facing_surface(near: &mut NearBlock, q: Vec3, view: Vec3, voxel: f32, truncation: f32) -> Option<(f32, Vec3)> {
+pub(crate) fn facing_surface(near: &mut NearBlock, q: Vec3, view: Vec3, voxel: f32, truncation: f32) -> Option<(f32, Vec3)> {
     let steps = (truncation / voxel) as i32;
     (0..=steps).find_map(|k| {
         let back = k as f32 * voxel;

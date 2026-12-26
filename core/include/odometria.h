@@ -23,10 +23,11 @@ typedef struct {
     const uint8_t *gris;    // NULL = en este fotograma no hay
     uint32_t ancho, alto, paso;   // paso = bytes por fila
     EscIntrinsics k;        // en píxeles de ESTA imagen (los de AVCameraCalibrationData o los del búfer, escalados)
+    double tiempo;          // el SUYO: las dos cámaras no disparan a la vez, y girando 10 ms son varios píxeles. 0 = el del fotograma
 } EscOdoImagen;
 
 typedef struct {
-    double tiempo;          // mismo reloj que el IMU: presentationTimeStamp en el reloj del sistema. Mejor el centro de la exposición
+    double tiempo;          // el de la profundidad (o el de la principal si no hay). Mismo reloj que el IMU: presentationTimeStamp en el reloj del sistema
     const float *profundidad;     // metros a lo largo del eje de la principal, Float32, alineada con ella; 0 o NaN = sin medida. NULL = sin LiDAR en este
     uint32_t prof_ancho, prof_alto, prof_paso;   // paso = bytes por fila
     const uint8_t *confianza;     // 0–2, `prof_ancho` bytes por fila. NULL si no hay (AVFoundation no la da)
@@ -65,6 +66,8 @@ int32_t esc_odo_fotograma(EscOdometria *o, const EscOdoFotograma *f, EscOdoPose 
 int32_t esc_odo_poses(const EscOdometria *o, EscOdoPose *sale, uint32_t cabe);
 // Al terminar la captura: último ajuste con todo a la vez. Bloqueante, unos segundos: fuera del hilo principal. Después, esc_odo_poses. 0, o -1.
 int32_t esc_odo_terminar(EscOdometria *o);
+// Para depurar: desde ahora guarda en `ruta` todo lo que entra (unos 150 MB por minuto), y se puede repetir en el ordenador. 0, o -1.
+int32_t esc_odo_grabar(EscOdometria *o, const char *ruta);
 
 #ifdef __cplusplus
 }
