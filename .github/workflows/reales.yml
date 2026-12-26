@@ -10,6 +10,7 @@ on:
       extra: { description: "Otras opciones del guion, p. ej. --deriva 3", default: "" }
       da3: { description: "1 = antes, los motores con Depth Anything 3 (D, y la guía de E)", default: "" }
       maquina: { description: "macos-15 (GPU) o ubuntu-24.04 (sin GPU: más lento por foto, pero muchas a la vez; mejor con da3=1)", default: "macos-15" }
+      guion: { description: "En vez de medir MobileBrick: guion de pruebas/escaneo_virtual que recibe una carpeta, con OBJETO, NUCLEO y EJEMPLOS en el entorno", default: "" }
 permissions:
   contents: read
 jobs:
@@ -44,13 +45,20 @@ jobs:
           (cd core && cargo rustc --release --lib --crate-type cdylib && cargo build --release --features densa --example densa --example acabado)
           pip install -q numpy scipy pillow trimesh
           echo "NUCLEO=$(ls core/target/release/libescaner_core.{dylib,so} 2>/dev/null | head -1)" >> "$GITHUB_ENV"; pwd
+      - name: Guion propio
+        if: inputs.guion != ''
+        env: { OBJETO: "${{ matrix.objeto }}", GUION: "${{ inputs.guion }}", EJEMPLOS: core/target/release/examples }
+        run: |
+          case "$GUION" in *[!a-z0-9_.]*) echo "nombre no válido"; exit 1;; esac
+          bash "pruebas/escaneo_virtual/$GUION" "$RUNNER_TEMP/propio"
       - name: Medir
+        if: inputs.guion == ''
         env: { OBJETO: "${{ matrix.objeto }}", VARIANTES: "${{ inputs.variantes }}", EXTRA: "${{ inputs.extra }}" }
         run: |
           python pruebas/escaneo_virtual/densa_reales.py "$RUNNER_TEMP/mb" --objetos "$OBJETO" --nucleo "$NUCLEO" \
             --densa core/target/release/examples/densa --variantes "$VARIANTES" $EXTRA
       - name: Depth Anything 3 en grupos de 8 (motor D y guías del E)
-        if: inputs.da3 != ''
+        if: inputs.da3 != '' && inputs.guion == ''
         timeout-minutes: 120
         env: { OBJETO: "${{ matrix.objeto }}" }
         run: |
@@ -61,7 +69,7 @@ jobs:
           PY=python CODIGO="$T/da3/src" PESOS="$T/pesos" NUCLEO="$NUCLEO" EJEMPLOS=core/target/release/examples SALIDA="$T/res" \
             ORIGINALES="$T/mb/original/test" pruebas/escaneo_virtual/motor_d.sh "$T/mb/mb_${OBJETO}_deriva"
       - name: Medir con la red
-        if: inputs.da3 != ''
+        if: inputs.da3 != '' && inputs.guion == ''
         env: { OBJETO: "${{ matrix.objeto }}", VARIANTES: "${{ inputs.variantes_red }}", EXTRA: "${{ inputs.extra }}" }
         run: |
           python pruebas/escaneo_virtual/densa_reales.py "$RUNNER_TEMP/mb" --objetos "$OBJETO" --nucleo "$NUCLEO" \
