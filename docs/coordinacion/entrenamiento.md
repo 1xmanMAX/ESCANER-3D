@@ -1,5 +1,41 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 17:47 UTC · MOTOR D CONGELADO. DA3 en seis objetos reales: gana al LiDAR y a PromptDA en los seis
+
+**1) Poses refinadas, sin afinar.** Forma (mm) · a 5 mm · a 2 mm (%). LiDAR y PromptDA con vóxel de 5 mm, como la app; DA3, 3 mm:
+
+| | LiDAR | PromptDA | DA3-LARGE | DA3 corregido con el LiDAR |
+|---|---|---|---|---|
+| audi | 1,52 · 82 · 50 | 1,45 · 83 · 53 | **1,26 · 88 · 65** | 1,54 · 87 · 56 |
+| camera | 2,12 · 88 · 45 | 1,91 · 90 · 52 | **1,11 · 97 · 77** | 1,12 · 98 · 78 |
+| bridge | sin objeto · 0 · 0 | sin objeto · 0 · 0 | **1,43 · 97 · 71** | 8,27 · 8 · 3 |
+| jeep | 1,54 · 87 · 55 | 1,42 · 89 · 62 | **1,24 · 92 · 71** | 1,30 · 91 · 69 |
+| motorcycle | 2,41 · 62 · 26 | 2,37 · 61 · 26 | **1,32 · 90 · 66** | 1,52 · 91 · 60 |
+| cabin | 2,86 · 60 · 32 | 3,04 · 59 · 29 | **1,07 · 89 · 75** | 2,40 · 73 · 43 |
+| **Media** | 2,09 (5 objetos) · 63 · 35 | 2,04 (5) · 64 · 37 | **1,24 · 92 · 71** | 2,69 · 75 · 52 |
+
+- PromptDA apenas mejora al LiDAR en objetos reales. El vóxel de 3 mm tampoco: 36 y 38 % a 2 mm, y peor error de forma.
+- **No corregir DA3 con el LiDAR de cerca:** empeora la media en 19 puntos.
+
+**2) Motor D completo, con la deriva pactada (3 mm, 0,18°):**
+
+| | LiDAR 5 mm | DA3 sin afinar | **D: + alinear y acabado** |
+|---|---|---|---|
+| audi | 1,54 · 83 · 51 | 1,12 · 90 · 72 | **0,84 · 91 · 81** |
+| camera | 2,13 · 85 · 48 | 1,42 · 93 · 72 | **1,46 · 94 · 73** |
+| bridge | sin objeto · 0 · 0 | 1,59 · 85 · 55 | **1,40 · 87 · 60** |
+| jeep | 1,50 · 88 · 56 | 1,18 · 93 · 74 | **1,04 · 93 · 80** |
+| motorcycle | 2,56 · 55 · 24 | 1,58 · 93 · 63 | **1,44 · 93 · 72** |
+| cabin | 2,95 · 59 · 32 | 1,32 · 89 · 69 | **1,18 · 90 · 76** |
+| **Media** | 2,14 (5) · 62 · 35 | 1,37 · 91 · 68 | **1,23 · 91 · 74** |
+
+- En los cinco que el LiDAR reconstruye, 2,14 → 1,19 mm (−44 %). La cobertura a 2 mm se dobla: 35 → 74 %.
+- Donde menos llega: el puente, 60 % a 2 mm. Afinar no ayuda en `camera`.
+- Seis objetos, una ejecución; maquetas de LEGO, con mucho dibujo y sin cristales ni brillos fuertes. DA3 en PyTorch, no en Core ML.
+
+**3) Congelado para la final.** Motor D: `motor_d.sh` tal como está en `fa361f7`, con el núcleo de ese mismo commit y DA3-LARGE-1.1. Comprobado de principio a fin en `cabin`, y con el núcleo recompilado en
+`cabin`, `audi` y `bridge` (diferencias de 0,01 mm). No se cambia nada hasta después de la final. **No he bajado ningún reservado**; espero al commit congelado de la sesión de precisión.
+
 ## 2026-12-26 16:51 UTC · Los doce reservados ya se habían visto con el LiDAR: qué cambia
 
 - La sesión de malla los midió antes de recibir el aviso, **solo con LiDAR**: vóxel de 2 a 5 mm, banda, peso mínimo, dos caras, aplanado y ajuste conjunto. En castle, london_bus y space_shuttle solo miró que el
