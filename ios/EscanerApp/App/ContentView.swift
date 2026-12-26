@@ -5,114 +5,53 @@ import RoomPlan
 import SwiftUI
 
 struct ContentView: View {
-    @State private var settings = ScanSettings.shared
-    /// Modos que este dispositivo no admite. Se consulta después de dibujar: cargar RoomPlan y Object Capture cuesta.
-    @State private var unavailable: Set<ScanMode> = []
+    enum Tab { case library, scan, settings }
+    @State var tab = Tab.scan
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(ScanMode.allCases) { mode in
-                        NavigationLink(value: mode) {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(mode.title).font(.headline)
-                                    Text(mode.subtitle).font(.caption).foregroundStyle(.secondary)
-                                }
-                            } icon: {
-                                Image(systemName: mode.symbol)
-                            }
-                        }
-                        .disabled(unavailable.contains(mode))
-                    }
-                } footer: {
-                    if !ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
-                        Text("Este dispositivo no tiene LiDAR: solo están disponibles los modos de fotos e IA.")
-                    }
-                }
-                Section {
-                    NavigationLink {
-                        Lazy { ProjectListView() }
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Proyectos por secciones y jornadas").font(.headline)
-                                Text("Habitaciones, plantas, edificios: secciones alineadas por ICP, varias jornadas en el mismo sistema de coordenadas y puntos de control.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        } icon: { Image(systemName: "building.2") }
-                    }
-                    .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
-                }
-                Section {
-                    Picker("Qué vas a escanear", selection: $settings.objectMode) {
-                        Text("Objeto").tag(true)
-                        Text("Espacio").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    Picker("Resolución de vóxel", selection: $settings.quality) {
-                        ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
-                    }
-                    Toggle("Profundidad IA (PromptDA)", isOn: $settings.aiDepth)
-                    if settings.aiCrashed {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("La app se cerró usando la IA y la he apagado. El LiDAR funciona sin ella.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                            Button("Probar otra vez, en el \(settings.aiUnits.next.label)") {
-                                settings.aiUnits = settings.aiUnits.next
-                                settings.aiCrashed = false
-                                settings.aiDepth = true
-                            }
-                        }
-                        .font(.callout)
-                    }
-                    if !Diagnostics.reports.isEmpty {
-                        ShareLink(items: Diagnostics.reports) { Label("Enviar informe de la IA", systemImage: "paperplane") }
-                    }
-                    if settings.aiDepth {
-                        Picker("Modelo de profundidad", selection: $settings.aiModel) {
-                            ForEach(AIDepthModel.allCases) { Text($0.label).tag($0) }
-                        }
-                    }
-                    Toggle("Modelos ligeros y planos rectos", isOn: $settings.lightModels)
-                } header: { Text("Calidad") } footer: {
-                    Text("PromptDA combina la foto con el LiDAR y da profundidad métrica a 1008×756 (el LiDAR solo da 256×192): bordes y detalles finos mucho más precisos, a menor frecuencia de fusión. «Modelos ligeros» deja planas las superficies planas y reduce mucho el peso de lo que se comparte; pierde relieves de pocos milímetros sobre un plano. El escaneo original se conserva.")
-                }
-                Section {
-                    Toggle("Corregir la posición mientras escaneo", isOn: $settings.refinePoses)
-                    Toggle("Grabar datos para mejorar la app", isOn: $settings.recordData)
-                    Toggle("Guardar LiDAR para entrenar", isOn: $settings.saveTrainingData)
-                } footer: {
-                    Text("«Grabar datos» guarda con cada escaneo lo que mide el sensor y fotos reducidas (hasta 120 MB, en archivos de 24 MB). Al terminar aparece «Enviar datos del escaneo»: solo salen del iPhone si los compartes, y en las fotos se ve tu casa. «Guardar LiDAR» añade el LiDAR original de cada foto al escaneo (unos 0,25 MB por foto). Sirve para entrenar EscDepth, nuestro modelo propio. Nada sale del iPhone.")
-                }
-                Section {
-                    NavigationLink("Comprobar el LiDAR con una cinta métrica") { Lazy { LiDARCheckView() } }
-                        .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
-                    NavigationLink("Prueba de velocidad") { Lazy { SpeedTestView() } }
-                    NavigationLink("Ajustes de IA") { Lazy { AISettingsView() } }
-                    NavigationLink("Acerca de y licencias") { Lazy { LicensesView() } }
-                    NavigationLink("Escaneos guardados") { Lazy { ScanLibraryView() } }
-                }
-            }
-            .navigationTitle("Escáner 3D")
-            .task {
-                try? await Task.sleep(for: .milliseconds(300))
-                for mode in ScanMode.allCases where !mode.isAvailable { unavailable.insert(mode); await Task.yield() }
-                // Adelantar la carga del modelo mientras se elige modo.
-                if settings.aiDepth, !unavailable.contains(.lidar) { _ = DepthEnhancer.shared(voxelSize: settings.scanVoxel) }
-            }
-            .navigationDestination(for: ScanMode.self) { mode in
-                switch mode {
-                case .quick: QuickScanView()
-                case .lidar: LiDARScanView(recordKeyframes: false)
-                case .hybrid: LiDARScanView(recordKeyframes: true)
-                case .guided: ObjectCaptureFlowView()
-                case .room: RoomScanView()
-                case .photo: PhotoScanView()
-                case .ai: AIGenerateView()
-                }
-            }
+        TabView(selection: $tab) {
+            NavigationStack { LibraryView { tab = .scan } }.tabItem { Label("Biblioteca", systemImage: "square.grid.2x2") }.tag(Tab.library)
+            NavigationStack { MethodsView() }.tabItem { Label("Escanear", systemImage: "viewfinder") }.tag(Tab.scan)
+            NavigationStack { SettingsView() }.tabItem { Label("Ajustes", systemImage: "gearshape") }.tag(Tab.settings)
         }
+    }
+}
+
+struct SettingsView: View {
+    @State private var settings = ScanSettings.shared
+    @State private var reports: URL?
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Detalle", selection: $settings.quality) {
+                    ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle("Modelos ligeros y planos rectos", isOn: $settings.lightModels)
+                Toggle("Corregir la posición mientras escaneo", isOn: $settings.refinePoses)
+            } header: { Text("Calidad") } footer: {
+                Text("Al escanear un objeto, el detalle nunca es peor de 5 mm. «Modelos ligeros» reduce mucho el peso de lo que se comparte y, en espacios, deja planas las paredes; el escaneo original se conserva.")
+            }
+            Section {
+                Toggle("Grabar datos para mejorar la app", isOn: $settings.recordData)
+                Toggle("Guardar LiDAR para entrenar", isOn: $settings.saveTrainingData)
+                if let reports { ShareLink(item: reports) { Label("Enviar los informes de todos los escaneos", systemImage: "paperplane") } }
+            } header: { Text("Mejorar la app") } footer: {
+                Text("Cada escaneo guarda un informe con lo que ha ido mal, sin fotos. «Grabar datos» añade lo que mide el sensor y fotos reducidas (hasta 120 MB), donde se ve lo que escaneas. «Guardar LiDAR» suma unos 0,25 MB por foto. Nada sale del iPhone si no lo compartes.")
+            }
+            Section("Precisión") {
+                NavigationLink("Comprobar el LiDAR con una cinta métrica") { Lazy { LiDARCheckView() } }
+                    .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
+                NavigationLink("Prueba de velocidad") { Lazy { SpeedTestView() } }
+            }
+            Section("IA") {
+                AIDepthOptions()
+                NavigationLink("Claves y servidor de IA") { Lazy { AISettingsView() } }
+            }
+            Section { NavigationLink("Acerca de y licencias") { Lazy { LicensesView() } } }
+        }
+        .navigationTitle("Ajustes")
+        .task { reports = await Task.detached { ScanReport.bundle() }.value }
     }
 }
 
@@ -223,6 +162,10 @@ final class ScanSettings {
     var aiModel: AIDepthModel {
         didSet { UserDefaults.standard.set(aiModel.rawValue, forKey: "aiModel") }
     }
+    /// Ofrecer «Volver a medir con IA y fotos» al terminar (experimental).
+    var improveWithAI: Bool {
+        didSet { UserDefaults.standard.set(improveWithAI, forKey: "improveWithAI") }
+    }
     /// La última vez, la app se cerró con la IA en marcha.
     var aiCrashed: Bool {
         didSet { UserDefaults.standard.set(aiCrashed, forKey: "aiCrashed") }
@@ -257,6 +200,7 @@ final class ScanSettings {
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all
         aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic
         aiCrashed = UserDefaults.standard.bool(forKey: "aiCrashed")
+        improveWithAI = UserDefaults.standard.object(forKey: "improveWithAI") as? Bool ?? true
         // Apagada hasta comprobarla en un iPhone: en la primera prueba la app se cerraba al activarla.
         aiDepth = UserDefaults.standard.object(forKey: "aiDepth") as? Bool ?? false
         quality = ScanQuality(rawValue: UserDefaults.standard.string(forKey: "quality") ?? "") ?? .standard

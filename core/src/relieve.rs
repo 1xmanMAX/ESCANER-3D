@@ -46,7 +46,7 @@ pub struct Parametros {
 
 impl Default for Parametros {
     fn default() -> Self {
-        Self { voxel: 0.003, lado: 504, vueltas: 3, vecinas: 6, mejores: 3, delante: 0.04, detras: 0.03, guia: 0.04, coste_max: 0.45, acuerdo: 3, margen: 0.004, acuerdo_guia: 2, margen_guia: 0.006, max: 1.5, peso_guia: 0.3, peso_suelta: 0.03, peso_min: 0.3 }
+        Self { voxel: 0.003, lado: 504, vueltas: 3, vecinas: 6, mejores: 3, delante: 0.04, detras: 0.03, guia: 0.04, coste_max: 0.45, acuerdo: 3, margen: 0.004, acuerdo_guia: 2, margen_guia: 0.006, max: 1.5, peso_guia: 0.3, peso_suelta: 0.06, peso_min: 0.3 }
     }
 }
 
@@ -433,6 +433,11 @@ pub struct Medida {
     pub conf: Vec<u8>,
 }
 
+/// Las fotos a la escala de la búsqueda, con la malla vista desde cada una.
+pub fn vistas(malla: &Mesh, fotos: &[Vista], par: &Parametros) -> Vec<Nivel> {
+    fotos.par_iter().map(|f| Nivel::nuevo(f, malla, par.lado)).collect()
+}
+
 /// Profundidad ya calculada de una foto (la de la IA), con su mismo encuadre. 0 = nada.
 pub struct Guia {
     pub w: usize,
@@ -483,7 +488,7 @@ pub struct Mesa {
 
 impl Mesa {
     pub fn nueva(malla: &Mesh, fotos: &[Vista], guias: &[Option<Guia>], par: &Parametros) -> Self {
-        let v: Vec<Nivel> = fotos.par_iter().map(|f| Nivel::nuevo(f, malla, par.lado)).collect();
+        let v = vistas(malla, fotos, par);
         let rel = (0..v.len()).into_par_iter().map(|i| elige(&v, i, par.vecinas, par.max)).collect();
         let guia = v.par_iter().enumerate().map(|(i, v)| guia_de(v, guias.get(i).and_then(|g| g.as_ref()))).collect();
         Self { v, guia, rel, ia: guias.iter().any(Option::is_some) }
@@ -583,4 +588,108 @@ fn pinta(m: &mut Mesh, de: &Mesh) {
         }
         mejor.1
     }).collect();
+}
+
+// ───────────────────────────── API C (core/include/relieve.h) ─────────────────────────────
+
+/// Fotos como mucho: son unos 10 MB cada una.
+const MAX_FOTOS: usize = 60;
+/// Entrada y salida de la red.
+const RED: (usize, usize, usize, usize) = (256, 192, 1008, 756);
+
+pub type EscRelieveRed = Option<unsafe extern "C" fn(*const std::ffi::c_char, *const f32, *mut f32, *mut std::ffi::c_void) -> u8>;
+
+#[repr(C)]
+pub struct EscRelieveInforme {
+    pub fotos: u32,
+    pub con_red: u32,
+    pub medidos: f32,
+}
+
+/// Lo que ve la foto en la malla, como si fuera el LiDAR del momento; la red lo completa y se vuelve a su escala.
+fn con_red(v: &Nivel, red: &mut dyn FnMut(&[f32], &mut [f32]) -> bool) -> Option<Guia> {
+    use crate::depth_prep::*;
+    let (w, h, nw, nh) = RED;
+    let g = v.guia().2;
+    let malla: Vec<f32> = (0..w * h).map(|i| {
+        let z = g[(i / w * v.h / h) * v.w + i % w * v.w / w];
+        if z.is_finite() { z } else { 0.0 }
+    }).collect();
+    let mut lleno = malla.clone();
+    let (lo, hi) = fill_and_range(&mut lleno, w, h, None, 0)?;
+    let mut entra = vec![0f32; w * h];
+    normalize(&lleno, lo, hi, &mut entra);
+    let mut sale = vec![0f32; nw * nh];
+    if !red(&entra, &mut sale) {
+        return None;
+    }
+    sale.iter_mut().for_each(|z| *z = *z * (hi - lo) + lo);
+    reject_unsupported(&mut sale, nw, nh, &malla, None, 0, w, h, 1);
+    align_to_lidar(&mut sale, nw, nh, &malla, None, w, h, 0.0);
+    Some(Guia { w: nw / 2, h: nh / 2, z: (0..nw * nh / 4).map(|i| sale[(i / (nw / 2) * 2) * nw + i % (nw / 2) * 2]).collect() })
+}
+
+/// # Safety
+/// Punteros como dice `relieve.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_relieve(
+    dataset: *const std::ffi::c_char,
+    malla: *const crate::ffi::EscMesh,
+    voxel: f32,
+    red: EscRelieveRed,
+    progreso: crate::textura_ffi::EscTexturaProgreso,
+    usuario: *mut std::ffi::c_void,
+    salida: *mut *mut crate::ffi::EscMesh,
+    informe: *mut EscRelieveInforme,
+) -> i32 {
+    if dataset.is_null() || salida.is_null() {
+        return -1;
+    }
+    unsafe { *salida = std::ptr::null_mut() };
+    let Ok(dir) = unsafe { std::ffi::CStr::from_ptr(dataset) }.to_str() else { return -1 };
+    let dir = std::path::Path::new(dir);
+    let Some(m) = (unsafe { crate::planos::leer(malla) }) else { return -1 };
+    let u = usuario as usize;
+    let sigue = move |a: f32| progreso.is_none_or(|f| unsafe { f(a, u as *mut std::ffi::c_void) } != 0);
+    let (Ok(mut fotos), Ok(quienes)) = (crate::acabado::lee_vistas(dir), crate::colmap::read_photos(dir)) else { return -1 };
+    let mut nombres: Vec<String> = quienes.into_iter().map(|p| p.name).collect();
+    if fotos.len() > MAX_FOTOS {
+        // Repartidas a lo largo del recorrido.
+        let n = fotos.len();
+        let deja: Vec<bool> = (0..n).map(|i| i * MAX_FOTOS / n != (i + 1) * MAX_FOTOS / n).collect();
+        let (mut a, mut b) = (deja.iter(), deja.iter());
+        fotos.retain(|_| *a.next().unwrap());
+        nombres.retain(|_| *b.next().unwrap());
+    }
+    if fotos.len() < 4 {
+        return -1;
+    }
+    let mut par = Parametros { voxel: if voxel > 0.0 { voxel } else { 0.003 }, ..Default::default() };
+    let mut guias = vec![];
+    if let Some(f) = red {
+        let v = vistas(&m, &fotos, &par);
+        for (i, v) in v.iter().enumerate() {
+            let Ok(ruta) = std::ffi::CString::new(dir.join("images").join(&nombres[i]).to_string_lossy().as_bytes()) else { return -1 };
+            guias.push(con_red(v, &mut |e, s| unsafe { f(ruta.as_ptr(), e.as_ptr(), s.as_mut_ptr(), u as *mut std::ffi::c_void) } != 0));
+            if !sigue(0.4 * (i + 1) as f32 / fotos.len() as f32) {
+                return 1;
+            }
+        }
+    }
+    let con = guias.iter().flatten().count();
+    if con * 2 < fotos.len() {
+        // Sin una guía mejor que la malla hay que buscar más.
+        guias.clear();
+        (par.vueltas, par.delante) = (5, 0.10);
+    }
+    let desde = if red.is_some() { 0.4 } else { 0.0 };
+    let Some((r, i)) = funde(&m, &fotos, &guias, &par, &|a| sigue(desde + (1.0 - desde) * a)) else { return 1 };
+    if r.indices.is_empty() {
+        return -1;
+    }
+    if let Some(o) = unsafe { informe.as_mut() } {
+        *o = EscRelieveInforme { fotos: fotos.len() as u32, con_red: con as u32, medidos: i.medidos };
+    }
+    unsafe { *salida = crate::planos::entregar(&r) };
+    0
 }

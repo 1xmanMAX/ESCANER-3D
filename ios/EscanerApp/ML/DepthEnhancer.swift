@@ -167,6 +167,26 @@ final class DepthEnhancer {
         }
     }
 
+    /// La red sobre una foto ya guardada, con la entrada y la salida normalizadas (relieve.h). Bloqueante, sin la cámara en marcha.
+    func complete(photo url: URL, prompt input: UnsafePointer<Float>, into out: UnsafeMutablePointer<Float>) -> Bool {
+        guard kind != .escDepth else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        Diagnostics.aiRunning(true)
+        count += 1
+        if count <= 5 || count % 20 == 0 { Diagnostics.note("foto guardada \(count)") }
+        defer { Diagnostics.aiRunning(false) }
+        return autoreleasepool {
+            guard let image = CIImage(contentsOf: url), let rgb = scaled(image) else { return false }
+            memcpy(prompt.dataPointer, input, 256 * 192 * MemoryLayout<Float>.size)
+            guard let features = try? MLDictionaryFeatureProvider(dictionary: [
+                "image": MLFeatureValue(pixelBuffer: rgb), "prompt": MLFeatureValue(multiArray: prompt),
+            ]), let result = try? model.prediction(from: features), let d = plane(result, "depth") else { return false }
+            d.withUnsafeBufferPointer { out.update(from: $0.baseAddress!, count: width * height) }
+            return true
+        }
+    }
+
     /// Segundos de una inferencia con entradas vacías, ya en caliente (prueba de velocidad). Bloqueante.
     func benchmark(runs: Int = 5) -> Double? {
         lock.lock()
@@ -189,12 +209,13 @@ final class DepthEnhancer {
     }
 
     /// Foto a 1008x756 BGRA, con la misma orientación del sensor que la profundidad.
-    private func photo(_ frame: ARFrame) -> CVPixelBuffer? {
+    private func photo(_ frame: ARFrame) -> CVPixelBuffer? { scaled(CIImage(cvPixelBuffer: frame.capturedImage)) }
+
+    private func scaled(_ src: CIImage) -> CVPixelBuffer? {
         guard let pool else { return nil }
         var out: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
         guard let rgb = out else { return nil }
-        let src = CIImage(cvPixelBuffer: frame.capturedImage)
         let sx = CGFloat(width) / src.extent.width, sy = CGFloat(height) / src.extent.height
         ci.render(src.transformed(by: CGAffineTransform(scaleX: sx, y: sy)), to: rgb)
         return rgb
