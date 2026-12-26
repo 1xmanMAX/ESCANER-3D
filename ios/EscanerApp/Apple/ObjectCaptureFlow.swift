@@ -17,9 +17,12 @@ struct ObjectCaptureFlowView: View {
     @State private var session: ObjectCaptureSession?
     @State private var folder = ScanStorage.root // la de esta captura se crea en start()
     @State private var reconstructing = false
+    @State private var ours: ScanResult?
     @State private var progress = 0.0
     @State private var result: URL?
     @State private var errorText: String?
+    /// El mismo modelo como escaneo nuestro: medir, recortar, exportar…
+    @State private var opened: ScanResult?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -35,12 +38,14 @@ struct ObjectCaptureFlowView: View {
                 TexturedViewer(url: result).ignoresSafeArea(edges: .bottom)
                 VStack(spacing: 16) {
                     Label("Modelo listo", systemImage: "checkmark.circle.fill").font(.title2)
+                    if let ours { Button("Medir, recortar o exportar") { opened = ours }.buttonStyle(.borderedProminent) }
                     ShareLink("Compartir USDZ (AR Quick Look)", item: result)
                 }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14)).padding()
             }
             if let errorText { Text(errorText).foregroundStyle(.red).padding().background(.thinMaterial) }
         }
-        .navigationTitle("Captura guiada (Apple)")
+        .navigationTitle("Escanear un objeto")
+        .navigationDestination(item: $opened) { MeshResultView(result: $0) }
         .navigationBarTitleDisplayMode(.inline)
         .task { start() }
         .onDisappear { session?.cancel() }
@@ -109,11 +114,15 @@ struct ObjectCaptureFlowView: View {
         reconstructing = true
         defer { reconstructing = false }
         do {
-            result = try await PhotogrammetryReconstructor.run(
+            let made = try await PhotogrammetryReconstructor.run(
                 images: folder.appending(path: "images"), output: folder, ordered: true, object: true,
                 checkpoint: folder.appending(path: "checkpoint")) { p in
                 Task { @MainActor in progress = p }
-            }.model
+            }
+            result = made.model
+            // Con LiDAR, el modelo de Apple ya sale a tamaño real.
+            let folder = folder
+            if let mesh = await Task.detached(priority: .userInitiated, operation: { try? PhotogrammetryReconstructor.adopt(made, folder: folder, arkit: false).0 }).value { ours = ScanResult(mesh: mesh, folder: folder) }
         } catch {
             errorText = error.localizedDescription
         }

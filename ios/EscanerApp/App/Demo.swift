@@ -200,6 +200,7 @@ struct DemoView: View {
             case "capturar_recorrido": TourCaptureView()
             case "capturar_foto3d": Photo3DCaptureView()
             case "dos_camaras": DualTestView()
+            case "objeto_como": ObjectScanChooser()
             case "lidar": LiDARScanView(recordKeyframes: false, object: true)
             case "hibrido": LiDARScanView(recordKeyframes: true, object: true)
             case "velocidad": SpeedTestView()
