@@ -7,7 +7,7 @@ struct LicensesView: View {
         return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
     }()
     private let items = [
-        ("PromptDA (Depth Anything)", "Apache-2.0"), ("MobileSAM", "Apache-2.0"), ("Brush", "Apache-2.0"), ("Burn, wgpu, glam, rayon", "MIT / Apache-2.0"),
+        ("PromptDA (Depth Anything)", "Apache-2.0"), ("MobileSAM", "Apache-2.0"), ("RF-DETR (Roboflow)", "Apache-2.0"), ("Brush", "Apache-2.0"), ("Burn, wgpu, glam, rayon", "MIT / Apache-2.0"),
         ("kornia-apriltag", "Apache-2.0"), ("zune-jpeg", "MIT / Apache-2.0 / Zlib"), ("jpeg-encoder", "MIT / Apache-2.0 e IJG"),
     ]
     var body: some View {

@@ -4,12 +4,13 @@ import SwiftUI
 /// Mejoras que salen de artículos científicos o ideas nuestras y aún no están comprobadas en un iPhone. Al comprobarse pasan a ser
 /// parte de los métodos normales.
 enum Experiment: String, CaseIterable, Identifiable {
-    case improve, liveAI, splatGuide
+    case improve, elements, liveAI, splatGuide
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .improve: "Volver a medir con IA y fotos"
+        case .elements: "Reconocer objetos y corregirlos"
         case .liveAI: "Profundidad IA en directo"
         case .splatGuide: "Escena guiada por el LiDAR"
         }
@@ -17,6 +18,7 @@ enum Experiment: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .improve: "wand.and.stars"
+        case .elements: "rectangle.3.group"
         case .liveAI: "brain"
         case .splatGuide: "sparkles"
         }
@@ -24,6 +26,7 @@ enum Experiment: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .improve: "Al terminar, la IA mide cada foto y solo se queda lo que coincide desde varios ángulos. Para piezas finas, cables y bordes."
+        case .elements: "Sabe qué es una pantalla, un portátil, un libro o una taza, y corrige cada uno según la forma que suele tener. Si las medidas no lo apoyan, no toca nada."
         case .liveAI: "La IA mejora la profundidad mientras escaneas. En una prueba la app se cerró: si pasa, se apaga sola."
         case .splatGuide: "Al crear una escena con calidad de foto, aparece la opción de guiarla con el LiDAR. Más lento."
         }
@@ -31,6 +34,7 @@ enum Experiment: String, CaseIterable, Identifiable {
     var state: String {
         switch self {
         case .improve: "Simulado, tal como funciona en la app: un casco pasa de 2,4 a 1,5 mm de error, y un escritorio con portátil, de 3,7 a 2,6 mm. Sin probar en un iPhone."
+        case .elements: "Simulado: las ondas de un monitor bajan de 4,0 a 1,3 mm y una tableta queda plana. La pantalla de un portátil aún no mejora. Borra relieves pequeños, como las teclas."
         case .liveAI: "Mejora en simulaciones. Sin confirmar en tu iPhone."
         case .splatGuide: "Sin mejora clara todavía."
         }
@@ -38,6 +42,7 @@ enum Experiment: String, CaseIterable, Identifiable {
     var source: String {
         switch self {
         case .improve: "PromptDA (2025), PatchMatch estéreo (2011) y consenso entre vistas"
+        case .elements: "RF-DETR-Seg (2025), con reglas de forma propias"
         case .liveAI: "PromptDA (2025)"
         case .splatGuide: "3D Gaussian Splatting (2023)"
         }
@@ -108,7 +113,7 @@ struct MethodsView: View {
         }
     }
 
-    private func isOn(_ e: Experiment) -> Bool { e == .improve ? settings.improveWithAI : e == .liveAI && settings.aiDepth }
+    private func isOn(_ e: Experiment) -> Bool { switch e { case .improve: settings.improveWithAI; case .elements: settings.fixElements; case .liveAI: settings.aiDepth; case .splatGuide: false } }
 
     private func big(_ mode: ScanMode, _ badge: String?) -> some View {
         NavigationLink(value: mode) {
@@ -181,12 +186,14 @@ struct ExperimentView: View {
                 switch experiment {
                 case .improve:
                     Toggle("Ofrecerlo al terminar", isOn: $settings.improveWithAI)
+                case .elements:
+                    Toggle("Ofrecerlo al terminar", isOn: $settings.fixElements)
                 case .liveAI:
                     AIDepthOptions()
                 case .splatGuide:
                     Text("Se activa al crear la escena, en «Guiar la geometría con el LiDAR».").font(.callout)
                 }
-            } footer: { if experiment == .improve { Text("Aparece como botón en el resultado. Tarda minutos y se puede deshacer.") } }
+            } footer: { if experiment == .improve || experiment == .elements { Text("Aparece como botón en el resultado. Tarda minutos y se puede deshacer.") } }
         }
         .navigationTitle(experiment.title)
         .navigationBarTitleDisplayMode(.inline)
