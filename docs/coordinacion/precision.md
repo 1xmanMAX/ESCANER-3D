@@ -12,7 +12,7 @@ modelo convertido **no se ha ejecutado en Core ML** (hace falta un Mac); las má
   clase COCO 1–90) y `masks` (30×108×108, logits). La atención deformable se reescribe con tensores de 5 dimensiones, el tope de Core ML. Falta medir
   cuánto cambian las máscaras a 8 bits y fp16.
 - Fija versiones: `rfdetr==1.5.2`, `torch==2.7.1`; con las actuales no convierte. No lo he metido en `build_models.sh`.
-- En las 48 fotos: portátil en 69, ratón en 63, pantalla 76 veces. **COCO no tiene tableta**: la llama portátil, libro o pantalla según la foto.
+- Detecciones en las 48 fotos, con nota ≥ 0,2: pantalla 76, portátil 69, ratón 63 (uno es el estuche). **COCO no tiene tableta**: la llama portátil, libro o pantalla según la foto.
 
 ### Qué hace `core/src/elementos.rs`
 
@@ -37,9 +37,11 @@ Vota por vértice, junta las fotos en objetos y corrige cada uno. **La clase pro
 
 ### Con la clase equivocada
 
-- Todo el escritorio como pantalla, libro, taza o ratón; balde, pato, gnomo y elefante como pantalla, libro y taza: **ningún objeto cambia si la forma no es
-  esa**. Las diferencias son de ±0,02 mm, el azar de la propia medida. Ejemplo: el estuche y el ratón como «pantalla» dan `OTRA_FORMA`.
-- Pruebas automáticas: monitores curvos de 1, 1,5 y 1,8 m de radio con ondas de 6 mm, vaso cuadrado, pelota y un dibujo plano en la mesa: no se tocan. No he
+- Todo el escritorio como pantalla, libro, taza o ratón; balde, pato, gnomo y elefante como pantalla, libro y taza: **ningún objeto empeora** (±0,02 mm, el azar
+  de la propia medida). El estuche y el ratón como «pantalla» dan `OTRA_FORMA`.
+- La primera versión sí estropeaba el gnomo llamado «pantalla» (3,97 → 4,45 mm): aplanaba una zona casi plana. Ahora las caras planas deben ser al menos la
+  mitad del objeto (gnomo 19 %; portátil y monitor, 71 % o más). Ese corte se eligió con estos mismos objetos: puede haber otros que lo engañen.
+- Pruebas automáticas: monitores curvos de 1, 1,5 y 1,8 m de radio con ondas de 6 mm, vaso cuadrado, pelota, bola con la espalda plana y un dibujo plano en la mesa: no se tocan. No he
   probado el casco.
 
 ### Lo que NO arregla

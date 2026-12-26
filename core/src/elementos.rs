@@ -416,6 +416,11 @@ impl Elementos {
                 break;
             }
         }
+        // Una pantalla es casi toda caras planas. Un muñeco también tiene alguna zona que lo parece, y no por eso es una pantalla.
+        if hechas > 0 && (q.len() as f32) < 0.5 * v.len() as f32 {
+            q.clear();
+            return Estado::OtraForma;
+        }
         if hechas > 0 { Estado::Corregido } else if otra { Estado::OtraForma } else { Estado::PocosDatos }
     }
 
@@ -905,6 +910,20 @@ mod tests {
             let (e, r) = corrige(m, clase, v);
             assert!(r.positions == antes, "{clase}: {:?}", e.elementos[0].estado);
         }
+    }
+
+    #[test]
+    fn un_muneco_con_la_espalda_plana_no_es_una_pantalla() {
+        // Bola de 12 cm de radio cortada por detrás: la parte plana es un quinto de lo que se ve.
+        let mut m = Mesh::default();
+        let v = rejilla(&mut m, 0.75, 0.36, |u, v| {
+            let (a, b) = (-u / 0.75 * std::f32::consts::TAU, v / 0.12);
+            let p = Vec3::new(b.cos() * a.cos(), b.sin(), b.cos() * a.sin()) * 0.12;
+            Vec3::new(p.x.max(-0.07), p.y, p.z)
+        });
+        let antes = m.positions.clone();
+        let (e, r) = corrige(m, 72, v);
+        assert!(e.elementos[0].estado != Estado::Corregido && r.positions == antes, "{:?}", e.elementos[0].estado);
     }
 
     #[test]
