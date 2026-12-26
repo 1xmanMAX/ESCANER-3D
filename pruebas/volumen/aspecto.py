@@ -35,9 +35,9 @@ for d in map(Path, sys.argv[1:]):
             if not p.exists(): continue
             a, b = (np.asarray(Image.open(x).convert("RGB"), np.float32) / 255 for x in (f, p)); z = d / f.name.replace("f", "z", 1).replace("ppm", "pgm")
             m = np.asarray(Image.open(z)) > 0 if z.exists() else np.ones(a.shape[:2], bool); h = (b == [1, 0, 1]).all(2); b = np.where(h[..., None], 0.5, b)
-            b = np.where(m[..., None], b * ((a * b)[m].sum(0) / (b * b)[m].sum(0)), a).clip(0, 1).astype(np.float32); x = [10 * np.log10(1 / ((a - b)[m] ** 2).mean()), ssim(a, b)[m].mean(), np.nan, nitidez(a, b, m, h)]
+            b = np.where(m[..., None], b * ((a * b)[m].sum(0) / (b * b)[m].sum(0)), a).clip(0, 1).astype(np.float32); x = [10 * np.log10(1 / ((a - b)[m] ** 2).mean()), ssim(a, b)[m].mean(), np.nan, nitidez(a, b, m, h), 100 * h[m].mean()]
             if red:
                 t = lambda i: torch.from_numpy(i).permute(2, 0, 1)[None] * 2 - 1
                 with torch.no_grad(): x[2] = red(t(a), t(b))[0, 0].numpy()[m].mean()
             r.append(x)
-        if r: print(f"{d.parent.name}/{d.name:10s} {n:20s} PSNR {np.mean(r, 0)[0]:5.2f}  SSIM {np.mean(r, 0)[1]:.3f}  LPIPS {np.mean(r, 0)[2]:.3f}  nitidez {np.mean(r, 0)[3]:.2f}")
+        if r: print(f"{d.parent.name}/{d.name:10s} {n:20s} PSNR {np.mean(r, 0)[0]:5.2f}  SSIM {np.mean(r, 0)[1]:.3f}  LPIPS {np.mean(r, 0)[2]:.3f}  nitidez {np.mean(r, 0)[3]:.2f}  huecos {np.mean(r, 0)[4]:.1f} %")
