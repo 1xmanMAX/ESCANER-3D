@@ -48,6 +48,7 @@ pub mod project_fuse;
 pub mod multivista;
 pub mod montar;
 pub mod notas;
+pub mod panorama;
 pub mod object;
 pub mod plane_check;
 pub mod planos;

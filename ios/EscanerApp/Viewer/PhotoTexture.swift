@@ -9,6 +9,7 @@ final class PhotoTexture {
     private(set) var state = State.idle
     private(set) var note = ""
     private var job: Progress?
+    private var work: Task<Void, Never>?
 
     nonisolated static func url(_ folder: URL) -> URL { folder.appending(path: "modelo_fotos.usdz") }
 
@@ -18,7 +19,7 @@ final class PhotoTexture {
         job = progress
         state = .running(0)
         progress.onChange = { [weak self] v in Task { @MainActor in if let self, case .running = self.state { self.state = .running(v) } } }
-        Task {
+        work = Task {
             let result = await Task.detached(priority: .userInitiated) { Self.run(mesh, folder, progress) }.value
             guard job === progress else { return }
             switch result {
@@ -36,6 +37,12 @@ final class PhotoTexture {
         if case .running = state { state = .idle }
     }
 
+    /// Como `cancel`, y espera a que suelte la memoria y las poses de las fotos.
+    func stop() async {
+        cancel()
+        await work?.value
+    }
+
     struct Failure: Error { let message: String }
 
     /// Avance y cancelación, desde los hilos de Rust.
@@ -44,6 +51,8 @@ final class PhotoTexture {
         var cancelled = false
         private let lock = NSLock()
         private var last = 0.0
+        /// Antes de otra tarea con la misma barra.
+        func restart() { lock.lock(); last = 0; lock.unlock() }
         func report(_ v: Double) -> Bool {
             lock.lock()
             let send = v - last > 0.01
@@ -54,7 +63,8 @@ final class PhotoTexture {
         }
     }
 
-    private nonisolated static func run(_ mesh: ScanMesh, _ folder: URL, _ progress: Progress) -> Result<EscTexturaInforme, Failure> {
+    /// Bloqueante.
+    nonisolated static func run(_ mesh: ScanMesh, _ folder: URL, _ progress: Progress) -> Result<EscTexturaInforme, Failure> {
         var options = EscTexturaOpciones()
         // Un atlas de 8192 aprovecha las fotos de 12 MP, pero puede ocupar 0,9 GB mientras se pinta.
         if os_proc_available_memory() > 3_000_000_000 { (options.max_lado, options.detalle) = (8192, 0.5) }

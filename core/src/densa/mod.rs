@@ -6,6 +6,7 @@
 pub mod gpu;
 pub mod lisas;
 pub mod poses;
+mod relleno;
 #[cfg(test)]
 mod pruebas;
 
@@ -49,12 +50,13 @@ pub struct Ajustes {
     pub desvio: f32,
     /// Solo interesa lo de dentro (m, en el mundo). Lo demás apenas se busca.
     pub caja: Option<(Vec3, Vec3)>,
-    /// De la malla: vóxel (m), peso de lo que confirman 2, 3 y 4 o más vecinas, el de la guía donde las fotos no miden y el mínimo para que haya superficie.
+    /// De la malla: vóxel (m), peso de lo que confirman 2, 3 y 4 o más vecinas, y el mínimo para que haya superficie.
     pub voxel: f32,
     /// Hasta dónde influye cada medida por delante y por detrás (m); nunca menos de 4 vóxeles. Lo más pequeño que esto se redondea.
     pub banda: f32,
     pub pesos: [f32; 3],
-    pub peso_guia: f32,
+    /// Poner la guía donde las fotos no miden.
+    pub rellena: bool,
     pub peso_min: f32,
     /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
     pub huecos: f32,
@@ -62,7 +64,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, banda: 0.006, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, peso_min: 1.0, huecos: 0.0 }
     }
 }
 
@@ -575,12 +577,14 @@ impl Fondo {
     }
 }
 
-/// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco, o la guía si la hay.
+/// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco o, si la hay, la guía entera, menos lo
+/// que las fotos contradicen.
 pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
     use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(a.banda), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
     vol.options = FusionOptions { confidence_weight: a.pesos, ..FusionOptions::object() };
     let mut detras = vec![];
+    let mut testigos = vec![];
     for (i, (f, m)) in fotos.iter().zip(mapas).enumerate() {
         if !sigue(i as f32 / fotos.len() as f32) { return None }
         if a.huecos > 0.0 { detras.push(Fondo::nuevo(f, m, &acuerdos(fotos, mapas, vec, i, a))) }
@@ -590,17 +594,23 @@ pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         let d: Vec<f32> = z.iter().map(|z| if z.1 >= 2 { z.0 } else { 0.0 }).collect();
         vol.integrate(&DepthFrame { depth: &d, width: m.w, height: m.h, stride: m.w, confidence: Some((&conf, m.w)), min_confidence: 0, intrinsics: k, cam_to_world: f.cam_a_mundo, color: None });
         if let Some(g) = guia {
-            // A un cuarto de resolución: la malla no tiene más.
-            let (w, h) = (m.w / 4, m.h / 4);
-            let r = ve_malla(g, &Camara::nueva(f.cam_a_mundo), &k.scaled(0.25, 0.25), w, h);
-            let d: Vec<f32> = r.iter().enumerate().map(|(p, r)| {
-                let hay = (0..16).any(|q| d[(p / w * 4 + q / 4) * m.w + p % w * 4 + q % 4] > 0.0);
-                if hay || !en_caja(a, f, &k.scaled(0.25, 0.25), p % w, p / w, r.0) { 0.0 } else { r.0 }
-            }).collect();
-            let peso = std::mem::replace(&mut vol.options.confidence_weight, [a.peso_guia; 3]);
-            vol.integrate(&DepthFrame { depth: &d, width: w, height: h, stride: w, confidence: Some((&vec![0; w * h], w)), min_confidence: 0, intrinsics: k.scaled(0.25, 0.25), cam_to_world: f.cam_a_mundo, color: None });
-            vol.options.confidence_weight = peso;
+            // Solo da fe lo bien confirmado: con dos vecinas pasan también reflejos.
+            let firme: Vec<f32> = z.iter().map(|z| if z.1 as usize >= a.acuerdo.max(2) { z.0 } else { 0.0 }).collect();
+            testigos.push(relleno::Testigo::nuevo(f, &k, m.w, m.h, &firme, g));
         }
+    }
+    if let Some(g) = guia.filter(|_| a.rellena) {
+        let (solas, _) = crate::edit::remove_loose_parts(&crate::surface_nets::extract_mesh(&vol, a.peso_min), 0.0, 200);
+        relleno::solo_lo_que_queda(&mut testigos, &solas, vol.params.truncation);
+        let limpia = relleno::sin_lo_contradicho(g, &testigos);
+        let dentro = |p: Vec3| a.caja.is_none_or(|(lo, hi)| p.cmpge(lo).all() && p.cmple(hi).all());
+        let mut otro = TsdfVolume::new(vol.params);
+        otro.options = FusionOptions::object();
+        for (t, f) in testigos.iter().zip(fotos) {
+            let d = relleno::profundidad(t, &limpia, &dentro);
+            otro.integrate(&DepthFrame { depth: &d, width: t.w, height: t.h, stride: t.w, confidence: None, min_confidence: 0, intrinsics: t.k, cam_to_world: f.cam_a_mundo, color: None });
+        }
+        relleno::completa(&mut vol, &otro, &testigos, a.peso_min);
     }
     let m = crate::surface_nets::extract_mesh(&vol, a.peso_min);
     let (mut m, _) = crate::edit::remove_loose_parts(&m, 0.0, 200);

@@ -1,5 +1,29 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 18:42 UTC · El modo objeto NO estropea las pantallas: era el alcance del LiDAR. Con los ajustes de la app, cuatro de cinco planas
+
+**Corrijo lo de antes.** Mis medidas del modo objeto usaban el LiDAR hasta 4 m; la app, en ese modo, lo corta a 1,5 m (`LiDARScanSession.swift`). Repetido con cada cosa por separado, cinco monitores de `computer`, media:
+
+| Fusión | Sin elementos: p95 · falta · saltos | Con elementos | Planas |
+|---|---|---|---|
+| Normal, 4 m | 9,4 mm · 16 % · 14 % | 3,5 · 4 · 12 | 3/5 |
+| **Normal, 1,5 m** | 7,2 · 3 · 1 | **0,6 · 3 · 1** | **4/5** |
+| Objeto, 4 m (lo que medí) | 9,9 · 21 · 14 | 4,9 · 11 · 13 | 1/5 |
+| · solo «dos caras» | 9,9 · 21 · 14 | 4,9 · 11 · 13 | 1/5 |
+| · solo «lo cercano manda» | 9,4 · 16 · 14 (igual que normal) | 3,5 · 4 · 12 | 3/5 |
+| **Objeto, 1,5 m = la app** | 7,5 · 4 · 1 | **0,8 · 3 · 1** | **4/5** |
+
+«Plana»: p95 menor de 1,5 mm y menos del 10 % de saltos y de falta.
+
+1. **En la app no hay que cambiar nada del modo objeto.** El LiDAR de más de 1,5 m sobre una pantalla negra es lo que abre agujeros y escalones; «dos caras» lo agrava con esas medidas y casi no pesa sin ellas.
+2. **El monitor 200, que daba por imposible, queda casi plano con 1,5 m:** p95 16 → 2,1 mm, saltos 46 → 0 %. En el 196 los trozos sueltos bajan del 16 al 3 %. Los dos encargos que pasé a precisión pierden urgencia.
+3. **Modo espacios (4 m):** ahí sí se ve el problema. Propuesta, sin probar más que aquí: dar a `elementos` una malla hecha solo con lo medido a menos de 1,5 m, si la hay.
+4. **Nota 0,2 o 0,3: da igual** en planitud, en los cinco y en las ocho configuraciones; ningún falso en ninguna. `mascaras.py` pasa a 0,3, como la app.
+5. **Distancias** a cada pantalla (mínima–máxima, mediana): 13, 1,25–2,29 m, 1,70; 23, 1,09–2,29, 2,11; 196, 0,95–2,30, 1,75; 200, 0,97–2,27, 1,70; 430, 0,83–2,10, 1,26. **Nadie se acercó a menos de 80 cm**, así que esto no
+   dice cómo sale un portátil escaneado a 40–60 cm.
+
+`densa_pantallas.py` usa ya 1,5 m en modo objeto, y de ahí saca la guía y la cara plana. La tanda del Mac 51990544460 es anterior: sus filas de LiDAR objeto, sus guías y sus cajas salen con 4 m.
+
 ## 2026-12-26 18:33 UTC · Guion para medir densa en las pantallas reales, listo para el Mac; `mascaras.py` ya endereza la foto
 
 - `pruebas/escaneo_virtual/pantallas_ci.sh [carpeta] [variantes] [extra]`: baja los datos (0,22 GB), hace las cinco capturas, reconoce con RF-DETR y mide la planitud de: LiDAR y LiDAR + elementos (modos objeto y normal); y, por

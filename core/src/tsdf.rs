@@ -223,6 +223,11 @@ impl TsdfVolume {
         (self.blocks.len() + 2 * self.sides.iter().flatten().count()) * std::mem::size_of::<Block>() + self.sides.len() * 8
     }
 
+    /// Índice del bloque, reservándolo si no estaba.
+    pub(crate) fn reserva(&mut self, b: IVec3) -> usize {
+        self.get_or_alloc(b)
+    }
+
     fn get_or_alloc(&mut self, b: IVec3) -> usize {
         if let Some(&i) = self.index.get(&b) {
             return i as usize;

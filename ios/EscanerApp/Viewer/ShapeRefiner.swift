@@ -93,11 +93,13 @@ import simd
         }
         return withExtendedLifetime((mesh, job)) {
             let user = Unmanaged.passUnretained(job).toOpaque()
+            // La fotogrametría corrige ella misma la posición de las fotos. Encajarlas antes sobre el LiDAR le pasaba sus errores:
+            // en un puente de LEGO real, del 95 al 79 % de la superficie a menos de 2 mm.
+            if job.dense { return dense(mesh, folder, dataset, job, step, user) }
             // Si no se pueden alinear, siguen valiendo las del escaneo.
-            job.range = job.network == nil && job.multiview == nil && !job.dense ? 0...0.5 : 0...0.1
+            job.range = job.network == nil && job.multiview == nil ? 0...0.5 : 0...0.1
             _ = dataset.withCString { d in ply.path.withCString { esc_fotos_alinear(d, $0, step, user, nil, nil, 0) } }
             if job.cancelled { return (nil, "") }
-            if job.dense { return dense(mesh, folder, dataset, job, step, user) }
             var mesh = mesh, summary = ""
             if let network = job.multiview {
                 job.range = 0.1...0.85
@@ -138,19 +140,23 @@ import simd
     }
 
     private nonisolated static func dense(_ mesh: ScanMesh, _ folder: URL, _ dataset: String, _ job: Job, _ step: @escaping EscTexturaProgreso, _ user: UnsafeMutableRawPointer) -> (ScanMesh?, String) {
-        job.range = 0.1...1
+        job.range = 0...1
         // Un objeto se rodea de cerca: lo que quede a más de 80 cm del centro no interesa y multiplica el tiempo.
-        var box: [Float]?
+        var box: [Float]?, voxel: Float = 0
         if ScanFolder(url: folder).isObject {
             let (lo, hi) = mesh.bounds(), c = (lo + hi) / 2
             let a = simd_max(lo - 0.02, c - 0.8), b = simd_min(hi + 0.02, c + 0.8)
             box = [a.x, a.y, a.z, b.x, b.y, b.z]
+        } else {
+            // Sin caja, a los 2 mm de fábrica una habitación no cabría en memoria: de 2 mm en una mesa a 1 cm en una casa.
+            let (lo, hi) = mesh.bounds()
+            voxel = min(0.01, max(0.002, simd_length(hi - lo) / 800))
         }
         // 60 fotos a 3 MP son 1,5 GB; con menos memoria, a algo más de 1 MP.
         let side: UInt32 = os_proc_available_memory() > 3_500_000_000 ? 2016 : 1280
         var out: OpaquePointer?, error = [CChar](repeating: 0, count: 512)
         let start = Date()
-        let code = dataset.withCString { esc_densa($0, mesh.handle, box, side, 0, step, user, &out, &error, error.count) }
+        let code = dataset.withCString { esc_densa($0, mesh.handle, box, side, voxel, step, user, &out, &error, error.count) }
         if code == 1 { return (nil, "") }
         guard code == 0, let out else { return (nil, "No se ha podido: \(String(cString: error))") }
         return (ScanMesh(handle: out), "Medido comparando las fotos a \(side) píxeles, en \(Int(Date().timeIntervalSince(start))) s.")

@@ -96,6 +96,7 @@ struct AIGenerateView: View {
             }
         }
         .navigationTitle("Generar con IA")
+        .toolbar { NavigationLink("Claves") { Lazy { AISettingsView() } } }
         .navigationDestination(item: $result) { MeshResultView(result: $0) }
         .onChange(of: item) { _, new in
             Task { photo = try? await new?.loadTransferable(type: Data.self) }
@@ -118,7 +119,7 @@ struct AIGenerateView: View {
 
     private func run() async {
         guard let photo, let key = Keychain.get(), !key.isEmpty else {
-            status = "Configura tu API key en Ajustes de IA."
+            status = "Falta tu clave de Gemini: ponla en «Claves», arriba."
             return
         }
         running = true

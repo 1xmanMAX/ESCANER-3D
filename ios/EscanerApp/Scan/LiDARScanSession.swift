@@ -44,6 +44,11 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         case sparse
         /// Barrido corto: muy juntas, a resolución de vídeo y sin red de profundidad.
         case quick
+        /// Recorrido 360: a resolución de vídeo, que sobra para una esfera, para poder girar sin esperar a cada foto.
+        case tour
+        /// Foto 3D: pocas y juntas, a máxima resolución, en un arco delante del sujeto.
+        case arc
+        var isScan: Bool { self == .dense || self == .sparse }
     }
     let voxelSize: Float
     private var worldMap: ARWorldMap?
@@ -103,13 +108,15 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         case .dense: break
         case .sparse: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.12, 0.3, 120)
         case .quick: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.025, 0.06, 60)
+        case .tour: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.25, 0.26, 400)
+        case .arc: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.05, 0.08, 40)
         }
         return r
     }
 
     /// Desde el hilo principal, al aparecer la pantalla.
     @MainActor private func loadAI() {
-        guard aiStatus.isEmpty, photos != .quick, ScanSettings.shared.aiDepth, let loading = DepthEnhancer.shared(voxelSize: voxelSize) else { return }
+        guard aiStatus.isEmpty, photos.isScan, ScanSettings.shared.aiDepth, let loading = DepthEnhancer.shared(voxelSize: voxelSize) else { return }
         aiStatus = "Preparando la profundidad IA… ya puedes escanear"
         Task { [weak self] in
             let ready = await loading.value
@@ -217,7 +224,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     }
 
     /// Mediana de la profundidad en el centro de la imagen, con confianza media o alta.
-    private func centerDepth(_ frame: ARFrame) -> Float? {
+    func centerDepth(_ frame: ARFrame) -> Float? {
         guard let data = frame.sceneDepth, let conf = data.confidenceMap else { return nil }
         let d = data.depthMap
         CVPixelBufferLockBaseAddress(d, .readOnly)
@@ -257,7 +264,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         updateAdvice(frame, turn, steady)
         if case .normal = frame.camera.trackingState {} else { return } // poses poco fiables: no fusionar
         guard steady else { return }
-        if !exposureLocked {
+        // En un recorrido se pasa de sitios oscuros a ventanas: ahí la exposición sigue libre y se iguala después.
+        if !exposureLocked, photos != .tour {
             exposureLocked = true
             MainActor.assumeIsolated { CameraLock.lockAfterAutoAdjust() }
         }
@@ -330,7 +338,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     }
 
     private var highResAvailable: Bool {
-        recorder != nil && photos != .quick && ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing != nil
+        recorder != nil && photos != .quick && photos != .tour && ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing != nil
     }
     /// En la cola de fusión.
     @ObservationIgnored private var highResPending = false
