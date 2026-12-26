@@ -190,6 +190,8 @@ final class DualCamera: NSObject {
     func lockLook(exposure: Bool) {
         for d in [wideDevice, ultraDevice].compactMap({ $0 }) where (try? d.lockForConfiguration()) != nil {
             if d.isWhiteBalanceModeSupported(.locked) { d.whiteBalanceMode = .locked }
+            // Al enfocar cambia un poco el campo de visión, y las fotos dejan de casar.
+            if d.isFocusModeSupported(.locked) { d.focusMode = .locked }
             if exposure, d.isExposureModeSupported(.locked) { d.exposureMode = .locked }
             d.unlockForConfiguration()
         }
