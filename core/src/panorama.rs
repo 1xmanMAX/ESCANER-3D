@@ -730,7 +730,13 @@ pub fn encuadra(fotos: &[Photo], malla: &Mesh, mascara: &dyn Fn(usize, usize, us
     let campo = 2.0 * (0.5 * lado / foco).atan() * 0.86;
     let (mut delante, mut detras) = (Vec::new(), Vec::new());
     let hondo: Vec<bool> = malla.positions.iter().map(|&p| a_camara.transform_point3(Vec3::from(p)).z > corte).collect();
-    for t in malla.indices.chunks_exact(3) {
+    // Lo que no encuadra ninguna foto (detrás de quien la hace, a los lados) no es parte de la foto.
+    let camaras: Vec<(Mat4, &Photo)> = fotos.iter().map(|f| (f.cam_to_world.inverse(), f)).collect();
+    let dentro: Vec<bool> = malla.positions.par_iter().map(|&p| camaras.iter().any(|(c, f)| {
+        let q = c.transform_point3(Vec3::from(p));
+        q.z > 0.1 && f.intrinsics.project(q).is_some_and(|(x, y)| x >= 0.0 && y >= 0.0 && x <= f.width as f32 && y <= f.height as f32)
+    })).collect();
+    for t in malla.indices.chunks_exact(3).filter(|t| t.iter().any(|&i| dentro[i as usize])) {
         // Un triángulo a caballo va a los dos: que no quede una rendija.
         if t.iter().any(|&i| !hondo[i as usize]) { delante.extend(t) }
         if t.iter().any(|&i| hondo[i as usize]) { detras.extend(t) }
@@ -777,7 +783,10 @@ pub fn foto3d(dataset: &Path, malla: &Mesh, salida: &Path, ancho: usize, sigue: 
     let zona = Zona { lon: (l0 + lon.0.max(-1.5), l0 + lon.1.min(1.5)), lat: (lat.0.max(-1.4), lat.1.min(1.4)) };
     // Que el fondo nunca quede por delante de lo que va delante.
     let hondo = (e.sujeto - e.ojo).length();
-    let a = Ajustes { ancho, lejos: (hondo * 3.0).clamp(4.0, 12.0), margen: 4, apura: false };
+    // Con máscaras se sabe qué es la figura: lo demás que haya delante (suelo, muebles) se pinta también en el mural, y si a la malla le
+    // falta un trozo se ve la foto detrás. Sin ellas no se distingue, y pintarlo dejaría un doble de la figura.
+    let con_mascara = (0..fotos.len()).filter(|&i| mascara(i).is_some()).count() * 3 > fotos.len() * 2;
+    let a = Ajustes { ancho, lejos: (hondo * 3.0).clamp(4.0, 12.0), margen: 4, apura: con_mascara };
     let p = [Punto { centro: e.ojo, zona }];
     let Some(mut v) = pinta(&p, &fotos, &|i| lee_jpeg(&dataset.join("images").join(&fotos[i].name)), &mascara, &detras, &delante_y_fondo(&delante, &detras), &a, sigue)? else { return Ok(None) };
     let v = v.pop().unwrap();
