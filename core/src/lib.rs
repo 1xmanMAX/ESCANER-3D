@@ -61,6 +61,7 @@ pub mod splat_merge;
 pub mod splat_ply;
 pub mod surface_nets;
 pub mod textura;
+pub mod volumen_fotos;
 pub mod textura_ffi;
 pub mod tsdf;
 pub mod tsdf_compacto;
