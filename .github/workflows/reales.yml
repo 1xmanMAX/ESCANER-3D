@@ -43,7 +43,7 @@ jobs:
         env: { OBJETO: "${{ matrix.objeto }}" }
         run: |
           T="$RUNNER_TEMP"; git clone -q --depth 1 https://github.com/ByteDance-Seed/Depth-Anything-3 "$T/da3"
-          pip install -q torch==2.7.0 torchvision==0.22.0 "numpy<2.4" safetensors einops omegaconf addict huggingface_hub opencv-python-headless imageio
+          pip install -q torch==2.7.0 torchvision==0.22.0 "numpy<2.4" safetensors einops omegaconf addict huggingface_hub opencv-python-headless imageio evo
           for i in 1 2 3; do hf download depth-anything/DA3-LARGE-1.1 model.safetensors --local-dir "$T/pesos" && break; sleep 60; done
           python pruebas/escaneo_virtual/mobilebrick.py "$T/mb" --objetos "$OBJETO" --deriva 3 --giro 0.18
           PY=python CODIGO="$T/da3/src" PESOS="$T/pesos" NUCLEO=core/target/release/libescaner_core.dylib EJEMPLOS=core/target/release/examples SALIDA="$T/res" \
