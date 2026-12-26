@@ -51,14 +51,35 @@ suposición nuestra. Guiones: `pruebas/escaneo_virtual/modelos.py` y `zonas.py`.
 | Cámara con trípode | 3,35 | **1,77** | 2,21 | 1,86 | 2,14 |
 | Silla en habitación | 8,49 | **6,86** | 7,50 | 7,00 | 6,91 |
 
+### La tapa del portátil
+
+Medidor nuevo: `pruebas/escaneo_virtual/pantalla.py` (solo la cara de delante). Vóxel de 5 mm salvo donde se dice, sin afinar poses, una ejecución. Giro · cubierto a 3 / 5 mm:
+
+| | Portátil | Monitor |
+|---|---|---|
+| LiDAR solo | 1,1° · 33 / 49 % | 0,2° · 70 / 93 % |
+| Red actual | 0,9° · 43 / 57 % | 0,4° · 89 / 99 % |
+| PromptDA grande | 0,9° · 51 / 76 % | 0,6° · 95 / 100 % |
+| Media de la actual y DA-V2 S (σ 8) | 1,7° · 33 / 47 % | 0,6° · 84 / 99 % |
+| Red actual, poses exactas | 0,8° · 34 / 46 % | 0,4° · 77 / 93 % |
+| Red actual, vóxel de 3 mm | 0,6° · 51 / 64 % | 0,3° · 90 / 98 % |
+| **Red actual, sin modo objeto** | 1,1° · **66 / 85 %** | 0,4° · 94 / 100 % |
+| Profundidad exacta, poses con deriva | 0,1° · 98 / 100 % | 0,0° · 99 / 100 % |
+
+- **Manda el error de profundidad en el cristal**, no la posición de las fotos: con profundidad exacta la tapa sale entera, y con poses exactas no mejora.
+- **El modo objeto agranda los agujeros.** Sin él, la misma profundidad cubre un 85 % a 5 mm en vez de un 57 %. No lo quitaría sin más, porque protege las paredes finas de otros objetos
+  y aquí no he medido esa pérdida. Lo que probaría: fusión normal solo dentro de una máscara de pantalla.
+- PromptDA grande sí cubre más la tapa (76 %), aunque en el conjunto de la escena no gane.
+
 ## Conclusiones
 
 1. **La red que ya llevamos es la mejor de lo medido como opción general.** Frente a LiDAR solo baja el error de forma entre un 19 y un 47 % en las cuatro escenas. Activarla
    da más que cambiar de modelo.
-2. **PromptDA grande no vale como maestro:** alisa algo más las pantallas, pero la malla no mejora (2,13 frente a 1,92) y los cables tampoco.
+2. **PromptDA grande no vale como maestro:** alisa algo más las pantallas, pero la malla no mejora (2,13 frente a 1,92) y los cables tampoco. La excepción es la tapa
+   del portátil, que cubre más.
 3. **DA-V2 S guiado ayuda en el monitor** (2,8 → 1,2–1,6 mm) y empeora el resto. Solo tendría sentido dentro de una máscara de pantalla, y `elementos.rs` ya deja el monitor en
    1,26 y la tableta en 0. No compensa cargar otra red.
-4. **Nada arregla la pantalla del portátil** (3,2 mm en el mejor caso). Coincide con lo que vio la sesión de precisión: la fusión la agujerea. El problema no es solo la red.
+4. **Nada arregla la pantalla del portátil** (3,2 mm en el mejor caso). Coincide con lo que vio la sesión de precisión: la fusión la agujerea, sobre todo en modo objeto.
 
 ## Plan de datos y entrenamiento
 

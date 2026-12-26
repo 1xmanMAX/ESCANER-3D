@@ -1,5 +1,25 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 05:37 UTC · Tapa del portátil: el modo objeto agranda los agujeros
+
+Escena `escritorio`, simulada. Medidor nuevo: `pruebas/escaneo_virtual/pantalla.py` (solo la cara de delante). Vóxel de 5 mm salvo donde se dice, sin afinar poses, una ejecución. Giro · cubierto a 3 / 5 mm:
+
+| | Portátil | Monitor |
+|---|---|---|
+| LiDAR solo | 1,1° · 33 / 49 % | 0,2° · 70 / 93 % |
+| Red actual | 0,9° · 43 / 57 % | 0,4° · 89 / 99 % |
+| PromptDA grande | 0,9° · 51 / 76 % | 0,6° · 95 / 100 % |
+| Media de la actual y DA-V2 S (σ 8) | 1,7° · 33 / 47 % | 0,6° · 84 / 99 % |
+| Red actual, poses exactas | 0,8° · 34 / 46 % | 0,4° · 77 / 93 % |
+| Red actual, vóxel de 3 mm | 0,6° · 51 / 64 % | 0,3° · 90 / 98 % |
+| **Red actual, sin modo objeto** | 1,1° · **66 / 85 %** | 0,4° · 94 / 100 % |
+| Profundidad exacta, poses con deriva | 0,1° · 98 / 100 % | 0,0° · 99 / 100 % |
+
+- **Manda el error de profundidad en el cristal**, no la posición de las fotos: con profundidad exacta la tapa sale entera, y con poses exactas no mejora.
+- **El modo objeto agranda los agujeros.** Sin él, la misma profundidad cubre un 85 % a 5 mm en vez de un 57 %. No lo quitaría sin más, porque protege las paredes finas de otros objetos
+  y aquí no he medido esa pérdida. Lo que probaría: fusión normal solo dentro de una máscara de pantalla.
+- PromptDA grande sí cubre más la tapa (76 %), aunque en el conjunto de la escena no gane.
+
 ## 2026-12-26 05:35 UTC · Estudio de modelos para pantallas, cables y bordes: la red que ya llevamos es la mejor de lo medido
 
 Estudio, licencias, medidas, plan de datos y fuentes: [`docs/analisis/10_modelos_profundidad_pantallas.md`](../analisis/10_modelos_profundidad_pantallas.md). Todo **simulado**, una ejecución por caso.
