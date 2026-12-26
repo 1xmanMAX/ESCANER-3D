@@ -14,11 +14,14 @@ import Foundation
         let name: String
         let state: UInt32
         let moved: Float
+        /// Superficie deducida, no medida (cm²).
+        let filled: Float
         var text: String {
             switch Int(state) {
-            case ESC_ELEMENTO_CORREGIDO: String(format: "corregido, %.1f mm de media", moved)
+            case ESC_ELEMENTO_CORREGIDO: String(format: "corregido, %.1f mm de media", moved) + (filled > 1 ? String(format: "; completados %.0f cm² sin medir", filled) : "")
             case ESC_ELEMENTO_OTRA_FORMA: "sin tocar: las medidas dicen que tiene otra forma"
             case ESC_ELEMENTO_POCOS_DATOS: "sin tocar: faltan medidas"
+            case ESC_ELEMENTO_DUDOSO: "sin tocar: no está claro qué es"
             default: "sin tocar"
             }
         }
@@ -75,7 +78,7 @@ import Foundation
         let list = (0..<n).compactMap { i -> Found? in
             var info = EscElementoInfo()
             guard esc_elementos_info(elements, i, &info) == 0 else { return nil }
-            return Found(id: Int(i), name: names[info.clase] ?? "Objeto", state: info.estado, moved: info.movido_mm)
+            return Found(id: Int(i), name: names[info.clase] ?? "Objeto", state: info.estado, moved: info.movido_mm, filled: info.relleno_cm2)
         }
         guard let out else { return (nil, list, "No se ha podido corregir.") }
         let fixed = ScanMesh(handle: out)

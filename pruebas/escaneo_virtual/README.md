@@ -66,3 +66,17 @@ Modelos de muestra de Khronos que no se habían usado para nada, en habitación,
 - Relieve (`relieve.py`, con el LiDAR de cada foto como entrada de la red): ajustado con el casco de piloto. Frente a «LiDAR + afinar»: 2,27 → 1,33;
   sin usar para ajustar, cámara 2,57 → 1,50, dragón 3,01 → 1,91 y coche 2,13 → 1,29. En la cámara y el coche cubría algo menos.
 - Peso de la guía suelta 0,03 → 0,06, elegido después con la cámara: 1,50 → 1,65 mm, y de 64 a 68 % cubierto. Falta repetirlo en los demás.
+
+### Aplanar en modo objeto y corregir por objetos (2026-12-26)
+
+| Error de forma medio (mm), malla del LiDAR | Antes | `aplanar_objeto` | `elementos` |
+|---|---|---|---|
+| Escritorio | 3,20 | 2,35 | **2,24** |
+| Dragón | 3,62 | **5,43** (empeora) | 3,62 |
+| Casco futurista | 2,68 | 3,01 (empeora) | 2,67 |
+| Casco de piloto | 3,29 | 3,30 | 3,30 |
+| Coche | 2,51 | 2,46 | 2,52 |
+
+- `aplanar_objeto` no se activa: además aplasta los cables (con relieve, del 64 al 37 %).
+- `elementos` confundía la cámara antigua (seguridad 0,63) con una pantalla y la empeoraba de 1,99 a 2,83 mm. Ahora pide 0,75, elegido con ese caso.
+- Tras `relieve`, `elementos` no arregla la tapa del portátil (giro de 5°, 40 % cubierto): mejor sobre la malla del LiDAR.

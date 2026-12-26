@@ -2,10 +2,11 @@
 
 ## 0.9.7 (sin publicar)
 
-- **«Reconocer objetos y corregirlos» (experimental):** sabe qué es una pantalla, un libro, una tableta o una taza y corrige cada uno según su forma, si las
-  medidas lo apoyan. En un escritorio simulado, las ondas del monitor bajan de 4,0 a 1,3 mm. La pantalla del portátil aún no mejora.
+- **«Reconocer objetos y corregirlos» (experimental):** sabe qué es una pantalla, un portátil, un libro o una taza y corrige cada uno según su forma, si las
+  medidas lo apoyan y las fotos se ponen de acuerdo. En un escritorio simulado, el error medio baja de 3,2 a 2,2 mm; las ondas de la pantalla del portátil,
+  de 3,1 a 1,6, y su superficie cubierta sube del 30 al 100 % (parte es deducida, y la app dice cuánta). Dragón, coche y cascos: no los toca.
 - **Menos restos de la imagen de una pantalla en sus bordes:** la parte de atrás se pinta con las fotos que la ven. En el escritorio simulado, el color que no
-  toca baja de 1,88 a 1,45 %. Lo que queda viene de agujeros en la tapa.
+  toca baja de 1,83 a 1,18 %. Lo que queda viene de agujeros en la tapa.
 - «Volver a medir con IA y fotos» deja menos huecos en piezas finas.
 
 ## 0.9.6 (sin publicar)

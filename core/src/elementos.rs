@@ -48,6 +48,8 @@ pub enum Estado {
     OtraForma = 2,
     /// No hay bastantes medidas para decidir.
     PocosDatos = 3,
+    /// Las fotos no se ponen de acuerdo en qué es.
+    Dudoso = 4,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +113,9 @@ pub struct Elementos {
     detectados: Vec<Detectado>,
     pub elementos: Vec<Elemento>,
 }
+
+/// Seguridad mínima para tratar algo de pie como pantalla o tapa.
+const NOTA_TABLERO: f32 = 0.75;
 
 impl Elementos {
     pub fn nuevo(mut malla: Mesh) -> Self {
@@ -342,6 +347,8 @@ impl Elementos {
                 Tipo::Pantalla | Tipo::Portatil | Tipo::Fino => match self.fino(&e.vertices, &mut q, &mut e.medida) {
                     Estado::Corregido => Estado::Corregido,
                     x if tipo(e.clase) == Tipo::Fino => x,
+                    // Una cámara antigua sacaba 0,63 como pantalla y empeoraba; las pantallas de verdad, de 0,81 a 1.
+                    _ if e.nota < NOTA_TABLERO => Estado::Dudoso,
                     _ => {
                         q.clear();
                         self.tableros(&e.vertices, &e.detectados, &mut q, &mut caras)
@@ -947,7 +954,7 @@ pub unsafe extern "C" fn esc_elementos_info(e: *const Elementos, i: u32, info: *
 pub unsafe extern "C" fn esc_elementos_clase(e: *mut Elementos, i: u32, clase: u32) -> i32 {
     match unsafe { e.as_mut() }.and_then(|e| e.elementos.get_mut(i as usize)) {
         Some(x) => {
-            x.clase = clase;
+            (x.clase, x.nota) = (clase, 1.0); // lo dice quien escanea
             0
         }
         None => -1,

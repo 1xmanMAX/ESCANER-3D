@@ -205,7 +205,7 @@ struct MeshResultView: View {
             if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil {
                 VStack(alignment: .leading, spacing: 4) {
                     Button { fixElements() } label: { HStack { Label("Reconocer objetos y corregirlos", systemImage: "rectangle.3.group"); Badge("Experimental") } }
-                    Text("Endereza pantallas, libros o tabletas. Si las medidas dicen que algo es curvo, no lo toca.").font(.caption).foregroundStyle(.secondary)
+                    Text("Endereza y completa pantallas, libros o tabletas. Si las medidas dicen que algo es curvo, no lo toca.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             if ScanSettings.shared.improveWithAI, ScanFolder(url: result.folder).isObject, DepthEnhancer.kind(voxelSize: 0.005) != nil {

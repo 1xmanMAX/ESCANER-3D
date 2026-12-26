@@ -61,7 +61,7 @@ def desz(D):
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("captura"); ap.add_argument("--dataset", required=True); ap.add_argument("--nucleo", required=True); ap.add_argument("--malla", help="otra malla de partida, en el mismo marco"); ap.add_argument("--clase", type=int, action="append"); ap.add_argument("--salida")
 a = ap.parse_args(); D, S, L = Path(a.captura), Path(a.dataset), core(a.nucleo)
-NOMBRE = {44: "botella", 46: "copa", 47: "taza", 51: "cuenco", 72: "pantalla", 73: "portátil", 74: "ratón", 75: "mando", 76: "teclado", 77: "móvil", 84: "libro", 86: "jarrón", 88: "peluche"}; HECHO = ["sin regla", "CORREGIDO", "otra forma", "pocos datos"]
+NOMBRE = {44: "botella", 46: "copa", 47: "taza", 51: "cuenco", 72: "pantalla", 73: "portátil", 74: "ratón", 75: "mando", 76: "teclado", 77: "móvil", 84: "libro", 86: "jarrón", 88: "peluche"}; HECHO = ["sin regla", "CORREGIDO", "otra forma", "pocos datos", "dudoso"]
 b = np.load(S / "base.npz"); depths = [np.load(D / f"prof_{i:03}.npy") for i in range(len(b["poses"]))]; mide = medidor(D, depths, b["poses"], b["k"], 0.005); M = Path(a.malla) if a.malla else S / "base.ply"; v0, t = ply(M)
 r0 = mide(v0, t); z = np.load(D / "elementos.npz")
 for clase in a.clase or [None]:
