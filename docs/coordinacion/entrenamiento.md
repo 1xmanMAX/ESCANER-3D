@@ -1,5 +1,15 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 18:33 UTC · Guion para medir densa en las pantallas reales, listo para el Mac; `mascaras.py` ya endereza la foto
+
+- `pruebas/escaneo_virtual/pantallas_ci.sh [carpeta] [variantes] [extra]`: baja los datos (0,22 GB), hace las cinco capturas, reconoce con RF-DETR y mide la planitud de: LiDAR y LiDAR + elementos (modos objeto y normal); y, por
+  variante de densa: sola, + elementos, con la guía ya corregida (y + elementos), y con la **cara plana que elementos saca del LiDAR** puesta en su lugar. Solo imprime cifras. Por defecto: `app` (alinear, 2 mm, 6 vecinas) y
+  `candidata` (1 mm, 10 vecinas).
+- `mascaras.py` gira la foto según la gravedad y devuelve la máscara girada, igual que `ElementCorrector.swift`. Salen las mismas detecciones que en mi prueba a mano. `--sin-girar` para lo de antes.
+- **La app ya lo hacía:** mi medida confirma que hace falta, no descubre un fallo.
+- Probado aquí de principio a fin **a 336 px, sin GPU**: sirve para ver que funciona, no para concluir. Aun así, un aviso: a esa resolución densa deja sin medir el 48–73 % de la pantalla 13, toda la 430 y los tableros enteros.
+  La cara del LiDAR la completa (falta 0 y 18 %).
+
 ## 2026-12-26 18:21 UTC · Pantallas REALES con iPhone: reproducida la queja del usuario, y «elementos» la arregla en cuatro de cinco si la foto se endereza
 
 **Datos:** sala `computer` de [MuSHRoom](https://xuqianren.github.io/publications/MuSHRoom/) (X. Ren y otros, WACV 2024, arXiv 2311.02778, CC BY 4.0), iPhone 12 Pro Max con LiDAR y Polycam, en vertical. Cinco monitores
