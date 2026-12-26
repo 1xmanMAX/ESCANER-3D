@@ -1,5 +1,19 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 23:50 UTC · RECTIFICACIÓN: con las máscaras reales de Vision, el corte no baja a 0,2 px
+
+Tanda 52022750402 (Mac), 120 personas de SynthHuman, foto de 1.024 de alto. La mejora de la entrada de las 23:20 era con máscara exacta y **no se alcanza con Vision tal cual**:
+
+| Vision | Corte: px fuera, media (mediana) | Pelo mal puesto (%) | Partes finas que se conservan (%) | Tiempo en ese Mac (ms) |
+|---|---|---|---|---|
+| Persona, `accurate` | 1,65 (1,09) | 22 | 55 | 1267 |
+| Instancias de persona | 2,50 (2,23) | 29 | 25 | 246 |
+| Objeto en primer plano | 1,44 (1,22) | 23 | 38 | 366 |
+
+- PromptDA sola daba 1,60 px, en otras fotos: la máscara de Vision apenas afinaría el contorno.
+- **Avisos:** fotos de 512 de alto ampliadas al doble; y la máscara se guardó pasando por Core Image, que pudo cambiar la escala de grises y mover el corte en 0,5. Corregido en el guion, **falta repetirla**.
+- **En curso:** MODNet (Apache-2.0), BiRefNet_lite (MIT) y afinar el recorte con la foto (filtro guiado y recorte cerrado): `recorte_redes.py`.
+
 ## 2026-12-26 23:32 UTC · FINAL, motor B completo (los doce reservados)
 
 `motor_b.py` congelado en `72606e8`, deriva de 3 mm y 0,18°, 60 fotos como mucho. **Una sola ejecución, sin fallos ni repeticiones**, y afinado en los doce. Medido con `comun.py` sin haber visto ninguna cifra de los demás motores.

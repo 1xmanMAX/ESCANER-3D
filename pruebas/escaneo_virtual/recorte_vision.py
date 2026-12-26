@@ -21,19 +21,22 @@ def baja(D, n):
 
 
 def mide(D, R):
-    T = {}
+    T, S = {}, {}; Q = sorted({"_".join(f.stem.split("_")[2:]) for f in R.glob("*.png")})
     for f in sorted((D / "verdad").glob("*.png")):
         A = np.asarray(Image.open(f).convert("L")).astype(np.float32) / 255; m = A > .5
         if m.sum() < 5000: continue
         largo = (m & ~ndimage.binary_erosion(m, border_value=1)).sum(); banda = ndimage.binary_dilation(m, iterations=12) & ~ndimage.binary_erosion(m, iterations=12, border_value=1); pelo = banda & (ndimage.uniform_filter(((A > .1) & (A < .9)).astype(np.float32), 15) > .3)
         fino = m & ~ndimage.binary_opening(m, np.hypot(*np.mgrid[-5:6, -5:6]) <= 5.5) & ~pelo
-        for q in ("persona", "instancias", "objeto"):
-            g = R / f"{f.stem}_{q}.png"; B = np.asarray(Image.open(g).convert("L").resize(A.shape[::-1], Image.BILINEAR)).astype(np.float32) / 255 if g.exists() else np.zeros_like(A); b = B > .5; mal = b != m
+        for q in Q:
+            g = R / f"{f.stem}_{q}.png"; B = np.asarray(Image.open(g).convert("L").resize(A.shape[::-1], Image.BILINEAR)).astype(np.float32) / 255 if g.exists() else np.zeros_like(A); b = B > .5; mal = b != m; S.setdefault(q, []).append([((B > u) != m)[banda].sum() / largo for u in (.2, .35, .5, .65, .8)])
             T.setdefault((q, f.stem.split("_")[0]), []).append([(mal & banda).sum() / largo, 100 * mal[pelo].mean() if pelo.sum() > 200 else np.nan, 100 * b[fino].mean() if fino.sum() > 100 else np.nan, 100 * (b & m).sum() / (b | m).sum(), 100 * np.abs(A - B)[pelo].mean() if pelo.sum() > 200 else np.nan])
     print(f"{'':28s}fotos  corre px (mediana)  pelo %  dedos %  IoU %  pelo suave %")
-    for q in ("persona", "instancias", "objeto"):
+    for q in Q:
         for p, n in (("3", "cara"), ("25", "cuerpo entero"), ("45", "medio cuerpo"), (None, "TODAS")):
-            x = np.array(sum((v for k, v in T.items() if k[0] == q and p in (None, k[1])), [])); e = np.nanmean(x, 0); print(f"{q:12s}{n:16s}{len(x):5d} {e[0]:9.2f} ({np.median(x[:, 0]):.2f}) {e[1]:10.1f} {e[2]:8.1f} {e[3]:6.1f} {e[4]:8.1f}")
+            x = np.array(sum((v for k, v in T.items() if k[0] == q and p in (None, k[1])), [])); e = np.nanmean(x, 0); print(f"{q:14s}{n:14s}{len(x):5d} {e[0]:9.2f} ({np.median(x[:, 0]):.2f}) {e[1]:10.1f} {e[2]:8.1f} {e[3]:6.1f} {e[4]:8.1f}")
+
+    print("\ncorre px si se corta en 0,2 · 0,35 · 0,5 · 0,65 · 0,8 en vez de en 0,5")
+    for q in Q: print(f"{q:14s}", np.mean(S[q], 0).round(2))
 
 
 if __name__ == "__main__":
