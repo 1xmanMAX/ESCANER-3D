@@ -1,0 +1,33 @@
+name: Pruebas en Metal
+# Fotogrametría densa (core/src/densa) en una GPU de Apple. Se puede lanzar sobre otra rama del repositorio.
+on:
+  workflow_dispatch:
+    inputs:
+      rama: { description: "Rama con el código que se prueba", default: "claude/admiring-babbage-4kjctf" }
+  push:
+    branches: [claude/admiring-babbage-4kjctf]
+    paths: ["core/src/densa/**"]
+permissions:
+  contents: read
+jobs:
+  densa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.rama || github.ref }}" }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-metal-${{ hashFiles('core/Cargo.lock') }}
+      - run: rustup update stable --no-self-update
+      - name: Densa, CPU frente a Metal
+        working-directory: core
+        run: |
+          set -o pipefail
+          cargo test --release --features densa --lib densa -- --nocapture 2>&1 | tee ../densa.log
+          # Sin GPU las pruebas se saltan y salen bien: aquí eso es un fallo.
+          ! grep -q "prueba sin hacer" ../densa.log
+          grep -E "test result: ok. [1-9]" ../densa.log
