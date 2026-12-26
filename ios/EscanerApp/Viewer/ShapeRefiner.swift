@@ -93,11 +93,13 @@ import simd
         }
         return withExtendedLifetime((mesh, job)) {
             let user = Unmanaged.passUnretained(job).toOpaque()
+            // La fotogrametría corrige ella misma la posición de las fotos. Encajarlas antes sobre el LiDAR le pasaba sus errores:
+            // en un puente de LEGO real, del 95 al 79 % de la superficie a menos de 2 mm.
+            if job.dense { return dense(mesh, folder, dataset, job, step, user) }
             // Si no se pueden alinear, siguen valiendo las del escaneo.
-            job.range = job.network == nil && job.multiview == nil && !job.dense ? 0...0.5 : 0...0.1
+            job.range = job.network == nil && job.multiview == nil ? 0...0.5 : 0...0.1
             _ = dataset.withCString { d in ply.path.withCString { esc_fotos_alinear(d, $0, step, user, nil, nil, 0) } }
             if job.cancelled { return (nil, "") }
-            if job.dense { return dense(mesh, folder, dataset, job, step, user) }
             var mesh = mesh, summary = ""
             if let network = job.multiview {
                 job.range = 0.1...0.85
@@ -138,7 +140,7 @@ import simd
     }
 
     private nonisolated static func dense(_ mesh: ScanMesh, _ folder: URL, _ dataset: String, _ job: Job, _ step: @escaping EscTexturaProgreso, _ user: UnsafeMutableRawPointer) -> (ScanMesh?, String) {
-        job.range = 0.1...1
+        job.range = 0...1
         // Un objeto se rodea de cerca: lo que quede a más de 80 cm del centro no interesa y multiplica el tiempo.
         var box: [Float]?, voxel: Float = 0
         if ScanFolder(url: folder).isObject {
