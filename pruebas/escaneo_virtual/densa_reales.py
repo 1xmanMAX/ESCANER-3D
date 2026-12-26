@@ -33,7 +33,7 @@ def mide_malla(v, t, G):
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("carpeta"); ap.add_argument("--objetos", default="mirar", help="separados por comas; mirar = los seis para ajustar; reservados = los doce de la comparación final"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--fotos", type=int, default=48)
+ap.add_argument("carpeta"); ap.add_argument("--objetos", default="mirar", help="separados por comas; mirar = los seis para ajustar; reservados = los doce de la comparación final"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--comun", action="store_true", help="medir además con comun.py contra mb_<objeto>_deriva, que hace mobilebrick.py con la misma deriva"); ap.add_argument("--fotos", type=int, default=48)
 ap.add_argument("--deriva", type=float, default=3); ap.add_argument("--giro", type=float, default=.18)
 ap.add_argument("--variantes", default="app:guia,alinea;solo fotos:"); ap.add_argument("--extra", default="lado=1920"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo)
 L.esc_fotos_alinear.argtypes = [C.c_char_p] * 2 + [C.c_void_p] * 3 + [C.c_char_p, C.c_size_t]; L.esc_fotos_alinear.restype = C.c_int32
@@ -53,6 +53,13 @@ for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos
 
     def fila(n, v, t, x=""): m = mide_malla(v, t, G); todo.setdefault(n, []).append(m); print(f"{S.name:13s} {n:28s} forma {m[0]:5.2f} (p95 {m[1]:4.1f}) mm  a 5 mm {m[2]:3.0f} %, a 2 mm {m[3]:3.0f} %, tamaño {m[4]:+.2f} %, movida {m[5]:.1f} mm  {x}", flush=True)
 
+    def comun(n, v, t):
+        """Con el mismo guion para todos los métodos, en el marco de mobilebrick.py (apoyado en y = 0)."""
+        if not a.comun: return
+        d = Path(a.carpeta) / f"mb_{ob}_deriva"; e = [sys.executable, str(AQUI.with_name("mobilebrick.py")), a.carpeta, "--objetos", ob, "--deriva", str(mm), "--giro", str(gr)]
+        if not (d / "lidar_real.npz").exists(): subprocess.run(e, check=True, capture_output=True)
+        f = S / "comun.npz"; np.savez(f, v=v - [0, G[..., 1].min(), 0], t=t); r = subprocess.run([sys.executable, str(AQUI.with_name("comun.py")), str(d), str(f), "--nombre", n, "--csv", str(Path(a.carpeta) / "comun.csv")], capture_output=True, text=True); print("  comun.py: " + (r.stdout.strip() or r.stderr[-300:]), flush=True)
+
     base = S / "base"
     if not (base / "sparse/0/cameras.txt").exists():
         (base / "images").mkdir(parents=True, exist_ok=True); (base / "sparse/0").mkdir(parents=True, exist_ok=True); cam, im = [], []
@@ -62,12 +69,12 @@ for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos
         (base / "sparse/0/images.txt").write_text("".join(im)); (base / "sparse/0/cameras.txt").write_text("".join(cam))
     l, c = [np.asarray(Image.open(D / f"arkit_depth/{n}.png")).astype(np.float32) / 1000 for n in ns], [np.asarray(Image.open(D / f"arkit_depth/{n}_conf.png")) for n in ns]
     c = [x.astype(np.uint8) if x.max() <= 2 else (x.astype(int) * 2 // 255).astype(np.uint8) for x in c]; rgb = [np.asarray(Image.open(D / f"image/{n}.jpg").convert("RGB").resize((1008, 756))) for n in ns]
-    for vox in (.005, .003): v, t, _ = scan(L, list(zip(l, c, rgb, T)), Ks([k * 1008 / w for k in ks]), vox, S / f"lidar{vox * 1000:g}.ply"); fila(f"LiDAR, vóxel {vox * 1000:g} mm", v, t)
+    for vox in (.005, .003): v, t, _ = scan(L, list(zip(l, c, rgb, T)), Ks([k * 1008 / w for k in ks]), vox, S / f"lidar{vox * 1000:g}.ply"); fila(f"LiDAR, vóxel {vox * 1000:g} mm", v, t); comun(f"LiDAR {vox * 1000:g} mm", v, t)
     lo, hi = G.reshape(-1, 3).min(0) - .02, G.reshape(-1, 3).max(0) + .02; caja = "caja=" + ",".join(f"{x:.4f}" for x in (*lo, *hi))
     for var in filter(None, a.variantes.split(";")):
         n, op = var.split(":"); op = [o for o in op.split(",") if o] ; W = S / n.replace(" ", "_"); shutil.rmtree(W, ignore_errors=True); shutil.copytree(base, W / "app"); x = []
         if "alinea" in op: e = C.create_string_buffer(512); assert L.esc_fotos_alinear(str(W / "app").encode(), str(S / "lidar5.ply").encode(), None, None, None, e, 512) == 0, e.value
         t0 = time.time(); r = subprocess.run([a.densa, W / "app", W, caja, *a.extra.split(","), *([f"guia={S / 'lidar5.ply'}"] if "guia" in op else []), *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
-        m = trimesh.load(W / "malla.ply", process=False); fila(f"densa, {n}", np.asarray(m.vertices, float), np.asarray(m.faces, int), f"{time.time() - t0:.0f} s")
+        m = trimesh.load(W / "malla.ply", process=False); fila(f"densa, {n}", np.asarray(m.vertices, float), np.asarray(m.faces, int), f"{time.time() - t0:.0f} s"); comun(n, np.asarray(m.vertices, float), np.asarray(m.faces, int))
 print()
 for n, m in todo.items(): x = np.mean(m, 0); print(f"MEDIA de {len(m):2d}   {n:28s} forma {x[0]:5.2f} (p95 {x[1]:4.1f}) mm  a 5 mm {x[2]:3.0f} %, a 2 mm {x[3]:3.0f} %, tamaño {np.abs([q[4] for q in m]).mean():.2f} % en valor absoluto")
