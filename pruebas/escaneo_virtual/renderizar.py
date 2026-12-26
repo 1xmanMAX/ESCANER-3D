@@ -138,7 +138,8 @@ def triangles():
 if a.alto:
     z = triangles().reshape(-1, 3)[:, 2]; root.scale = (a.alto / np.ptp(z),) * 3; bpy.context.view_layer.update()
 t = triangles(); lo, hi = t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)
-shift = Vector((-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]))
+# En el escritorio, z = 0 ya es la mesa: el ratón se hunde en ella a propósito, y con -lo[2] todo lo demás quedaría en el aire.
+shift = Vector((-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, 0 if a.modelo == "escritorio" else -lo[2]))
 for o in {(o if o.parent is None else next(p for p in [o.parent] if p)) for o in parts}: o.location += shift
 bpy.context.view_layer.update()
 t = triangles(); size = t.reshape(-1, 3).max(0) - t.reshape(-1, 3).min(0)
