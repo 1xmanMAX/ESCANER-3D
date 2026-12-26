@@ -10,7 +10,7 @@ AQUI = Path(__file__).resolve()
 exec(compile(AQUI.with_name("ajuste.py").read_text().split('\nif __name__ == "__main__"')[0], str(AQUI.with_name("ajuste.py")), "exec"))
 exec(compile(AQUI.with_name("acabado.py").read_text().split("\nap = argparse")[0].split("\nexec(")[-1].split("\n", 1)[1], "acabado", "exec"))
 from scipy import ndimage
-ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("capturas", nargs="+"); ap.add_argument("--nucleo", required=True); ap.add_argument("--sigmas", default="0.5,1,2"); ap.add_argument("--segundos", type=float, default=8); ap.add_argument("--mascaras", default="exactas", choices=["exactas", "duras"]); ap.add_argument("--holguras", default="0"); ap.add_argument("--ver", action="store_true"); a = ap.parse_args(); a.objeto = False; PESO, MOTAS, PLANO = 0.5, 150, -1; L, P = core(a.nucleo), C.c_void_p
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("capturas", nargs="+"); ap.add_argument("--nucleo", required=True); ap.add_argument("--sigmas", default="0.5,1,2"); ap.add_argument("--segundos", type=float, default=8); ap.add_argument("--mascaras", default="exactas", choices=["exactas", "duras"]); ap.add_argument("--holguras", default="0"); ap.add_argument("--otra", action="append", default=[], help="nombre=malla.ply: medir también esta, recortada igual (p. ej. la de densa)"); ap.add_argument("--ver", action="store_true"); a = ap.parse_args(); a.objeto = False; PESO, MOTAS, PLANO = 0.5, 150, -1; L, P = core(a.nucleo), C.c_void_p
 for n, r, t in [("mesh_load", P, [C.c_char_p]), ("figura_recorta", P, [C.c_char_p, P, f32, f32]), ("tomas_new", P, []), ("tomas_free", None, [P]), ("tomas_add", C.c_int32, [P, C.POINTER(Frame), C.c_double]), ("tomas_funde", P, [P, C.c_double, C.c_double, f32, f32, f32]), ("foto3d", C.c_int32, [C.c_char_p, P, C.c_char_p, u32, P, P, C.POINTER(P), C.c_char_p, C.c_size_t])]:
     f = getattr(L, "esc_" + n); f.restype, f.argtypes = r, t
 
@@ -51,7 +51,10 @@ for cap in a.capturas:
 
     v, t, _ = scan(L, list(zip(prof, conf, photos, arkit)), k, 0.008, S / "lidar.ply"); m0 = L.esc_mesh_load(str(S / "lidar.ply").encode()); o, err = P(), C.create_string_buffer(300); r = L.esc_foto3d(ds, m0, str(S / "f3d").encode(), 256, None, None, C.byref(o), err, 300); fila("hoy: corte por distancia", o.value if r == 0 else None, err.value.decode())
     for h in map(float, a.holguras.split(",")): fila(f"recorte por siluetas{f', holgura {1000 * h:g}' if h else ''}", L.esc_figura_recorta(ds, m0, h, 0.0))
-    fila("recorte, con suelo a los pies", L.esc_figura_recorta(ds, m0, 0, -1.0)); tomas = L.esc_tomas_new()
+    fila("recorte, con suelo a los pies", L.esc_figura_recorta(ds, m0, 0, -1.0))
+    for nom, f in (x.split("=") for x in a.otra): m = L.esc_mesh_load(f.encode()); fila(nom + ", recortada", L.esc_figura_recorta(ds, m, 0, 0.0))
+    if a.sigmas == "no": continue
+    tomas = L.esc_tomas_new()
     for d, c, im, T, s in zip(prof, conf, photos, arkit, seg): bg = np.ascontiguousarray(np.dstack([im[..., ::-1], np.full(im.shape[:2], 255, np.uint8)])); f = Frame(ptr(d, f32), 256, 192, 1024, ptr(c, C.c_uint8), 256, 0, (f32 * 4)(*(k * 256 / 1008)), (f32 * 16)(*T.T.ravel()), Color(2, 1008, 756, ptr(bg, C.c_uint8), 4032, None, 0)); assert L.esc_tomas_add(tomas, C.byref(f), s) > 0
     for vx, bn in ((0.008, 0.032),):
         for s in [1e6, *map(float, a.sigmas.split(","))]:
