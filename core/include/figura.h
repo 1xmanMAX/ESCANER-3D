@@ -17,11 +17,14 @@ extern "C" {
 // NULL si hay menos de 3 máscaras que sirvan o no queda casi nada: entonces, seguir con el corte por distancia.
 EscMesh *esc_figura_recorta(const char *dataset, const EscMesh *malla, float holgura, float pies);
 
-// Rehace la figura con fotogrametría (densa): completa lo que el LiDAR no ve, como brazos, piernas y bordes. Devuelve la malla del escaneo entera, con
-// la figura cambiada y en color: se le pasa a esc_foto3d en lugar de la de antes. Solo si el núcleo se compila con la función `densa` de Cargo.
+// Mejora la figura con fotogrametría (densa). Devuelve la malla del escaneo entera, con la figura ya mejorada y en color: se le pasa a esc_foto3d en lugar
+// de la de antes. Solo si el núcleo se compila con la función `densa` de Cargo.
+//   modo  0 = entera, para un objeto quieto: la figura del LiDAR se cambia por la de las fotos.
+//         1 = solo lo que falta, para una persona: lo que vio el LiDAR no se toca, y brazos, piernas o huecos que no vio se ponen cosidos a ello.
 // De 6 a 60 fotos del mismo tamaño y `dataset`/masks. Bloqueante, fuera del hilo principal y con la app en primer plano (usa la GPU); `progreso` llega en el
-// hilo que llama (NULL = sin avisos; devolver 0 cancela). 0 = bien, 1 = cancelado, -1 = no se ha podido, y `error` dice por qué: seguir con la de antes.
-int32_t esc_figura_afina(const char *dataset, const EscMesh *malla, EscTexturaProgreso progreso, void *usuario, EscMesh **salida, char *error, size_t cabe);
+// hilo que llama (NULL = sin avisos; devolver 0 cancela). 0 = bien, 1 = cancelado, -1 = no se ha podido o no mejora (menos silueta que antes, dos capas,
+// nada que añadir), y `error` dice por qué: seguir con la de antes.
+int32_t esc_figura_afina(const char *dataset, const EscMesh *malla, int32_t modo, EscTexturaProgreso progreso, void *usuario, EscMesh **salida, char *error, size_t cabe);
 
 // Las tomas del arco, guardadas para fundirlas al terminar dando más peso a las cercanas a un momento. Cada una ocupa unos 1,1 MB (256×192 con color).
 typedef struct EscTomas EscTomas;
