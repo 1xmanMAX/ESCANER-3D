@@ -55,11 +55,13 @@ pub struct Opciones {
     pub nivelar: bool,
     /// Coste de las fronteras entre fotos (m): más alto, zonas más grandes de una sola foto.
     pub suavidad: f32,
+    /// Dar a las caras que las fotos ven por detrás un reverso pintado con esas fotos.
+    pub reverso: bool,
 }
 
 impl Default for Opciones {
     fn default() -> Self {
-        Self { max_lado: 4096, detalle: 1.0, alinear: true, nivelar: true, suavidad: 0.01 }
+        Self { max_lado: 4096, detalle: 1.0, alinear: true, nivelar: true, suavidad: 0.01, reverso: true }
     }
 }
 
@@ -68,6 +70,8 @@ pub struct Informe {
     pub fotos: usize,
     pub fotos_usadas: usize,
     pub trozos: usize,
+    /// Caras a las que se ha dado un reverso propio.
+    pub reversos: usize,
     /// Fracción del área sin ninguna foto (lleva el color de vértice).
     pub sin_foto: f32,
     /// mm por texel (mediana por área).
@@ -156,6 +160,7 @@ struct Profundidad {
     w: usize,
     h: usize,
     e: f32,
+    z: Vec<f32>,
     min: Vec<f32>,
     max: Vec<f32>,
 }
@@ -198,12 +203,13 @@ impl Profundidad {
             }
             b
         };
-        Self { w, h, e, min: filtro(&z, f32::min), max: filtro(&z, f32::max) }
+        Self { w, h, e, min: filtro(&z, f32::min), max: filtro(&z, f32::max), z }
     }
 
     /// 0 = tapado o fuera; 1 = visible; 0,5 = visible pero junto a una silueta, donde un error de pocos
     /// milímetros ya pinta el fondo.
-    fn visible(&self, v: &Vista, c: Vec3, coseno: f32) -> f32 {
+    /// `reverso`: a esas caras no les vale el color de vértice, así que apuran más.
+    fn visible(&self, v: &Vista, c: Vec3, coseno: f32, reverso: bool) -> f32 {
         let Some((x, y)) = v.k.project(c) else { return 0.0 };
         let borde = 0.01 * v.w;
         if x < borde || y < borde || x > v.w - borde || y > v.h - borde {
@@ -213,13 +219,126 @@ impl Profundidad {
         let tan = (1.0 - coseno * coseno).max(0.0).sqrt() / coseno.max(0.1);
         let tol = 0.01 + 3.0 * c.z / (v.k.fx * self.e) * tan;
         if c.z > self.min[i] + tol {
-            0.0
+            // Hundido junto a algo más cercano: solo si es lo que se ve en ese mismo píxel, y como último recurso. Sin esto, lo que
+            // asoma por un agujero se quedaba con el color de vértice.
+            if reverso && c.z < self.z[i] + 0.002 + c.z / (v.k.fx * self.e) * tan { 0.02 } else { 0.0 }
         } else if self.max[i] > c.z + tol + 0.02 {
             0.5
         } else {
             1.0
         }
     }
+}
+
+/// Separación entre una cara y su reverso (m): que ningún visor dude cuál está delante.
+const GROSOR: f32 = 0.0006;
+
+/// Añade un reverso propio a las caras que al menos dos fotos ven por detrás con claridad.
+///
+/// En lo fino (la tapa de un portátil, un monitor) la malla tiene una sola hoja, o la de atrás tiene agujeros por los que se ve el
+/// revés de la de delante, pintado con lo que hay delante: el fondo de pantalla en la espalda del monitor. Esas caras son buenas y
+/// quitarlas abriría un agujero; con reverso, cada lado se pinta con las fotos que lo ven. Devuelve también cuántas caras se añaden.
+fn con_reverso(malla: &Mesh, fina: &Fina, vistas: &[Vista], poses: &[Pose]) -> Option<(Mesh, usize)> {
+    let ven: Vec<Vec<u32>> = vistas.par_iter().zip(poses).map(|(v, pose)| {
+        let z = Profundidad::nueva(v, pose, fina);
+        (0..fina.t.len()).filter(|&f| {
+            let c = pose.a_camara(fina.centro(f));
+            // La normal de la propia cara: la suavizada mezcla las dos hojas.
+            let n = normal_cara(&fina.p, &fina.t[f]).normalize_or_zero();
+            let cs = -coseno(pose, n, c);
+            if c.z < 0.05 || cs < 0.5 {
+                return false;
+            }
+            let Some((x, y)) = v.k.project(c) else { return false };
+            let (x, y) = (x * z.e, y * z.e);
+            if x < 1.0 || y < 1.0 || x >= z.w as f32 - 1.0 || y >= z.h as f32 - 1.0 {
+                return false;
+            }
+            c.z < z.z[y as usize * z.w + x as usize] + 0.0015 + c.z / (v.k.fx * z.e) * (1.0 - cs * cs).sqrt() / cs
+        }).map(|f| f as u32).collect()
+    }).collect();
+    let mut veces = vec![0u16; fina.t.len()];
+    ven.into_iter().flatten().for_each(|f| veces[f as usize] += 1);
+    let nf = malla.indices.len() / 3;
+    let (mut vista, mut total) = (vec![0f32; nf], vec![0f32; nf]);
+    for f in 0..fina.t.len() {
+        let c = fina.padre[f] as usize;
+        total[c] += fina.area[f];
+        if veces[f] >= 2 {
+            vista[c] += fina.area[f];
+        }
+    }
+    let lleva: Vec<bool> = (0..nf).map(|f| vista[f] > 0.25 * total[f] && total[f] > 0.0).collect();
+    let cuantas = lleva.iter().filter(|x| **x).count();
+    if cuantas == 0 {
+        return None;
+    }
+    let p: Vec<Vec3> = malla.positions.iter().map(|p| Vec3::from(*p)).collect();
+    let mut n = vec![Vec3::ZERO; p.len()];
+    malla.indices.chunks_exact(3).for_each(|t| { let v = normal_cara(&p, t); t.iter().for_each(|&i| n[i as usize] += v) });
+    let mut o = Mesh { normals: Vec::new(), ..malla.clone() };
+    let mut copia = vec![u32::MAX; p.len()];
+    for (_, t) in malla.indices.chunks_exact(3).enumerate().filter(|(f, _)| lleva[*f]) {
+        let q = [t[0], t[2], t[1]].map(|i| {
+            let i = i as usize;
+            if copia[i] == u32::MAX {
+                copia[i] = o.positions.len() as u32;
+                o.positions.push((p[i] - n[i].normalize_or_zero() * GROSOR).to_array());
+                if malla.colors.len() == p.len() {
+                    o.colors.push(malla.colors[i]);
+                }
+            }
+            copia[i]
+        });
+        o.indices.extend(q);
+    }
+    Some((o, cuantas))
+}
+
+/// Colores de vértice con los de los reversos (desde `desde`) sacados de las fotos que los pintan y extendidos por la malla. Donde no
+/// llega ninguno, gris neutro del conjunto.
+fn colores_del_reverso(m: &Mesh, desde: usize, fina: &Fina, et: &[u16], vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]]) -> Vec<[u8; 3]> {
+    let mut col = m.colors.clone();
+    if col.len() != m.positions.len() {
+        return col;
+    }
+    let mut c: Vec<Option<Vec3>> = vec![None; m.positions.len()];
+    let mut suma = vec![(Vec3::ZERO, 0f32); m.positions.len()];
+    for (f, t) in fina.t.iter().enumerate().filter(|(f, _)| et[*f] != SIN && fina.t[*f].iter().any(|&i| i as usize >= desde)) {
+        let i = et[f] as usize;
+        for &v in t.iter().filter(|&&v| (desde..m.positions.len()).contains(&(v as usize))) {
+            if let Some(x) = mini(&vistas[i], &poses[i], fina.p[v as usize]) {
+                let q = &mut suma[v as usize];
+                *q = (q.0 + Vec3::from(x) * Vec3::from(ganancia[i]), q.1 + 1.0);
+            }
+        }
+    }
+    suma.iter().enumerate().filter(|x| x.1.1 > 0.0).for_each(|(i, s)| c[i] = Some(s.0 / s.1));
+    let hay: Vec<Vec3> = c.iter().flatten().copied().collect();
+    let medio = hay.iter().sum::<Vec3>() / hay.len().max(1) as f32;
+    let caras: Vec<&[u32]> = m.indices.chunks_exact(3).filter(|t| t[0] as usize >= desde).collect();
+    for _ in 0..60 {
+        let mut nuevo: FxHashMap<usize, (Vec3, f32)> = FxHashMap::default();
+        for t in &caras {
+            for k in 0..3 {
+                let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                for (x, y) in [(a, b), (b, a)] {
+                    if let (None, Some(v)) = (c[x], c[y]) {
+                        let q = nuevo.entry(x).or_insert((Vec3::ZERO, 0.0));
+                        *q = (q.0 + v, q.1 + 1.0);
+                    }
+                }
+            }
+        }
+        if nuevo.is_empty() {
+            break;
+        }
+        nuevo.into_iter().for_each(|(i, s)| c[i] = Some(s.0 / s.1));
+    }
+    for i in desde..col.len() {
+        col[i] = c[i].unwrap_or(Vec3::splat(medio.element_sum() / 3.0)).to_array().map(|x| x.clamp(0.0, 255.0) as u8);
+    }
+    col
 }
 
 /// Malla subdividida: las caras grandes de una malla simplificada no caben en una sola foto. Solo se usa para
@@ -340,7 +459,7 @@ fn ve(vistas: &[Vista], poses: &[Pose], fina: &Fina, p: &[Vec3], n: &[Vec3]) -> 
             for i in 0..p.len() {
                 let c = pose.a_camara(p[i]);
                 let cs = coseno(pose, n[i], c);
-                if c.z > 0.05 && cs > COS_MIN && z.visible(v, c, cs) == 1.0 {
+                if c.z > 0.05 && cs > COS_MIN && z.visible(v, c, cs, false) == 1.0 {
                     out.muestras.push(i as u32);
                     out.pesos.push((calidad(v, c, cs) / 1000.0).powi(2));
                 }
@@ -404,7 +523,7 @@ fn exposicion(vistas: &[Vista], poses: &[Pose], p: &[Vec3], ven: &[Vistas]) -> V
 /// Mejores fotos de cada cara: (foto, calidad), de mejor a peor.
 type Candidatas = Vec<[(u16, f32); K]>;
 
-fn candidatas(vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]], m: &Fina) -> Candidatas {
+fn candidatas(vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]], m: &Fina, desde: usize) -> Candidatas {
     let vacia = (SIN, 0.0f32, 0.0f32);
     let mut top = vec![[vacia; K]; m.t.len()];
     let ids: Vec<usize> = (0..vistas.len()).collect();
@@ -418,11 +537,21 @@ fn candidatas(vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]], m: &Fina)
                 for f in 0..m.t.len() {
                     let x = m.centro(f);
                     let c = pose.a_camara(x);
-                    let cs = coseno(pose, m.normal(f), c);
+                    let reverso = m.padre[f] as usize >= desde;
+                    let mut cs = coseno(pose, m.normal(f), c);
+                    if cs < COS_MIN && reverso {
+                        // En lo muy accidentado la normal suavizada puede mirar a otro lado que la cara.
+                        cs = coseno(pose, normal_cara(&m.p, &m.t[f]).normalize_or_zero(), c).min(COS_MIN * 1.01);
+                    }
                     if c.z < 0.05 || cs < COS_MIN {
                         continue;
                     }
-                    let vis = m.t[f].iter().map(|&i| z.visible(v, pose.a_camara(m.p[i as usize]), cs)).fold(z.visible(v, c, cs), f32::min);
+                    let centro = z.visible(v, c, cs, reverso);
+                    let mut vis = m.t[f].iter().map(|&i| z.visible(v, pose.a_camara(m.p[i as usize]), cs, reverso)).fold(centro, f32::min);
+                    // Se ve la cara pero le tapan una esquina: último recurso, mejor que el color de vértice.
+                    if reverso && centro > 0.0 {
+                        vis = vis.max(0.02);
+                    }
                     if vis > 0.0 {
                         let col = mini(v, pose, x).map_or(0.0, |c| (0..3).map(|k| c[k] * ganancia[i][k]).sum::<f32>() / 3.0);
                         out.push((f as u32, calidad(v, c, cs) * vis, col));
@@ -557,6 +686,9 @@ fn aportes(m: &Fina, etiquetas: &[u16], cand: &Candidatas) -> (Vec<Vec<Aporte>>,
     (ap, vars)
 }
 
+/// Diferencia de color (de 255) hasta la que una costura se iguala.
+const SALTO_MAX: f32 = 45.0;
+
 /// Corrección aditiva por vértice y foto que cierra el salto de color en las fronteras y varía despacio
 /// lejos de ellas (como el nivelado global de MVS-Texturing).
 fn nivela(m: &Fina, ap: &[Vec<Aporte>], vars: &[(u32, u16)], color: impl Fn(u32, u16) -> Option<[f32; 3]> + Sync) -> Vec<[f32; 3]> {
@@ -576,7 +708,10 @@ fn nivela(m: &Fina, ap: &[Vec<Aporte>], vars: &[(u32, u16)], color: impl Fn(u32,
     for l in &por_vertice {
         for &i in l {
             for &j in l {
-                if i != j && c[i as usize].is_some() && c[j as usize].is_some() {
+                // Un salto grande no es exposición: son dos superficies distintas (la pantalla y la espalda de un monitor, que se tocan en
+                // el canto) o una foto que ahí ve otra cosa. Igualarlas teñiría una con el color de la otra.
+                let salto = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max);
+                if i != j && c[i as usize].zip(c[j as usize]).is_some_and(|(a, b)| salto(a, b) < SALTO_MAX) {
                     enlaces[i as usize].push((j, true));
                 }
             }
@@ -918,8 +1053,21 @@ pub fn texturiza(
     marca(1, &mut inf);
     sigue(0.5)?;
 
-    let cand = candidatas(&vistas, &poses, &ganancia, &fina);
+    let (nv_original, caras_original) = (malla.positions.len(), malla.indices.len() / 3);
+    let doble = if op.reverso { con_reverso(malla, &fina, &vistas, &poses) } else { None };
+    let (malla, fina) = match &doble {
+        Some((m, n)) => {
+            inf.reversos = *n;
+            (m, Fina::nueva(m))
+        }
+        None => (malla, fina),
+    };
+    let nv = malla.positions.len();
+    let cand = candidatas(&vistas, &poses, &ganancia, &fina, caras_original);
     let et = etiqueta(&cand, &fina, op.suavidad);
+    // A un reverso sin foto no le vale el color de vértice, que es el de la cara de delante: toma el de sus vecinos ya pintados.
+    let con_colores = doble.as_ref().map(|(m, _)| Mesh { colors: colores_del_reverso(m, nv_original, &fina, &et, &vistas, &poses, &ganancia), ..m.clone() });
+    let malla = con_colores.as_ref().unwrap_or(malla);
     let (ap, vars) = aportes(&fina, &et, &cand);
     let correccion = if op.nivelar {
         nivela(&fina, &ap, &vars, |v, i| {
@@ -1113,4 +1261,65 @@ pub fn exporta(
     let j = crate::glb::jpeg(&m.atlas, m.ancho, m.alto, calidad.clamp(30, 100)).map_err(|e| e.to_string())?;
     let bytes = salidas.iter().map(|s| m.escribe(s, &j).map_err(|e| format!("{}: {e}", s.display()))).collect::<Result<_, _>>()?;
     Ok((bytes, inf))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Mat4;
+
+    /// Una tapa de una sola hoja, naranja por delante y azul por detrás, como la de un portátil: cada lado, con su color.
+    #[test]
+    fn cada_lado_con_su_color() {
+        let mut m = Mesh::default();
+        for j in 0..=20 {
+            for i in 0..=20 {
+                m.positions.push([i as f32 * 0.02 - 0.2, j as f32 * 0.02 - 0.2, 0.0]);
+                m.colors.push([240, 120, 40]);
+            }
+        }
+        for j in 0..20u32 {
+            for i in 0..20u32 {
+                let a = j * 21 + i;
+                m.indices.extend([a, a + 1, a + 21, a + 1, a + 22, a + 21]); // mira a +z
+            }
+        }
+        let k = Intrinsics { fx: 300.0, fy: 300.0, cx: 160.0, cy: 120.0 };
+        let fotos: Vec<Photo> = (0..8).map(|i| {
+            let (lado, a) = (if i < 4 { 1.0 } else { -1.0 }, (i % 4) as f32 * 0.25 - 0.4);
+            let o = Vec3::new(a, 0.1, lado * 0.8);
+            let z = -o.normalize();
+            let x = z.cross(Vec3::Y).normalize();
+            Photo { name: String::new(), width: 320, height: 240, intrinsics: k, cam_to_world: Mat4::from_cols(x.extend(0.0), z.cross(x).extend(0.0), z.extend(0.0), o.extend(1.0)) }
+        }).collect();
+        let lee = |i: usize| {
+            let (c, o) = (fotos[i].cam_to_world, fotos[i].cam_to_world.w_axis.truncate());
+            let color = if o.z > 0.0 { [240, 120, 40] } else { [40, 70, 200] };
+            let rgb = (0..320 * 240).flat_map(|j| {
+                let d = c.transform_vector3(k.unproject((j % 320) as f32 + 0.5, (j / 320) as f32 + 0.5, 1.0));
+                let p = o - d * (o.z / d.z);
+                if p.x.abs() < 0.2 && p.y.abs() < 0.2 { color } else { [128, 128, 128] }
+            }).collect();
+            Ok(Imagen { w: 320, h: 240, rgb })
+        };
+        let pinta = |reverso| texturiza(&m, &fotos, &lee, &Opciones { alinear: false, reverso, ..Default::default() }, &|_| true).unwrap();
+        let (t, inf) = pinta(true);
+        assert!(inf.reversos > 700, "{}", inf.reversos);
+        // Lo que se ve desde cada lado en el centro.
+        for (lado, azul) in [(1.0f32, false), (-1.0, true)] {
+            let cara = t.indices.chunks_exact(3).filter(|c| {
+                let p = [0, 1, 2].map(|i| Vec3::from(t.posiciones[c[i] as usize]));
+                p.iter().all(|p| p.x.abs() < 0.1 && p.y.abs() < 0.1) && (p[1] - p[0]).cross(p[2] - p[0]).z * lado > 0.0
+            }).collect::<Vec<_>>();
+            assert!(!cara.is_empty());
+            for c in cara {
+                let uv = c.iter().map(|&i| Vec2::from(t.uv[i as usize])).sum::<Vec2>() / 3.0;
+                let o = ((uv.y * t.alto as f32) as usize * t.ancho + (uv.x * t.ancho as f32) as usize) * 3;
+                assert_eq!(t.atlas[o + 2] > t.atlas[o], azul, "{:?}", &t.atlas[o..o + 3]);
+                // El reverso queda un poco por detrás: así ningún visor los confunde.
+                assert!((t.posiciones[c[0] as usize][2] * lado - if azul { GROSOR } else { 0.0 }).abs() < 1e-5);
+            }
+        }
+        assert_eq!(pinta(false).1.reversos, 0);
+    }
 }
