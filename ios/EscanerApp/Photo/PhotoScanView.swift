@@ -96,7 +96,9 @@ struct PhotoScanView: View {
     private nonisolated static func upright(_ data: Data, to url: URL) -> Bool {
         guard let image = CIImage(data: data, options: [.applyOrientationProperty: true]), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
         let zero = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
-        return (try? CIContext().writeJPEGRepresentation(of: zero.settingProperties([:]), to: url, colorSpace: space,
+        // La focal le sirve a la fotogrametría; el giro ya está aplicado.
+        let exif = image.properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        return (try? CIContext().writeJPEGRepresentation(of: zero.settingProperties(exif.map { [kCGImagePropertyExifDictionary as String: $0] } ?? [:]), to: url, colorSpace: space,
                                                          options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.95])) != nil
     }
 

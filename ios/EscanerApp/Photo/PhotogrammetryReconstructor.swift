@@ -1,6 +1,5 @@
 import EscanerCore
 import Foundation
-import ImageIO
 import ModelIO
 import RealityKit
 import simd
@@ -64,8 +63,8 @@ enum PhotogrammetryReconstructor {
 
     // MARK: - A nuestro formato
 
-    /// Convierte el modelo en un escaneo nuestro: `malla.ply` y, si falta, `dataset/` con las poses de Apple. Devuelve la malla y una nota sobre
-    /// las medidas. `arkit`: las fotos se hicieron con ARKit y `dataset/sparse` ya tiene sus poses en metros. Bloqueante.
+    /// Convierte el modelo en un escaneo nuestro: `malla.ply`, en el marco de ARKit si se puede. Devuelve la malla y una nota sobre las medidas.
+    `arkit`: las fotos se hicieron con ARKit y `dataset/sparse` ya tiene sus poses en metros. Bloqueante.
     static func adopt(_ out: Output, folder: URL, arkit: Bool) throws -> (ScanMesh, String) {
         guard var geometry = read(out.model), !geometry.indices.isEmpty else { throw Failure.noMesh }
         let dataset = folder.appending(path: "dataset", directoryHint: .isDirectory)
@@ -85,7 +84,8 @@ enum PhotogrammetryReconstructor {
                 }
             }
         }
-        if !placed { useApplePoses(out, center: (box.0 + box.1) / 2, shift, dataset) { s in geometry.apply { $0 + s } } }
+        // Con unas poses que no encajan, las fotos caerían fuera de sitio: se enseña el color que pone Apple.
+        if !placed { try? FileManager.default.removeItem(at: dataset.appending(path: "sparse")) }
         guard let raw = geometry.mesh() else { throw Failure.noMesh }
         let b = geometry.bounds, size = simd_length(b.1 - b.0)
         // Con vértices cada pocas décimas de milímetro o milímetros, las fotos tienen algo que afinar.
@@ -106,31 +106,6 @@ enum PhotogrammetryReconstructor {
             return u > 0 && v > 0 && u < Float(k.width) && v < Float(k.height)
         }.count
         return Float(n) / Float(max(photos.count, 1))
-    }
-
-    /// Dataset con las poses que ha calculado Apple. No está documentado hacia dónde mira la cámara en ellas: se queda con el
-    /// convenio en el que las fotos ven el modelo, y si con ninguno lo ven, no hay dataset.
-    private static func useApplePoses(_ out: Output, center: SIMD3<Float>, _ shift: SIMD3<Float>, _ dataset: URL, move: (SIMD3<Float>) -> Void) {
-        let images = dataset.appending(path: "images")
-        try? FileManager.default.removeItem(at: dataset.appending(path: "sparse"))
-        let flips = [simd_float4x4(diagonal: [1, -1, -1, 1]), matrix_identity_float4x4]
-        var best: (score: Float, shift: SIMD3<Float>, photos: [KeyframeRecorder.Keyframe]) = (0.6, .zero, [])
-        for flip in flips {
-            let photos = out.poses.sorted { $0.key < $1.key }.compactMap { name, pose -> KeyframeRecorder.Keyframe? in
-                guard let k = pose.intrinsics, let src = CGImageSourceCreateWithURL(images.appending(path: name) as CFURL, nil),
-                      let info = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
-                      let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int else { return nil }
-                var m = simd_float4x4(pose.rotation)
-                m.columns.3 = SIMD4(pose.translation, 1)
-                return .init(name: name, camToWorld: m * flip, fx: k.columns.0.x, fy: k.columns.1.y, cx: k.columns.2.x, cy: k.columns.2.y, width: w, height: h)
-            }
-            for s in [SIMD3<Float>.zero, shift] {
-                let n = seen(center + s, photos)
-                if photos.count >= 8, n > best.score { best = (n, s, photos) }
-            }
-        }
-        guard !best.photos.isEmpty, (try? KeyframeRecorder.write(best.photos, to: dataset)) != nil else { return }
-        move(best.shift)
     }
 
     struct Geometry {

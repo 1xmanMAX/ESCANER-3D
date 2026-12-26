@@ -1,6 +1,7 @@
 import ARKit
 import CoreImage
 import Foundation
+import ImageIO
 
 /// Guarda fotogramas clave nítidos con su pose ARKit y exporta un dataset en formato COLMAP
 /// (cameras.txt / images.txt / points3D.txt). Con poses conocidas se evita el SfM:
@@ -92,7 +93,9 @@ final class KeyframeRecorder {
                 try? raw.write(to: dir.appending(path: name + ".lidar"))
             }
         }
-        let image = CIImage(cvPixelBuffer: frame.capturedImage)
+        // La focal, para la fotogrametría de Apple.
+        let focal = [kCGImagePropertyExifFocalLenIn35mmFilm as String: Int((k.columns.0.x / Float(res.width) * 36).rounded())]
+        let image = CIImage(cvPixelBuffer: frame.capturedImage).settingProperties([kCGImagePropertyExifDictionary as String: focal])
         let url = imagesFolder.appending(path: name)
         writeQueue.async { [ci, slots] in
             defer { slots.signal() }

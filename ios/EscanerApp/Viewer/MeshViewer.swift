@@ -85,11 +85,13 @@ struct MeshResultView: View {
         VStack(spacing: 0) {
             if look == .photos, case .ready(let url) = texture.state {
                 TexturedViewer(url: url).id(version)
+            } else if look == .photos, let url = appleModel {
+                TexturedViewer(url: url)
             } else {
                 MeshViewer(mesh: look == .mesh ? output : mesh, points: look == .points).id("\(version)-\(look)-\(light == nil)")
             }
             Picker("Vista", selection: $look) {
-                if case .ready = texture.state { Text("Con fotos").tag(Look.photos) }
+                if case .ready = texture.state { Text("Con fotos").tag(Look.photos) } else if appleModel != nil { Text("Con fotos").tag(Look.photos) }
                 Text("Malla").tag(Look.mesh)
                 Text("Nube de puntos").tag(Look.points)
             }
@@ -98,6 +100,7 @@ struct MeshResultView: View {
             List {
                 let folder = ScanFolder(url: result.folder)
                 if folder.hasDataset { Section("Compartir") { textureRow } }
+                if let url = appleModel { Section("Compartir") { ShareLink(item: url) { Label("Compartir el modelo con fotos (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") } } }
                 if folder.hasDataset { Section { refineRow } header: { Text("Mejorar la forma") } }
                 Section("Revisar") {
                     NavigationLink { Lazy { ScanReportView(folder: result.folder) } } label: {
@@ -156,6 +159,7 @@ struct MeshResultView: View {
             // Con fotos es como se aprecia el detalle: se hace solo. Tras editar la malla hay que repetirlo.
             look = look == .photos ? .mesh : look
             if texturedVersion != version { light = nil }
+            if appleModel != nil { look = .photos }
             if case .ready = texture.state, texturedVersion == version { look = .photos; return }
             texture.cancel() // la que estuviera a medias era de la malla sin editar
             if ScanFolder(url: result.folder).hasDataset { texturedVersion = version; texture.start(mesh: mesh, folder: result.folder) }
@@ -176,6 +180,12 @@ struct MeshResultView: View {
     }
 
     private var output: ScanMesh { light ?? mesh }
+
+    /// Fotogrametría sin poses propias: el color es el que trae el modelo de Apple, mientras no se edite la malla.
+    private var appleModel: URL? {
+        let f = ScanFolder(url: result.folder)
+        return version == 0 && !f.hasDataset ? f.usdz : nil
+    }
 
     /// Para la biblioteca.
     private func drawThumbnail() {
