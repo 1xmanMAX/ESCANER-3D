@@ -20,12 +20,15 @@ import simd
         /// Solo al medir con IA.
         var network: DepthEnhancer?
         var dense = false
+        var multiview: MultiviewNetwork?
         init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
     }
 
     func cancel() { job?.cancelled = true }
 
     enum Engine {
+        /// Depth Anything 3 mira las fotos de 8 en 8 (core/src/multivista.rs), y después se afina con ellas.
+        case multiview
         /// Mueve la superficie que hay hasta donde coinciden las fotos.
         case photos
         /// Vuelve a medir cada foto con la red y funde lo que coincide entre varias (core/src/relieve.rs).
@@ -40,13 +43,23 @@ import simd
         progress = 0
         stage = switch engine {
         case .photos: "Afinando la forma con las fotos…"
-        case .network: "Preparando la IA (la primera vez tarda)…"
+        case .network, .multiview: "Preparando la IA (la primera vez tarda)…"
         case .dense: "Comparando todas las fotos entre sí… No salgas de la app."
         }
         note = ""
         let job = Job { v in Task { @MainActor [weak self] in if self?.progress != nil { self?.progress = v } } }
         self.job = job
         job.dense = engine == .dense
+        if engine == .multiview {
+            job.multiview = await Task.detached(priority: .userInitiated) { MultiviewNetwork.load() }.value
+            guard job.multiview != nil, !job.cancelled else {
+                note = job.cancelled ? "" : "No se ha podido cargar la IA: falta memoria. Cierra otras apps y vuelve a intentarlo."
+                progress = nil
+                self.job = nil
+                return nil
+            }
+            stage = "Midiendo con todas las fotos a la vez… No salgas de la app."
+        }
         if engine == .network {
             job.network = await DepthEnhancer.shared(voxelSize: 0.005)?.value
             guard job.network != nil, !job.cancelled else {
@@ -81,12 +94,20 @@ import simd
         return withExtendedLifetime((mesh, job)) {
             let user = Unmanaged.passUnretained(job).toOpaque()
             // Si no se pueden alinear, siguen valiendo las del escaneo.
-            job.range = job.network == nil && !job.dense ? 0...0.5 : 0...0.1
+            job.range = job.network == nil && job.multiview == nil && !job.dense ? 0...0.5 : 0...0.1
             _ = dataset.withCString { d in ply.path.withCString { esc_fotos_alinear(d, $0, step, user, nil, nil, 0) } }
             if job.cancelled { return (nil, "") }
             if job.dense { return dense(mesh, folder, dataset, job, step, user) }
             var mesh = mesh, summary = ""
-            if job.network != nil {
+            if let network = job.multiview {
+                job.range = 0.1...0.85
+                let start = Date()
+                let (made, message) = network.reconstruct(dataset: dataset, guide: mesh) { step(Float($0), user) != 0 }
+                job.multiview = nil // libera la red antes de afinar
+                guard let made else { return (nil, message) }
+                (mesh, summary) = (made, message + " en \(Int(Date().timeIntervalSince(start))) s. ")
+                job.range = 0.85...1
+            } else if job.network != nil {
                 job.range = 0.1...0.8
                 var out: OpaquePointer?, info = EscRelieveInforme()
                 let red: EscRelieveRed = { photo, input, output, user in

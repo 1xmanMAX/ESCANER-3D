@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.12.0 (sin publicar)
+
+- **«Máxima calidad»:** la fotogrametría propia pasa a ser el botón recomendado, ahora corrigiendo ella misma la posición de las fotos y enderezando después
+  pantallas y libros. **Con fotos y LiDAR reales** (un coche de LEGO grabado con un móvil, forma exacta conocida): 0,84 mm de error frente a 1,52 del LiDAR, y del 50
+  al 83 % de la superficie a menos de 2 mm. En una GPU de Apple, cerca de 1 s por foto. Un solo objeto real medido.
+- **Con el iPhone en vertical**, el reconocimiento de objetos recibe las fotos derechas; antes le llegaban tumbadas.
+- Corregir objetos ya no estira el pie de un monitor.
+- Preparada, pero sin incluir: Depth Anything 3 en Core ML, con las fotos en vertical u horizontal. En ese mismo objeto real da 1,26 mm y ocupa 600 MB más.
+
 ## 0.11.0 (sin publicar)
 
 - **Fotogrametría propia a alta resolución (experimental):** botón «Rehacer con fotogrametría propia» en LiDAR + fotos y en Solo fotos. Compara las fotos entre sí

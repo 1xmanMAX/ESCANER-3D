@@ -1,5 +1,152 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 16:23 UTC · Banco común de objetos REALES (MobileBrick), y el simulador de LiDAR se queda corto de cerca
+
+**Cómo usarlo** (`pruebas/escaneo_virtual/mobilebrick.py`; baja solo los objetos pedidos, sin cuenta):
+
+```bash
+python mobilebrick.py CARPETA --objetos mirar                       # audi, camera, bridge, jeep, motorcycle, cabin
+python mobilebrick.py CARPETA --objetos mirar --deriva 3 --giro 0.18  # lo mismo con poses como las de ARKit (estimado)
+python comun.py CARPETA/mb_audi malla.ply
+```
+
+- Sale el formato de `renderizar.py`. `ajuste.carga()` ya usa su LiDAR **real** (`lidar_real.npz`) y sus poses, así que `relieve_app.py`, `acabado.py`, `multivista_app.py` y `comun.py` deberían valer sin
+  cambios (probados: `comun.py` y la fusión del LiDAR).
+- **Para mirar y ajustar:** audi, camera, bridge, jeep, motorcycle, cabin. **Reservados, solo para comprobar al final:** aston, beetles, big_ben, boat, castle, colosseum, convertible, ferrari,
+  london_bus, porsche, satellite, space_shuttle. No los ha abierto nadie; por favor, no elijáis nada con ellos. Hay otras 135 maquetas al azar (`--objetos train:3`).
+- La foto está tumbada, como sale del sensor, y la escena en vertical. La verdad solo existe dentro del objeto.
+- Cambio en `ajuste.py`: si no hay malla sobre el objeto da cobertura 0, y si el encaje se tuerce o mueve la malla más de 4 cm vale sin encajar. En lo simulado no cambia nada (escritorio 2,78, igual).
+
+**Poses: refinadas, no las de ARKit.** Los autores las ajustan con las fotos y la maqueta; las originales no se publican. Todo sale algo optimista. Su artículo mide entre pares 4,45 mm y 0,58° en
+ARKit, y 2,06 y 0,52 en las refinadas. De ahí estimo unos 3 mm y 0,18° por foto (supone errores independientes): `--deriva 3 --giro 0.18`. Nuestro simulador usa 3 mm y 0,1°.
+Con el LiDAR de `audi` apenas cambia: 1,55 → 1,54 mm.
+
+**El simulador no exagera: de cerca es optimista.** Error por foto dentro del objeto, seis maquetas, mm:
+
+| | Mediana | p90 | Error suave | En liso | En relieve | Varía entre fotos | Confianza 2 |
+|---|---|---|---|---|---|---|---|
+| **LiDAR real** | 5,3 | 24 | 7,2 | 7,2 | 17,6 | ±2,4 | 98 % |
+| Simulado, como está | 2,4 | 8 | 2,9 | 3,1 | 7,2 | ±0,8 | 80 % |
+| **Propuesto:** `LidarParams.cerca()` (rejilla 16, color 0,3) | 5,7 | 23 | 7,6 | 8,4 | 15,5 | ±2,2 | 75 % |
+
+- Comprobado en cinco maquetas no usadas para ajustar: real 6,8 / 29,9 / 8,7; propuesto 9,1 / 31,2 / 11,9; actual 3,7 / 11,5 / 4,4 (mediana / p90 / suave). Mucho mejor, algo pasado.
+- Solo para objetos a 25–40 cm. Los valores actuales salen de habitaciones y ahí siguen valiendo. La confianza real casi nunca avisa: no hay que contar con ella de cerca.
+- Que la malla real salga en 1,4–2,1 mm y la simulada en 3 no lo contradice: son objetos de 7–17 cm vistos a 35 cm, sin cristales ni patas, y no un escritorio a un metro.
+- **Hay cosas que el LiDAR real no ve:** en `bridge` (un puente de celosía) da solo la base; cobertura 0 %.
+
+**DA3 en objetos reales, dos de seis** (forma · a 5 mm · a 2 mm; LiDAR y PromptDA a 5 mm de vóxel, DA3 a 3):
+
+| | LiDAR | PromptDA | PromptDA a 3 mm | DA3-LARGE | DA3 con LiDAR |
+|---|---|---|---|---|---|
+| audi | 1,52 · 82 · 50 | 1,45 · 83 · 53 | 1,27 · 86 · 59 | 1,26 · 88 · 65 | 1,54 · 87 · 56 |
+| camera | 2,12 · 88 · 45 | 1,91 · 90 · 52 | 1,98 · 89 · 54 | **1,11 · 97 · 77** | 1,12 · 98 · 78 |
+
+- En `camera` DA3 baja el error a la mitad; en `audi` empata con PromptDA fino. **Hacen falta los otros cuatro para decidir.** En `camera` el vóxel de 3 mm no ayuda a PromptDA: lo que dije con `audi` no es general.
+
+**Coche de juguete, simulado** (grupos de 8): DA3 1,58 mm · 95 % · 68 %; con alinear y afinar 1,48 · 96 % · 73 % (LiDAR + afinar, 2,31).
+
+## 2026-12-26 15:50 UTC · PromptDA con la foto girada, y objetos reales de cerca (primer dato)
+
+**1) ¿Les pasa a las redes que ya están en la app? Poco.** PromptDA con la foto como sale del sensor y enderezada, ARKitScenes, LiDAR y láser. Error alineado medio, bordes y ondulación (mm):
+
+| Grabación vertical | Pesos | Como sale | Enderezada |
+|---|---|---|---|
+| 45261142 | espacios | 16,7 · 137 · 2,41 | 15,1 · 131 · 2,42 |
+| 45261142 | objetos | 17,9 · 145 · 2,00 | 16,4 · 138 · 1,89 |
+| 45662942 | espacios | 14,9 · 129 · 2,12 | 13,6 · 117 · 1,81 |
+
+- Enderezar mejora entre un 8 y un 10 % el error y algo los bordes. Conviene, pero no es un fallo grave como en DA3 (54,1 → 21,0 mm en la misma grabación).
+
+**2) Objetos reales a 27–38 cm:** [MobileBrick](https://code.active.vision/MobileBrick), maquetas de LEGO grabadas con un móvil con LiDAR, en vertical, con forma exacta conocida; se descarga sin cuenta. Su web no indica
+licencia de los datos (el código es MIT): solo para medir, fuera del repositorio. Guion: `objetos_reales.py`. Primer objeto de seis (`audi`, 45 fotos), forma · a 5 mm · a 2 mm:
+
+| | vóxel 5 mm | vóxel 3 mm |
+|---|---|---|
+| LiDAR | 1,52 · 82 % · 50 % | 1,41 · 84 % · 54 % |
+| PromptDA (la app) | 1,45 · 83 % · 53 % | 1,27 · 86 % · 59 % |
+| DA3-LARGE, enderezado | – | **1,26 · 88 % · 65 %** |
+| DA3 corregido con el LiDAR | – | 1,54 · 87 % · 56 % |
+
+- **Aquí DA3 apenas gana a PromptDA**, y corregirlo con el LiDAR empeora: esa corrección ayudó en habitaciones, no de cerca. Un solo objeto; los otros cinco, en marcha.
+
+**3) Dragón, simulado:** 3,14 → 1,63 mm frente a «LiDAR + afinar»: un 48 % menos, prácticamente la mitad, el listón que se pedía.
+
+## 2026-12-26 14:58 UTC · DA3 con fotos REALES: solo, pierde contra el LiDAR en distancia; más plano, y con el LiDAR encima gana en las dos cosas
+
+**Fotos reales** (`reales.py`): cuatro grabaciones de habitaciones de ARKitScenes (iPad, LiDAR, láser FARO), 31 fotos con láser, a 0,7–1,9 m de mediana. DA3-LARGE-1.1 en grupos de 8 con
+fotogramas cercanos del vídeo y las poses de ARKit, fotos enderezadas. Error por foto contra el láser, en mm. «Alineado»: sin la diferencia constante de cada foto.
+
+| | Error total | Desfase | Alineado: medio / mediano | Bordes | **Ondulación en trozos planos de 40 cm** |
+|---|---|---|---|---|---|
+| LiDAR | 26,5 | −20,9 | 14,4 / 6,6 | 134 | 1,94 |
+| PromptDA S (la app, espacios) | 15,5 | +1,1 | 13,2 / 6,6 | 126 | 2,07 |
+| DA3 solo | **51,5** | −33,9 | **19,7 / 11,9** | 132 | **1,15** |
+| **DA3 corregido con el LiDAR (σ 16)** | 25,3 | −20,6 | **12,6 / 6,3** | 130 | **1,36** |
+| DA3 corregido con PromptDA (σ 8) | 15,2 | +1,2 | 12,8 / 6,4 | 130 | sin medir |
+
+- **DA3 solo no sirve para medir en fotos reales:** su forma local es mejor (903 trozos que el láser confirma planos, −41 % de ondulación), pero la distancia se va poco a poco. En lo simulado esto no se veía.
+- **Arreglo:** conservar su detalle y tomar del LiDAR lo suave: profundidad × (LiDAR / red) promediado con σ = 16 píxeles del LiDAR. Es `con_lidar` en `multivista_app.py --mezcla 16`. σ elegida con estas mismas fotos.
+- **Hay que enderezar las fotos.** En la grabación con el iPad en vertical, 54,1 mm sin girar y 21,0 girando 90° (alineado). El sensor da siempre la foto tumbada: la app debe girarla, con su K y su pose, antes de la red (`derecho()`).
+- Límites: el láser y las poses solo concuerdan a 8–16 mm entre fotos, así que las diferencias pequeñas de distancia no se distinguen; son habitaciones, no objetos de cerca; cuatro grabaciones.
+
+**Simulado, grupos de 8 + alinear y afinar** (forma · a 5 mm · a 2 mm; referencias de la sesión principal):
+
+| | LiDAR + afinar | Mejor cadena anterior | DA3 | DA3 + afinar | DA3 con LiDAR σ 16, sin afinar |
+|---|---|---|---|---|---|
+| Escritorio (0,9 m) | – | 2,14 · – · 75 % (a 1,05 m) | 1,22 · 96 · 81 | sin medir | 1,35 · 97 · 74 |
+| Casco de piloto | 2,38 · 76 | 1,45 · 78 | 1,52 · 79 · 50 | **1,37 · 85 · 58** | 1,66 · 81 · 49 |
+| Dragón | 3,14 | – | 1,78 · 92 · 64 | **1,63 · 94 · 70** | 1,71 · 93 · 65 |
+| Cámara con trípode | 2,62 · 68 | 1,99 · 64 | 2,33 · 59 · 28 | **1,77 · 68 · 37** | 2,30 · 59 · 28 |
+
+- Donde peor va: la cámara, por el trípode fino; cubre solo el 68 % a 5 mm, igual que antes. Falta el coche y el escritorio a 1,05 m.
+
+## 2026-12-26 13:57 UTC · Reparto con la sesión de malla, y anclar la escala de DA3 con el LiDAR
+
+- La sesión de malla lleva DA3 al iPhone (Core ML, bits, ventanas). Aquí queda la calidad por escenas, BASE y SMALL, y destilar si hace falta. He parado mi conversión de LARGE.
+- **Una sola escala, la mediana del LiDAR** (`multivista_app.py --ancla`), grupos de 8, simulado: escritorio a 0,9 m, factor 0,995, **1,22 → 1,45 mm**; casco, 0,997, 1,52 → 1,62. Aquí no
+  ayuda. La sesión de malla sí ve mejora, resolviendo además la escala de cada ventana, en otra captura a 1,05 m: falta repetirlo en la misma.
+
+## 2026-12-26 13:52 UTC · DA3 en grupos de 8 fotos: igual o mejor que con 48, y BASE ya convertido a Core ML
+
+Simulado, una ejecución. Forma · p95 · a 5 mm · a 2 mm, DA3-LARGE-1.1 con poses, sin LiDAR:
+
+| | Forma | p95 | a 5 mm | a 2 mm |
+|---|---|---|---|---|
+| Escritorio, 48 fotos a la vez | 1,42 mm | 3,1 | 98 % | 64 % |
+| **Escritorio, 15 grupos de 8** | **1,22** | 2,9 | 96 % | **81 %** |
+| Escritorio, grupos de 4 | 2,27 | 8,5 | 92 % | 53 % |
+| Casco de piloto, grupos de 8 | 1,52 | 4,8 | 79 % | 50 % |
+| **Casco, grupos de 8 + alinear y afinar** | **1,37** | 4,0 | **85 %** | 58 % |
+| Casco, mejor cadena anterior (dato de la sesión principal) | 1,45 | – | 78 % | – |
+
+- En el casco la mejora frente a la mejor cadena anterior es pequeña (6 %) en error y de 7 puntos en cobertura; frente a «LiDAR + afinar» (2,38 mm, 76 %), un 42 %.
+- **Core ML, intentado:** `ml/da3/convert_coreml.py`, 8 fotos de 504×378 más sus poses. En PyTorch da lo mismo que el original (0,0002 %). **BASE se convierte: 293 MB en fp16.** Sin ejecutar en
+  Core ML (hace falta un Mac) ni medir en el iPhone. LARGE, en marcha.
+- En marcha: dragón, cámara, coche, y BASE en grupos de 8.
+
+## 2026-12-26 12:55 UTC · Depth Anything 3 Large: solo con fotos ya gana al LiDAR; con las poses y el afinado, a «Mejorar todo» (primera escena)
+
+Escena `escritorio` (distancia 0,9), 48 fotos a 504×378, simulada, una ejecución. Medida con `comun.py` o su mismo medidor. Forma · p95 · a 5 mm · a 2 mm:
+
+| | Forma | p95 | a 5 mm | a 2 mm |
+|---|---|---|---|---|
+| LiDAR solo, 5 mm | 2,78 mm | 7,9 | 74 % | 38 % |
+| «Mejorar todo» (dato de la sesión principal, a 1,05 m) | 2,14 | – | – | 75 % |
+| DA3-BASE, solo fotos (escala libre) | 3,49 | 9,1 | 67 % | 35 % |
+| DA3-BASE, con poses | 2,39 | 6,7 | 84 % | 50 % |
+| **DA3-LARGE-1.1, solo fotos** (escala libre) | 1,68 | 3,7 | 93 % | 54 % |
+| **DA3-LARGE-1.1, con poses**, sin LiDAR | 1,42 | 3,1 | 98 % | 64 % |
+| **… + alinear y afinar de la app** | **1,28** | 3,3 | **99 %** | **78 %** |
+| LiDAR + relieve guiado por DA3 + afinar | 1,38 | 3,6 | 97 % | 71 % |
+| … partiendo de la malla de DA3 | 1,34 | 3,6 | 98 % | 74 % |
+
+- La tapa del portátil queda cubierta al 98 % a 5 mm (57 % con PromptDA). El monitor, 4 mm corrido.
+- El relieve no aporta sobre la malla de DA3; el afinado sí.
+- En esta CPU: LARGE 140–195 s y 8,6 GB; BASE 50 s y 5,5 GB. **Tal cual, LARGE no cabe en un iPhone.**
+- **Licencia de LARGE-1.1:** la ficha de Hugging Face dice Apache-2.0 y el README del repositorio, CC BY-NC 4.0. La trato como no comercial. BASE y SMALL son Apache en los dos sitios.
+- Pi3X (pesos CC BY-NC) funciona aquí, pero con 48 fotos no cabe en 15 GB. VGGT-Omega exige pedir acceso con cuenta: fuera. MapAnything, pendiente.
+- **Sin comprobar todavía en otras escenas.** Guiones: `multivista.py`, `funde_multivista.py`, `multivista_app.py`.
+
 ## 2026-12-26 05:37 UTC · Tapa del portátil: el modo objeto agranda los agujeros
 
 Escena `escritorio`, simulada. Medidor nuevo: `pruebas/escaneo_virtual/pantalla.py` (solo la cara de delante). Vóxel de 5 mm salvo donde se dice, sin afinar poses, una ejecución. Giro · cubierto a 3 / 5 mm:

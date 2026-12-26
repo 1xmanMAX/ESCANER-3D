@@ -11,6 +11,7 @@ module EscanerCore {
     header "recorte.h"
     header "objeto.h"
     header "elementos.h"
+    header "multivista.h"
     header "densa.h"
     export *
 }

@@ -29,7 +29,7 @@ struct PhotoScanView: View {
                 Section {
                     Button { capturing = true } label: { Label("Hacer fotos ahora", systemImage: "camera.fill").font(.headline) }
                         .disabled(!ARWorldTrackingConfiguration.isSupported)
-                } footer: { Text("Rodea lo que quieras escanear. La app dispara sola, te enseña qué lados faltan y saca las medidas del movimiento del iPhone.") }
+                } footer: { Text("Rodea lo que quieras escanear. La app dispara sola, te enseña qué lados faltan y saca las medidas del movimiento del iPhone. Son aproximadas: para medir, usa LiDAR + fotos.") }
                 Section {
                     PhotosPicker(selection: $items, maxSelectionCount: 200, matching: .any(of: [.videos, .images])) { Label("Traer fotos o un vídeo", systemImage: "photo.on.rectangle") }
                 } footer: { Text("Al menos 20 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. Sin medidas reales.") }
@@ -103,12 +103,24 @@ struct PhotoScanView: View {
                                                          options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.95])) != nil
     }
 
+    private nonisolated static func keep(_ mesh: ScanMesh, _ folder: URL, _ dataset: URL) throws -> ScanMesh {
+        try mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
+        try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)
+        try? mesh.export(to: dataset.appending(path: "init.ply"), format: .gaussianPLY)
+        return mesh
+    }
+
     private func ownEngine(_ folder: URL) async throws -> ScanMesh {
         let dataset = folder.appending(path: "dataset")
         let step = PhotoTexture.Progress()
         step.onChange = { v in Task { @MainActor in if progress != nil { progress = 0.15 + v * 0.8 } } }
         return try await withTaskCancellationHandler {
             try await Task.detached {
+                if ScanSettings.shared.multiview, let network = MultiviewNetwork.load() {
+                    let (mesh, _) = network.reconstruct(dataset: dataset.path, guide: nil) { step.report($0) }
+                    if step.cancelled { throw CancellationError() }
+                    if let mesh { return try Self.keep(mesh, folder, dataset) }
+                }
                 var out: OpaquePointer?, error = [CChar](repeating: 0, count: 512)
                 let code = withExtendedLifetime(step) {
                     dataset.path.withCString {
@@ -118,11 +130,7 @@ struct PhotoScanView: View {
                 }
                 if code == 1 { throw CancellationError() }
                 guard code == 0, let out else { throw PhotogrammetryReconstructor.Failure.failed(String(cString: error)) }
-                let mesh = ScanMesh(handle: out)
-                try mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
-                try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)
-                try? mesh.export(to: dataset.appending(path: "init.ply"), format: .gaussianPLY)
-                return mesh
+                return try Self.keep(ScanMesh(handle: out), folder, dataset)
             }.value
         } onCancel: { step.cancelled = true }
     }

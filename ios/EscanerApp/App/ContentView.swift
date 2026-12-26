@@ -166,6 +166,14 @@ final class ScanSettings {
     var improveWithAI: Bool {
         didSet { UserDefaults.standard.set(improveWithAI, forKey: "improveWithAI") }
     }
+    /// Ofrecer «Máxima calidad», con Depth Anything 3 (experimental).
+    var multiview: Bool {
+        didSet { UserDefaults.standard.set(multiview, forKey: "multiview") }
+    }
+    /// Usar la red mediana aunque quepa la grande.
+    var multiviewBase: Bool {
+        didSet { UserDefaults.standard.set(multiviewBase, forKey: "multiviewBase") }
+    }
     /// Ofrecer «Rehacer con fotogrametría propia» en el resultado (experimental).
     var denseEngine: Bool {
         didSet { UserDefaults.standard.set(denseEngine, forKey: "denseEngine") }
@@ -212,6 +220,8 @@ final class ScanSettings {
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all
         aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic
         aiCrashed = UserDefaults.standard.bool(forKey: "aiCrashed")
+        multiview = UserDefaults.standard.object(forKey: "multiview") as? Bool ?? true
+        multiviewBase = UserDefaults.standard.bool(forKey: "multiviewBase")
         denseEngine = UserDefaults.standard.object(forKey: "denseEngine") as? Bool ?? true
         splitSides = UserDefaults.standard.bool(forKey: "splitSides")
         fixElements = UserDefaults.standard.object(forKey: "fixElements") as? Bool ?? true
