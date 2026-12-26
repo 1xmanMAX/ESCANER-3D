@@ -81,16 +81,15 @@ pub struct Nivel {
     pub beta: (f32, f32),
     /// Cuánto puede moverse la distancia en un paso, en vóxeles.
     pub lr: (f32, f32),
+    /// Tirón hacia la media de los vecinos en cada paso. En vóxeles gruesos, poco: se come lo que mide un vóxel de grosor.
+    pub suave: f32,
 }
 
 #[derive(Clone, Debug)]
 pub struct Parametros {
     pub niveles: Vec<Nivel>,
-    /// Que la distancia sea una distancia, y que la superficie sea suave.
+    /// Que la distancia sea una distancia.
     pub eikonal: f32,
-    pub suave: f32,
-    /// Apego a la malla de partida.
-    pub apego: f32,
     /// Suelo de la normalización del paso, en veces la derivada típica: donde las fotos dicen poco, manda la suavidad.
     pub piso: f32,
     /// Rayos por paso.
@@ -101,15 +100,12 @@ impl Default for Parametros {
     fn default() -> Self {
         Self {
             niveles: vec![
-                Nivel { voxel: 0.006, pixel: 0.0055, pasos: 80, beta: (0.006, 0.004), lr: (0.08, 0.06) },
-                Nivel { voxel: 0.006, pixel: 0.0028, pasos: 80, beta: (0.004, 0.002), lr: (0.08, 0.04) },
-                Nivel { voxel: 0.003, pixel: 0.0014, pasos: 150, beta: (0.002, 0.001), lr: (0.08, 0.02) },
+                Nivel { voxel: 0.006, pixel: 0.0027, pasos: 100, beta: (0.0042, 0.0018), lr: (0.08, 0.02), suave: 0.04 },
+                Nivel { voxel: 0.003, pixel: 0.00135, pasos: 100, beta: (0.0021, 0.0009), lr: (0.08, 0.02), suave: 0.1 },
             ],
             eikonal: 0.1,
-            suave: 0.05,
-            apego: 0.0,
             piso: 1.0,
-            rayos: 300_000,
+            rayos: 120_000,
         }
     }
 }
@@ -121,10 +117,12 @@ pub struct Puntos {
     pub c: Vec<Vec3>,
     /// Separación entre puntos (m).
     pub paso: f32,
+    /// Fotos pequeñas con la malla de partida dibujada encima: su color en `fondo` y su profundidad.
+    ve: Vec<(Vista, crate::notas::Mapa)>,
 }
 
 impl Puntos {
-    pub fn de_malla(m: &Mesh, paso: f32, lo: Vec3, hi: Vec3) -> Self {
+    pub fn de_malla(m: &Mesh, vistas: &[Vista], paso: f32, lo: Vec3, hi: Vec3) -> Self {
         let dentro = |p: Vec3| p.cmpge(lo - 0.02).all() && p.cmple(hi + 0.02).all();
         let mut recorte = Mesh { positions: m.positions.clone(), ..Default::default() };
         recorte.indices = m.indices.chunks_exact(3).filter(|t| t.iter().any(|&i| dentro(m.positions[i as usize].into()))).flatten().copied().collect();
@@ -136,14 +134,8 @@ impl Puntos {
         } else {
             vec![Vec3::splat(0.5); p.len()]
         };
-        Self { p, n, c, paso }
-    }
-
-    /// Prolonga los cantos de cada cara por su plano, paso a paso, mientras las fotos vean ahí lo mismo unas que otras y algo
-    /// distinto de lo que habría detrás. Devuelve cuántos puntos ha puesto.
-    pub fn prolonga(&mut self, m: &Mesh, vistas: &[Vista], lo: Vec3, hi: Vec3, paso: f32, vueltas: usize) -> usize {
         // Fotos pequeñas, con lo que se ve de la malla: profundidad y color.
-        let v: Vec<(Vista, crate::notas::Mapa)> = vistas.par_iter().map(|x| {
+        let ve = vistas.par_iter().map(|x| {
             let mut o = x.mitad();
             while o.w > 600 { o = o.mitad() }
             let d = crate::notas::dibuja(&m.positions, &m.indices, o.cam_to_world, o.k, o.w, o.h);
@@ -155,9 +147,28 @@ impl Puntos {
             }
             (o, d)
         }).collect();
+        Self { p, n, c, paso, ve }
+    }
+
+    /// Varias cámaras ven a través de `p`, y con holgura: ahí hay aire.
+    fn aire(&self, p: Vec3) -> bool {
+        self.ve.iter().filter(|(o, d)| {
+            let q = o.cam_to_world.transpose().transform_vector3(p - o.cam_to_world.w_axis.truncate());
+            if q.z < 0.05 { return false }
+            let (x, y) = (o.k.fx * q.x / q.z + o.k.cx, o.k.fy * q.y / q.z + o.k.cy);
+            x >= 0.0 && y >= 0.0 && x < o.w as f32 && y < o.h as f32 && {
+                let z = d.z[y as usize * o.w + x as usize];
+                z.is_finite() && z > q.z + 0.03
+            }
+        }).nth(1).is_some()
+    }
+
+    /// Prolonga los cantos de cada cara por su plano, paso a paso, mientras las fotos vean ahí lo mismo unas que otras y algo
+    /// distinto de lo que habría detrás. Devuelve cuántos puntos ha puesto.
+    pub fn prolonga(&mut self, lo: Vec3, hi: Vec3, paso: f32, vueltas: usize) -> usize {
         let ve = |p: Vec3, n: Vec3| -> Option<Vec3> {
             let (mut c, mut tapa) = (Vec::new(), Vec::new());
-            for (o, d) in &v {
+            for (o, d) in &self.ve {
                 let q = o.cam_to_world.inverse().transform_point3(p);
                 let ojo = (o.cam_to_world.w_axis.truncate() - p).normalize();
                 if q.z < 0.05 || ojo.dot(n).abs() < 0.3 { continue }
@@ -345,7 +356,7 @@ impl Volumen {
         let (p, n, color, paso) = (&s.p, &s.n, &s.c, s.paso);
         let tope = o.tope;
         let g = HashGrid::new(p, (2.0 * voxel).max(paso * 2.0));
-        let lee = |x: Vec3| -> [f32; C] {
+        let cerca = |x: Vec3| -> [f32; C] {
             // Normal media de lo cercano: el signo de un solo punto falla en los cantos.
             let mut r = paso * 1.5;
             while r < tope * 8.0 {
@@ -370,6 +381,11 @@ impl Volumen {
             }
             [tope, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0]
         };
+        let lee = |x: Vec3| -> [f32; C] {
+            let mut v = cerca(x);
+            if v[0] < -1.5 * voxel && s.aire(x) { v[0] = tope }
+            v
+        };
         let lado = voxel * B as f32;
         let mut marca = vec![false; o.indice.len()];
         let alcance = tope;
@@ -382,6 +398,8 @@ impl Volumen {
         let l = (0..marca.len()).filter(|&k| marca[k]).map(|k| o.coord(k)).collect();
         o.crea(l, lee);
         o.interior();
+        let fuera: Vec<usize> = (0..o.dentro.len()).into_par_iter().filter(|&k| o.dentro[k] && s.aire(o.origen + (o.coord(k).as_vec3() + 0.5) * lado)).collect();
+        fuera.into_iter().for_each(|k| o.dentro[k] = false);
         o
     }
 
@@ -752,7 +770,7 @@ pub fn optimiza(inicio: &Puntos, vistas: &[Vista], lo: Vec3, hi: Vec3, par: &Par
                     if let [Some(x0), Some(x1), Some(y0), Some(y1), Some(z0), Some(z1)] = l {
                         let [x0, x1, y0, y1, z0, z1] = [x0, x1, y0, y1, z0, z1].map(|j| antes[j]);
                         let lap = (x0 + x1 + y0 + y1 + z0 + z1) / 6.0 - a;
-                        d[i * C] += par.suave * lap;
+                        d[i * C] += nivel.suave * lap;
                         // Hacia |gradiente| = 1: aleja o acerca al cero según sobre o falte pendiente.
                         let gr = Vec3::new(x1 - x0, y1 - y0, z1 - z0).length() / (2.0 * voxel);
                         d[i * C] += par.eikonal * a * (1.0 - gr).clamp(-1.0, 1.0);
@@ -779,7 +797,7 @@ mod tests {
             let q = (1.0 - y * y).sqrt();
             Vec3::new(q * a.cos(), y, q * a.sin())
         }).collect();
-        Puntos { p: d.iter().map(|x| c + *x * r).collect(), n: d.clone(), c: d.iter().map(|x| color(*x)).collect(), paso: r * 0.035 }
+        Puntos { p: d.iter().map(|x| c + *x * r).collect(), n: d.clone(), c: d.iter().map(|x| color(*x)).collect(), paso: r * 0.035, ve: vec![] }
     }
 
     /// Fotos de una esfera a manchas; se parte de otra más pequeña y movida, y las fotos la llevan a su sitio.
@@ -807,7 +825,7 @@ mod tests {
         let ini = esfera(Vec3::new(0.006, 0.0, -0.003), 0.055, |_| Vec3::splat(0.5));
         let antes = error(&Volumen::de_puntos(&ini, 0.005, lo, hi).malla());
         let par = Parametros {
-            niveles: vec![Nivel { voxel: 0.005, pixel: 0.0025, pasos: 80, beta: (0.004, 0.0015), lr: (0.1, 0.03) }],
+            niveles: vec![Nivel { voxel: 0.005, pixel: 0.0025, pasos: 80, beta: (0.004, 0.0015), lr: (0.1, 0.03), suave: 0.05 }],
             rayos: 40_000,
             ..Default::default()
         };

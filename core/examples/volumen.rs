@@ -1,6 +1,6 @@
 //! Optimiza forma y color contra las fotos (`volumen_fotos`) y guarda la malla y las vistas apartadas (1 de cada 8).
 //!   cargo run --release --example volumen -- CASO salida x0,y0,z0,x1,y1,z1 [clave=valor…]
-//! CASO lo prepara pruebas/alineado/comparar.py. Claves: vox, pasos, beta0, beta1, lr0, lr1, eik, suave, rayos, inicio (otra malla), poses=exactas|nada.
+//! CASO lo prepara pruebas/alineado/comparar.py. Claves: vox, pasos, beta0, beta1, lr0, lr1, eik, suave, rayos, malla (otra partida: solo fotos), inicio, poses=exactas|nada, afina, cadena, relieve, prolonga, tex.
 mod comun;
 use comun::*;
 use escaner_core::colmap::{Photo, read_photos};
@@ -29,7 +29,8 @@ fn main() {
     let f = |k: &str, d: f32| kv.get(k).map_or(d, |x| x.parse().unwrap());
     let todas = read_photos(caso).unwrap();
     let verdad = read_photos(&caso.join("exactas")).unwrap();
-    let malla = Mesh::read_ply(caso.join("malla.ply")).unwrap();
+    // `malla`: otra partida en vez del LiDAR (por ejemplo, de una red con solo las fotos).
+    let malla = Mesh::read_ply(kv.get("malla").map_or(caso.join("malla.ply"), |p| p.into())).unwrap();
     let imgs: Vec<Imagen> = todas.par_iter().map(|f| lee_jpeg(&caso.join("images").join(&f.name)).unwrap()).collect();
     let (fuera, dentro): (Vec<usize>, Vec<usize>) = (0..todas.len()).partition(|i| i % 8 == 4);
     let sel = |l: &[Photo]| -> Vec<Photo> { dentro.iter().map(|&i| l[i].clone()).collect() };
@@ -52,10 +53,10 @@ fn main() {
     let (vox, pasos) = (f("vox", 0.003), f("pasos", 100.0) as usize);
     let (b0, b1, l0, l1) = (f("beta0", 0.7), f("beta1", 0.3), f("lr0", 0.08), f("lr1", 0.02));
     // Hasta tres niveles: vóxel doble con fotos borrosas, vóxel doble y vóxel final.
-    let n = |v: f32, pixel: f32, p: f32, b: (f32, f32)| Nivel { voxel: v, pixel, pasos: (p * pasos as f32) as usize, beta: (b.0 * v, b.1 * v), lr: (l0, l1) };
+    let n = |v: f32, pixel: f32, p: f32, b: (f32, f32)| Nivel { voxel: v, pixel, pasos: (p * pasos as f32) as usize, beta: (b.0 * v, b.1 * v), lr: (l0, l1), suave: if v > 1.5 * vox { f("suave0", 0.04) } else { f("suave", 0.1) } };
     let mut niveles = vec![n(2.0 * vox, 0.9 * vox, 1.0, (b0, b1)), n(vox, 0.45 * vox, 1.0, (b0, b1))];
     if f("borroso", 0.0) > 0.0 { niveles.insert(0, n(2.0 * vox, 1.8 * vox, f("borroso", 1.0), (f("beta00", 1.0), b0))) }
-    let par = Parametros { niveles, eikonal: f("eik", 0.1), suave: f("suave", 0.05), apego: 0.0, piso: f("piso", 1.0), rayos: f("rayos", 120_000.0) as usize };
+    let par = Parametros { niveles, eikonal: f("eik", 0.1), piso: f("piso", 1.0), rayos: f("rayos", 120_000.0) as usize };
     let base = malla.clone();
     let fotos: Vec<acabado::Vista> = vistas.par_iter().map(|v| {
         let mut o = Vista { w: v.w, h: v.h, k: v.k, cam_to_world: v.cam_to_world, rgb: v.rgb.clone(), fondo: v.fondo.clone() };
@@ -90,8 +91,8 @@ fn main() {
     println!("previa {:.1} s", t.elapsed().as_secs_f32());
     let inicio = kv.get("inicio").map_or(malla, |p| Mesh::read_ply(p).unwrap());
     let t = Instant::now();
-    let mut ini = Puntos::de_malla(&inicio, vox.min(0.004) * 0.8, lo, hi);
-    let puestos = ini.prolonga(&inicio, &vistas, lo, hi, 0.004, f("prolonga", 30.0) as usize);
+    let mut ini = Puntos::de_malla(&inicio, &vistas, vox.min(0.004) * 0.8, lo, hi);
+    let puestos = ini.prolonga(lo, hi, 0.004, f("prolonga", 30.0) as usize);
     println!("prolongados {puestos} de {} · {:.1} s", ini.p.len(), t.elapsed().as_secs_f32());
     Volumen::de_puntos(&ini, par.niveles[0].voxel, lo, hi).malla().write_ply(sal.join("inicio.ply")).unwrap();
     let t = Instant::now();
@@ -108,7 +109,7 @@ fn main() {
         let a = Parametros { niveles: par.niveles[..u].to_vec(), ..par.clone() };
         let m = afina(&optimiza(&ini, &vistas, lo, hi, &a, &mut dice).unwrap().malla(), f("alcance2", 0.012));
         m.write_ply(sal.join("media.ply")).unwrap();
-        optimiza(&Puntos::de_malla(&m, vox.min(0.004) * 0.8, lo, hi), &vistas, lo, hi, &Parametros { niveles: vec![par.niveles[u]], ..par.clone() }, &mut dice).unwrap()
+        optimiza(&Puntos::de_malla(&m, &vistas, vox.min(0.004) * 0.8, lo, hi), &vistas, lo, hi, &Parametros { niveles: vec![par.niveles[u]], ..par.clone() }, &mut dice).unwrap()
     } else {
         optimiza(&ini, &vistas, lo, hi, &par, &mut dice).unwrap()
     };
