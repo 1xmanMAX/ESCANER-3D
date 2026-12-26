@@ -23,7 +23,13 @@ W, H = 1008, 756
 class Remoto(io.RawIOBase):
     """Archivo por HTTP con peticiones de rango: para sacar unos ficheros del zip sin bajar sus 13 GB."""
     B = 1 << 23
-    def __init__(s, u): s.u, s.p, s.c = u, 0, {}; h = subprocess.run(["curl", "-sIL", u], capture_output=True, text=True, check=True).stdout.lower(); s.n = int([l for l in h.splitlines() if l.startswith("content-length")][-1].split()[1])
+    def __init__(s, u):
+        s.u, s.p, s.c = u, 0, {}
+        for k in range(6):  # el servidor a veces corta: se le deja respirar
+            h = subprocess.run(["curl", "-sIL", "--max-time", "60", u], capture_output=True, text=True).stdout.lower(); n = [l for l in h.splitlines() if l.startswith("content-length")]
+            if n and int(n[-1].split()[1]) > 1 << 30: s.n = int(n[-1].split()[1]); return
+            time.sleep(20 * (k + 1))
+        raise OSError("el servidor de MobileBrick no contesta:\n" + h[-300:])
     def seekable(s): return True
     def readable(s): return True
     def tell(s): return s.p
@@ -35,7 +41,7 @@ class Remoto(io.RawIOBase):
             for _ in range(5):
                 d = subprocess.run(["curl", "-sSfL", "--retry", "4", "-r", f"{i * s.B}-{fin - 1}", s.u], capture_output=True).stdout
                 if len(d) == falta: break
-                time.sleep(5)
+                time.sleep(20)
             else: raise OSError(f"el servidor no da el trozo {i} entero ({len(d)} de {falta} bytes)")
             s.c[i] = d
         return s.c[i]

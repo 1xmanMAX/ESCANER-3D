@@ -26,6 +26,8 @@ RED = None  # para no cargar los pesos en cada ventana
 
 def corre_da3(a, fotos, K, T, lidar):
     global RED
+    # Sus exportadores (vídeo, splats) piden moviepy y más; aquí solo se usan las profundidades.
+    import types; x = types.ModuleType("depth_anything_3.utils.export"); x.export = None; sys.modules.setdefault(x.__name__, x)
     from depth_anything_3.api import DepthAnything3
     from safetensors.torch import load_file
     if RED is None: RED = DepthAnything3(model_name=a.nombre); carga_ = True
