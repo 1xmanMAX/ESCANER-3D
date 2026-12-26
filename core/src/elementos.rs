@@ -5,6 +5,7 @@
 //! La clase solo propone. Decide la medida: si lo que se aparta de esa forma no es ruido sino forma (un monitor curvo, un vaso
 //! cuadrado), no se toca, y donde no hay vértices no se inventa nada.
 
+use crate::acabado::Vista;
 use crate::atlas::rasteriza;
 use crate::camera::Intrinsics;
 use crate::mesh::Mesh;
@@ -48,7 +49,7 @@ pub enum Estado {
     OtraForma = 2,
     /// No hay bastantes medidas para decidir.
     PocosDatos = 3,
-    /// Las fotos no se ponen de acuerdo en qué es.
+    /// Es casi plano, pero las máscaras de las fotos no dibujan sobre él un rectángulo: no parece una pantalla ni una tapa.
     Dudoso = 4,
 }
 
@@ -113,9 +114,6 @@ pub struct Elementos {
     detectados: Vec<Detectado>,
     pub elementos: Vec<Elemento>,
 }
-
-/// Seguridad mínima para tratar algo de pie como pantalla o tapa.
-const NOTA_TABLERO: f32 = 0.75;
 
 impl Elementos {
     pub fn nuevo(mut malla: Mesh) -> Self {
@@ -332,6 +330,8 @@ impl Elementos {
     /// Malla corregida. La original no cambia; `estado` de cada elemento dice qué se ha hecho.
     pub fn corrige(&mut self) -> Mesh {
         let mut nueva = self.pos.clone();
+        let leidas = std::cell::OnceCell::new();
+        let fotos = || leidas.get_or_init(|| self.dataset.as_ref().and_then(|d| crate::acabado::lee_vistas(d).ok()).map(std::rc::Rc::new)).clone();
         let mut elementos = std::mem::take(&mut self.elementos);
         let mut fuera = vec![false; self.malla.indices.len() / 3];
         let mut nuevas: Vec<(Rectangulo, Vec3, [u8; 3])> = vec![];
@@ -347,11 +347,9 @@ impl Elementos {
                 Tipo::Pantalla | Tipo::Portatil | Tipo::Fino => match self.fino(&e.vertices, &mut q, &mut e.medida) {
                     Estado::Corregido => Estado::Corregido,
                     x if tipo(e.clase) == Tipo::Fino => x,
-                    // Una cámara antigua sacaba 0,63 como pantalla y empeoraba; las pantallas de verdad, de 0,81 a 1.
-                    _ if e.nota < NOTA_TABLERO => Estado::Dudoso,
                     _ => {
                         q.clear();
-                        self.tableros(&e.vertices, &e.detectados, &mut q, &mut caras)
+                        self.tableros(&e.vertices, &e.detectados, &fotos, &mut q, &mut caras)
                     }
                 },
                 Tipo::Revolucion => self.revolucion(&e.vertices, &mut q, &mut e.medida),
@@ -384,8 +382,8 @@ impl Elementos {
         self.elementos = elementos;
         let mut m = self.malla.clone();
         m.positions = nueva.iter().map(|p| p.to_array()).collect();
-        if let Some(d) = self.dataset.as_ref().filter(|_| !planos.is_empty())
-            && let Ok(fotos) = crate::acabado::lee_vistas(d)
+        if !planos.is_empty()
+            && let Some(fotos) = fotos()
         {
             crate::acabado::confirma_relieve(&mut m, &fotos, &planos);
         }
@@ -398,8 +396,11 @@ impl Elementos {
     }
 
     /// Hasta dónde llega esa cara según las máscaras de las fotos que la ven de frente, y si hay plano medido a lo ancho y a lo alto
-    /// como para completarla. `None` si las fotos no dibujan un rectángulo o si lo medido es solo una esquina.
-    fn completa(&self, detectados: &[usize], medidos: &[Vec3], plano: Plano, n: Vec3) -> Option<Cara> {
+    /// como para completarla. Devuelve si las fotos dibujan un rectángulo, y la cara si además se puede completar.
+    ///
+    /// Llevadas al plano de una pantalla, las máscaras de todas las fotos dan el mismo rectángulo. Las de algo con volumen, no: cada una lo
+    /// proyecta hacia un lado.
+    fn completa(&self, detectados: &[usize], medidos: &[Vec3], plano: Plano, n: Vec3, lleno_min: f32) -> (bool, Option<Cara>) {
         const PASO: f32 = 0.005;
         const LADO: usize = 200;
         let c = medidos.iter().sum::<Vec3>() / medidos.len().max(1) as f32;
@@ -450,12 +451,12 @@ impl Elementos {
         }
         let p: Vec<Vec3> = (0..LADO * LADO).filter(|i| mancha[*i]).map(punto).collect();
         if p.len() < 100 {
-            return None;
+            return (false, None);
         }
         let caja = Rectangulo::nuevo(&p, plano, n);
         let area = 4.0 * caja.medio.x * caja.medio.y;
-        if caja.medio.min_element() < 0.04 || (p.len() as f32) * PASO * PASO < 0.85 * area {
-            return None;
+        if caja.medio.min_element() < 0.04 || (p.len() as f32) * PASO * PASO < 0.92 * area {
+            return (false, None);
         }
         // Qué parte tiene superficie, y si cubre el rectángulo a lo ancho y a lo alto.
         const N: usize = 16;
@@ -470,7 +471,7 @@ impl Elementos {
         let lleno = hay.iter().filter(|h| **h).count() as f32 / (N * N) as f32;
         let ancho = (0..N).filter(|x| (0..N).any(|y| hay[y * N + x])).count();
         let alto = (0..N).filter(|y| (0..N).any(|x| hay[y * N + x])).count();
-        (lleno > 0.25 && 10 * ancho.min(alto) >= 7 * N).then(|| Cara { caja, n, hueco: 1.0 - lleno })
+        (true, (lleno > lleno_min && 10 * ancho.min(alto) >= 7 * N).then(|| Cara { caja, n, hueco: 1.0 - lleno }))
     }
 
     /// `planos::ajustar` sobre el trozo de malla de esos grupos: con la malla entera, casi todo el tiempo se iría en lo demás.
@@ -503,20 +504,51 @@ impl Elementos {
     }
 
     /// Pantallas y tapas: cada cara grande, a su plano, y el contorno recto.
-    fn tableros(&self, v: &[u32], detectados: &[usize], q: &mut Vec<(u32, Vec3)>, caras: &mut Vec<Cara>) -> Estado {
+    fn tableros(&self, v: &[u32], detectados: &[usize], fotos: &dyn Fn() -> Option<std::rc::Rc<Vec<Vista>>>, q: &mut Vec<(u32, Vec3)>, caras: &mut Vec<Cara>) -> Estado {
         const TOL: f32 = 0.014;
+        struct Lado {
+            n: Vec3,
+            plano: Plano,
+            caja: Rectangulo,
+            dentro: Vec<u32>,
+            rectangulo: bool,
+            cara: Option<Cara>,
+        }
+        let puntos = |v: &[u32]| v.iter().map(|i| self.pos[*i as usize]).collect::<Vec<_>>();
+        // Lo que hay de esa cara, también a trozos: puede dar para toda si las fotos dicen hasta dónde llega.
+        let trozos = |p: &Plano, d: Vec3| -> Vec<Vec3> {
+            v.iter().map(|i| (self.pos[*i as usize], self.nor[*i as usize])).filter(|(x, n)| n.dot(d) > 0.2 && (p.normal.dot(*x) - p.d).abs() < TOL).map(|x| x.0).collect()
+        };
         let mut quedan: Vec<u32> = v.to_vec();
-        let (mut hechas, mut otra) = (0, false);
-        for _ in 0..4 {
-            // La dirección hacia la que mira más superficie, contando con que ondula.
-            let dirs: Vec<Vec3> = (0..200).map(|i| {
-                let y = 1.0 - (i as f32 + 0.5) / 100.0;
-                let a = i as f32 * 2.399_963;
-                Vec3::new((1.0 - y * y).sqrt() * a.cos(), y, (1.0 - y * y).sqrt() * a.sin())
-            }).collect();
-            let cuenta = |d: &Vec3| quedan.iter().step_by((quedan.len() / 3000).max(1)).map(|i| (self.nor[*i as usize].dot(*d) - 0.7).max(0.0)).sum::<f32>();
-            let Some(mut d) = dirs.par_iter().map(|d| (cuenta(d), *d)).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|x| x.0 > 0.0).map(|x| x.1) else { break };
-            let mira = |d: Vec3| -> Vec<u32> { quedan.iter().copied().filter(|i| self.nor[*i as usize].dot(d) > 0.6).collect() };
+        let mut lados: Vec<Lado> = vec![];
+        let mut otra = false;
+        // Detrás de una cara suele haber otra que mira al revés: se prueba aparte, porque en una tapa fina llega deshecha.
+        let mut contraria: Option<(Vec3, Plano)> = None;
+        for _ in 0..6 {
+            if quedan.len() < 60 {
+                break;
+            }
+            let busca = contraria.take();
+            let mira = |d: Vec3| -> Vec<u32> {
+                quedan.iter().copied().filter(|i| match &busca {
+                    Some((d, p)) => self.nor[*i as usize].dot(*d) > 0.3 && (p.normal.dot(self.pos[*i as usize]) - p.d).abs() < 0.035,
+                    None => self.nor[*i as usize].dot(d) > 0.6,
+                }).collect()
+            };
+            let mut d = match &busca {
+                Some((d, _)) => *d,
+                None => {
+                    // La dirección hacia la que mira más superficie, contando con que ondula.
+                    let dirs: Vec<Vec3> = (0..200).map(|i| {
+                        let y = 1.0 - (i as f32 + 0.5) / 100.0;
+                        let a = i as f32 * 2.399_963;
+                        Vec3::new((1.0 - y * y).sqrt() * a.cos(), y, (1.0 - y * y).sqrt() * a.sin())
+                    }).collect();
+                    let cuenta = |d: &Vec3| quedan.iter().step_by((quedan.len() / 3000).max(1)).map(|i| (self.nor[*i as usize].dot(*d) - 0.7).max(0.0)).sum::<f32>();
+                    let Some(m) = dirs.par_iter().map(|d| (cuenta(d), *d)).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|x| x.0 > 0.0) else { break };
+                    m.1
+                }
+            };
             let mut a = None;
             for _ in 0..2 {
                 let g = mira(d);
@@ -524,11 +556,9 @@ impl Elementos {
                 let Some(x) = &a else { break };
                 d = if x.plano.normal.dot(d) < 0.0 { -x.plano.normal } else { x.plano.normal };
             }
-            let Some(mut a) = a else { break };
-            if self.area(&a.dentro) < 0.006 {
-                break;
-            }
-            let puntos = |v: &[u32]| v.iter().map(|i| self.pos[*i as usize]).collect::<Vec<_>>();
+            let Some(mut a) = a.filter(|a| self.area(&a.dentro) >= 0.006) else {
+                if busca.is_some() { continue } else { break }
+            };
             let mut caja = Rectangulo::nuevo(&puntos(&a.dentro), a.plano, d);
             // Junto al borde la malla hace rampa hacia lo de al lado, y una placa con rampas parece abombada: se juzga por dentro.
             let interior: Vec<u32> = a.dentro.iter().copied().filter(|i| caja.margen(self.pos[*i as usize]) > 0.012).collect();
@@ -542,35 +572,83 @@ impl Elementos {
             if a.curvo {
                 otra = true;
             } else {
-                // Lo que mide esa cara, también a trozos, puede dar para toda si las fotos dicen hasta dónde llega.
-                let trozos: Vec<Vec3> = v.iter().map(|i| (self.pos[*i as usize], self.nor[*i as usize])).filter(|(p, n)| n.dot(d) > 0.2 && (a.plano.normal.dot(*p) - a.plano.d).abs() < TOL).map(|x| x.0).collect();
-                let cara = self.completa(detectados, &trozos, a.plano, d);
-                let buena = caja.medio.min_element() > 0.03 && lleno > 0.45;
+                let (rectangulo, cara) = self.completa(detectados, &trozos(&a.plano, d), a.plano, d, 0.25);
                 if let Some(c) = &cara {
                     caja = c.caja;
                 }
-                if buena || cara.is_some() {
-                    hechas += 1;
-                    // También lo que ondula más que la tolerancia, si está dentro del rectángulo y mira al mismo lado.
-                    a.dentro.sort_unstable();
-                    let mas: Vec<u32> = quedan.iter().copied().filter(|i| a.dentro.binary_search(i).is_err() && self.nor[*i as usize].dot(d) > 0.2 && caja.contiene(self.pos[*i as usize], 0.025)).collect();
-                    a.dentro.extend(mas);
-                    q.extend(a.dentro.iter().map(|i| (*i, caja.recorta(self.pos[*i as usize]))));
-                    caras.extend(cara.filter(|c| c.hueco > 0.08));
+                if cara.is_some() || (caja.medio.min_element() > 0.03 && lleno > 0.45) {
+                    if busca.is_none() {
+                        contraria = Some((-d, a.plano));
+                    }
+                    lados.push(Lado { n: d, plano: a.plano, caja, dentro: a.dentro.clone(), rectangulo, cara });
                 }
             }
             let mut fuera = a.dentro;
             fuera.sort_unstable();
             quedan.retain(|i| fuera.binary_search(i).is_err());
-            if quedan.len() < 60 {
-                break;
+        }
+        // El plano de una cara medio vacía sale de cuatro restos: las fotos lo colocan mejor, si su imagen tiene dibujo.
+        let hueco = |l: &Lado| l.cara.as_ref().map_or(0.0, |c| c.hueco);
+        let mut firme = vec![false; lados.len()];
+        for (l, firme) in lados.iter_mut().zip(&mut firme) {
+            if hueco(l) > 0.08
+                && let Some(f) = fotos()
+                && let Some((n, d)) = crate::acabado::plano_por_fotos(&self.malla, &f, &l.caja.reparte(0.006), l.n)
+            {
+                l.plano = Plano { normal: n, d, ..l.plano };
+                l.n = n;
+                *firme = true;
             }
+        }
+        // Las dos caras de una tapa son paralelas: manda la que esté mejor colocada, y la otra se queda a su distancia.
+        for i in 0..lados.len() {
+            let pareja = (0..lados.len()).find(|j| *j != i && lados[*j].n.dot(lados[i].n) < -0.97 && (lados[i].plano.normal.dot(lados[*j].caja.centro) - lados[i].plano.d).abs() < 0.04);
+            let Some(j) = pareja.filter(|j| (firme[i], lados[i].dentro.len()) >= (firme[*j], lados[*j].dentro.len()) && !firme[*j]) else { continue };
+            if hueco(&lados[i]).max(hueco(&lados[j])) < 0.08 && lados[j].cara.is_some() {
+                continue; // las dos están enteras: cada una sabe dónde está
+            }
+            let n = lados[i].n;
+            let cero = lados[i].plano.d * lados[i].plano.normal.dot(n).signum();
+            let mut h: Vec<f32> = lados[j].dentro.iter().map(|k| n.dot(self.pos[*k as usize]) - cero).collect();
+            let m = h.len() / 2;
+            let grueso = (-*h.select_nth_unstable_by(m, f32::total_cmp).1).max(0.003);
+            lados[j].plano = Plano { normal: -n, d: -(cero - grueso), ..lados[j].plano };
+            lados[j].n = -n;
+        }
+        for l in &mut lados {
+            // Con el plano ya en su sitio, otra vez hasta dónde llega. Si es la otra cara de algo ya confirmado, basta con menos.
+            if hueco(l) > 0.08 || l.cara.is_none() {
+                let (r, c) = self.completa(detectados, &trozos(&l.plano, l.n), l.plano, l.n, if l.cara.is_none() { 0.12 } else { 0.25 });
+                (l.rectangulo, l.cara) = (r || l.rectangulo, c.or(l.cara.take()));
+                if let Some(c) = &l.cara {
+                    l.caja = c.caja;
+                }
+            }
+        }
+        let mut confirmados = 0;
+        let hechas = lados.len();
+        for mut l in lados {
+            // También lo que ondula más que la tolerancia, si está dentro del rectángulo y mira al mismo lado.
+            l.dentro.sort_unstable();
+            let mas: Vec<u32> = quedan.iter().copied().filter(|i| l.dentro.binary_search(i).is_err() && self.nor[*i as usize].dot(l.n) > 0.2 && l.caja.contiene(self.pos[*i as usize], 0.025)).collect();
+            l.dentro.extend(mas);
+            q.extend(l.dentro.iter().map(|i| (*i, l.caja.recorta(self.pos[*i as usize]))));
+            if l.rectangulo {
+                confirmados += l.dentro.len();
+            }
+            caras.extend(l.cara.filter(|c| c.hueco > 0.08));
         }
         // Una pantalla es casi toda caras planas. Un muñeco también tiene alguna zona que lo parece, y no por eso es una pantalla.
         if hechas > 0 && (q.len() as f32) < 0.5 * v.len() as f32 {
             q.clear();
             caras.clear();
             return Estado::OtraForma;
+        }
+        // Y lo que las fotos dibujan sobre esas caras es un rectángulo. Sin máscaras (las pruebas) no hay con qué comprobarlo.
+        if hechas > 0 && !detectados.is_empty() && 3 * confirmados < v.len() {
+            q.clear();
+            caras.clear();
+            return Estado::Dudoso;
         }
         if hechas > 0 { Estado::Corregido } else if otra { Estado::OtraForma } else { Estado::PocosDatos }
     }
@@ -848,6 +926,12 @@ impl Rectangulo {
             let (p, q, r, s) = (b + i, b + i + 1, b + i + nx, b + i + nx + 1);
             m.indices.extend(if derecho { [p, q, r, q, s, r] } else { [p, r, q, q, r, s] });
         }
+    }
+
+    /// Puntos repartidos cada `paso` por dentro.
+    fn reparte(&self, paso: f32) -> Vec<Vec3> {
+        let (nx, ny) = ((2.0 * self.medio.x / paso) as i32, (2.0 * self.medio.y / paso) as i32);
+        (1..ny).flat_map(|j| (1..nx).map(move |i| (i, j))).map(|(i, j)| self.centro + self.x * (i as f32 * paso - self.medio.x) + self.y * (j as f32 * paso - self.medio.y)).collect()
     }
 
     /// Distancia hacia dentro desde el borde más cercano.
