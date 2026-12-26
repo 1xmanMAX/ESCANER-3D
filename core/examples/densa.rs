@@ -33,6 +33,7 @@ fn main() {
             "lee" => lee = true,
             "guia" => guia = Some(escaner_core::mesh::Mesh::read_ply(n).unwrap()),
             "pguia" => a.peso_guia = f(),
+            "banda" => a.banda = f(),
             "voxel" => a.voxel = f(),
             "desvio" => a.desvio = f(),
             _ => panic!("{c}"),

@@ -31,7 +31,7 @@ pub struct Ajustes {
     /// Rondas con consistencia geométrica en la primera escala.
     pub geometricas: usize,
     pub peso_geo: f32,
-    /// Corregir las poses con las propias fotos después de la primera escala.
+    /// Corregir las poses con las propias fotos después de cada escala, menos la última.
     pub ajusta_poses: bool,
     pub peso_previo: f32,
     /// Cuánto atan los planos propuestos para lo liso (0 = no se proponen).
@@ -49,6 +49,8 @@ pub struct Ajustes {
     pub caja: Option<(Vec3, Vec3)>,
     /// De la malla: vóxel (m), peso de lo que confirman 2, 3 y 4 o más vecinas, el de la guía donde las fotos no miden y el mínimo para que haya superficie.
     pub voxel: f32,
+    /// Hasta dónde influye cada medida por delante y por detrás (m); nunca menos de 4 vóxeles. Lo más pequeño que esto se redondea.
+    pub banda: f32,
     pub pesos: [f32; 3],
     pub peso_guia: f32,
     pub peso_min: f32,
@@ -56,7 +58,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0 }
+        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, banda: 0.006, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0 }
     }
 }
 
@@ -397,7 +399,8 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
             mapas = nuevos;
             antes = (&e.gris, &e.ruido);
         }
-        if ne == 0 && a.ajusta_poses && poses::corrige(fotos, &mapas, &vec, &es, a).is_some() {
+        // Después de cada escala menos la última: con más resolución, más precisas.
+        if (ne == 0 || ne + 1 < es.len()) && a.ajusta_poses && poses::corrige(fotos, &mapas, &vec, &es[ne..], a).is_some() {
             cams = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
         }
     }
@@ -441,7 +444,7 @@ fn cruza(w: usize, h: usize, k: &Intrinsics, f: &Vista, (lo, hi): (Vec3, Vec3)) 
     }).collect()
 }
 
-/// Corrige las poses con una pasada ya hecha (a la primera escala o a otra).
+/// Corrige las poses con una pasada ya hecha, a la primera escala.
 pub fn corrige_poses(fotos: &mut [Vista], mapas: &[Mapa], vec: &[Vec<usize>], a: &Ajustes) -> Option<poses::Informe> {
     let es = escalas(fotos, a.menor);
     poses::corrige(fotos, mapas, vec, &es, a)
@@ -529,7 +532,7 @@ pub fn acuerdos(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, a
 /// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco, o la guía si la hay.
 pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
     use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
-    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(0.006), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
+    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(a.banda), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
     vol.options = FusionOptions { confidence_weight: a.pesos, ..FusionOptions::object() };
     for (i, (f, m)) in fotos.iter().zip(mapas).enumerate() {
         if !sigue(i as f32 / fotos.len() as f32) { return None }
@@ -579,6 +582,25 @@ pub fn contrasta_en_caja(fotos: &[Vista], m: &[Mapa], vec: &[Vec<usize>], i: usi
 
 // ───────────────────────────── API C (core/include/densa.h) ─────────────────────────────
 
+/// Las poses corregidas, en el formato de `images.txt`: solo las fotos que se han usado.
+const POSES: &str = "sparse/0/images_densa.txt";
+
+fn escribe_poses(dir: &Path, nombres: &[String], fotos: &[Vista]) -> Result<(), String> {
+    let texto = std::fs::read_to_string(dir.join("sparse/0/images.txt")).map_err(|e| format!("images.txt: {e}"))?;
+    let mut t = String::from("# Poses corregidas por esc_densa, las de la malla que entrega\n");
+    for l in texto.lines().filter(|l| !l.starts_with('#')) {
+        let c: Vec<&str> = l.split_whitespace().collect();
+        if c.len() < 10 { continue }
+        let nombre = c[9..].join(" ");
+        let Some(i) = nombres.iter().position(|n| *n == nombre) else { continue };
+        let m = fotos[i].cam_a_mundo.inverse();
+        let (q, p) = (glam::Quat::from_mat4(&m).normalize(), m.w_axis);
+        t += &format!("{} {} {} {} {} {} {} {} {}\n\n", c[0], q.w, q.x, q.y, q.z, p.x, p.y, p.z, c[8..].join(" "));
+    }
+    let tmp = dir.join("sparse/0/images_densa.tmp");
+    std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, dir.join(POSES))).map_err(|e| format!("images_densa.txt: {e}"))
+}
+
 /// Fotos como mucho.
 const MAX_FOTOS: usize = 60;
 
@@ -610,18 +632,22 @@ pub unsafe extern "C" fn esc_densa(
     }
     let guia = if guia.is_null() { None } else { unsafe { crate::planos::leer(guia) } };
     let mut fotos = match lee_fotos(Path::new(dir), a.lado) { Ok(f) => f, Err(e) => return falla(&e) };
+    let mut nombres: Vec<String> = match crate::colmap::read_photos(Path::new(dir)) { Ok(p) => p.into_iter().map(|p| p.name).collect(), Err(e) => return falla(&e) };
+    let _ = std::fs::remove_file(Path::new(dir).join(POSES));
     let mut por_foto = match lee_guias(Path::new(dir), fotos.len()) { Ok(g) => g, Err(e) => return falla(&e) };
     // Si una foto a resolución completa falla, la app guarda en su lugar un fotograma de vídeo: se queda con el tamaño que más se repite.
     let tam: Vec<(usize, usize)> = fotos.iter().map(|f| (f.w, f.h)).collect();
     if let Some(&manda) = tam.iter().max_by_key(|t| tam.iter().filter(|o| o == t).count()) {
-        let (mut i, mut j) = (0, 0);
+        let (mut i, mut j, mut k) = (0, 0, 0);
         fotos.retain(|_| { i += 1; tam[i - 1] == manda });
+        nombres.retain(|_| { k += 1; tam[k - 1] == manda });
         por_foto.retain(|_| { j += 1; tam[j - 1] == manda });
     }
     let n = fotos.len();
     if n > MAX_FOTOS {
         // Repartidas a lo largo del recorrido.
-        let (mut i, mut j) = (0, 0);
+        let (mut i, mut j, mut k) = (0, 0, 0);
+        nombres.retain(|_| { k += 1; (k - 1) * MAX_FOTOS / n != k * MAX_FOTOS / n });
         fotos.retain(|_| { i += 1; (i - 1) * MAX_FOTOS / n != i * MAX_FOTOS / n });
         por_foto.retain(|_| { j += 1; (j - 1) * MAX_FOTOS / n != j * MAX_FOTOS / n });
     }
@@ -631,9 +657,13 @@ pub unsafe extern "C" fn esc_densa(
     let gpu = match Gpu::nueva() { Ok(g) => g, Err(e) => return falla(&e) };
     let u = usuario as usize;
     let sigue = move |x: f32| progreso.is_none_or(|f| unsafe { f(x, u as *mut std::ffi::c_void) } != 0);
+    let antes: Vec<Mat4> = fotos.iter().map(|f| f.cam_a_mundo).collect();
     let Some(mut m) = reconstruye(&gpu, &mut fotos, guia.as_ref(), &por_foto, &a, &sigue) else { return 1 };
     if m.indices.is_empty() {
         return falla("las fotos no coinciden en ninguna superficie");
+    }
+    if fotos.iter().zip(&antes).any(|(f, a)| f.cam_a_mundo != *a) && let Err(e) = escribe_poses(Path::new(dir), &nombres, &fotos) {
+        return falla(&e);
     }
     m.colors.resize(m.positions.len(), [180; 3]);
     unsafe { *salida = crate::planos::entregar(&m) };

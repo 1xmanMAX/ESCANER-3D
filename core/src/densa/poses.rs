@@ -92,9 +92,10 @@ fn sigue(e: &Escala, i: usize, j: usize, c: Vec2, v: &dyn Fn(Vec2) -> Option<Vec
     (ncc > 0.85).then(|| v(Vec2::ZERO).map(|q| q + s)).flatten()
 }
 
-/// Corrige las poses de `fotos`. `mapas` y `vec`: la pasada hecha con las poses actuales. `None` si no hay bastantes coincidencias.
+/// Corrige las poses de `fotos`. `mapas` y `vec`: la pasada hecha con las poses actuales, a la escala `es[0]`. `None` si no hay bastantes coincidencias.
 pub(super) fn corrige(fotos: &mut [Vista], mapas: &[Mapa], vec: &[Vec<usize>], es: &[Escala], a: &Ajustes) -> Option<Informe> {
     let n = fotos.len();
+    if mapas.iter().any(|m| (m.w, m.h) != (es[0].w, es[0].h)) { return None }
     let ini: Vec<Mat4> = fotos.iter().map(|f| f.cam_a_mundo).collect();
     // Los puntos de cada foto: el de más dibujo de cada casilla, entre los que confirman varias vecinas.
     let elegidos: Vec<Vec<(Vec2, f32, Vec3)>> = (0..n).map(|i| {

@@ -161,7 +161,11 @@ fn la_api_entrega_la_malla() {
     let ruta = std::ffi::CString::new(dir.to_str().unwrap()).unwrap();
     let (caja, mut sale, mut error) = ([-0.15f32, -0.1, -0.12, 0.25, 0.1, 0.12], std::ptr::null_mut(), [0 as std::ffi::c_char; 200]);
     let r = unsafe { esc_densa(ruta.as_ptr(), std::ptr::null(), caja.as_ptr(), 0, 0.003, None, std::ptr::null_mut(), &mut sale, error.as_mut_ptr(), 200) };
+    // Las poses con las que está hecha la malla, para pintar con ellas.
+    let poses = std::fs::read_to_string(dir.join("sparse/0/images_densa.txt")).map(|t| crate::colmap::read_photos_from(&dir, &t).unwrap());
     std::fs::remove_dir_all(&dir).unwrap();
+    let poses = poses.expect("images_densa.txt");
+    assert!(poses.len() == 8 && poses.iter().zip(&fotos).all(|(p, f)| p.cam_to_world.w_axis.distance(f.cam_a_mundo.w_axis) < 0.002));
     assert_eq!(r, 0, "{:?}", unsafe { std::ffi::CStr::from_ptr(error.as_ptr()) });
     let m = unsafe { crate::planos::leer(sale) }.unwrap();
     unsafe { crate::ffi::esc_mesh_free(sale) };
