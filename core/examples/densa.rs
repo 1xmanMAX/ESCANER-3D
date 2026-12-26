@@ -1,6 +1,6 @@
 //! cargo run --release --features densa --example densa -- <dataset> <salida> [lado=1008] [fotos=5,20] [clave=valor …]
 //! Escribe la malla y, de cada foto, `z_NNN.f32` (profundidad contrastada), `b_NNN.f32` (sin contrastar) y `m_NNN.bin` (Mapa::escribe). `lee=1` repite solo la fusión.
-use escaner_core::densa::{Ajustes, Mapa, contrasta_en_caja, funde, gpu::Gpu, lee_fotos, lee_guias, profundidades};
+use escaner_core::densa::{Ajustes, Mapa, contrasta_en_caja, corrige_poses, funde, gpu::Gpu, lee_fotos, lee_guias, profundidades};
 use std::{io::Write, path::Path, time::Instant};
 
 fn main() {
@@ -28,6 +28,7 @@ fn main() {
             "caja" => { let q: Vec<f32> = n.split(',').map(|n| n.parse().unwrap()).collect(); a.caja = Some((glam::Vec3::from_slice(&q), glam::Vec3::from_slice(&q[3..]))) }
             "pesos" => a.pesos = std::array::from_fn(|i| n.split(',').nth(i).unwrap().parse().unwrap()),
             "pmin" => a.peso_min = f(),
+            "poses" => a.ajusta_poses = f() > 0.0,
             "ia" => por = true,
             "lee" => lee = true,
             "guia" => guia = Some(escaner_core::mesh::Mesh::read_ply(n).unwrap()),
@@ -39,7 +40,7 @@ fn main() {
     }
     let (t, sal) = (Instant::now(), Path::new(&v[1]));
     std::fs::create_dir_all(sal).unwrap();
-    let fotos = lee_fotos(Path::new(&v[0]), a.lado).unwrap();
+    let mut fotos = lee_fotos(Path::new(&v[0]), a.lado).unwrap();
     let (m, vec) = if lee {
         (0..fotos.len()).map(|i| {
             let v: Vec<f32> = bytemuck::pod_collect_to_vec(&std::fs::read(sal.join(format!("v_{i:03}.f32"))).unwrap());
@@ -48,8 +49,14 @@ fn main() {
     } else {
         let gpu = Gpu::nueva().unwrap();
         println!("{}, {} fotos de {}×{}, {:.1} s en leer", gpu.nombre, fotos.len(), fotos[0].w, fotos[0].h, t.elapsed().as_secs_f32());
-        profundidades(&gpu, &fotos, guia.as_ref(), &if por { lee_guias(Path::new(&v[0]), fotos.len()).unwrap() } else { vec![] }, &cuales, &a, &|x| { let _ = std::fs::write(sal.join("avance"), format!("{:.1} % a {:.0} s\n", 100.0 * x, t.elapsed().as_secs_f32())); true }).unwrap()
+        let n = fotos.len();
+        profundidades(&gpu, &mut fotos, guia.as_ref(), &if por { lee_guias(Path::new(&v[0]), n).unwrap() } else { vec![] }, &cuales, &a, &|x| { let _ = std::fs::write(sal.join("avance"), format!("{:.1} % a {:.0} s\n", 100.0 * x, t.elapsed().as_secs_f32())); true }).unwrap()
     };
+    if lee && a.ajusta_poses {
+        println!("{:?}, {:.1} s", corrige_poses(&mut fotos, &m, &vec, &a), t.elapsed().as_secs_f32());
+    }
+    let p: Vec<f32> = fotos.iter().flat_map(|f| f.cam_a_mundo.transpose().to_cols_array()).collect();
+    std::fs::write(sal.join("poses.f32"), bytemuck::cast_slice(&p)).unwrap();
     println!("medido en {:.1} s; vecinas de la 0: {:?}", t.elapsed().as_secs_f32(), vec[0]);
     if cuales.is_empty() {
         let malla = funde(&fotos, &m, &vec, guia.as_ref(), &a, &|_| true).unwrap();

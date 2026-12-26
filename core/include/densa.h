@@ -10,7 +10,8 @@ extern "C" {
 
 // Bloqueante: fuera del hilo principal; `progreso` llega en el mismo hilo que llama (NULL = sin avisos; devolver 0 cancela). La app tiene que
 // estar en primer plano: iOS niega la GPU en segundo plano.
-//   dataset  carpeta con images/ y sparse/0/, con las poses YA ajustadas. De 4 a 60 fotos del mismo tamaño; si hay más, se reparten.
+//   dataset  carpeta con images/ y sparse/0/, con las poses de ARKit o ya alineadas: aquí se corrigen
+//            otra vez con las propias fotos, sin escribirlas. Antes de texturizar la malla nueva, esc_fotos_alinear con ella. De 4 a 60 fotos del mismo tamaño; si hay más, se reparten.
 //            Si hay profundidad/NNNNN.bin (por número de foto: ancho y alto u32, y f32 en metros; 0 = nada), acota la búsqueda y rellena donde las
 //            fotos no dicen nada y las guías de las vecinas coinciden. Sirve la de una red multivista. Si falta la de alguna foto, falla.
 //   guia     malla del LiDAR por donde empezar, y que tapa lo que las fotos no miden. NULL = solo fotos (quedan huecos).

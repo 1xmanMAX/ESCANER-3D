@@ -5,6 +5,7 @@
 
 pub mod gpu;
 pub mod lisas;
+pub mod poses;
 #[cfg(test)]
 mod pruebas;
 
@@ -30,6 +31,8 @@ pub struct Ajustes {
     /// Rondas con consistencia geométrica en la primera escala.
     pub geometricas: usize,
     pub peso_geo: f32,
+    /// Corregir las poses con las propias fotos después de la primera escala.
+    pub ajusta_poses: bool,
     pub peso_previo: f32,
     /// Cuánto atan los planos propuestos para lo liso (0 = no se proponen).
     pub peso_liso: f32,
@@ -53,7 +56,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0 }
+        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0 }
     }
 }
 
@@ -323,8 +326,8 @@ fn a16(z: f32, (cerca, lejos): (f32, f32)) -> u16 {
 
 /// Profundidad de cada foto de `cuales` (todas si está vacío; las demás solo se calculan a las escalas anteriores).
 /// `guia`: una malla (la del LiDAR) por donde empezar; ata poco. `por_foto`: una guía para cada foto, o vacío. `sigue(avance)` puede cancelar.
-pub fn profundidades(gpu: &Gpu, fotos: &[Vista], guia: Option<&Mesh>, por_foto: &[Guia], cuales: &[usize], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Vec<Mapa>, Vec<Vec<usize>>)> {
-    let cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
+pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_foto: &[Guia], cuales: &[usize], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Vec<Mapa>, Vec<Vec<usize>>)> {
+    let mut cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
     let es = escalas(fotos, a.menor);
     let mut mapas: Vec<Mapa> = vec![];
     let mut vec = vecinas(&cams, &es[0], None, a);
@@ -394,6 +397,9 @@ pub fn profundidades(gpu: &Gpu, fotos: &[Vista], guia: Option<&Mesh>, por_foto: 
             mapas = nuevos;
             antes = (&e.gris, &e.ruido);
         }
+        if ne == 0 && a.ajusta_poses && poses::corrige(fotos, &mapas, &vec, &es, a).is_some() {
+            cams = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
+        }
     }
     // Lo liso que sigue en su plano se da por medido, a falta de que otras fotos digan lo mismo.
     let puesto: Vec<Vec<(u32, u16, [i8; 2], u8)>> = (0..fotos.len()).map(|i| {
@@ -433,6 +439,12 @@ fn cruza(w: usize, h: usize, k: &Intrinsics, f: &Vista, (lo, hi): (Vec3, Vec3)) 
         let (a, b) = ((lo - o) / d, (hi - o) / d);
         a.min(b).max_element().max(0.0) <= a.max(b).min_element()
     }).collect()
+}
+
+/// Corrige las poses con una pasada ya hecha (a la primera escala o a otra).
+pub fn corrige_poses(fotos: &mut [Vista], mapas: &[Mapa], vec: &[Vec<usize>], a: &Ajustes) -> Option<poses::Informe> {
+    let es = escalas(fotos, a.menor);
+    poses::corrige(fotos, mapas, vec, &es, a)
 }
 
 /// Píxeles que caen en la caja, y los de alrededor: el fondo pegado al contorno también hace falta.
@@ -553,7 +565,7 @@ fn en_caja(a: &Ajustes, f: &Vista, k: &Intrinsics, x: usize, y: usize, z: f32) -
 }
 
 /// Todo seguido. `None` = cancelado.
-pub fn reconstruye(gpu: &Gpu, fotos: &[Vista], guia: Option<&Mesh>, por_foto: &[Guia], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
+pub fn reconstruye(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_foto: &[Guia], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
     let (m, vec) = profundidades(gpu, fotos, guia, por_foto, &[], a, &|x| sigue(0.9 * x))?;
     funde(fotos, &m, &vec, guia, a, &|x| sigue(0.9 + 0.1 * x))
 }
@@ -619,7 +631,7 @@ pub unsafe extern "C" fn esc_densa(
     let gpu = match Gpu::nueva() { Ok(g) => g, Err(e) => return falla(&e) };
     let u = usuario as usize;
     let sigue = move |x: f32| progreso.is_none_or(|f| unsafe { f(x, u as *mut std::ffi::c_void) } != 0);
-    let Some(mut m) = reconstruye(&gpu, &fotos, guia.as_ref(), &por_foto, &a, &sigue) else { return 1 };
+    let Some(mut m) = reconstruye(&gpu, &mut fotos, guia.as_ref(), &por_foto, &a, &sigue) else { return 1 };
     if m.indices.is_empty() {
         return falla("las fotos no coinciden en ninguna superficie");
     }

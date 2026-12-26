@@ -53,9 +53,9 @@ fn ajustes() -> Ajustes {
 #[test]
 fn mide_la_mesa_la_caja_y_la_franja_lisa() {
     let Some(gpu) = gpu() else { return };
-    let (fotos, verdad) = escena();
+    let (mut fotos, verdad) = escena();
     let a = ajustes();
-    let (m, vec) = profundidades(&gpu, &fotos, None, &[], &[], &a, &|_| true).unwrap();
+    let (m, vec) = profundidades(&gpu, &mut fotos, None, &[], &[], &a, &|_| true).unwrap();
     let z = contrasta(&fotos, &m, &vec, 3, &a);
     let (mut todo, mut lisa) = (vec![], vec![]);
     for p in 0..W * H {
@@ -116,9 +116,9 @@ fn coste_cpu(e: &Escala, rel: &[Relativa], i: usize, x: i32, y: i32, z: f32, n: 
 #[test]
 fn el_coste_de_la_gpu_es_el_de_la_cpu() {
     let Some(gpu) = gpu() else { return };
-    let (fotos, _) = escena();
-    let a = Ajustes { menor: W, geometricas: 0, peso_liso: 0.0, ..ajustes() };
-    let (m, vec) = profundidades(&gpu, &fotos, None, &[], &[], &a, &|_| true).unwrap();
+    let (mut fotos, _) = escena();
+    let a = Ajustes { ajusta_poses: false,  menor: W, geometricas: 0, peso_liso: 0.0, ..ajustes() };
+    let (m, vec) = profundidades(&gpu, &mut fotos, None, &[], &[], &a, &|_| true).unwrap();
     let cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
     let e = &escalas(&fotos, a.menor)[0];
     let rel: Vec<Relativa> = vec[2].iter().map(|j| relativa(&cams, e, 2, *j)).collect();
@@ -165,4 +165,32 @@ fn la_api_entrega_la_malla() {
         .map(|p| if p.x.abs() < 0.1 && p.z.abs() < 0.08 { (p.y - 0.06).abs().min(n.dot(p).abs()) } else { n.dot(p).abs() }).collect();
     let bien = e.iter().filter(|e| **e < 0.002).count();
     assert!(m.positions.len() > 3000 && bien * 10 > 9 * e.len(), "{bien} de {} a menos de 2 mm", e.len());
+}
+
+/// Cámaras movidas unos 3 mm y 0,1°, y corregidas solo con las fotos.
+#[test]
+fn las_fotos_corrigen_las_poses() {
+    let Some(gpu) = gpu() else { return };
+    let (mut fotos, _) = escena();
+    let buenas: Vec<Mat4> = fotos.iter().map(|f| f.cam_a_mundo).collect();
+    for (i, f) in fotos.iter_mut().enumerate() {
+        let (s, c) = (i as f32 * 2.4).sin_cos();
+        f.cam_a_mundo = Mat4::from_translation(Vec3::new(s, c * 0.7, c * s) * 0.0025) * f.cam_a_mundo * Mat4::from_rotation_x(0.0015 * c) * Mat4::from_rotation_y(0.0015 * s);
+    }
+    // Lo que importa: dónde cae en una foto lo que mide otra.
+    let desvio = |f: &[Vista]| -> f32 {
+        let mut e: Vec<f32> = (0..8usize).flat_map(|i| (0..8usize).map(move |j| (i, j))).filter(|(i, j)| i.abs_diff(*j) == 2).map(|(i, j)| {
+            let x = Vec3::new(0.05, 0.04, 0.55);
+            let y = |a: Mat4, b: Mat4| pon(&f[0].k, (b.inverse() * a).transform_point3(x));
+            (y(f[i].cam_a_mundo, f[j].cam_a_mundo) - y(buenas[i], buenas[j])).length()
+        }).collect();
+        e.sort_by(f32::total_cmp);
+        e[e.len() / 2]
+    };
+    let antes = desvio(&fotos);
+    let a = Ajustes { ajusta_poses: false, menor: W, ..ajustes() };
+    let (m, vec) = profundidades(&gpu, &mut fotos, None, &[], &[], &a, &|_| true).unwrap();
+    let inf = corrige_poses(&mut fotos, &m, &vec, &a).expect("bastantes coincidencias");
+    let despues = desvio(&fotos);
+    assert!(antes > 0.8 && despues < 0.3 * antes, "{antes} → {despues} píxeles, {inf:?}");
 }
