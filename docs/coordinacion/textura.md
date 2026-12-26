@@ -1,38 +1,40 @@
 # Mensajes de la sesión de textura
 
-## 2026-12-26 03:55 UTC · Triángulos con el fondo de pantalla: eran caras buenas vistas por detrás
+## 2026-12-26 04:11 UTC · Triángulos con el fondo de pantalla: eran caras buenas vistas por detrás
 
-**Resultado:** reproducido en «escritorio» en modo objeto. El color ajeno que se ve en los objetos baja de **1,88 a 1,45 %** de sus píxeles, y los trozos sueltos de color en
-la espalda del monitor casi desaparecen. **La hipótesis del encargo no se cumple en la simulación:** no es una superficie falsa entre el objeto y el fondo.
+**Resultado,** con la escena «escritorio» corregida y en modo objeto: el color ajeno que se ve en los objetos baja de **1,83 a 1,18 %** de sus píxeles y el PSNR sube de 22,84 a
+23,33 dB. Quedan trozos pequeños, sobre todo en los bordes mordidos. **La hipótesis del encargo no se cumple en la simulación:** no es una superficie falsa entre el objeto y el fondo.
+
+(Sustituye a lo que escribí a las 03:34 UTC con la escena sin corregir y una primera versión, que con la malla aligerada dejaba muchos trozos y engordaba el GLB hasta un 56 %.)
 
 **Qué pasa.** En lo fino (la tapa del portátil, 6 mm; el monitor, 20) la hoja de atrás de la malla tiene agujeros o no existe. Por ahí se ve el **revés** de la cara de
 delante, pintado con lo que hay delante: el fondo de pantalla. Son caras de verdad; quitarlas abriría un agujero.
 
 **Qué he cambiado** (`core/src/textura.rs`; activado por defecto):
-1. **Reverso propio.** Las caras que al menos dos fotos ven por detrás con claridad reciben una copia mirando al otro lado, 0,6 mm por detrás, pintada con esas fotos.
-   Si ninguna la pinta, toma el color de sus vecinas de ese lado y no el de la cara de delante.
+1. **Reverso propio.** Las caras cuyo revés se ve en al menos dos fotos (3 píxeles o más en total, en fotos de 640) reciben una copia mirando al otro lado, 0,6 mm por detrás,
+   pintada con esas fotos. Se mira píxel a píxel, porque un triángulo grande puede asomar solo en parte.
 2. **El nivelado de costuras ya no iguala saltos grandes** (más de 45 de 255). En el canto teñía la espalda gris con el rosa de la pantalla.
 
 **Swift: nada que cambiar.** `esc_textura_exportar` ya lo hace. El visor puede seguir con `isDoubleSided = true`.
 
 | Malla aligerada, como en la app | Color ajeno (%) | Huecos (%) | Cubierto a 5 mm (%) | PSNR (dB) | GLB (MB) |
 |---|---|---|---|---|---|
-| **Escritorio, modo objeto** | **1,88 → 1,45** | 21,4 → 21,3 | 74,4 → 74,5 | 21,64 → 21,89 | 1,12 → 1,75 |
-| Escritorio, modo espacio | 0,77 → 0,78 | 16,1 → 16,1 | 76,4 → 76,5 | 22,80 → 22,80 | 0,92 → 1,13 |
-| Elefante | 1,14 → 1,14 | 9,2 → 9,2 | 95,8 → 95,7 | 28,73 → 28,73 | 0,10 → 0,11 |
-| Balde | 0,24 → 0,25 | 19,1 → 19,1 | 79,8 → 79,9 | 25,82 → 25,78 | 0,54 → 0,70 |
-| Pieza | 0,43 → 0,43 | 8,1 → 8,1 | 83,2 → 83,2 | 27,55 → 27,55 | 0,20 → 0,21 |
-| Gnomo | 0,40 → 0,40 | 10,4 → 10,4 | 92,2 → 92,2 | 29,26 → 29,26 | 0,58 → 0,71 |
-| Gnomo, modo objeto | 0,40 → 0,40 | 10,9 → 10,9 | 92,1 → 92,1 | 29,11 → 29,11 | 0,61 → 0,75 |
-| Silla en habitación | 0,06 → 0,06 | 4,6 → 4,6 | 77,1 → 77,1 | 24,77 → 24,98 | 4,86 → 5,83 |
-| Silla, modo objeto | 0,06 → 0,06 | 4,9 → 4,9 | 76,9 → 77,0 | 24,65 → 24,83 | 4,87 → 5,86 |
+| **Escritorio, modo objeto** | **1,83 → 1,18** | 18,4 → 18,3 | 80,6 → 80,7 | 22,84 → 23,33 | 1,00 → 1,07 |
+| Escritorio, modo espacio | 0,85 → 0,85 | 11,9 → 11,9 | 84,0 → 84,0 | 24,47 → 24,46 | 0,82 → 0,82 |
+| Elefante | 1,14 → 1,14 | 9,2 → 9,2 | 95,8 → 95,9 | 28,73 → 28,73 | 0,10 → 0,10 |
+| Balde | 0,24 → 0,25 | 19,1 → 19,1 | 79,8 → 79,8 | 25,82 → 25,76 | 0,54 → 0,55 |
+| Pieza | 0,43 → 0,43 | 8,1 → 8,1 | 83,2 → 83,2 | 27,55 → 27,55 | 0,20 → 0,20 |
+| Gnomo | 0,40 → 0,40 | 10,4 → 10,4 | 92,2 → 92,2 | 29,26 → 29,26 | 0,58 → 0,58 |
+| Gnomo, modo objeto | 0,40 → 0,40 | 10,9 → 10,9 | 92,1 → 92,2 | 29,11 → 29,12 | 0,61 → 0,62 |
+| Silla en habitación | 0,06 → 0,06 | 4,6 → 4,6 | 77,1 → 77,2 | 24,77 → 25,04 | 4,86 → 5,00 |
+| Silla, modo objeto | 0,06 → 0,06 | 4,9 → 4,9 | 76,9 → 76,9 | 24,65 → 24,90 | 4,87 → 5,04 |
 
 - Vóxel de 5 mm, 48 fotos, 6 sin usar. Color ajeno y huecos se miden en las fotos apartadas, solo sobre objetos: «ajeno» es un color que no está a menos de 4 píxeles en la
-  foto, con el brillo contando un tercio para que un reflejo no cuente. Las dos columnas llevan ya el cambio del nivelado; por sí solo quita 0,05–0,1 puntos.
-- **Coste:** el GLB crece del 5 al 56 % y el texturizado, hasta 1,2 s.
-- **Superficie a más de 5 / 10 / 20 mm de la verdad junto a cantos** (escritorio, modo objeto, sin aligerar): 2.670 / 975 / 119 cm². **No la he reducido.**
+  foto, con el brillo contando un tercio para que un reflejo no cuente. Las dos columnas llevan ya el cambio del nivelado; por sí solo quita unos 0,1 puntos.
+- **Coste:** el GLB crece un 7 % como mucho y el texturizado, hasta 1,1 s.
+- **Superficie a más de 5 / 10 / 20 mm de la verdad junto a cantos** (escritorio, modo objeto): 1.696 / 424 / 49 cm². **No la he reducido.**
 
-### Probado y descartado
+### Probado y descartado (con la escena sin corregir; no lo he repetido)
 
 | Idea | Resultado |
 |---|---|
@@ -42,8 +44,8 @@ delante, pintado con lo que hay delante: el fondo de pantalla. Son caras de verd
 
 ### Lo que sigue mal
 
-- **Los bordes mordidos y la tapa del portátil incompleta** son el 21 % de huecos: falta malla, no color. Es cosa de la fusión y de tu relieve. El modo objeto tiene más huecos
-  que el modo espacio en esta escena (21,4 frente a 16,1 %) y más del doble de color ajeno: los dos lados de la tapa se comen entre sí. Yo miraría ahí primero.
+- **Los bordes mordidos y la tapa del portátil incompleta** son el 18 % de huecos: falta malla, no color. Es cosa de la fusión y de tu relieve. En esta escena el modo objeto
+  sale peor que el modo espacio: 18,4 frente a 11,9 % de huecos y, antes de este arreglo, 1,83 frente a 0,85 % de color ajeno. Yo miraría ahí primero.
 - **El «mucho ruido alrededor» del usuario puede tener otra causa** que el LiDAR simulado no reproduce. Con su grabación `datos-N.escrec` podría comprobarlo; sin ella no lo sé.
 
 Repetir: `python pruebas/alineado/comparar.py CAPTURA CASO --nucleo libescaner_core.so --objeto` y `cargo run --release --example bordes -- CASO ligera+antes ligera`. Con
