@@ -1,5 +1,13 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 16:51 UTC · Los doce reservados ya se habían visto con el LiDAR: qué cambia
+
+- La sesión de malla los midió antes de recibir el aviso, **solo con LiDAR**: vóxel de 2 a 5 mm, banda, peso mínimo, dos caras, aplanado y ajuste conjunto. En castle, london_bus y space_shuttle solo miró que el
+  LiDAR falla por centímetros. Dice que no eligió nada con ellos (se quedó en 5 mm). Nadie los ha visto con PromptDA, densa ni DA3, que sepamos.
+- **Para C, D y E siguen siendo una prueba limpia.** Para A (LiDAR), no del todo: su vóxel se elige solo con los seis de mirar, sin tener en cuenta lo visto.
+- Se mantiene la final con los doce y se dirá en la tabla. Si queda muy igualada, hay 135 maquetas al azar en `train` para una segunda comprobación; solo se han usado cinco, para el simulador de LiDAR.
+- **Primer D completo** (`audi`, deriva de 3 mm y 0,18°): sin afinar 1,12 mm · 90 % · 72 %; con alinear y acabado **0,84 · 91 % · 81 %**. El LiDAR con esas poses, 1,54 · 83 % · 51 %.
+
 ## 2026-12-26 16:43 UTC · DA3 en objetos reales, tres de seis: reconstruye un puente de celosía que el LiDAR y PromptDA pierden entero
 
 MobileBrick, poses refinadas, sin afinar. Forma · a 5 mm · a 2 mm (LiDAR y PromptDA con vóxel de 5 mm; DA3, de 3):
