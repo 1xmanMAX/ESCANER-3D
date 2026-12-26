@@ -455,7 +455,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     /// En la cola de fusión, al terminar.
     private func saveReport(_ mesh: ScanMesh?) {
         var r = ScanReport(mode: "\(photos)", object: objectMode, voxelMM: Double(voxelSize) * 1000, aiLive: enhancer != nil,
-                           refinePoses: ScanSettings.shared.refinePoses, frames: framesIntegrated, dropped: framesDropped, photos: keyframeCount,
+                           refinePoses: ScanSettings.shared.refinePoses, splitSides: ScanSettings.shared.splitSides, frames: framesIntegrated, dropped: framesDropped, photos: keyframeCount,
                            fusionMS: (cost.fusion - cost.ai) / Double(max(cost.count, 1)) * 1000, aiMS: cost.ai / Double(max(cost.aiCount, 1)) * 1000,
                            covered: live.hint.covered.map(Double.init), triangles: mesh?.triangleCount ?? 0)
         report.fill(&r)

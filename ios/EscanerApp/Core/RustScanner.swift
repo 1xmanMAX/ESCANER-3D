@@ -63,7 +63,11 @@ final class RustScanner {
     var pointer: OpaquePointer { handle }
 
     /// Objeto rodeado de cerca, o espacio (por defecto). Antes de empezar a fundir.
-    func setObjectMode(_ on: Bool) { esc_scanner_set_object_mode(handle, on ? 1 : 0) }
+    func setObjectMode(_ on: Bool) {
+        esc_scanner_set_object_mode(handle, on ? 1 : 0)
+        // Experimental: las dos caras de una pared fina, por separado.
+        esc_scanner_set_split_sides(handle, on && ScanSettings.shared.splitSides ? 1 : 0)
+    }
 
     func reset() {
         esc_scanner_reset(handle)

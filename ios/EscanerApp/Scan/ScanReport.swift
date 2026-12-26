@@ -21,6 +21,8 @@ struct ScanReport: Codable {
     var voxelMM = 0.0
     var aiLive = false
     var refinePoses = false
+    /// Opcional: los informes anteriores a la 0.9.8 no lo llevan.
+    var splitSides: Bool?
     var seconds = 0.0
     var frames = 0
     var dropped = 0

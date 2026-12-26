@@ -4,13 +4,14 @@ import SwiftUI
 /// Mejoras que salen de artículos científicos o ideas nuestras y aún no están comprobadas en un iPhone. Al comprobarse pasan a ser
 /// parte de los métodos normales.
 enum Experiment: String, CaseIterable, Identifiable {
-    case improve, elements, liveAI, splatGuide
+    case improve, elements, thinParts, liveAI, splatGuide
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .improve: "Volver a medir con IA y fotos"
         case .elements: "Reconocer objetos y corregirlos"
+        case .thinParts: "Piezas finas sin agujeros"
         case .liveAI: "Profundidad IA en directo"
         case .splatGuide: "Escena guiada por el LiDAR"
         }
@@ -19,6 +20,7 @@ enum Experiment: String, CaseIterable, Identifiable {
         switch self {
         case .improve: "wand.and.stars"
         case .elements: "rectangle.3.group"
+        case .thinParts: "square.on.square"
         case .liveAI: "brain"
         case .splatGuide: "sparkles"
         }
@@ -27,6 +29,7 @@ enum Experiment: String, CaseIterable, Identifiable {
         switch self {
         case .improve: "Al terminar, la IA mide cada foto y solo se queda lo que coincide desde varios ángulos. Para piezas finas, cables y bordes."
         case .elements: "Sabe qué es una pantalla, un portátil, un libro o una taza, y corrige cada uno según la forma que suele tener. Si las medidas no lo apoyan, no toca nada."
+        case .thinParts: "Al escanear, guarda por separado las dos caras de lo fino: la tapa de un portátil, un balde. Usa más batería."
         case .liveAI: "La IA mejora la profundidad mientras escaneas. En una prueba la app se cerró: si pasa, se apaga sola."
         case .splatGuide: "Al crear una escena con calidad de foto, aparece la opción de guiarla con el LiDAR. Más lento."
         }
@@ -35,6 +38,7 @@ enum Experiment: String, CaseIterable, Identifiable {
         switch self {
         case .improve: "Simulado, tal como funciona en la app: un casco pasa de 2,4 a 1,5 mm de error, y un escritorio con portátil, de 3,7 a 2,6 mm. Sin probar en un iPhone."
         case .elements: "Simulado: junto con «Volver a medir», un escritorio pasa del 51 al 75 % de superficie con menos de 2 mm de error, y la pantalla del portátil queda plana y completa. Sin probar en un iPhone."
+        case .thinParts: "Simulado: un balde pasa del 21 al 7 % de huecos. Combina bien con «Reconocer objetos», pero no con «Mejorar todo», que da mejor resultado sin esto. Actívalo antes de escanear."
         case .liveAI: "Mejora en simulaciones. Sin confirmar en tu iPhone."
         case .splatGuide: "Sin mejora clara todavía."
         }
@@ -43,6 +47,7 @@ enum Experiment: String, CaseIterable, Identifiable {
         switch self {
         case .improve: "PromptDA (2025), PatchMatch estéreo (2011) y consenso entre vistas"
         case .elements: "RF-DETR-Seg (2025), con reglas de forma propias"
+        case .thinParts: "TSDF por direcciones (2019), con implementación propia"
         case .liveAI: "PromptDA (2025)"
         case .splatGuide: "3D Gaussian Splatting (2023)"
         }
@@ -113,7 +118,7 @@ struct MethodsView: View {
         }
     }
 
-    private func isOn(_ e: Experiment) -> Bool { switch e { case .improve: settings.improveWithAI; case .elements: settings.fixElements; case .liveAI: settings.aiDepth; case .splatGuide: false } }
+    private func isOn(_ e: Experiment) -> Bool { switch e { case .improve: settings.improveWithAI; case .elements: settings.fixElements; case .thinParts: settings.splitSides; case .liveAI: settings.aiDepth; case .splatGuide: false } }
 
     private func big(_ mode: ScanMode, _ badge: String?) -> some View {
         NavigationLink(value: mode) {
@@ -188,6 +193,8 @@ struct ExperimentView: View {
                     Toggle("Ofrecerlo al terminar", isOn: $settings.improveWithAI)
                 case .elements:
                     Toggle("Ofrecerlo al terminar", isOn: $settings.fixElements)
+                case .thinParts:
+                    Toggle("Usarlo al escanear objetos", isOn: $settings.splitSides)
                 case .liveAI:
                     AIDepthOptions()
                 case .splatGuide:

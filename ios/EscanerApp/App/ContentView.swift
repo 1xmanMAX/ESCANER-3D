@@ -166,6 +166,10 @@ final class ScanSettings {
     var improveWithAI: Bool {
         didSet { UserDefaults.standard.set(improveWithAI, forKey: "improveWithAI") }
     }
+    /// Guardar aparte las dos caras de lo fino al escanear un objeto (experimental).
+    var splitSides: Bool {
+        didSet { UserDefaults.standard.set(splitSides, forKey: "splitSides") }
+    }
     /// Ofrecer «Reconocer objetos y corregirlos» al terminar (experimental).
     var fixElements: Bool {
         didSet { UserDefaults.standard.set(fixElements, forKey: "fixElements") }
@@ -204,6 +208,7 @@ final class ScanSettings {
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all
         aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic
         aiCrashed = UserDefaults.standard.bool(forKey: "aiCrashed")
+        splitSides = UserDefaults.standard.bool(forKey: "splitSides")
         fixElements = UserDefaults.standard.object(forKey: "fixElements") as? Bool ?? true
         improveWithAI = UserDefaults.standard.object(forKey: "improveWithAI") as? Bool ?? true
         // Apagada hasta comprobarla en un iPhone: en la primera prueba la app se cerraba al activarla.

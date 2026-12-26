@@ -5,6 +5,9 @@
 - **«Mejorar todo» (experimental):** vuelve a medir con IA y fotos y después corrige cada objeto reconocido. En el escritorio simulado, la superficie con menos
   de 2 mm de error pasa del 51 al 75 % respecto a solo volver a medir, y la pantalla del portátil queda completa, plana y sin girar. Antes, juntar los dos pasos la torcía.
 
+- **«Piezas finas sin agujeros» (experimental, apagado):** guarda por separado las dos caras de lo fino. Un balde simulado pasa del 21 al 7 % de huecos. Empeora
+  «Mejorar todo» (de 2,13 a 2,36 mm en el escritorio), así que no va por defecto.
+
 ## 0.9.7 (sin publicar)
 
 - **«Reconocer objetos y corregirlos» (experimental):** sabe qué es una pantalla, un portátil, un libro o una taza y corrige cada uno según su forma, si las
