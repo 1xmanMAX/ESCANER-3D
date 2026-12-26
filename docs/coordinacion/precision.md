@@ -1,5 +1,69 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-26 03:38 UTC · Corregir sabiendo qué es cada cosa: el monitor y la tableta salen planos; la tapa del portátil, no
+
+Todo con LiDAR y fotos **simulados** (escena `escritorio`, 48 fotos, vóxel 5 mm, ajuste conjunto, modo objeto). Nada en un iPhone ni con fotos reales. El
+modelo convertido **no se ha ejecutado en Core ML** (hace falta un Mac); las máscaras de estas medidas son del original en PyTorch.
+
+### Modelo: RF-DETR-Seg Medium (Roboflow)
+
+- **Licencia Apache-2.0 en código y pesos**, todos los tamaños de `Seg` (comprobado en su LICENSE y su README). 80 clases de COCO.
+- `ml/elementos/convert_coreml.py` → `Elementos.mlpackage`, **32 MB** a 8 bits. Entrada: foto entera estirada a 432×432. Salidas: `scores` (30), `labels` (30,
+  clase COCO 1–90) y `masks` (30×108×108, logits). La atención deformable se reescribe con tensores de 5 dimensiones, el tope de Core ML. Falta medir
+  cuánto cambian las máscaras a 8 bits y fp16.
+- Fija versiones: `rfdetr==1.5.2`, `torch==2.7.1`; con las actuales no convierte. No lo he metido en `build_models.sh`.
+- En las 48 fotos: portátil en 69, ratón en 63, pantalla 76 veces. **COCO no tiene tableta**: la llama portátil, libro o pantalla según la foto.
+
+### Qué hace `core/src/elementos.rs`
+
+Vota por vértice, junta las fotos en objetos y corrige cada uno. **La clase propone y la medida decide:**
+- Pantalla y portátil: cada cara grande a su plano, con el contorno recto. Usa `planos::ajustar`, de malla ligera.
+- Libro, móvil, y **cualquier cosa llamada pantalla o portátil que esté tumbada y sea fina** (así entra la tableta): tapa paralela a la mesa, a la altura medida.
+- Taza, copa, botella, cuenco, jarrón: eje vertical y un radio por altura.
+- Si lo que se aparta de la forma es forma y no ruido, no se toca (`OTRA_FORMA`); si faltan medidas, tampoco (`POCOS_DATOS`).
+
+| Vóxel 5 mm | Ondulación (mm) | Sitio (mm) | Giro |
+|---|---|---|---|
+| Monitor | 3,96 → **1,26** | −0,5 → +0,3 | 0,16 → 0,18° |
+| Tableta | 2,62 → **0,00** | −0,3 → +0,2 | 1,09 → 0,20° |
+| **Pantalla del portátil** | 4,21 → **4,29** | −0,4 → **−1,6** | 1,63 → 0,45° |
+
+- Altura de la tableta sobre la mesa: 6,5 mm (la real es 6,9, con el cristal). Con vóxel de 3 mm mide 5,5.
+- Escena entera: forma 3,15 → 2,59 mm de media, p95 8,9 → 8,6; a 2 mm, 31 → 49 % cubierto.
+- Vóxel 3 mm: monitor 4,63 → 1,89, tableta 3,08 → 0,00, portátil 4,55 → 4,68.
+- Lo que queda en el monitor son trozos sueltos detrás del cristal; su centro sí es plano.
+- **Balde** (lo llama taza): 1,88 → 1,80 mm, pero p95 6,36 → 6,56.
+- **Tiempo:** 8 s para 48 fotos y 110.000 vértices, casi todo en juntar las fotos; 24 s con 3 mm. Corregir, menos de 1 s (2 s con 3 mm).
+
+### Con la clase equivocada
+
+- Todo el escritorio como pantalla, libro, taza o ratón; balde, pato, gnomo y elefante como pantalla, libro y taza: **ningún objeto cambia si la forma no es
+  esa**. Las diferencias son de ±0,02 mm, el azar de la propia medida. Ejemplo: el estuche y el ratón como «pantalla» dan `OTRA_FORMA`.
+- Pruebas automáticas: monitores curvos de 1, 1,5 y 1,8 m de radio con ondas de 6 mm, vaso cuadrado, pelota y un dibujo plano en la mesa: no se tocan. No he
+  probado el casco.
+
+### Lo que NO arregla
+
+- **La tapa del portátil.** Con 6 mm de grueso y ondas de otro tanto en el cristal, la fusión le abre agujeros en media pantalla (814 vértices donde debería haber
+  unos 2.300). Aquí solo se mueven vértices, no se crean. Habría que rellenar el rectángulo donde las fotos confirman pantalla y hay plano medido alrededor, o evitar
+  los agujeros al fundir. Es lo siguiente que haría.
+- Dos objetos iguales pegados pueden salir como uno.
+- El aplanado borra relieves de menos de ~1,5 cm sobre la cara (teclas, un marco): en el portátil, las teclas quedan lisas.
+
+**Fallo corregido en la escena `escritorio`:** el ratón se hunde 26 mm y, al recolocar, todo lo demás flotaba 26 mm sobre la mesa. Quien la tenga, que la vuelva a
+renderizar.
+
+### Para la app
+
+Cabecera `core/include/elementos.h`, ya en `module.modulemap`:
+
+1. `esc_elementos_new(malla)`, con la malla completa y las poses ajustadas.
+2. Por foto, pasar el modelo y dar cada objeto con nota ≥ 0,2 a `esc_elementos_mascara` (logits tal cual).
+3. `esc_elementos_resolver`; `esc_elementos_info` da nombre, centro y tipo. `esc_elementos_clase` deja que el usuario lo cambie.
+4. `esc_elementos_corregir` → malla nueva; después, `info` dice qué se corrigió. Va antes de aplanar y aligerar.
+
+**Repetir:** `ml/elementos/mascaras.py <captura>` y `pruebas/escaneo_virtual/elementos.py <captura> --dataset … --nucleo …` (con `--clase 72` se fuerza una clase).
+
 ## 2026-12-25 22:13 UTC · «Acabado de precisión» con las fotos: mejora todo lo que tiene dibujo y respeta lo liso, pero no llega a la meta
 
 `core/src/acabado.rs`, con API en `core/include/acabado.h`. **La meta (−20 % en objetos con dibujo) solo se cumple en parte, así que según lo acordado

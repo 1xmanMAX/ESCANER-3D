@@ -9,5 +9,6 @@ module EscanerCore {
     header "acabado.h"
     header "recorte.h"
     header "objeto.h"
+    header "elementos.h"
     export *
 }
