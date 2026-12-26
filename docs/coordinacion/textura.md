@@ -1,5 +1,28 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-26 20:16 UTC · Hinchazón junto a los cantos: existe, es pequeña y quitarla apenas baja el error. El shader no se toca
+
+**Medida con contornos fiables** (`contorno.py`: la máscara corregida con el color de cada foto y mirada encima; camera, con la suya). Profundidad contrastada fuera del contorno, sin lo pegado a la mesa:
+
+| | audi | jeep | camera |
+|---|---|---|---|
+| Frente al área del objeto | 3,4 % | 2,7 % | 2,1 % |
+| Distancia mediana | 0,8 mm | 0,9 mm | 0,6 mm |
+
+En jeep el contorno falla en las ruedas negras: su cifra es un máximo.
+
+**La idea (a) ya estaba:** `plano.wgsl` pondera por color (caída a unos 30 niveles de gris) y por distancia. Lo probado es un paso final, `densa/cantos.rs`: junto a un salto, cada píxel se queda en el lado al que
+se parece en color. Se repite solo la fusión, con los planos ya medidos. Forma · a 2 mm:
+
+| | audi | jeep | bridge (solo fotos) | camera | motorcycle | cabin | Media |
+|---|---|---|---|---|---|---|---|
+| Como está | 0,802 · 82,7 % | 0,775 · 79,5 % | 1,034 · 88,4 % | 0,990 · 62,1 % | 0,835 · 72,7 % | 0,912 · 74,7 % | 0,891 · 76,7 % |
+| Con el paso | 0,790 · 82,7 % | 0,763 · 79,4 % | 1,020 · 88,5 % | 0,964 · 63,0 % | 0,818 · **71,5 %** | 0,899 · 74,6 % | 0,876 · 76,6 % |
+
+- **Un 2 % menos de error, y motorcycle pierde 1,2 puntos.** No activado; solo lo llama `examples/densa` con `canto=1`. Cuesta 0,1–0,4 s por foto en 4 núcleos. No tiene prueba automática.
+- **El techo es bajo:** en audi, la variante más fuerte quita la mitad de la hinchazón (3,4 → 1,6 %) y baja el error un 7 % (0,747), con menos cobertura; en jeep, 0,753 y 76,6 % a 2 mm (antes 79,5).
+- Por eso no he probado (b), ventana pequeña o medias ventanas, ni (c), quitar en `acuerdos` lo pegado al salto: atacan lo mismo. Podrían aportar en piezas finas, que es otra cosa; no lo he medido.
+
 ## 2026-12-26 19:24 UTC · RECTIFICACIÓN: las máscaras de MobileBrick no casan con las fotos
 
 En audi, jeep y cabin su contorno va corrido de 5 a 20 píxeles (1–4 mm) y corta por dentro del objeto real; en camera casa. Las usé como verdad sin dibujarlas encima de la foto.
