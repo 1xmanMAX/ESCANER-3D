@@ -42,7 +42,7 @@ Z, mm, gr, todo = None, a.deriva, a.giro, {}
 for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos.split(","):
     D, S = Path(a.carpeta) / "original/test" / ob, Path(a.carpeta) / "densa" / f"{ob}_{mm:g}_{gr:g}"
     if not (D / "mesh/gt_mesh.ply").exists():
-        Z = Z or zipfile.ZipFile(Remoto(URL))
+        Z = Z or zipfile.ZipFile(io.BufferedReader(Remoto(URL), 1 << 20))  # sin búfer da lecturas cortas al cruzar un bloque, y zipfile lo toma por un zip roto
         for i in sorted((i for i in Z.infolist() if i.filename.startswith(f"test/{ob}/")), key=lambda i: i.header_offset): assert ".." not in i.filename; Z.extract(i, Path(a.carpeta) / "original")
     S.mkdir(parents=True, exist_ok=True); G = trimesh.load(D / "mesh/gt_mesh.ply", process=False); G = np.asarray(G.vertices)[np.asarray(G.faces)].astype(float)
     ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; ns = [ns[i] for i in np.unique(np.linspace(0, len(ns) - 1, a.fotos).round().astype(int))]
