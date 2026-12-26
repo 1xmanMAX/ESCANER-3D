@@ -580,6 +580,25 @@ pub fn contrasta_en_caja(fotos: &[Vista], m: &[Mapa], vec: &[Vec<usize>], i: usi
 
 // ───────────────────────────── API C (core/include/densa.h) ─────────────────────────────
 
+/// Las poses corregidas, en el formato de `images.txt`: solo las fotos que se han usado.
+const POSES: &str = "sparse/0/images_densa.txt";
+
+fn escribe_poses(dir: &Path, nombres: &[String], fotos: &[Vista]) -> Result<(), String> {
+    let texto = std::fs::read_to_string(dir.join("sparse/0/images.txt")).map_err(|e| format!("images.txt: {e}"))?;
+    let mut t = String::from("# Poses corregidas por esc_densa, las de la malla que entrega\n");
+    for l in texto.lines().filter(|l| !l.starts_with('#')) {
+        let c: Vec<&str> = l.split_whitespace().collect();
+        if c.len() < 10 { continue }
+        let nombre = c[9..].join(" ");
+        let Some(i) = nombres.iter().position(|n| *n == nombre) else { continue };
+        let m = fotos[i].cam_a_mundo.inverse();
+        let (q, p) = (glam::Quat::from_mat4(&m).normalize(), m.w_axis);
+        t += &format!("{} {} {} {} {} {} {} {} {}\n\n", c[0], q.w, q.x, q.y, q.z, p.x, p.y, p.z, c[8..].join(" "));
+    }
+    let tmp = dir.join("sparse/0/images_densa.tmp");
+    std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, dir.join(POSES))).map_err(|e| format!("images_densa.txt: {e}"))
+}
+
 /// Fotos como mucho.
 const MAX_FOTOS: usize = 60;
 
@@ -611,18 +630,22 @@ pub unsafe extern "C" fn esc_densa(
     }
     let guia = if guia.is_null() { None } else { unsafe { crate::planos::leer(guia) } };
     let mut fotos = match lee_fotos(Path::new(dir), a.lado) { Ok(f) => f, Err(e) => return falla(&e) };
+    let mut nombres: Vec<String> = match crate::colmap::read_photos(Path::new(dir)) { Ok(p) => p.into_iter().map(|p| p.name).collect(), Err(e) => return falla(&e) };
+    let _ = std::fs::remove_file(Path::new(dir).join(POSES));
     let mut por_foto = match lee_guias(Path::new(dir), fotos.len()) { Ok(g) => g, Err(e) => return falla(&e) };
     // Si una foto a resolución completa falla, la app guarda en su lugar un fotograma de vídeo: se queda con el tamaño que más se repite.
     let tam: Vec<(usize, usize)> = fotos.iter().map(|f| (f.w, f.h)).collect();
     if let Some(&manda) = tam.iter().max_by_key(|t| tam.iter().filter(|o| o == t).count()) {
-        let (mut i, mut j) = (0, 0);
+        let (mut i, mut j, mut k) = (0, 0, 0);
         fotos.retain(|_| { i += 1; tam[i - 1] == manda });
+        nombres.retain(|_| { k += 1; tam[k - 1] == manda });
         por_foto.retain(|_| { j += 1; tam[j - 1] == manda });
     }
     let n = fotos.len();
     if n > MAX_FOTOS {
         // Repartidas a lo largo del recorrido.
-        let (mut i, mut j) = (0, 0);
+        let (mut i, mut j, mut k) = (0, 0, 0);
+        nombres.retain(|_| { k += 1; (k - 1) * MAX_FOTOS / n != k * MAX_FOTOS / n });
         fotos.retain(|_| { i += 1; (i - 1) * MAX_FOTOS / n != i * MAX_FOTOS / n });
         por_foto.retain(|_| { j += 1; (j - 1) * MAX_FOTOS / n != j * MAX_FOTOS / n });
     }
@@ -632,9 +655,13 @@ pub unsafe extern "C" fn esc_densa(
     let gpu = match Gpu::nueva() { Ok(g) => g, Err(e) => return falla(&e) };
     let u = usuario as usize;
     let sigue = move |x: f32| progreso.is_none_or(|f| unsafe { f(x, u as *mut std::ffi::c_void) } != 0);
+    let antes: Vec<Mat4> = fotos.iter().map(|f| f.cam_a_mundo).collect();
     let Some(mut m) = reconstruye(&gpu, &mut fotos, guia.as_ref(), &por_foto, &a, &sigue) else { return 1 };
     if m.indices.is_empty() {
         return falla("las fotos no coinciden en ninguna superficie");
+    }
+    if fotos.iter().zip(&antes).any(|(f, a)| f.cam_a_mundo != *a) && let Err(e) = escribe_poses(Path::new(dir), &nombres, &fotos) {
+        return falla(&e);
     }
     m.colors.resize(m.positions.len(), [180; 3]);
     unsafe { *salida = crate::planos::entregar(&m) };

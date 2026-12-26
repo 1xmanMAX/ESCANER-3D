@@ -1,14 +1,15 @@
-"""Fotogrametría densa con fotos y LiDAR REALES: MobileBrick (https://code.active.vision/MobileBrick, maquetas de LEGO grabadas con un móvil, forma exacta conocida). Su web no
-indica licencia de los datos: solo para medir; nada de ellos va al repositorio.
-  python densa_reales.py <…/test> audi,camera --nucleo libescaner_core.so --densa target/release/examples/densa --salida carpeta [--variantes "app:guia,alinea;sin guía:"] [--extra clave=valor,…]
+"""Fotogrametría densa con fotos y LiDAR REALES (MobileBrick, ver mobilebrick.py: solo para medir; nada de los datos va al repositorio), con las fotos originales de 1920×1440, como en la app.
+  python densa_reales.py <carpeta> --objetos audi,camera --nucleo libescaner_core.so --densa target/release/examples/densa [--variantes "app:guia,alinea;solo fotos:"] [--extra clave=valor,…]
+Los baja si faltan. Sin GPU, unos 20 minutos por variante a 1920; en un Mac, un minuto o dos. Hace falta: cargo build --release --features densa --example densa, y el núcleo como cdylib.
 Variante = nombre:opciones; «guia»: la malla del LiDAR real como guía; «alinea»: esc_fotos_alinear antes, como la app; lo demás, clave=valor de examples/densa.rs.
-Mismo medidor que objetos_reales.py. Las poses de partida son las de los autores, ya refinadas: mejores que las de ARKit."""
+La deriva es la de mobilebrick.py (misma semilla). «tamaño»: escala que falta o sobra; «movida»: cuánto hubo que desplazarla para que encajara."""
 import argparse, shutil, subprocess, sys
 from pathlib import Path
 
 AQUI = Path(__file__).resolve()
 exec(compile(AQUI.with_name("ajuste.py").read_text().replace('if __name__ == "__main__":', "if False:"), str(AQUI.with_name("ajuste.py")), "exec"))
-import trimesh
+import trimesh, zipfile
+_m = AQUI.with_name("mobilebrick.py").read_text(); exec(compile(_m.split("\ndef a_k")[0], "mobilebrick", "exec"))
 
 
 class Ks:
@@ -32,20 +33,25 @@ def mide_malla(v, t, G):
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("datos"); ap.add_argument("objetos"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--salida", required=True); ap.add_argument("--fotos", type=int, default=48)
-ap.add_argument("--deriva", default="0,0", help="mm y grados que se añaden a las poses, suaves a lo largo del recorrido, como en ajuste.py"); ap.add_argument("--semilla", type=int, default=0)
-ap.add_argument("--variantes", default="app:guia,alinea;solo fotos:"); ap.add_argument("--extra", default="lado=2016"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo)
+ap.add_argument("carpeta"); ap.add_argument("--objetos", default="mirar", help="separados por comas; mirar = los seis para ajustar; reservados = los doce de la comparación final"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--fotos", type=int, default=48)
+ap.add_argument("--deriva", type=float, default=3); ap.add_argument("--giro", type=float, default=.18)
+ap.add_argument("--variantes", default="app:guia,alinea;solo fotos:"); ap.add_argument("--extra", default="lado=1920"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo)
 L.esc_fotos_alinear.argtypes = [C.c_char_p] * 2 + [C.c_void_p] * 3 + [C.c_char_p, C.c_size_t]; L.esc_fotos_alinear.restype = C.c_int32
-for ob in a.objetos.split(","):
-    mm, gr = map(float, a.deriva.split(",")); D, S = Path(a.datos) / ob, Path(a.salida) / (ob + (f"_{mm:g}_{gr:g}_{a.semilla}" if mm or gr else "")); S.mkdir(parents=True, exist_ok=True); G = trimesh.load(D / "mesh/gt_mesh.ply", process=False); G = np.asarray(G.vertices)[np.asarray(G.faces)].astype(float)
+Z, mm, gr, todo = None, a.deriva, a.giro, {}
+for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos.split(","):
+    D, S = Path(a.carpeta) / "original/test" / ob, Path(a.carpeta) / "densa" / f"{ob}_{mm:g}_{gr:g}"
+    if not (D / "mesh/gt_mesh.ply").exists():
+        Z = Z or zipfile.ZipFile(Remoto(URL))
+        for i in sorted((i for i in Z.infolist() if i.filename.startswith(f"test/{ob}/")), key=lambda i: i.header_offset): assert ".." not in i.filename; Z.extract(i, Path(a.carpeta) / "original")
+    S.mkdir(parents=True, exist_ok=True); G = trimesh.load(D / "mesh/gt_mesh.ply", process=False); G = np.asarray(G.vertices)[np.asarray(G.faces)].astype(float)
     ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; ns = [ns[i] for i in np.unique(np.linspace(0, len(ns) - 1, a.fotos).round().astype(int))]
     T = np.stack([np.loadtxt(D / f"pose/{n}.txt") for n in ns]); ks = [np.loadtxt(D / f"intrinsic/{n}.txt") for n in ns]; ks = [np.array([k[0, 0], k[1, 1], k[0, 2], k[1, 2]]) for k in ks]; w, h = Image.open(D / f"image/{ns[0]}.jpg").size
 
     if mm or gr:
-        rng = np.random.default_rng(a.semilla); suave = lambda s: (lambda e: e / e.std() * s)(gaussian_filter1d(rng.normal(size=(len(T), 3)), 8 / 2.35, axis=0, mode="wrap"))
+        rng = np.random.default_rng(0); suave = lambda s: (lambda e: e / e.std() * s)(gaussian_filter1d(rng.normal(size=(len(T), 3)), 8 / 2.35, axis=0, mode="nearest"))
         T[:, :3, 3] += suave(mm / 1000 / 3**0.5); T[:, :3, :3] = Rotation.from_rotvec(suave(np.radians(gr) / 3**0.5)).as_matrix() @ T[:, :3, :3]
 
-    def fila(n, v, t, x=""): m = mide_malla(v, t, G); print(f"{S.name:13s} {n:28s} forma {m[0]:5.2f} (p95 {m[1]:4.1f}) mm  a 5 mm {m[2]:3.0f} %, a 2 mm {m[3]:3.0f} %, tamaño {m[4]:+.2f} %, movida {m[5]:.1f} mm  {x}", flush=True)
+    def fila(n, v, t, x=""): m = mide_malla(v, t, G); todo.setdefault(n, []).append(m); print(f"{S.name:13s} {n:28s} forma {m[0]:5.2f} (p95 {m[1]:4.1f}) mm  a 5 mm {m[2]:3.0f} %, a 2 mm {m[3]:3.0f} %, tamaño {m[4]:+.2f} %, movida {m[5]:.1f} mm  {x}", flush=True)
 
     base = S / "base"
     if not (base / "sparse/0/cameras.txt").exists():
@@ -63,3 +69,5 @@ for ob in a.objetos.split(","):
         if "alinea" in op: e = C.create_string_buffer(512); assert L.esc_fotos_alinear(str(W / "app").encode(), str(S / "lidar5.ply").encode(), None, None, None, e, 512) == 0, e.value
         t0 = time.time(); r = subprocess.run([a.densa, W / "app", W, caja, *a.extra.split(","), *([f"guia={S / 'lidar5.ply'}"] if "guia" in op else []), *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
         m = trimesh.load(W / "malla.ply", process=False); fila(f"densa, {n}", np.asarray(m.vertices, float), np.asarray(m.faces, int), f"{time.time() - t0:.0f} s")
+print()
+for n, m in todo.items(): x = np.mean(m, 0); print(f"MEDIA de {len(m):2d}   {n:28s} forma {x[0]:5.2f} (p95 {x[1]:4.1f}) mm  a 5 mm {x[2]:3.0f} %, a 2 mm {x[3]:3.0f} %, tamaño {np.abs([q[4] for q in m]).mean():.2f} % en valor absoluto")
