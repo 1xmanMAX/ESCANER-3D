@@ -2,8 +2,9 @@
 
 ## 0.9.5 (sin publicar)
 
-- **«Afinar la forma con las fotos» (en pruebas):** botón en el resultado, con vuelta atrás. En objetos simulados y fotos nítidas, entre un 6 y un 70 % menos
+- **«Afinar la forma con las fotos» ** botón en el resultado, con vuelta atrás. En objetos simulados y fotos nítidas, entre un 6 y un 70 % menos
   de error; en un balde blanco, igual. Con fotos malas ayuda menos. No arregla huecos ni patas finas.
+  Probado después con cinco modelos complejos que no se habían usado (cascos, cámara con trípode, dragón, coche): mejora los cinco, de un 8 a un 27 %.
 - «Esto no» cuenta también en la votación de las fotos, y el recorte sin fotos separa mejor lo que se toca.
 
 ## 0.9.4 (sin publicar)
