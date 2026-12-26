@@ -22,9 +22,16 @@ class Ks:
 def mide_malla(v, t, G):
     """Forma tras encajarla con un giro y un desplazamiento: medio, p95, y parte del objeto a 5 y 2 mm. Igual que en objetos_reales.py."""
     lo, hi = G.reshape(-1, 3).min(0), G.reshape(-1, 3).max(0); rng = np.random.default_rng(5); step = max((hi - lo).max() / 500, .0004); g = sample(G, step, rng); base = lo[1] + .012; tree = cKDTree(g); q = g[g[:, 1] > base]
-    near = ((v > lo - .05) & (v < hi + .05)).all(1); p0 = sample(v[t[near[t].all(1)]], step * 1.5, rng); p00 = p0; corta = lambda p: p[((p > lo - .025) & (p < hi + .025)).all(1) & (p[:, 1] > base)]
+    # El LiDAR no ve nada de «bridge»: eso es cobertura cero, no un fallo del medidor.
+    nada = (float("nan"), float("nan"), 0.0, 0.0, float("nan"), float("nan"))
+    if not len(t) or not (((v > lo - .025) & (v < hi + .025)).all(1) & (v[:, 1] > base)).sum() > 50: return nada
+    near = ((v > lo - .05) & (v < hi + .05)).all(1)
+    if not near[t].all(1).any(): return nada
+    p0 = sample(v[t[near[t].all(1)]], step * 1.5, rng); p00 = p0; corta = lambda p: p[((p > lo - .025) & (p < hi + .025)).all(1) & (p[:, 1] > base)]
     for _ in range(30):
-        p = corta(p0); p = p[:: max(1, len(p) // 30000)]; d, i = tree.query(p, workers=-1); u = d < max(np.percentile(d, 85), .002); R, s = encaja(p[u], g[i[u]]); p0 = p0 @ R.T + s
+        p = corta(p0); p = p[:: max(1, len(p) // 30000)]
+        if len(p) < 50: return nada
+        d, i = tree.query(p, workers=-1); u = d < max(np.percentile(d, 85), .002); R, s = encaja(p[u], g[i[u]]); p0 = p0 @ R.T + s
     p = corta(p0); e = 1000 * tree.query(p, workers=-1)[0]; c = 1000 * cKDTree(p).query(q, workers=-1)[0]
     # Escala que mejor encaja (1 = medidas exactas) y cuánto había que moverla para que encajara.
     z, esc = p[:: max(1, len(p) // 40000)], 1.0
