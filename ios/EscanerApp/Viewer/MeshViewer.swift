@@ -1,3 +1,4 @@
+import EscanerCore
 import SceneKit
 import SwiftUI
 
@@ -387,10 +388,20 @@ struct MeshResultView: View {
             await texture.stop() // comparten las poses de las fotos y la memoria
             if !gone { UIApplication.shared.isIdleTimerDisabled = true }
             var current = before, fixed = ScanFolder(url: result.folder).elementsFixed
+            var steps = steps, faces: [EscCara] = [], corrected: ScanMesh?
+            // Las pantallas se reconocen mejor en lo que midió el LiDAR, y las fotos no miden lo liso y negro: primero se buscan ahí sus caras
+            // planas y luego se ponen en la malla de las fotos (cinco de cinco monitores reales planos; al revés, uno).
+            if steps == [.dense, .elements] {
+                stepRange = 0.0...0.12
+                let flat = await elements.correct(before, folder: result.folder)
+                if !elements.note.isEmpty { ScanReport.note(result.folder, "Buscar pantallas y tapas: \(elements.note)") }
+                if flat != nil, !elements.faces.isEmpty { (faces, steps, corrected) = (elements.faces, [.dense], flat) }
+            }
+            let start = stepRange.upperBound < 1 ? stepRange.upperBound : 0
             for (i, s) in steps.enumerated() {
                 if stopped { break }
                 // Reconocer objetos es lo corto.
-                stepRange = steps.count == 1 ? 0.0...1.0 : i == 0 ? 0.0...0.85 : 0.85...1.0
+                stepRange = steps.count == 1 ? start...1.0 : i == 0 ? start...0.85 : 0.85...1.0
                 let better: ScanMesh?, note: String
                 if s == .elements {
                     better = await elements.correct(current, folder: result.folder)
@@ -403,8 +414,14 @@ struct MeshResultView: View {
                     ScanReport.note(result.folder, "\(s == .multiview ? "IA multivista" : s == .ai ? "Medir con IA y fotos" : s == .dense ? "Máxima calidad (fotogrametría)" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
                 }
                 if let better { (current, fixed) = (better, s == .elements) }
+                if better != nil, s == .dense, !faces.isEmpty {
+                    let (made, flat) = (current, faces)
+                    if let placed = await Task.detached(operation: { made.placing(flat) }).value { (current, fixed) = (placed, true) }
+                }
                 if note.isEmpty { stopped = true }
             }
+            // Si las fotos no han dado para más, al menos las pantallas quedan planas.
+            if current === before, !stopped, let corrected { (current, fixed) = (corrected, true) }
             improving = false
             guard !gone else { return }
             UIApplication.shared.isIdleTimerDisabled = false

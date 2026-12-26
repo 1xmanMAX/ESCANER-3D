@@ -1,5 +1,53 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-26 20:30 UTC · Motores C y E CONGELADOS; el LiDAR rellena de verdad; pantallas planas con las caras del LiDAR
+
+**Cadena C congelada** (`pruebas/escaneo_virtual/motor_ce.sh`): malla del LiDAR de guía **sin alinear antes las fotos**, 10 vecinas, vóxel de 1 mm, banda de 6 mm, relleno nuevo.
+E es la misma con la profundidad de DA3 por foto. No he bajado ni visto ninguno de los objetos reservados.
+
+**Los seis objetos reales de ajuste** (MobileBrick, hasta 60 fotos, deriva de 3 mm y 0,18°, `comun.py`, en Mac; tandas 51998242054 y, DA3, la congelada de entrenamiento):
+
+| Superficie a menos de 2 mm | audi | bridge | cabin | camera | jeep | motorcycle | **media** | forma |
+|---|---|---|---|---|---|---|---|---|
+| LiDAR, 5 mm | 51 % | 0 % | 32 % | 48 % | 57 % | 24 % | 35 % | – |
+| DA3 (motor D) | | | | | | | 73 % | 1,23 mm |
+| C alineando antes con el LiDAR | 87 % | 79 % | 80 % | 76 % | 86 % | 82 % | 81,8 % | 0,97 mm |
+| **C, congelada** | 87 % | 95 % | 83 % | 75 % | 87 % | 84 % | **85,0 %** | 0,95 mm |
+| Solo fotos | 88 % | 95 % | 82 % | 65 % | 85 % | 82 % | 82,6 % | 0,78 mm |
+
+- Son objetos con los que se ha ajustado: la cifra honrada será la de los reservados.
+- Solo con fotos la forma sale mejor: el LiDAR añade superficie donde las fotos no miden, y esa superficie es peor.
+- Alinear antes con el LiDAR contagia sus errores a las poses: bridge pierde 15 puntos.
+
+**Fallo grave, corregido** (lo encontró la sesión principal). La guía se fundía con peso 0,1 y se pedía 1 para que hubiera superficie, así que el LiDAR solo aparecía si lo veían unas
+diez fotos. Ahora (`densa/relleno.rs`) completa donde las fotos no llegan, aunque la vea una, salvo lo que la mayoría contradice o lo que queda justo detrás de algo medido.
+En camera, casi todo lo que faltaba era negro con brillo: a 5 mm pasa de 85 a 96,5 %, y la forma de 0,92 a 1,38 mm.
+
+**Cinco monitores reales** grabados con iPhone (tanda 51998240084):
+
+| | Pantalla que falta | p95 | Planas | Tablero que falta |
+|---|---|---|---|---|
+| LiDAR + elementos | 3 % | 0,8 mm | 4 de 5 | 0 % |
+| densa, relleno viejo | 92 % | – | – | 97 % |
+| densa, relleno nuevo | 20 % | 9,2 mm | 0 de 5 | 3 % |
+| · + elementos | 8 % | 4,8 mm | 1 de 5 | 3 % |
+| · + cara del LiDAR (prototipo en Python) | 6 % | 0,2 mm | 5 de 5 | 13 % |
+| · **+ cara del LiDAR, con las llamadas del núcleo** (aquí, por CPU) | **1 %** | **0,1 mm** | **5 de 5** | 2 % |
+
+**La cara del LiDAR, ya en el núcleo.** Orden: elementos sobre el LiDAR → sus caras → densa con la malla del LiDAR sin corregir → poner las caras. Pasar elementos otra vez encima no cambia nada en ninguno
+de los cinco. El prototipo quitaba el 55 % del tablero de mm_200; esto lo conserva (falta 1 %). Medido a 1 mm; a 2 mm, lo que usa la app en un escritorio, en marcha.
+
+```c
+int32_t  esc_elementos_caras(const EscElementos *e, EscCara *sale, uint32_t cabe);   // elementos.h, después de esc_elementos_corregir
+EscMesh *esc_caras_poner(const EscMesh *malla, const EscCara *caras, uint32_t n);    // caras.h
+```
+
+**Valores de fábrica de `esc_densa`:** 10 vecinas. Con `voxel` = 0, según la caja: 1 mm hasta 60 cm de diagonal y 2 mm desde 1,2 m o sin caja. Un escritorio de 1,5 m con 13 fotos pide 1.075 MB a 1 mm,
+584 a 1,5 y 377 a 2 (proceso entero, en Linux, fotos de 640 px). Los monitores se han medido a 1 y 1,5 mm, no a 2.
+
+**Probado y descartado:** exigir menos peso para que haya superficie (innecesario con el relleno nuevo); mover la guía hacia lo que miden las fotos antes de rellenar (cubre menos en camera y no cambia nada
+en audi ni bridge); banda de 4 mm; corregir la focal: sigue apagada, porque solo a bridge parece sobrarle focal (1,3–1,5 %, dato de la sesión de textura) y a los demás no.
+
 ## 2026-12-26 15:25 UTC · Fotogrametría densa: menos de la mitad de error que el LiDAR, sin red y sin COLMAP
 
 Simulado, 48 fotos, una ejecución por caso, `comun.py`. Commits hasta 9fbe1c2. Las tres primeras pruebas pasan en Metal (macos-15, 6,4 s, dato de la sesión principal); en un iPhone, nada.

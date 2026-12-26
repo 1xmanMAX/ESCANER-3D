@@ -76,6 +76,8 @@ struct Cara {
     n: Vec3,
     /// Parte del rectángulo sin superficie antes.
     hueco: f32,
+    /// De pie y casi toda medida: se quita todo lo que tape o arrugue el cristal, no solo lo que mira como él.
+    limpia: bool,
 }
 
 /// Foto dada de alta: cámara a 504 px de ancho y profundidad de la malla.
@@ -113,6 +115,8 @@ pub struct Elementos {
     pub dataset: Option<std::path::PathBuf>,
     detectados: Vec<Detectado>,
     pub elementos: Vec<Elemento>,
+    /// Pantallas y tapas que `corrige` ha dejado planas, para ponerlas en otra malla (`caras_lidar`).
+    pub caras: Vec<crate::caras_lidar::CaraPlana>,
 }
 
 impl Elementos {
@@ -135,7 +139,7 @@ impl Elementos {
             v.dedup();
         });
         let arista = largo / malla.indices.len().max(1) as f32;
-        Self { malla, pos, nor, vecinos, arista, vistas: vec![], camaras: vec![], dataset: None, nombres: FxHashMap::default(), detectados: vec![], elementos: vec![] }
+        Self { malla, pos, nor, vecinos, arista, vistas: vec![], camaras: vec![], dataset: None, nombres: FxHashMap::default(), detectados: vec![], elementos: vec![], caras: vec![] }
     }
 
     /// Da de alta una foto (una vez por nombre) y calcula qué vértices ve.
@@ -330,6 +334,7 @@ impl Elementos {
     /// Malla corregida. La original no cambia; `estado` de cada elemento dice qué se ha hecho.
     pub fn corrige(&mut self) -> Mesh {
         let mut nueva = self.pos.clone();
+        self.caras.clear();
         let leidas = std::cell::OnceCell::new();
         let fotos = || leidas.get_or_init(|| self.dataset.as_ref().and_then(|d| crate::acabado::lee_vistas(d).ok()).map(std::rc::Rc::new)).clone();
         let mut elementos = std::mem::take(&mut self.elementos);
@@ -339,6 +344,7 @@ impl Elementos {
         for e in &mut elementos {
             let mut q: Vec<(u32, Vec3)> = vec![];
             let mut caras: Vec<Cara> = vec![];
+            let mut planas = vec![];
             e.relleno = 0.0;
             e.medida = 0.0;
             e.estado = match tipo(e.clase) {
@@ -349,13 +355,14 @@ impl Elementos {
                     x if tipo(e.clase) == Tipo::Fino => x,
                     _ => {
                         q.clear();
-                        self.tableros(&e.vertices, &e.detectados, &fotos, &mut q, &mut caras)
+                        self.tableros(&e.vertices, &e.detectados, &fotos, &mut q, &mut caras, &mut planas)
                     }
                 },
                 Tipo::Revolucion => self.revolucion(&e.vertices, &mut q, &mut e.medida),
             };
             e.movido = 0.0;
             if e.estado == Estado::Corregido {
+                self.caras.extend(planas.iter().map(|(c, n)| crate::caras_lidar::CaraPlana { centro: c.centro.into(), x: c.x.into(), y: c.y.into(), medio: c.medio.into(), n: (*n).into(), clase: e.clase }));
                 e.movido = q.iter().map(|(i, p)| p.distance(self.pos[*i as usize])).sum::<f32>() / q.len().max(1) as f32;
                 q.iter().for_each(|(i, p)| nueva[*i as usize] = *p);
                 if tipo(e.clase) != Tipo::Revolucion {
@@ -368,7 +375,8 @@ impl Elementos {
                 let mut suyo = vec![false; self.pos.len()];
                 for i in &e.vertices {
                     let p = self.pos[*i as usize];
-                    suyo[*i as usize] = c.caja.contiene(p, 0.015) && self.nor[*i as usize].dot(c.n) > 0.0;
+                    let mira = self.nor[*i as usize].dot(c.n);
+                    suyo[*i as usize] = c.caja.contiene(p, 0.015) && mira > 0.0 || c.limpia && c.caja.contiene(p, 0.03) && c.caja.margen(p) > 0.008 && mira > -0.3;
                 }
                 for (t, f) in self.malla.indices.chunks_exact(3).zip(&mut fuera) {
                     *f |= t.iter().all(|i| suyo[*i as usize]);
@@ -472,7 +480,7 @@ impl Elementos {
         let lleno = hay.iter().filter(|h| **h).count() as f32 / (N * N) as f32;
         let ancho = (0..N).filter(|x| (0..N).any(|y| hay[y * N + x])).count();
         let alto = (0..N).filter(|y| (0..N).any(|x| hay[y * N + x])).count();
-        (true, (lleno > lleno_min && 10 * ancho.min(alto) >= 7 * N).then(|| Cara { caja, n, hueco: 1.0 - lleno }))
+        (true, (lleno > lleno_min && 10 * ancho.min(alto) >= 7 * N).then(|| Cara { caja, n, hueco: 1.0 - lleno, limpia: false }))
     }
 
     /// `planos::ajustar` sobre el trozo de malla de esos grupos: con la malla entera, casi todo el tiempo se iría en lo demás.
@@ -505,7 +513,7 @@ impl Elementos {
     }
 
     /// Pantallas y tapas: cada cara grande, a su plano, y el contorno recto.
-    fn tableros(&self, v: &[u32], detectados: &[usize], fotos: &dyn Fn() -> Option<std::rc::Rc<Vec<Vista>>>, q: &mut Vec<(u32, Vec3)>, caras: &mut Vec<Cara>) -> Estado {
+    fn tableros(&self, v: &[u32], detectados: &[usize], fotos: &dyn Fn() -> Option<std::rc::Rc<Vec<Vista>>>, q: &mut Vec<(u32, Vec3)>, caras: &mut Vec<Cara>, planas: &mut Vec<(Rectangulo, Vec3)>) -> Estado {
         const TOL: f32 = 0.014;
         struct Lado {
             n: Vec3,
@@ -637,9 +645,10 @@ impl Elementos {
             l.dentro.retain(|i| l.caja.margen(self.pos[*i as usize]) > -0.012);
             q.extend(l.dentro.iter().map(|i| (*i, l.caja.recorta(self.pos[*i as usize]))));
             if l.rectangulo {
+                planas.push((l.caja, l.n));
                 confirmados += l.dentro.len();
             }
-            caras.extend(l.cara.filter(|c| c.hueco > 0.08));
+            caras.extend(l.cara.map(|c| Cara { limpia: c.hueco < 0.3 && l.n.y.abs() < 0.7, ..c }).filter(|c| c.hueco > 0.08 || c.limpia));
         }
         // Una pantalla es casi toda caras planas. Un muñeco también tiene alguna zona que lo parece, y no por eso es una pantalla.
         if hechas > 0 && (q.len() as f32) < 0.5 * v.len() as f32 {
@@ -1095,6 +1104,18 @@ pub unsafe extern "C" fn esc_elementos_vertices(e: *const Elementos, de: *mut i3
 /// # Safety
 /// `e` válido o NULL.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_elementos_caras(e: *const Elementos, sale: *mut crate::caras_lidar::CaraPlana, cabe: u32) -> i32 {
+    let Some(e) = (unsafe { e.as_ref() }) else { return -1 };
+    let n = e.caras.len().min(if sale.is_null() { 0 } else { cabe as usize });
+    if n > 0 {
+        unsafe { std::ptr::copy_nonoverlapping(e.caras.as_ptr(), sale, n) };
+    }
+    e.caras.len() as i32
+}
+
+/// # Safety
+/// Como dice `elementos.h`.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn esc_elementos_corregir(e: *mut Elementos) -> *mut EscMesh {
     unsafe { e.as_mut() }.map_or(std::ptr::null_mut(), |e| crate::planos::entregar(&e.corrige()))
 }
@@ -1246,9 +1267,9 @@ mod tests {
     #[test]
     fn la_pantalla_agujereada_se_completa_solo_si_las_fotos_y_lo_medido_lo_apoyan() {
         // Tapa de 30×20 cm. Queda malla donde diga `hay`; las fotos ven la pantalla hasta donde diga `ve`.
-        let prueba = |hay: fn(f32, f32) -> bool, ve: fn(f32, f32) -> bool| {
+        let prueba = |hay: fn(f32, f32) -> bool, ve: fn(f32, f32) -> bool, bulto: fn(f32) -> f32| {
             let mut m = Mesh::default();
-            rejilla(&mut m, 0.3, 0.2, |u, v| Vec3::new(u, v, 0.5 * onda(u, v)));
+            rejilla(&mut m, 0.3, 0.2, |u, v| Vec3::new(u, v, 0.5 * onda(u, v) + bulto(u)));
             let p = m.positions.clone();
             m.indices = m.indices.chunks_exact(3).filter(|t| t.iter().all(|i| hay(p[*i as usize][0], p[*i as usize][1]))).flatten().copied().collect();
             let mut e = Elementos::nuevo(m);
@@ -1270,19 +1291,26 @@ mod tests {
                 let q = |i: usize| Vec3::from(m.positions[t[i] as usize]);
                 (q(1) - q(0)).cross(q(2) - q(0)).length() * 0.5
             }).sum();
-            (e.elementos[0].relleno, area, m)
+            (e, area, m)
         };
         let marco = |u: f32, v: f32| u.abs() > 0.1 || v < -0.05;
-        let (relleno, area, m) = prueba(marco, |_, _| true);
+        let (e, area, m) = prueba(marco, |_, _| true, |_| 0.0);
+        let relleno = e.elementos[0].relleno;
+        assert!(Vec3::from(e.caras[0].centro).length() < 0.004 && (e.caras[0].medio[0].max(e.caras[0].medio[1]) - 0.15).abs() < 0.006);
         assert!(relleno > 0.01 && (area - 0.06).abs() < 0.004, "{relleno} {area}");
         // Entera, plana y mirando a donde miraba.
         assert!(m.positions.iter().zip(&m.normals).skip(61 * 41).all(|(p, n)| p[2].abs() < 0.002 && n[2] > 0.99));
         // Solo se midió una esquina: no se inventa el resto.
-        let (relleno, ..) = prueba(|u, v| u < -0.05 && v < 0.0, |_, _| true);
-        assert_eq!(relleno, 0.0);
+        let (e, ..) = prueba(|u, v| u < -0.05 && v < 0.0, |_, _| true, |_| 0.0);
+        assert_eq!(e.elementos[0].relleno, 0.0);
         // Las fotos ven que ahí no hay pantalla.
-        let (relleno, area, _) = prueba(marco, marco);
+        let (e, area, _) = prueba(marco, marco, |_| 0.0);
+        let relleno = e.elementos[0].relleno;
         assert!(relleno == 0.0 && area < 0.05, "{relleno} {area}");
+        // Entera, pero con crestas de ruido de 26 mm: se van, y queda el cristal liso (en el borde, no: podría ser el marco).
+        let (_, _, m) = prueba(|_, _| true, |_, _| true, |u| if ((u + 0.15) / E).round() as i32 % 12 == 6 { 0.026 } else { 0.0 });
+        let peor = m.indices.iter().map(|i| m.positions[*i as usize]).filter(|p| p[1].abs() < 0.085).map(|p| p[2].abs()).fold(0.0, f32::max);
+        assert!(peor < 0.003, "{peor}");
     }
 
     #[test]

@@ -957,6 +957,13 @@ pub fn foto3d(dataset: &Path, malla: &Mesh, salida: &Path, ancho: usize, sigue: 
     if fotos.len() < 3 { return Err("hacen falta más fotos: muévete un poco alrededor".into()) }
     let mascara = |i: usize| { let p = dataset.join("masks").join(Path::new(&fotos[i].name).with_extension("png")); p.is_file().then_some(p) };
     let (e, delante, detras) = encuadra(&fotos, malla, &|i, w, h| lee_mascara(&mascara(i)?, w, h, 0).filter(|m| m.iter().filter(|&&b| b).count() * 100 > w * h))?;
+    let tapa = delante_y_fondo(&delante, &detras);
+    // Con máscaras, delante va solo la figura; lo demás que hubiera cerca (suelo, muebles) pasa al fondo con su relieve.
+    let siluetas = crate::figura::lee_siluetas(dataset, &dataset.join("masks")).unwrap_or_default();
+    let (delante, detras) = match crate::figura::recorta(&{ let mut m = tapa.clone(); m.recompute_normals(); m }, &siluetas, &Default::default()) {
+        Some(f) => { let d = sin_figura(&tapa, &f); (f, d) }
+        None => (delante, detras),
+    };
     std::fs::create_dir_all(salida).map_err(|e| e.to_string())?;
     // El trozo de esfera que encuadran las fotos, vistas desde el ojo.
     let (l0, _) = angulos(e.sujeto - e.ojo);
@@ -979,9 +986,10 @@ pub fn foto3d(dataset: &Path, malla: &Mesh, salida: &Path, ancho: usize, sigue: 
     let a = Ajustes { ancho, lejos: (hondo * 3.0).clamp(4.0, 12.0), margen: 4, apura: con_mascara, por_foto: false };
     let p = [Punto { centro: e.ojo, zona }];
     let lee = |i: usize| lee_jpeg(&dataset.join("images").join(&fotos[i].name));
-    let Some(vistas) = prepara(&fotos, &lee, &mascara, &delante_y_fondo(&delante, &detras), &a, &|x| sigue(0.35 * x))? else { return Ok(None) };
+    let Some(vistas) = prepara(&fotos, &lee, &mascara, &tapa, &a, &|x| sigue(0.35 * x))? else { return Ok(None) };
     let Some(mut v) = pinta(&p, &vistas.iter().collect::<Vec<_>>(), &lee, &detras, &a, &|x| sigue(0.35 + 0.65 * x))? else { return Ok(None) };
-    let v = v.pop().unwrap();
+    let mut v = v.pop().unwrap();
+    como_mural(&mut v.prof, v.pw, v.ph);
     escribe_jpeg(&salida.join("mural.jpg"), &v.rgb, v.w, v.h, 92, false)?;
     escribe_prof(&salida.join("mural.prof"), &v)?;
     let n = |v: Vec3| format!("[{},{},{}]", v.x, v.y, v.z);
@@ -989,6 +997,42 @@ pub fn foto3d(dataset: &Path, malla: &Mesh, salida: &Path, ancho: usize, sigue: 
         n(e.sujeto), n(e.ojo), e.giro, e.campo, zona.lon.0, zona.lon.1, zona.lat.0, zona.lat.1, v.visto);
     std::fs::write(salida.join("foto3d.json"), j).map_err(|e| e.to_string())?;
     Ok(Some(delante))
+}
+
+/// Distancias de un mural: paredes y suelo conservan su relieve, pero lo suelto que hay delante queda pegado al fondo. Con su relieve de verdad,
+/// el borde de cada mueble se estiraría como goma al mirar de lado. Desde el ojo no cambia nada: la dirección de cada punto es la misma.
+fn como_mural(d: &mut Vec<f32>, w: usize, h: usize) {
+    let r = w / 9;
+    extremo(d, w, h, r, f32::max);
+    extremo(d, w, h, r, f32::min);
+    let mut v: Vec<f32> = d.iter().map(|d| 1.0 / d).collect();
+    let g = w / 40;
+    for _ in 0..3 {
+        for vertical in [false, true] {
+            let a = v.clone();
+            v.par_iter_mut().enumerate().for_each(|(i, o)| {
+                let (x, y) = (i % w, i / w);
+                let (n, m) = if vertical { (y, h) } else { (x, w) };
+                let (p, q) = (n.saturating_sub(g), (n + g + 1).min(m));
+                *o = (p..q).map(|k| if vertical { a[k * w + x] } else { a[y * w + k] }).sum::<f32>() / (q - p) as f32;
+            });
+        }
+    }
+    d.iter_mut().zip(v).for_each(|(d, v)| *d = 1.0 / v);
+}
+
+/// La malla sin lo que queda a menos de 3 cm de la figura.
+fn sin_figura(m: &Mesh, figura: &Mesh) -> Mesh {
+    const L: f32 = 0.03;
+    let celda = |p: [f32; 3]| p.map(|x| (x / L).floor() as i32);
+    let mut hay: rustc_hash::FxHashSet<[i32; 3]> = Default::default();
+    for &p in &figura.positions {
+        let c = celda(p);
+        for i in 0..27 { hay.insert([c[0] + i % 3 - 1, c[1] + i / 3 % 3 - 1, c[2] + i / 9 - 1]); }
+    }
+    let cerca: Vec<bool> = m.positions.iter().map(|&p| hay.contains(&celda(p))).collect();
+    let ix: Vec<u32> = m.indices.chunks_exact(3).filter(|t| !t.iter().any(|&i| cerca[i as usize])).flatten().copied().collect();
+    con_indices(m, &ix)
 }
 
 fn delante_y_fondo(a: &Mesh, b: &Mesh) -> Mesh {

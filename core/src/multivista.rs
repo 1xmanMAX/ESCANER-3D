@@ -18,6 +18,9 @@ use std::ffi::{CStr, CString, c_char, c_void};
 const PUNTOS: usize = 300;
 /// Peso del LiDAR frente al acuerdo entre fotos.
 const PESO_LIDAR: f64 = 0.3;
+/// Distancia (m) desde la que se corrigen las ondas largas de la red con la guía. En habitaciones reales baja el error de 19,7 a 12,6 mm; en un
+/// objeto real de cerca lo sube de 1,26 a 1,54 (medidas de la sesión de entrenamiento con el LiDAR de cada foto).
+const ONDAS_DESDE: f32 = 1.2;
 /// Más lejos que esto (m) ni se compara ni se entrega.
 const LEJOS: f32 = 4.0;
 
@@ -210,6 +213,16 @@ impl Multivista {
         let (w, h, z) = Nivel::nuevo(vista, malla, self.w).guia();
         let z: Vec<f32> = z.into_iter().map(|z| if z.is_finite() { z } else { 0.0 }).collect();
         self.lidar(foto, &z, &[], w, h);
+    }
+
+    /// ¿Se mira a más de `ONDAS_DESDE`? Mediana, entre fotos, de la distancia de la guía en el centro. Se decide para todas a la vez.
+    fn lejos(&self) -> bool {
+        let centro = |g: &Vec<f32>| {
+            let z: Vec<f32> = (self.h / 4..self.h * 3 / 4).step_by(4).flat_map(|y| (self.w / 4..self.w * 3 / 4).step_by(4).map(move |x| y * self.w + x)).filter_map(|i| g.get(i).copied().filter(|z| *z > 0.0)).collect();
+            (z.len() > 100).then(|| cuantil(z, 0.5))
+        };
+        let d: Vec<f32> = self.lidar.iter().filter_map(centro).collect();
+        !d.is_empty() && cuantil(d, 0.5) > ONDAS_DESDE
     }
 
     /// Corrige el error suave de la red con la guía: la red clava la forma cercana y se equivoca en lo ancho, y el escaneo al revés. Multiplica por
@@ -531,7 +544,9 @@ pub fn reconstruye(dataset: &std::path::Path, fotos: &[Photo], guia: Option<&Mes
     }
     (inf.desacuerdo_antes, inf.desacuerdo_despues) = m.resuelve();
     let mut prof: Vec<Vec<f32>> = (0..n).map(|i| m.profundidad(i)).collect();
-    prof.iter_mut().enumerate().for_each(|(i, z)| m.ondas(i, z));
+    if m.lejos() {
+        prof.iter_mut().enumerate().for_each(|(i, z)| m.ondas(i, z));
+    }
     m.vistas.clear();
     if !sigue(0.88) {
         return Ok(None);
@@ -852,6 +867,7 @@ mod tests {
         let mut d: Vec<f32> = prof[0].iter().enumerate().map(|(i, z)| if *z < 4.0 { z * mal((i % 126) as f32) * if i / 126 % 6 < 3 { 1.002 } else { 0.998 } } else { 0.0 }).collect();
         let error = |d: &[f32]| cuantil(d.iter().zip(&prof[0]).filter(|x| *x.0 > 0.0).map(|(a, b)| (a / b - 1.0).abs()).collect(), 0.5);
         let antes = error(&d);
+        assert!(!m.lejos());
         m.ondas(0, &mut d);
         // Queda el dibujo fino de ±0,2 %.
         assert!(antes > 0.01 && error(&d) < 0.004 && error(&d) > 0.001, "{antes} → {}", error(&d));

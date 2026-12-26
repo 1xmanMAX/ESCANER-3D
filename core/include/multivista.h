@@ -35,7 +35,7 @@ typedef struct {
 // Malla desde las fotos con una red multivista. Bloqueante: fuera del hilo principal; `red` y `progreso` llegan en el hilo que llama (`progreso` NULL =
 // sin avisos; devolver 0 cancela, entre ventanas).
 //   dataset  carpeta con images/ y sparse/0/, con las poses ya pasadas por esc_fotos_alinear. 4 fotos o más, apaisadas; si hay más de 60, se reparten.
-//   guia     malla del escaneo: ancla los metros y corrige el error suave de la red. NULL = solo fotos; los metros los ponen las poses.
+//   guia     malla del escaneo: ancla los metros y, si se mira a más de 1,2 m, corrige el error suave de la red. NULL = solo fotos; los metros los ponen las poses.
 //   voxel    detalle de la malla en metros; 0 = 3 mm.      ventana  fotos del modelo VistasN; 0 = 8.
 //   salida   malla nueva con color (esc_mesh_free), en el mismo sitio que las poses del dataset. informe y error pueden ser NULL.
 // 0 = bien, 1 = cancelado, -1 = no se ha podido (`error` dice por qué).

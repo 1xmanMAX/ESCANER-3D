@@ -23,8 +23,8 @@ struct MethodsView: View {
                 }
                 card(.object, "Escanear un objeto", "Rodéalo con el iPhone y quédate con su forma: una taza, una silla, una escultura.", "cube.fill", .blue, enabled: Self.hasLiDAR)
                 card(.space, "Escanear un espacio", "Recorre una habitación, un patio o una fachada. Sale con sus medidas.", "sofa.fill", .green, enabled: Self.hasLiDAR)
-                card(.photo3D, "Foto 3D", "Enmarca a una persona o un objeto y muévete un poco alrededor. Queda en 3D, con el fondo detrás como un mural.", "person.crop.rectangle.fill", .purple)
-                card(.tour, "Recorrido 360", "Camina por un pasillo o una casa y luego recórrelo mirando a todas partes, como en Street View.", "pano.fill", .orange)
+                card(.photo3D, "Foto 3D", "Enmarca a una persona o un objeto y muévete un poco alrededor. Queda en 3D, con el fondo detrás como un mural.", "person.crop.rectangle.fill", .purple, enabled: Self.hasLiDAR)
+                card(.tour, "Recorrido 360", "Camina por un pasillo o una casa y luego recórrelo mirando a todas partes, como en Street View.", "pano.fill", .orange, enabled: Self.hasLiDAR)
                 DisclosureGroup(isExpanded: $showOthers) {
                     VStack(spacing: 0) {
                         ForEach([ScanMode.photo, .lidar, .quick, .guided, .room]) { row($0) }

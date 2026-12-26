@@ -1,5 +1,92 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 20:26 UTC · `elementos`: en modo Objeto, las cinco pantallas reales salen planas con 1, 4 y 16 tomas
+
+Cambio pequeño en `core/src/elementos.rs` (sin tocar la API de C). Precisión me ha cedido el archivo. **Listo para integrar cuando precisión lo revise.**
+
+**Banco.** Cinco monitores de MuSHRoom; las tomas se repiten 1, 4 y 16 veces, **cada repetición con su propio ruido** (LiDAR: ondas del 0,3 % y grano del 0,1 % de la distancia; cámara: deriva suave de 3 mm y 0,18°). Plana: p95 < 1,5 mm y menos del 10 % de saltos y de falta.
+
+| | Antes: p95 · falta · saltos · planas | Ahora |
+|---|---|---|
+| **Objeto ×1** | 0,8 mm · 3 % · 1 % · 4/5 | **0,4 · 0 · 0 · 5/5** |
+| **Objeto ×4** | 1,5 · 3 · 2 · 3/5 | **0,4 · 0 · 0 · 5/5** |
+| **Objeto ×16** | 0,8 · 0 · 1 · 4/5 | **0,3 · 0 · 0 · 5/5** |
+| Espacio ×1 | 4,1 · 6 · 5 · 2/5 | 2,9 · 4 · 5 · 4/5 |
+| Espacio ×4 | 7,1 · 13 · 8 · 1/5 | 5,9 · 12 · 6 · 3/5 |
+| Espacio ×16 | 7,1 · 10 · 16 · 1/5 | 6,2 · 10 · 14 · 2/5 |
+
+Con ruido propio, el modo Objeto ya aguantaba mejor de lo que dije con las tomas calcadas.
+
+**Por qué quedaban a 2–3 mm.** El plano estaba bien; lo que sobraba eran restos de malla. Si la pantalla estaba entera (menos del 8 % de huecos), solo se movían sus vértices al plano, y las crestas y pliegues a más de 25 mm o de canto se quedaban.
+Ahora, en una pantalla **de pie** que las fotos confirman como rectángulo y con al menos el 70 % medido, se pone siempre la cara entera y se quita lo que haya a menos de 3 cm de ella y a más de 8 mm del borde (salvo lo que mira hacia atrás).
+
+**Por qué fallan más con más tomas, en Espacio:** más tomas, más láminas falsas detrás del cristal, que entran como parte del objeto (lo mismo que sospechaba precisión). En 13, 23 y 430 el plano bueno sigue en la malla (unos 1.300–1.500 cm²).
+En 196 y 200 no: la superficie está repartida entre 0 y 5 cm por detrás, y ahí no hay regla que valga. **Aflojar los umbrales (50 % en caras, un tercio confirmado) y probar más direcciones no mejoró nada; lo he quitado**, y las protecciones siguen igual. El aviso de Espacio sigue haciendo falta.
+
+**No empeora lo demás** (malla LiDAR de 5 mm, máscaras de RF-DETR):
+- Escritorio simulado: forma 1,84 → **1,70 mm**; a menos de 2 mm, 70 → **75 %**; monitor, ondulación 1,23 → 1,02; tapa, 1,39 → 1,44 (peor por poco); tableta y teclas, igual.
+- Cinco objetos de MobileBrick (audi, cabin, camera, jeep, motorcycle), con sus clases y **forzados a pantalla y a portátil**: ninguno cambia más de 0,02 mm. Bridge no da malla con el LiDAR.
+- Las 100 pruebas del núcleo y las de integración pasan. Prueba nueva: una pantalla con crestas de 26 mm; con la regla de antes falla (29 mm).
+
+**Reservas:** algo pegado a la pantalla a menos de 3 cm (una nota adhesiva, una mano) desaparece de la malla; el color se conserva. El 70 %, los 3 cm y los 8 mm no están ajustados a estos datos, pero tampoco probados en otros monitores reales. No se ha probado en un iPhone.
+
+**Caras:** no las expongo; precisión ya lo hace en su rama con `esc_elementos_caras`.
+
+## 2026-12-26 19:30 UTC · «Menos peso a lo oscuro y lejano»: NO. Pierde superficie buena y con escaneos largos no arregla las pantallas. Retirado
+
+Lo escribí en `weigh()` con interruptor, prueba y función en C, y lo medí como pidió la principal. **No pasa la condición (perder menos de un punto), así que no lo subo.** Rectifico la propuesta de mi mensaje anterior.
+
+**Lo que se pierde.** 12 habitaciones de ARKitScenes, uno de cada cuatro fotogramas del vídeo (444–2.816 por habitación), vóxel de 1 cm, 190 fotos con láser. Bien = malla a menos de 5 cm del láser:
+
+| Peso | Oscuro y a más de 1,5 m: bien · falta | Oscuro de cerca: bien | Resto: bien |
+|---|---|---|---|
+| 1 (hoy) | **82,9 % · 2,1 %** | 93,4 % | 91,8 % |
+| 0,3 | 79,7 · 3,3 | 93,7 | 91,9 |
+| 0,1 | 74,2 · 7,6 | 93,7 | 91,9 |
+
+Bajar el peso a 0,3 tampoco vale: 3,2 puntos menos. La causa: **lo oscuro no es el problema.** En esas fotos, el LiDAR de confianza alta a más de 1,5 m falla lo mismo en oscuro (26 mm de mediana; 1,6 % a más de 10 cm) que en claro (28 mm; 1,0 %).
+Lo que falla son las pantallas, brillantes además de negras.
+
+**Mi banco de monitores se quedaba corto:** 10–20 fotogramas, cuando la app funde cientos. Repitiendo las mismas tomas (×16; exagera, porque el ruido es siempre el mismo), con `elementos` al final:
+
+| | ×1: p95 · planas | ×16 |
+|---|---|---|
+| **Objeto, 1,5 m, 5 mm (la app)** | 0,8 mm · 4/5 | **1,3 mm · 3/5** (las otras dos, 2,1 y 3,1 mm; saltos y falta, 0 %) |
+| Espacio, 1 cm | 4,1 · 2/5 | **10,0 · 0/5** |
+| Espacio, 1 cm, peso 0,1 a lo oscuro y lejano | 1,1 · 4/5 | 5,1 · 1/5 |
+| Espacio, 1 cm, sin lo lejano dentro de la máscara | 0,7 · 5/5 | 5,8 · 2/5 |
+
+(Con ×4, objeto: 1,8 mm · 2/5; espacio: 7,2 · 1/5.)
+
+1. **El modo Objeto aguanta;** digo «casi planas, 1–3 mm», no «cuatro de cinco».
+2. **En Espacio las pantallas no quedan bien y no tengo arreglo.** Lo honrado y barato: si se reconoce una pantalla en Espacio, aconsejar escanearla aparte en Objeto, a menos de 1,5 m.
+3. **Para precisión, después de la final:** `elementos` dice «dudoso», «otra forma» o «pocos datos» más a menudo cuantas más tomas hay (Espacio ×4, tres de cinco). Con más datos debería acertar más, no menos.
+4. **Otra reserva:** MuSHRoom no trae la confianza del LiDAR y aquí todo cuenta como alta; ARKit rebaja parte de lo malo, así que la app puede ir algo mejor. Solo lo dirá una grabación `.escrec`.
+
+Tiempo de fusión, por si vuelve a hacer falta: sin diferencia medible (5,0 y 4,9 ms de mediana en 8 vueltas; el ruido es de un 5–10 %, así que un 3 % no se puede descartar). Rango de Y: la app no activa HDR y el núcleo ya supone rango completo.
+
+## 2026-12-26 18:52 UTC · Pantallas en modo Espacio: mejor dar poco peso a lo oscuro y lejano. Pantalla de cerca: no la hay en público
+
+**1) Espacio (4 m), los cinco monitores de `computer`, siempre pasando `elementos` al final.** Media; vóxel de 1 cm (calidad normal) y de 5 mm (alta):
+
+| | 1 cm: p95 · falta · saltos · planas | 5 mm |
+|---|---|---|
+| Hoy | 4,1 mm · 6 % · 5 % · 2/5 | 3,5 · 4 · 12 · 3/5 |
+| Mi idea: la cara plana sacada de lo medido a menos de 1,5 m | 0,6 · 2 · 6 · 4/5 | 0,8 · 4 · 14 · **3/5** |
+| Quitar el LiDAR de más de 1,5 m **solo donde la foto ve una pantalla**, y fundir de nuevo | 0,7 · 2 · 1 · **5/5** | 0,7 · 3 · 1 · **5/5** |
+| **En directo: lo oscuro (luz < 60 de 255) y a más de 1,5 m, con confianza media como mucho** | 1,0 · 1 · 1 · **4/5** | 0,8 · 2 · 1 · **4/5** |
+| Igual, quitándolo del todo | 1,0 · 1 · 1 · 4/5 | 0,9 · 5 · 1 · 3/5 |
+
+- **Mi idea gana a medias:** a 5 mm no pasa de 3/5, porque quedan los escalones viejos de alrededor. La descarto.
+- La de las máscaras es la mejor, pero hay que fundir otra vez, y la app solo guarda el LiDAR por foto si está puesto «Guardar LiDAR para entrenar».
+- **Propongo la cuarta fila.** No necesita reconocer nada ni guardar nada. Dónde tocar: `weigh()` en `core/src/tsdf.rs`: si la profundidad pasa de 1,5 m y la luz media del píxel de color que le toca (ventana de unos 5 px a 1008 de ancho) baja de 60,
+  usar como mucho el peso de la confianza media (`confidence_weight[1]`). Con `f.color`; en YCbCr basta el plano Y, **teniendo en cuenta si es de rango completo o de vídeo**. En modo Objeto no cambia nada (ya corta a 1,5 m).
+- **Reservas:** el 60 y el 1,5 salen de estos mismos cinco monitores, en una sala; no hay comprobación aparte. La superficie total baja un 4–6 % (5,92 → 5,58 m² a 1 cm): parte son bultos falsos de las pantallas y parte puede ser buena (sillas y mesas
+  negras); no lo he separado. Aquí hay 10–20 fotogramas por monitor; en la app, cientos. Conviene un interruptor y mirarlo en ARKitScenes antes de dejarlo puesto.
+
+**2) Pantalla a 40–60 cm con LiDAR: no he encontrado ninguna pública.** MuSHRoom, 83 cm como poco. WildRGB-D (MIT; tiene TV, teclado y móvil, no portátil) se grabó con la cámara **frontal** del iPhone (TrueDepth), según su artículo: no sirve para el LiDAR.
+MobileBrick es de cerca, pero son piezas de LEGO. ARKitScenes son salas. Lo que resolvería la duda es una grabación `.escrec` del usuario.
+
 ## 2026-12-26 18:42 UTC · El modo objeto NO estropea las pantallas: era el alcance del LiDAR. Con los ajustes de la app, cuatro de cinco planas
 
 **Corrijo lo de antes.** Mis medidas del modo objeto usaban el LiDAR hasta 4 m; la app, en ese modo, lo corta a 1,5 m (`LiDARScanSession.swift`). Repetido con cada cosa por separado, cinco monitores de `computer`, media:

@@ -2,6 +2,7 @@
 #ifndef ESCANER_ELEMENTOS_H
 #define ESCANER_ELEMENTOS_H
 #include "escaner_core.h"
+#include "caras.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -39,6 +40,9 @@ int32_t esc_elementos_vertices(const EscElementos *e, int32_t *de);             
 // Malla nueva: los vértices, movidos, y si a una pantalla le faltaban trozos, su cara entera añadida al final. Donde las fotos ven
 // relieve (unas teclas), se respeta. Se libera con esc_mesh_free. Después, `info` dice qué se ha hecho.
 EscMesh *esc_elementos_corregir(EscElementos *e);
+// Después de corregir: las pantallas y tapas que ha dejado planas, para ponerlas en la malla de la fotogrametría con esc_caras_poner. Escribe hasta `cabe` y
+// devuelve cuántas hay (con `sale` NULL, solo cuenta); -1 = error.
+int32_t esc_elementos_caras(const EscElementos *e, EscCara *sale, uint32_t cabe);
 
 #ifdef __cplusplus
 }

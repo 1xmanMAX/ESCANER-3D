@@ -46,6 +46,7 @@ fn main() {
             "cs" => cc.salto = f(),
             "cm" => cc.ventaja = f(),
             "saca" => saca = n.to_string(),
+            "huecos" => a.huecos = f(),
             _ => panic!("{c}"),
         }
     }
@@ -65,14 +66,18 @@ fn main() {
     };
     if lee && let Ok(b) = std::fs::read(sal.join("poses.f32")) {
         // Las poses con las que se midió.
+        assert_eq!(b.len(), fotos.len() * 64, "poses.f32 está incompleto: hay que volver a medir");
         let p: Vec<f32> = bytemuck::pod_collect_to_vec(&b);
         fotos.iter_mut().zip(p.chunks_exact(16)).for_each(|(f, p)| f.cam_a_mundo = glam::Mat4::from_cols_slice(p).transpose());
     }
     if lee && a.ajusta_poses {
         println!("{:?}, {:.1} s", corrige_poses(&mut fotos, &m, &vec, &a), t.elapsed().as_secs_f32());
     }
-    let p: Vec<f32> = fotos.iter().flat_map(|f| f.cam_a_mundo.transpose().to_cols_array()).collect();
-    std::fs::write(sal.join("poses.f32"), bytemuck::cast_slice(&p)).unwrap();
+    if !lee {
+        // Con `lee` no se tocan: puede haber varios a la vez sobre la misma carpeta, y son las poses con las que se midió.
+        let p: Vec<f32> = fotos.iter().flat_map(|f| f.cam_a_mundo.transpose().to_cols_array()).collect();
+        std::fs::write(sal.join("poses.f32"), bytemuck::cast_slice(&p)).unwrap();
+    }
     println!("medido en {:.1} s; vecinas de la 0: {:?}", t.elapsed().as_secs_f32(), vec[0]);
     if canto {
         let t = Instant::now();

@@ -308,3 +308,9 @@ fn lo_que_las_fotos_contradicen_se_quita() {
         assert!(cubierto(&m, 0.0, 0.23) < 0.02, "del LiDAR equivocado queda el {:.0} %", 100.0 * cubierto(&m, 0.0, 0.23));
     }
 }
+
+#[test]
+fn el_detalle_de_fabrica_cabe_en_un_telefono() {
+    let v = |l: f32| voxel_para(Some((Vec3::ZERO, Vec3::X * l)));
+    assert_eq!((v(0.3), v(0.6), v(1.2), v(2.7), voxel_para(None)), (0.001, 0.001, 0.002, 0.002, 0.002));
+}

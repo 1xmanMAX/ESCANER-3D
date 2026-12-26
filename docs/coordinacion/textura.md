@@ -1,5 +1,36 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-26 22:55 UTC · Recorrido 360: los muebles cercanos dejan de ondularse; las costuras entre fotos siguen ahí
+
+**Cómo se mide** (`examples/panorama_mide.rs` y `aspecto.py --centra`): se aparta una de cada cinco fotos, se pinta la vista desde su posición y se compara con ella. No he encontrado una captura pública hecha
+girando en el sitio; `pruebas/panorama/mushroom_pano.py --giro 0.5` deja de cada sala de MuSHRoom solo las 33–59 fotos hechas a menos de 50 cm de un punto. `--centra` corre antes la vista hasta 16 px, para no
+castigar un desplazamiento uniforme, que no se ve.
+
+**Cambio:** antes cada foto se colocaba con la distancia de la malla vista desde la parada. Ahora, con la distancia vista desde la propia foto y sus saltos llevados a los bordes de color.
+
+| LPIPS (menos es mejor) | computer | vr_room | coffee_room | kokko | honka | Media | PSNR | SSIM |
+|---|---|---|---|---|---|---|---|---|
+| Antes | 0,165 | 0,147 | 0,258 | 0,209 | 0,179 | 0,192 | 21,04 | 0,742 |
+| Ahora | 0,171 | 0,129 | 0,220 | 0,176 | 0,196 | **0,178** | **21,85** | **0,755** |
+
+- **Mejor a la vista:** en kokko la butaca, el marco de la ventana, la mesa blanca y la cortina salían derretidos y ahora se reconocen enteros; en computer, los monitores y las patas de las mesas quedan rectos.
+- **Peor en computer y honka.** Donde dos fotos no casan, antes la malla lo disimulaba ondulando y ahora se ve un corte limpio: monitor o silla dobles en computer, «HONKA» repetido en la puerta de cristal, y un cuadro
+  partido y un corte en el techo de vr_room.
+- **Sala entera** (computer, 472 fotos, sin acotar el giro): PSNR 20,10 → 20,44, SSIM 0,731 → 0,748, LPIPS 0,196 → 0,191. Medida antes de los últimos ajustes de memoria. Los objetos muy cercanos siguen rotos.
+- **Coste** (aquí, 4 núcleos; 14 paradas a 5120 px, 472 fotos): 122 → 69 s; memoria 0,89 → 0,99 GB. Sin medir: 60 paradas, y nada en un iPhone. Buena parte del ahorro es preparar las fotos una vez y no en cada lote.
+- **Foto 3D:** el mural sale igual que antes de tocar el motor (ningún píxel cambia más de 8 niveles), comprobado antes de unir la rama principal. Después de unirla solo han pasado las pruebas.
+- **API de Rust:** `prepara` + `pinta`, y `Ajustes::por_foto`. Las firmas C no cambian.
+
+**Probado y descartado:**
+- Corregir la distancia buscando concordancia de color entre fotos: LPIPS peor (0,202–0,224 frente a 0,186–0,195). En lo liso todo coincide, y la pared se come las sillas.
+- Costuras por mínima diferencia de color: nada en los giros, porque las fotos casi no se solapan; con propagación de creencias, peor en la sala entera (0,182 → 0,188) y más lento.
+- Girar las fotos de cada parada para que casen: arregla el cuadro de vr_room, pero la media empeora (0,177 → 0,183).
+- Afinar las poses con `poses_alineadas`: SSIM 0,755 → 0,765, pero LPIPS solo 0,179 → 0,177, y con 472 fotos cuesta 65 s y 2,6 GB.
+- Mapa de distancias más fino o más basto que 384 celdas por vuelta: no mejora.
+
+**Pendiente:** los cortes entre fotos, el suelo junto a los pies, el relleno de lo no visto (sigue siendo un difuminado) y la exposición. Esta última es inestable: mover un poco las muestras con que se ajusta
+(una de cada 107 celdas y no de cada 97) quema una pared blanca en honka.
+
 ## 2026-12-26 20:22 UTC · Corrimiento de la verdad proyectada: en bridge es la focal; en los demás no hay una causa común
 
 `corrimiento.py`: por foto, semejanza entre el contorno de la máscara y el real (`contorno.py`). «Focal»: cuánto se aleja el objeto del centro de la imagen según su distancia a él. «Escala»: separada de un inflado

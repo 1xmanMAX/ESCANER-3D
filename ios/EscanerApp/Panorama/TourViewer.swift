@@ -29,6 +29,9 @@ struct TourScreen: View {
         }
         .navigationTitle(ScanFolder(url: folder).name ?? "Recorrido 360")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(.dark, for: .navigationBar) // se ve encima de la foto
+        .toolbarBackground(.black.opacity(0.35), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             if let tour, tour.paradas.indices.contains(current) {
                 Menu {

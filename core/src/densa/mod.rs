@@ -59,11 +59,13 @@ pub struct Ajustes {
     /// Poner la guía donde las fotos no miden.
     pub rellena: bool,
     pub peso_min: f32,
+    /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
+    pub huecos: f32,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, peso_min: 1.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, peso_min: 1.0, huecos: 0.0 }
     }
 }
 
@@ -536,15 +538,56 @@ pub fn acuerdos(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, a
     }).collect()
 }
 
+/// Lo que midió una foto, a un cuarto de resolución, para saber si a través de un hueco se ve algo.
+struct Fondo {
+    cam: Camara,
+    k: Intrinsics,
+    w: usize,
+    h: usize,
+    /// Mediana de cada 4×4; 0 = no se midió nada.
+    z: Vec<f32>,
+}
+
+impl Fondo {
+    fn nuevo(f: &Vista, m: &Mapa, z: &[(f32, u8)]) -> Self {
+        let (w, h) = (m.w / 4, m.h / 4);
+        let z = (0..w * h).into_par_iter().map(|p| {
+            let mut v: Vec<f32> = (0..16).map(|q| z[(p / w * 4 + q / 4) * m.w + p % w * 4 + q % 4]).filter(|z| z.1 >= 2 && z.0 > 0.0).map(|z| z.0).collect();
+            v.sort_by(f32::total_cmp);
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        }).collect();
+        Self { cam: Camara::nueva(f.cam_a_mundo), k: f.k.scaled(w as f32 / f.w as f32, h as f32 / f.h as f32), w, h, z }
+    }
+
+    /// Dos fotos o más que miran `p` por el lado de `n` ven algo claramente detrás, y son más que las que ven algo ahí.
+    fn abierto(todas: &[Fondo], p: Vec3, n: Vec3, margen: f32) -> bool {
+        let (mut detras, mut ahi) = (0, 0);
+        for f in todas {
+            let c = f.cam.r * p + f.cam.t;
+            if c.z < 0.05 || (f.cam.ojo - p).normalize().dot(n) < 0.2 {
+                continue;
+            }
+            let (u, v) = (c.x / c.z * f.k.fx + f.k.cx, c.y / c.z * f.k.fy + f.k.cy);
+            if u < 0.0 || v < 0.0 || u >= f.w as f32 || v >= f.h as f32 {
+                continue;
+            }
+            let (d, m) = (f.z[v as usize * f.w + u as usize], margen.max(0.01 * c.z));
+            if d > c.z + m { detras += 1 } else if d > c.z - m { ahi += 1 }
+        }
+        detras >= 2 && detras > ahi
+    }
+}
+
 /// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco o, si la hay, la guía entera, menos lo
 /// que las fotos contradicen.
 pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
     use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(a.banda), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
     vol.options = FusionOptions { confidence_weight: a.pesos, ..FusionOptions::object() };
-    let mut testigos = vec![];
+    let (mut testigos, mut detras) = (vec![], vec![]);
     for (i, (f, m)) in fotos.iter().zip(mapas).enumerate() {
         if !sigue(i as f32 / fotos.len() as f32) { return None }
+        if a.huecos > 0.0 { detras.push(Fondo::nuevo(f, m, &acuerdos(fotos, mapas, vec, i, a))) }
         let z = contrasta_en_caja(fotos, mapas, vec, i, a);
         let k = f.k.scaled(m.w as f32 / f.w as f32, m.h as f32 / f.h as f32);
         let conf: Vec<u8> = z.iter().map(|z| z.1.clamp(2, 4) - 2).collect();
@@ -571,6 +614,9 @@ pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
     }
     let m = crate::surface_nets::extract_mesh(&vol, a.peso_min);
     let (mut m, _) = crate::edit::remove_loose_parts(&m, 0.0, 200);
+    if a.huecos > 0.0 {
+        crate::huecos::cierra(&mut m, a.huecos, &|p, n| Fondo::abierto(&detras, p, n, 2.0 * a.voxel));
+    }
     m.taubin_smooth(2, 0.5, -0.53);
     Some(m)
 }
@@ -619,6 +665,11 @@ fn escribe_poses(dir: &Path, nombres: &[String], fotos: &[Vista]) -> Result<(), 
 /// Fotos como mucho.
 const MAX_FOTOS: usize = 60;
 
+/// Una pieza que se rodea, a 1 mm; una mesa entera a 1 mm pasa de 1 GB y no cabe en un teléfono: de 60 cm a 1,2 m de diagonal sube hasta 2 mm.
+fn voxel_para(caja: Option<(Vec3, Vec3)>) -> f32 {
+    caja.map_or(0.002, |(a, b)| (a.distance(b) / 600.0).clamp(0.001, 0.002))
+}
+
 /// # Safety
 /// Punteros como dice `densa.h`.
 #[unsafe(no_mangle)]
@@ -640,11 +691,11 @@ pub unsafe extern "C" fn esc_densa(
     let Ok(dir) = unsafe { std::ffi::CStr::from_ptr(dataset) }.to_str() else { return falla("ruta no válida") };
     let mut a = Ajustes::default();
     if lado > 0 { a.lado = lado as usize }
-    if voxel > 0.0 { a.voxel = voxel }
     if !caja.is_null() {
         let c = unsafe { std::slice::from_raw_parts(caja, 6) };
         a.caja = Some((Vec3::from_slice(c), Vec3::from_slice(&c[3..])));
     }
+    a.voxel = if voxel > 0.0 { voxel } else { voxel_para(a.caja) };
     let guia = if guia.is_null() { None } else { unsafe { crate::planos::leer(guia) } };
     let mut fotos = match lee_fotos(Path::new(dir), a.lado) { Ok(f) => f, Err(e) => return falla(&e) };
     let mut nombres: Vec<String> = match crate::colmap::read_photos(Path::new(dir)) { Ok(p) => p.into_iter().map(|p| p.name).collect(), Err(e) => return falla(&e) };
