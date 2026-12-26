@@ -35,7 +35,7 @@ pub struct Parametros {
 
 impl Default for Parametros {
     fn default() -> Self {
-        Self { margen: 0.0015, fotos: 3, parte: 0.1, tope: f32::INFINITY, borrar: false, vueltas: 8 }
+        Self { margen: 0.0015, fotos: 3, parte: 0.2, tope: f32::INFINITY, borrar: false, vueltas: 8 }
     }
 }
 

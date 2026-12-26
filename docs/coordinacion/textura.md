@@ -1,5 +1,36 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-26 19:17 UTC · Recorte por silueta: con máscaras reales funciona; con las de la app, gana poco. Apagado
+
+`core/src/silueta.rs`. Lo que varias fotos ven fuera del objeto se empuja hasta su contorno y se suaviza sin encoger. Malla de densa (variante `app`, sin deriva), hasta 48 fotos.
+Forma en mm · p95 · a 2 mm:
+
+| | Sin recorte | Máscaras reales (techo) | MobileSAM, como en la app |
+|---|---|---|---|
+| audi | 0,80 · 2,50 · 82,7 % | 0,67 · 1,70 · 82,4 % | 0,69 · 1,85 · 83,0 % |
+| camera | 0,99 · 2,92 · 62,1 % | 0,95 · 2,79 · 63,1 % | 0,97 · 2,86 · 62,7 % |
+| jeep | 0,78 · 2,21 · 79,5 % | 0,75 · 2,02 · 79,6 % | 0,77 · 2,16 · 79,4 % |
+| motorcycle | 0,84 · 2,26 · 72,7 % | 0,80 · 2,10 · 72,8 % | 0,82 · 2,18 · 71,6 % |
+| cabin | 0,91 · 2,77 · 74,7 % | 0,84 · 2,41 · 75,8 % | 0,89 · 2,68 · 75,0 % |
+| **Media** | **0,863** · 2,53 · 74,3 % | **0,802** · 2,20 · 74,7 % | **0,826** · 2,35 · 74,3 % |
+
+- **Techo: 7 % menos de error y 13 % menos de p95.** Malla fuera de la silueta: del 3,0–6,1 % al 1,1–1,6 %. A simple vista solo lo he visto en el alerón del audi.
+- **Con MobileSAM: 4 % menos de error, 7 % menos de p95, misma cobertura.** No llega al listón de «la mitad o se ve a simple vista». No recomiendo activarlo.
+- El límite son las máscaras: les falta entre el 1 y el 15 % del objeto (ruedas y plástico negro) y se repite en muchas fotos. Usadas tal cual destrozan el jeep (0,78 → 2,40 mm).
+  `corrige` les devuelve lo grueso y los agujeros, y solo deja quitar franjas de 5 mm, en tres pasadas y con el 20 % de las fotos de acuerdo.
+- **Cómo se ha ajustado:** franja, tope y pasadas, con audi, camera y jeep. Motorcycle y cabin salieron peor de lo esperado con el 10 % de acuerdo (−1,6 y −0,7 puntos a 2 mm), y el 20 % se eligió ya con los cinco: no queda ninguno sin ver.
+- Borrar en vez de empujar abre agujeros (audi, de 2,3 a 5,6 % del objeto).
+
+**De dónde sale el sobrante** (pregunta de precisión): en audi, 1,8 puntos de los 2,3 que sobresalen más de 2 mm ya están en `z_NNN.f32`, antes de fundir. La fusión alarga la cola: p95 de 3,4 a 6,0 mm.
+
+| Profundidad contrastada fuera de la máscara | audi | camera | jeep | motorcycle | cabin |
+|---|---|---|---|---|---|
+| Frente al área del objeto | 6,1 % | 2,1 % | 3,1 % | 1,0 % | 2,7 % |
+| Distancia, mediana / p95 (mm) | 1,3 / 3,4 | 0,6 / 1,5 | 0,6 / 2,0 | 0,6 / 1,8 | 1,0 / 2,9 |
+
+**Sin medir:** bridge (parado; su LiDAR sale a 11 mm de la referencia y un 16 % fuera de escala), la cadena final (vóxel de 1 mm, sin alinear con el LiDAR), junto con `huecos.rs`, y la altura de la mesa, que aquí sale de la verdad.
+Repetir: `mascaras_sam.py`, `examples/recorte_silueta.rs`, `examples/bordes_real.rs`, `forma_real.py`.
+
 ## 2026-12-26 17:46 UTC · Bordes hinchados: es forma, no color. El arreglo barato en la textura no se nota y no se activa
 
 Malla de densa (variante `app`), todas las fotos, máscaras reales. Sin lo que queda a menos de 12 mm de la mesa.

@@ -1,5 +1,5 @@
 //! `silueta::recorta` con las máscaras de un caso real (pruebas/volumen/caso_real.py).
-//!   cargo run --release --example recorte_silueta -- BASE malla.ply MASCARAS altura_de_la_mesa salida.ply [margen_mm=1.5 fotos=3 parte=0.1 borrar=0 vueltas=8 tope_mm= franja_mm= pasadas=1]
+//!   cargo run --release --example recorte_silueta -- BASE malla.ply MASCARAS altura_de_la_mesa salida.ply [margen_mm=1.5 fotos=3 parte=0.2 borrar=0 vueltas=8 tope_mm= franja_mm= pasadas=1]
 mod comun;
 use escaner_core::{colmap::read_photos, mesh::Mesh, silueta::*, textura::{lee_jpeg, poses_alineadas}};
 use rayon::prelude::*;
