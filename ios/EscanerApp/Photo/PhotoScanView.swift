@@ -29,7 +29,7 @@ struct PhotoScanView: View {
                 Section {
                     Button { capturing = true } label: { Label("Hacer fotos ahora", systemImage: "camera.fill").font(.headline) }
                         .disabled(!ARWorldTrackingConfiguration.isSupported)
-                } footer: { Text("Rodea lo que quieras escanear. La app dispara sola, te enseña qué lados faltan y saca las medidas del movimiento del iPhone.") }
+                } footer: { Text("Rodea lo que quieras escanear. La app dispara sola, te enseña qué lados faltan y saca las medidas del movimiento del iPhone. Son aproximadas: para medir, usa LiDAR + fotos.") }
                 Section {
                     PhotosPicker(selection: $items, maxSelectionCount: 200, matching: .any(of: [.videos, .images])) { Label("Traer fotos o un vídeo", systemImage: "photo.on.rectangle") }
                 } footer: { Text("Al menos 20 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. Sin medidas reales.") }

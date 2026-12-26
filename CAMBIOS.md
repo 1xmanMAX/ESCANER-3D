@@ -2,11 +2,12 @@
 
 ## 0.12.0 (sin publicar)
 
-- **«Máxima calidad» (experimental): Depth Anything 3 en el iPhone.** Una red mira las fotos en grupos de 8 y rehace la forma entera; las medidas las pone el
-  LiDAR. En el escritorio simulado, de 3,20 mm (LiDAR) a 1,44 con la red mediana y afinado, medido con los pasos de la app, y a 1,10 con la grande, medido
-  por piezas. Ejecutada en un Mac: unos 0,5 GB de pico. Sin tiempos en un iPhone. La app pasa de 200 a unos 800 MB.
-- **Reconocer objetos con el iPhone en vertical:** la foto llegaba tumbada a la red. Ahora se le da derecha.
-- Fotogrametría propia: corrige ella misma la posición de las fotos. En el escritorio simulado, con los pasos de la app, 1,79 mm frente a 3,22 del LiDAR.
+- **«Máxima calidad»:** la fotogrametría propia pasa a ser el botón recomendado, ahora corrigiendo ella misma la posición de las fotos y enderezando después
+  pantallas y libros. **Con fotos y LiDAR reales** (un coche de LEGO grabado con un móvil, forma exacta conocida): 0,84 mm de error frente a 1,52 del LiDAR, y del 50
+  al 83 % de la superficie a menos de 2 mm. En una GPU de Apple, cerca de 1 s por foto. Un solo objeto real medido.
+- **Con el iPhone en vertical**, el reconocimiento de objetos recibe las fotos derechas; antes le llegaban tumbadas.
+- Corregir objetos ya no estira el pie de un monitor.
+- Preparada, pero sin incluir: Depth Anything 3 en Core ML, con las fotos en vertical u horizontal. En ese mismo objeto real da 1,26 mm y ocupa 600 MB más.
 
 ## 0.11.0 (sin publicar)
 

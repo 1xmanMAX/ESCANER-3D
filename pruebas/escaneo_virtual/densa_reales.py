@@ -1,0 +1,55 @@
+"""Fotogrametría densa con fotos y LiDAR REALES: MobileBrick (https://code.active.vision/MobileBrick, maquetas de LEGO grabadas con un móvil, forma exacta conocida). Su web no
+indica licencia de los datos: solo para medir; nada de ellos va al repositorio.
+  python densa_reales.py <…/test> audi,camera --nucleo libescaner_core.so --densa target/release/examples/densa --salida carpeta [--variantes "app:guia,alinea;sin guía:"] [--extra clave=valor,…]
+Variante = nombre:opciones; «guia»: la malla del LiDAR real como guía; «alinea»: esc_fotos_alinear antes, como la app; lo demás, clave=valor de examples/densa.rs.
+Mismo medidor que objetos_reales.py. Las poses de partida son las de los autores, ya refinadas: mejores que las de ARKit."""
+import argparse, shutil, subprocess, sys
+from pathlib import Path
+
+AQUI = Path(__file__).resolve()
+exec(compile(AQUI.with_name("ajuste.py").read_text().replace('if __name__ == "__main__":', "if False:"), str(AQUI.with_name("ajuste.py")), "exec"))
+import trimesh
+
+
+class Ks:
+    """scan() usa una sola K; aquí cambia con el enfoque de cada foto."""
+    def __init__(s, ks): s.ks, s.i = ks, -1
+    def __mul__(s, e): s.i += 1; return s.ks[s.i] * e
+
+
+def mide_malla(v, t, G):
+    """Forma tras encajarla con un giro y un desplazamiento: medio, p95, y parte del objeto a 5 y 2 mm. Igual que en objetos_reales.py."""
+    lo, hi = G.reshape(-1, 3).min(0), G.reshape(-1, 3).max(0); rng = np.random.default_rng(5); step = max((hi - lo).max() / 500, .0004); g = sample(G, step, rng); base = lo[1] + .012; tree = cKDTree(g); q = g[g[:, 1] > base]
+    near = ((v > lo - .05) & (v < hi + .05)).all(1); p0 = sample(v[t[near[t].all(1)]], step * 1.5, rng); corta = lambda p: p[((p > lo - .025) & (p < hi + .025)).all(1) & (p[:, 1] > base)]
+    for _ in range(30):
+        p = corta(p0); p = p[:: max(1, len(p) // 30000)]; d, i = tree.query(p, workers=-1); u = d < max(np.percentile(d, 85), .002); R, s = encaja(p[u], g[i[u]]); p0 = p0 @ R.T + s
+    p = corta(p0); e = 1000 * tree.query(p, workers=-1)[0]; c = 1000 * cKDTree(p).query(q, workers=-1)[0]; return e.mean(), np.percentile(e, 95), (c < 5).mean() * 100, (c < 2).mean() * 100
+
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("datos"); ap.add_argument("objetos"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--salida", required=True); ap.add_argument("--fotos", type=int, default=48)
+ap.add_argument("--variantes", default="app:guia,alinea;solo fotos:"); ap.add_argument("--extra", default="lado=2016"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo)
+L.esc_fotos_alinear.argtypes = [C.c_char_p] * 2 + [C.c_void_p] * 3 + [C.c_char_p, C.c_size_t]; L.esc_fotos_alinear.restype = C.c_int32
+for ob in a.objetos.split(","):
+    D, S = Path(a.datos) / ob, Path(a.salida) / ob; S.mkdir(parents=True, exist_ok=True); G = trimesh.load(D / "mesh/gt_mesh.ply", process=False); G = np.asarray(G.vertices)[np.asarray(G.faces)].astype(float)
+    ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; ns = [ns[i] for i in np.unique(np.linspace(0, len(ns) - 1, a.fotos).round().astype(int))]
+    T = np.stack([np.loadtxt(D / f"pose/{n}.txt") for n in ns]); ks = [np.loadtxt(D / f"intrinsic/{n}.txt") for n in ns]; ks = [np.array([k[0, 0], k[1, 1], k[0, 2], k[1, 2]]) for k in ks]; w, h = Image.open(D / f"image/{ns[0]}.jpg").size
+
+    def fila(n, v, t, x=""): m = mide_malla(v, t, G); print(f"{ob:11s} {n:28s} forma {m[0]:5.2f} (p95 {m[1]:4.1f}) mm  a 5 mm {m[2]:3.0f} %, a 2 mm {m[3]:3.0f} %  {x}", flush=True)
+
+    base = S / "base"
+    if not (base / "sparse/0/cameras.txt").exists():
+        (base / "images").mkdir(parents=True, exist_ok=True); (base / "sparse/0").mkdir(parents=True, exist_ok=True); cam, im = [], []
+        for i, (n, M, k) in enumerate(zip(ns, T, ks)):
+            shutil.copy(D / f"image/{n}.jpg", base / f"images/{i:05}.jpg"); M = np.linalg.inv(M); q = Rotation.from_matrix(M[:3, :3]).as_quat()
+            cam.append(f"{i + 1} PINHOLE {w} {h} {k[0]} {k[1]} {k[2]} {k[3]}\n"); im.append(f"{i + 1} {q[3]} {q[0]} {q[1]} {q[2]} {M[0, 3]} {M[1, 3]} {M[2, 3]} {i + 1} {i:05}.jpg\n\n")
+        (base / "sparse/0/images.txt").write_text("".join(im)); (base / "sparse/0/cameras.txt").write_text("".join(cam))
+    l, c = [np.asarray(Image.open(D / f"arkit_depth/{n}.png")).astype(np.float32) / 1000 for n in ns], [np.asarray(Image.open(D / f"arkit_depth/{n}_conf.png")) for n in ns]
+    c = [x.astype(np.uint8) if x.max() <= 2 else (x.astype(int) * 2 // 255).astype(np.uint8) for x in c]; rgb = [np.asarray(Image.open(D / f"image/{n}.jpg").convert("RGB").resize((1008, 756))) for n in ns]
+    for vox in (.005, .003): v, t, _ = scan(L, list(zip(l, c, rgb, T)), Ks([k * 1008 / w for k in ks]), vox, S / f"lidar{vox * 1000:g}.ply"); fila(f"LiDAR, vóxel {vox * 1000:g} mm", v, t)
+    lo, hi = G.reshape(-1, 3).min(0) - .02, G.reshape(-1, 3).max(0) + .02; caja = "caja=" + ",".join(f"{x:.4f}" for x in (*lo, *hi))
+    for var in filter(None, a.variantes.split(";")):
+        n, op = var.split(":"); op = [o for o in op.split(",") if o] ; W = S / n.replace(" ", "_"); shutil.rmtree(W, ignore_errors=True); shutil.copytree(base, W / "app"); x = []
+        if "alinea" in op: e = C.create_string_buffer(512); assert L.esc_fotos_alinear(str(W / "app").encode(), str(S / "lidar5.ply").encode(), None, None, None, e, 512) == 0, e.value
+        t0 = time.time(); r = subprocess.run([a.densa, W / "app", W, caja, *a.extra.split(","), *([f"guia={S / 'lidar5.ply'}"] if "guia" in op else []), *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
+        m = trimesh.load(W / "malla.ply", process=False); fila(f"densa, {n}", np.asarray(m.vertices, float), np.asarray(m.faces, int), f"{time.time() - t0:.0f} s")

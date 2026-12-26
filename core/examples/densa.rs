@@ -52,6 +52,11 @@ fn main() {
         let n = fotos.len();
         profundidades(&gpu, &mut fotos, guia.as_ref(), &if por { lee_guias(Path::new(&v[0]), n).unwrap() } else { vec![] }, &cuales, &a, &|x| { let _ = std::fs::write(sal.join("avance"), format!("{:.1} % a {:.0} s\n", 100.0 * x, t.elapsed().as_secs_f32())); true }).unwrap()
     };
+    if lee && let Ok(b) = std::fs::read(sal.join("poses.f32")) {
+        // Las poses con las que se midió.
+        let p: Vec<f32> = bytemuck::pod_collect_to_vec(&b);
+        fotos.iter_mut().zip(p.chunks_exact(16)).for_each(|(f, p)| f.cam_a_mundo = glam::Mat4::from_cols_slice(p).transpose());
+    }
     if lee && a.ajusta_poses {
         println!("{:?}, {:.1} s", corrige_poses(&mut fotos, &m, &vec, &a), t.elapsed().as_secs_f32());
     }

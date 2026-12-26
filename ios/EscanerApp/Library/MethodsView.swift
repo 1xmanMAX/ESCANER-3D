@@ -6,12 +6,14 @@ import SwiftUI
 enum Experiment: String, CaseIterable, Identifiable {
     case multiview, dense, improve, elements, thinParts, liveAI, splatGuide
     var id: String { rawValue }
+    /// La IA multivista ocupa cientos de megas y no va en todas las versiones.
+    static var available: [Experiment] { allCases.filter { $0 != .multiview || MultiviewNetwork.Size.allCases.contains(where: \.isAvailable) } }
 
     var title: String {
         switch self {
         case .improve: "Volver a medir con IA y fotos"
-        case .dense: "Fotogrametría propia"
-        case .multiview: "Máxima calidad con IA"
+        case .dense: "Máxima calidad: fotogrametría propia"
+        case .multiview: "IA multivista"
         case .elements: "Reconocer objetos y corregirlos"
         case .thinParts: "Piezas finas sin agujeros"
         case .liveAI: "Profundidad IA en directo"
@@ -43,7 +45,7 @@ enum Experiment: String, CaseIterable, Identifiable {
     var state: String {
         switch self {
         case .improve: "Simulado, tal como funciona en la app: un casco pasa de 2,4 a 1,5 mm de error, y un escritorio con portátil, de 3,7 a 2,6 mm. Sin probar en un iPhone."
-        case .dense: "Simulado, en un escritorio y solo con fotos: 1,56 mm de error frente a 3,22 del LiDAR, y el 76 % de la superficie a menos de 2 mm. Probado en un Mac; sin probar en un iPhone."
+        case .dense: "Con fotos y LiDAR reales de un coche de LEGO: 0,84 mm de error, frente a 1,52 del LiDAR; y el 83 % de la superficie a menos de 2 mm, frente al 50 %. Un solo objeto real medido por ahora. Sin probar en un iPhone."
         case .multiview: "Simulado, en un escritorio con portátil: 3,20 mm de error con el LiDAR; 1,44 con la red mediana y afinado; 1,10 con la grande. Funciona en un Mac; el tiempo en tu iPhone está por ver."
         case .elements: "Simulado: junto con «Volver a medir», un escritorio pasa del 51 al 75 % de superficie con menos de 2 mm de error, y la pantalla del portátil queda plana y completa. Sin probar en un iPhone."
         case .thinParts: "Simulado: un balde pasa del 21 al 7 % de huecos. Combina bien con «Reconocer objetos», pero no con «Mejorar todo», que da mejor resultado sin esto. Actívalo antes de escanear."
@@ -99,7 +101,7 @@ struct MethodsView: View {
                     .disabled(!ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth))
                 }
                 section("Experimentales") {
-                    ForEach(Experiment.allCases) { e in
+                    ForEach(Experiment.available) { e in
                         NavigationLink { ExperimentView(experiment: e) } label: {
                             MethodRow(title: e.title, detail: e.detail, symbol: e.symbol, badge: isOn(e) ? "Activado" : nil)
                         }

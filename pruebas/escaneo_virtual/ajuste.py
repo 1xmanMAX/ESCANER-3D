@@ -69,14 +69,20 @@ def medidor(D, depths, poses, k, voxel):
     tree, base = cKDTree(g), lo[1] + max(2 * voxel, 0.012); q = g[g[:, 1] > base]
 
     def mide(v, t):
-        near = ((v > lo - 0.06) & (v < hi + 0.06)).all(1); todo = sample(v[t[near[t].all(1)]], step * 1.5, rng); r = {}
-        dentro = lambda p: p[((p > lo - 0.03) & (p < hi + 0.03)).all(1) & (p[:, 1] > base)]
+        nada = {n + c: x for n in ("", "forma_") for c, x in (("medio", np.nan), ("p95", np.nan), ("cub5", 0.0), ("cub2", 0.0))}  # sin malla sobre el objeto
+        near = ((v > lo - 0.06) & (v < hi + 0.06)).all(1)
+        if near[t].all(1).sum() < 10: return nada
+        todo = sample(v[t[near[t].all(1)]], step * 1.5, rng); r = {}
+        dentro = lambda p: p[((p > lo - 0.03) & (p < hi + 0.03)).all(1) & (p[:, 1] > base)]; antes = todo
+        if len(dentro(todo)) < 200: return nada
         for nombre in ("", "forma_"):
             if nombre:  # encaje punto a punto con lo del objeto, sin escala
                 for _ in range(30):
                     m = ((todo > lo - 0.03) & (todo < hi + 0.03)).all(1) & (todo[:, 1] > base); p = todo[m][:: max(1, m.sum() // 30000)]
                     d, i = tree.query(p, workers=-1); u = d < max(np.percentile(d, 85), 0.002); R, s = encaja(p[u], g[i[u]]); todo = todo @ R.T + s
-            p = dentro(todo); e = tree.query(p, workers=-1)[0] * 1000; c = cKDTree(p).query(q, workers=-1)[0] * 1000
+            p = dentro(todo); e = tree.query(p, workers=-1)[0] * 1000 if len(p) else np.array([np.inf])
+            if nombre and (e.mean() > r["medio"] or np.linalg.norm(todo - antes, axis=1).max() > 0.04): p = dentro(antes); e = tree.query(p, workers=-1)[0] * 1000  # en objetos bajos el encaje puede torcerse y meter la mesa, o mover la malla más de 4 cm: entonces vale sin encajar
+            c = cKDTree(p).query(q, workers=-1)[0] * 1000
             r |= {nombre + "medio": e.mean(), nombre + "p95": np.percentile(e, 95), nombre + "cub5": (c < 5).mean() * 100, nombre + "cub2": (c < 2).mean() * 100}
         return r
     return mide
@@ -119,11 +125,13 @@ def carga(D, S, L, semilla=0, deriva=3.0):
     depths = [np.load(D / f"prof_{i:03}.npy") for i in range(n)]; photos = [np.asarray(Image.open(D / f"foto_{i:03}.png").convert("RGB")) for i in range(n)]
     # Mismo orden de números al azar que reconstruir.py: misma deriva y mismo LiDAR.
     smooth = lambda s: (lambda e: e / e.std() * s)(gaussian_filter1d(rng.normal(size=(n, 3)), 8 / 2.35, axis=0, mode="wrap"))
-    arkit = poses.copy()
-    if deriva > 0:
+    arkit = cams["arkit"].copy() if "arkit" in cams.files else poses.copy()  # los objetos reales (mobilebrick.py) ya traen sus poses y su LiDAR
+    if deriva > 0 and "arkit" not in cams.files:
         arkit[:, :3, 3] += smooth(deriva / 1000 / 3**0.5); arkit[:, :3, :3] = Rotation.from_rotvec(smooth(np.radians(0.1))).as_matrix() @ poses[:, :3, :3]
     cache = S / f"lidar_{semilla}_{deriva:g}.npz"
-    if cache.exists():
+    if (D / "lidar_real.npz").exists():
+        z = np.load(D / "lidar_real.npz"); lidar = list(zip(z["l"], z["c"]))
+    elif cache.exists():
         z = np.load(cache); lidar = list(zip(z["l"], z["c"]))
     else:
         lidar = [simulate_lidar(np.where(d < 5, d, 0), p / 255.0, rng, LidarParams()) for d, p in zip(depths, photos)]

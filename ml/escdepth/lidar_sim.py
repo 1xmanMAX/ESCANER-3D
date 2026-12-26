@@ -27,6 +27,13 @@ class LidarParams:
     max_range: float = 5.0
 
     @staticmethod
+    def cerca() -> "LidarParams":
+        """Para objetos a 25–40 cm: imita el LiDAR real de MobileBrick (seis maquetas para ajustar, cinco distintas para comprobar). Con los valores de siempre, sacados de habitaciones, el
+        error suave dentro del objeto sale de 3 mm cuando el real es de 7, y el relieve se aplana menos de la mitad. Ver docs/coordinacion/entrenamiento.md. La confianza sigue sin
+        parecerse: la real es casi siempre 2."""
+        return LidarParams(stride=16, color_sigma=0.3)
+
+    @staticmethod
     def random(rng: np.random.Generator) -> "LidarParams":
         """Aleatorizar los parámetros cubre la diferencia entre modelos de iPhone y de versión de ARKit."""
         return LidarParams(
