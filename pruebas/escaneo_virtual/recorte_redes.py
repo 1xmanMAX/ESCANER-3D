@@ -22,17 +22,23 @@ def cerrado(I, p, r=12):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("datos", type=Path); ap.add_argument("recortes", type=Path); ap.add_argument("--modnet"); ap.add_argument("--birefnet"); ap.add_argument("--afina", default=""); a = ap.parse_args(); a.recortes.mkdir(exist_ok=True); redes, ms = {}, {}
-    if a.modnet or a.birefnet:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("datos", type=Path); ap.add_argument("recortes", type=Path); ap.add_argument("--modnet"); ap.add_argument("--birefnet"); ap.add_argument("--birefnet512", help="la misma red exportada a 512×512; «_zoom»: segunda pasada solo con la caja de la persona"); ap.add_argument("--afina", default=""); a = ap.parse_args(); a.recortes.mkdir(exist_ok=True); redes, ms = {}, {}
+    if a.modnet or a.birefnet or a.birefnet512:
         import onnxruntime as ort
-        redes = {n: ort.InferenceSession(p, providers=["CPUExecutionProvider"]) for n, p in (("modnet", a.modnet), ("birefnet", a.birefnet)) if p}
+        redes = {n: ort.InferenceSession(p, providers=["CPUExecutionProvider"]) for n, p in (("modnet", a.modnet), ("birefnet", a.birefnet), ("birefnet512", a.birefnet512)) if p}
     for f in sorted((a.datos / "fotos").glob("*.png")):
         I = np.asarray(Image.open(f).convert("RGB")).astype(np.float32) / 255; h, w = I.shape[:2]; M = {}
-        for n, s in redes.items():
+        def pasa(n, s, I):
+            h, w = I.shape[:2]
             if n == "modnet": e = 512 / min(h, w); H, W, m, d = round(h * e / 32) * 32, round(w * e / 32) * 32, .5, .5
-            else: H, W, m, d = 1024, 1024, np.float32([.485, .456, .406]), np.float32([.229, .224, .225])
+            else: H, W = s.get_inputs()[0].shape[2:]; m, d = np.float32([.485, .456, .406]), np.float32([.229, .224, .225])
             t = time.time(); y = s.run(None, {s.get_inputs()[0].name: ((cv2.resize(I, (W, H), interpolation=cv2.INTER_AREA if H < h else cv2.INTER_LINEAR) - m) / d).transpose(2, 0, 1)[None].astype(np.float32)})[-1].squeeze(); ms.setdefault(n, []).append(time.time() - t)
-            y = 1 / (1 + np.exp(-y)) if y.min() < -.01 or y.max() > 1.01 else y; M[n] = cv2.resize(y.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR).clip(0, 1)
+            y = 1 / (1 + np.exp(-y)) if y.min() < -.01 or y.max() > 1.01 else y; return cv2.resize(y.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR).clip(0, 1)
+        for n, s in redes.items():
+            M[n] = pasa(n, s, I); y, x = np.where(M[n] > .5)
+            if n == "birefnet512":
+                M[n + "_zoom"] = M[n].copy()
+                if len(y) > 500: g = 40; c = np.s_[max(y.min() - g, 0):y.max() + g, max(x.min() - g, 0):x.max() + g]; M[n + "_zoom"][:] = 0; M[n + "_zoom"][c] = pasa(n, s, I[c])
         for q in filter(None, a.afina.split(",")):
             g = a.recortes / f"{f.stem}_{q}.png"
             if q not in M and g.exists(): M[q] = np.asarray(Image.open(g).convert("L").resize((w, h), Image.BILINEAR)).astype(np.float32) / 255

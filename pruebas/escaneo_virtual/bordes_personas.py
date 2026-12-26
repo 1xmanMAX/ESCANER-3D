@@ -100,7 +100,7 @@ if __name__ == "__main__":
     from promptda.promptda import PromptDA
     from moge.model.v2 import MoGeModel
     pda, mg = PromptDA("vits", a.ckpt).eval(), MoGeModel.from_pretrained(a.moge_pesos).eval()
-    if a.birefnet: import onnxruntime as ort; bi = ort.InferenceSession(a.birefnet, providers=["CPUExecutionProvider"])
+    if a.birefnet: import onnxruntime as ort; so = ort.SessionOptions(); so.enable_cpu_mem_arena = so.enable_mem_pattern = False; bi = ort.InferenceSession(a.birefnet, so, providers=["CPUExecutionProvider"])
     ps = sorted({(f.name.split("_")[0], f.stem.split("_")[2]) for f in Path(a.personas).glob("*_cam_*.txt")}); rng = np.random.default_rng(0); ps = [ps[i] for i in rng.permutation(len(ps))]; vids = sorted(p.name for p in Path(a.up).iterdir()); tabla, muebles, hechas = {}, {}, 0
     cuartos = [r for v in vids for r in lee(v, Path(a.up), Path(a.raw), 6)]; cuartos = [cuartos[i] for i in rng.permutation(len(cuartos))]
     for j, x in enumerate(ps):
