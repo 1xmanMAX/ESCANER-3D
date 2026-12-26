@@ -145,7 +145,9 @@ pub unsafe extern "C" fn esc_odo_poses(o: *const EscOdometria, s: *mut EscOdoPos
 pub unsafe extern "C" fn esc_odo_terminar(o: *mut EscOdometria) -> i32 {
     let Some(o) = (unsafe { o.as_mut() }) else { return -1 };
     if let Some(g) = o.graba.take() { _ = g.cierra() }
-    if o.o.poses.iter().all(|p| p.estado == Estado::Arrancando) { -1 } else { 0 }
+    if o.o.poses.iter().all(|p| p.estado == Estado::Arrancando) { return -1 }
+    o.o.termina();
+    0
 }
 
 /// # Safety
