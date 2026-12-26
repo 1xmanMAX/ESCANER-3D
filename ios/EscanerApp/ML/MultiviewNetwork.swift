@@ -1,0 +1,120 @@
+import CoreImage
+import CoreML
+import Foundation
+import os
+
+/// Depth Anything 3 en Core ML: mira varias fotos a la vez y da su profundidad (ml/da3, core/src/multivista.rs). Con la cámara cerrada.
+///
+/// Son tres modelos. «Fotos» se pasa una vez por foto y sirve para todos los grupos; «Vistas8» relaciona 8 fotos con sus posiciones; «Cabeza» saca
+/// la profundidad de cada una.
+final class MultiviewNetwork {
+    enum Size: String, CaseIterable {
+        case large = "DA3-LARGE", base = "DA3-BASE"
+        fileprivate func url(_ part: String) -> URL? { Bundle.main.url(forResource: "\(rawValue)_\(part)_8b", withExtension: "mlmodelc") }
+        var isAvailable: Bool { ["Fotos", "Vistas8", "Cabeza"].allSatisfy { url($0) != nil } }
+    }
+
+    static let window = 8, width = 504, height = 378
+
+    /// La mayor que esté en la app y quepa ahora mismo.
+    static func best() -> Size? {
+        let free = os_proc_available_memory()
+        return Size.allCases.first { $0.isAvailable && ($0 == .base || free > 3_500_000_000) }
+    }
+
+    private let photos, views, head: MLModel
+    private let ci = CIContext(options: [.cacheIntermediates: false])
+    private var buffer: CVPixelBuffer?
+    /// Vectores de cada foto, por su número.
+    private var known: [UInt32: MLMultiArray] = [:]
+
+    /// Bloqueante: la primera vez Core ML los prepara para el chip.
+    init?(_ size: Size) {
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuAndGPU
+        guard let a = size.url("Fotos"), let b = size.url("Vistas8"), let c = size.url("Cabeza"),
+              let photos = try? MLModel(contentsOf: a, configuration: config), let views = try? MLModel(contentsOf: b, configuration: config),
+              let head = try? MLModel(contentsOf: c, configuration: config) else { return nil }
+        (self.photos, self.views, self.head) = (photos, views, head)
+        CVPixelBufferCreate(nil, Self.width, Self.height, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &buffer)
+    }
+
+    /// Un grupo. `poses`: 8×9. Salidas seguidas, foto a foto: 8×378×504 y `cameras` 8×9.
+    func run(_ files: [URL], ids: [UInt32], poses: UnsafePointer<Float>, depth: UnsafeMutablePointer<Float>, confidence: UnsafeMutablePointer<Float>,
+             cameras: UnsafeMutablePointer<Float>) -> Bool {
+        guard files.count == Self.window, ids.count == Self.window else { return false }
+        do {
+            for (file, id) in zip(files, ids) where known[id] == nil { known[id] = try autoreleasepool { try vectors(file) } }
+            let features = try autoreleasepool { () throws -> MLFeatureProvider in
+                guard let first = known[ids[0]] else { throw CocoaError(.featureUnsupported) }
+                let (t, c) = (first.shape[1].intValue, first.shape[2].intValue)
+                let all = try MLMultiArray(shape: [Self.window as NSNumber, t as NSNumber, c as NSNumber], dataType: .float16)
+                all.withUnsafeMutableBytes { out, strides in
+                    for (i, id) in ids.enumerated() {
+                        guard let one = known[id] else { continue }
+                        one.withUnsafeBytes { src in
+                            for y in 0..<t {
+                                memcpy(out.baseAddress! + (i * strides[0] + y * strides[1]) * 2, src.baseAddress! + y * one.strides[1].intValue * 2, c * 2)
+                            }
+                        }
+                    }
+                }
+                let p = try MLMultiArray(shape: [Self.window as NSNumber, 9], dataType: .float16)
+                for i in 0..<Self.window * 9 { p[[i / 9, i % 9] as [NSNumber]] = NSNumber(value: poses[i]) }
+                return try views.prediction(from: MLDictionaryFeatureProvider(dictionary: ["vectores": all, "poses": p]))
+            }
+            guard let cams = features.featureValue(for: "camaras")?.multiArrayValue else { return false }
+            Self.copy(cams, rows: Self.window, columns: 9, slice: nil, to: cameras)
+            let n = Self.width * Self.height
+            for i in 0..<Self.window {
+                let ok = try autoreleasepool { () throws -> Bool in
+                    var input: [String: MLMultiArray] = [:]
+                    for k in 0..<4 {
+                        guard let f = features.featureValue(for: "rasgos\(k)")?.multiArrayValue else { return false }
+                        input["rasgos\(k)"] = try Self.part(f, i)
+                    }
+                    let out = try head.prediction(from: MLDictionaryFeatureProvider(dictionary: input))
+                    guard let d = out.featureValue(for: "profundidad")?.multiArrayValue, let c = out.featureValue(for: "confianza")?.multiArrayValue else { return false }
+                    Self.copy(d, rows: Self.height, columns: Self.width, slice: 0, to: depth + i * n)
+                    Self.copy(c, rows: Self.height, columns: Self.width, slice: 0, to: confidence + i * n)
+                    return true
+                }
+                if !ok { return false }
+            }
+            return true
+        } catch {
+            Diagnostics.note("red multivista: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func vectors(_ file: URL) throws -> MLMultiArray {
+        guard let buffer, let image = CIImage(contentsOf: file) else { throw CocoaError(.fileReadCorruptFile) }
+        ci.render(image.transformed(by: CGAffineTransform(scaleX: CGFloat(Self.width) / image.extent.width, y: CGFloat(Self.height) / image.extent.height)), to: buffer)
+        guard let v = try photos.prediction(from: MLDictionaryFeatureProvider(dictionary: ["foto": MLFeatureValue(pixelBuffer: buffer)])).featureValue(for: "vectores")?.multiArrayValue,
+              v.dataType == .float16, v.shape.count == 3 else { throw CocoaError(.featureUnsupported) }
+        return v
+    }
+
+    /// Foto `i` de un resultado N×filas×columnas, como 1×filas×columnas.
+    private static func part(_ a: MLMultiArray, _ i: Int) throws -> MLMultiArray {
+        let (t, c) = (a.shape[1].intValue, a.shape[2].intValue), out = try MLMultiArray(shape: [1, a.shape[1], a.shape[2]], dataType: .float16)
+        let (s0, s1) = (a.strides[0].intValue, a.strides[1].intValue)
+        a.withUnsafeBytes { src in
+            out.withUnsafeMutableBytes { dst, strides in
+                for y in 0..<t { memcpy(dst.baseAddress! + y * strides[1] * 2, src.baseAddress! + (i * s0 + y * s1) * 2, c * 2) }
+            }
+        }
+        return out
+    }
+
+    /// A Float, respetando el relleno de filas que pueda poner Core ML. `slice`: hay una primera dimensión delante.
+    private static func copy(_ a: MLMultiArray, rows: Int, columns: Int, slice: Int?, to out: UnsafeMutablePointer<Float>) {
+        let s = a.strides.map(\.intValue), base = slice.map { $0 * s[0] } ?? 0, row = s[s.count - 2]
+        if a.dataType == .float16 {
+            a.withUnsafeBufferPointer(ofType: Float16.self) { b in for y in 0..<rows { for x in 0..<columns { out[y * columns + x] = Float(b[base + y * row + x]) } } }
+        } else {
+            a.withUnsafeBufferPointer(ofType: Float.self) { b in for y in 0..<rows { for x in 0..<columns { out[y * columns + x] = b[base + y * row + x] } } }
+        }
+    }
+}
