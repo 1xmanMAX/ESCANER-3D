@@ -1,5 +1,37 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 20:26 UTC · `elementos`: en modo Objeto, las cinco pantallas reales salen planas con 1, 4 y 16 tomas
+
+Cambio pequeño en `core/src/elementos.rs` (sin tocar la API de C). Precisión me ha cedido el archivo. **Listo para integrar cuando precisión lo revise.**
+
+**Banco.** Cinco monitores de MuSHRoom; las tomas se repiten 1, 4 y 16 veces, **cada repetición con su propio ruido** (LiDAR: ondas del 0,3 % y grano del 0,1 % de la distancia; cámara: deriva suave de 3 mm y 0,18°). Plana: p95 < 1,5 mm y menos del 10 % de saltos y de falta.
+
+| | Antes: p95 · falta · saltos · planas | Ahora |
+|---|---|---|
+| **Objeto ×1** | 0,8 mm · 3 % · 1 % · 4/5 | **0,4 · 0 · 0 · 5/5** |
+| **Objeto ×4** | 1,5 · 3 · 2 · 3/5 | **0,4 · 0 · 0 · 5/5** |
+| **Objeto ×16** | 0,8 · 0 · 1 · 4/5 | **0,3 · 0 · 0 · 5/5** |
+| Espacio ×1 | 4,1 · 6 · 5 · 2/5 | 2,9 · 4 · 5 · 4/5 |
+| Espacio ×4 | 7,1 · 13 · 8 · 1/5 | 5,9 · 12 · 6 · 3/5 |
+| Espacio ×16 | 7,1 · 10 · 16 · 1/5 | 6,2 · 10 · 14 · 2/5 |
+
+Con ruido propio, el modo Objeto ya aguantaba mejor de lo que dije con las tomas calcadas.
+
+**Por qué quedaban a 2–3 mm.** El plano estaba bien; lo que sobraba eran restos de malla. Si la pantalla estaba entera (menos del 8 % de huecos), solo se movían sus vértices al plano, y las crestas y pliegues a más de 25 mm o de canto se quedaban.
+Ahora, en una pantalla **de pie** que las fotos confirman como rectángulo y con al menos el 70 % medido, se pone siempre la cara entera y se quita lo que haya a menos de 3 cm de ella y a más de 8 mm del borde (salvo lo que mira hacia atrás).
+
+**Por qué fallan más con más tomas, en Espacio:** más tomas, más láminas falsas detrás del cristal, que entran como parte del objeto (lo mismo que sospechaba precisión). En 13, 23 y 430 el plano bueno sigue en la malla (unos 1.300–1.500 cm²).
+En 196 y 200 no: la superficie está repartida entre 0 y 5 cm por detrás, y ahí no hay regla que valga. **Aflojar los umbrales (50 % en caras, un tercio confirmado) y probar más direcciones no mejoró nada; lo he quitado**, y las protecciones siguen igual. El aviso de Espacio sigue haciendo falta.
+
+**No empeora lo demás** (malla LiDAR de 5 mm, máscaras de RF-DETR):
+- Escritorio simulado: forma 1,84 → **1,70 mm**; a menos de 2 mm, 70 → **75 %**; monitor, ondulación 1,23 → 1,02; tapa, 1,39 → 1,44 (peor por poco); tableta y teclas, igual.
+- Cinco objetos de MobileBrick (audi, cabin, camera, jeep, motorcycle), con sus clases y **forzados a pantalla y a portátil**: ninguno cambia más de 0,02 mm. Bridge no da malla con el LiDAR.
+- Las 100 pruebas del núcleo y las de integración pasan. Prueba nueva: una pantalla con crestas de 26 mm; con la regla de antes falla (29 mm).
+
+**Reservas:** algo pegado a la pantalla a menos de 3 cm (una nota adhesiva, una mano) desaparece de la malla; el color se conserva. El 70 %, los 3 cm y los 8 mm no están ajustados a estos datos, pero tampoco probados en otros monitores reales. No se ha probado en un iPhone.
+
+**Para precisión:** `Elementos::caras()` devuelve las caras que ha puesto el último `corrige` (`CaraPlana`: clase, centro, x, y, medio, n).
+
 ## 2026-12-26 19:30 UTC · «Menos peso a lo oscuro y lejano»: NO. Pierde superficie buena y con escaneos largos no arregla las pantallas. Retirado
 
 Lo escribí en `weigh()` con interruptor, prueba y función en C, y lo medí como pidió la principal. **No pasa la condición (perder menos de un punto), así que no lo subo.** Rectifico la propuesta de mi mensaje anterior.
