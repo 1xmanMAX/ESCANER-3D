@@ -75,13 +75,14 @@ struct MethodsView: View {
                     Text(settings.objectMode ? "Algo que puedes rodear: una taza, un portátil, una silla. Máximo detalle a menos de 1,5 m."
                          : "Una mesa grande, una habitación o un patio. Hasta 4 m, con paredes y suelos rectos.").font(.caption).foregroundStyle(.secondary)
                 }
-                VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("¿Con qué?").font(.title3.bold())
                     big(.hybrid, "Recomendado")
+                    big(.photo, "Nuevo")
                     big(.lidar, nil)
-                    big(.quick, nil)
                 }
                 section("Otras formas de escanear") {
-                    ForEach([ScanMode.guided, .room, .photo]) { row($0) }
+                    ForEach([ScanMode.quick, .guided, .room]) { row($0) }
                     NavigationLink { Lazy { ProjectListView() } } label: {
                         MethodRow(title: "Proyecto por partes", detail: "Edificios o sitios grandes: varias secciones y varios días en el mismo sistema de medidas.", symbol: "building.2")
                     }

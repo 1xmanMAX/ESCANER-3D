@@ -15,14 +15,14 @@ struct ScanEntry: Identifiable, Hashable {
     var id: URL { url }
 
     private static let kinds: [(prefix: String, kind: String, symbol: String)] = [
-        ("rapido", "Rápido", "bolt.fill"), ("lidar", "LiDAR", "dot.radiowaves.right"), ("hibrido", "Alta calidad", "square.3.layers.3d"),
-        ("objectcapture", "Guiado", "viewfinder"), ("habitacion", "Habitación", "house"), ("fotos", "Fotos", "camera"), ("ia", "IA", "sparkles"),
+        ("rapido", "Rápido", "bolt.fill"), ("lidar", "Solo LiDAR", "dot.radiowaves.right"), ("hibrido", "LiDAR + fotos", "square.3.layers.3d"),
+        ("objectcapture", "Guiado", "viewfinder"), ("habitacion", "Habitación", "house"), ("fotos", "Solo fotos", "camera.fill"), ("ia", "IA", "sparkles"),
     ]
 
     /// nil si la carpeta no tiene nada que enseñar (se abrió la cámara y no se escaneó). Lee el disco: fuera del hilo principal.
     init?(_ url: URL) {
         let f = ScanFolder(url: url)
-        guard f.hasVolume || f.model != nil || f.splat != nil || f.hasDataset else { return nil }
+        guard f.hasMesh || f.model != nil || f.splat != nil || f.hasDataset else { return nil }
         self.url = url
         let base = url.lastPathComponent
         let k = Self.kinds.first { base.hasPrefix($0.prefix) }
@@ -146,7 +146,7 @@ struct LibraryView: View {
     }
 
     private func open(_ s: ScanEntry) {
-        guard ScanFolder(url: s.url).hasVolume else { model = s; return }
+        guard ScanFolder(url: s.url).hasMesh else { model = s; return }
         opening = s.url
         Task {
             let mesh = await Task.detached { ScanFolder(url: s.url).loadMesh() }.value
