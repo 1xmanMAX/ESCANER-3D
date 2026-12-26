@@ -43,8 +43,23 @@ def cambia_cara(v, t, vl, cs):
     return np.concatenate(vs), np.concatenate(ts)
 
 
+class Cara(C.Structure): _fields_ = [("centro", f32 * 3), ("x", f32 * 3), ("y", f32 * 3), ("medio", f32 * 2), ("n", f32 * 3), ("clase", u32)]
+
+
+def caras_nucleo(L, S, malla, z):
+    """Las caras planas que da el núcleo (esc_elementos_caras) al corregir esa malla."""
+    corrige(L, S, malla, z)  # declara las funciones
+    L.esc_elementos_caras.argtypes = [C.c_void_p, C.c_void_p, u32]; L.esc_elementos_caras.restype = C.c_int32; m = L.esc_mesh_load(bytes(malla)); e = L.esc_elementos_new(m)
+    for i, c, s, k in zip(z["foto"], z["clase"], z["nota"], z["mascara"]): k = np.ascontiguousarray(k, np.float32); L.esc_elementos_mascara(e, bytes(S), f"{i:05}.jpg".encode(), int(c), float(s), ptr(k, f32), k.shape[1], k.shape[0])
+    L.esc_elementos_resolver(e); L.esc_mesh_free(L.esc_elementos_corregir(e)); q = (Cara * 64)(); n = L.esc_elementos_caras(e, q, 64); L.esc_elementos_free(e); L.esc_mesh_free(m); return q, n
+
+
+def pon_nucleo(L, malla, q, n, sale):
+    L.esc_caras_poner.argtypes = [C.c_void_p, C.c_void_p, u32]; L.esc_caras_poner.restype = C.c_void_p; m = L.esc_mesh_load(bytes(malla)); r = L.esc_caras_poner(m, q, n); L.esc_mesh_export(r, str(sale).encode(), 0); L.esc_mesh_free(m); L.esc_mesh_free(r); return ply(sale)
+
+
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("capturas", nargs="+"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True)
-ap.add_argument("--variantes", default="app:alinea,voxel=0.002,vecinas=6;candidata:voxel=0.001,vecinas=10"); ap.add_argument("--extra", default="lado=1008"); ap.add_argument("--alcance", type=float, default=1.5, help="hasta dónde se usa el LiDAR en modo objeto (m); la app, 1,5. En modo normal, 4"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L, dibuja, tabla = core(a.nucleo), dibujante(), {}
+ap.add_argument("--variantes", default="app:alinea,voxel=0.002,vecinas=6;candidata:voxel=0.001,vecinas=10"); ap.add_argument("--extra", default="lado=1008"); ap.add_argument("--rapido", action="store_true", help="sin la variante de guía ya corregida"); ap.add_argument("--alcance", type=float, default=1.5, help="hasta dónde se usa el LiDAR en modo objeto (m); la app, 1,5. En modo normal, 4"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L, dibuja, tabla = core(a.nucleo), dibujante(), {}
 L.esc_fotos_alinear.argtypes = [C.c_char_p] * 2 + [C.c_void_p] * 3 + [C.c_char_p, C.c_size_t]; L.esc_fotos_alinear.restype = C.c_int32
 _r = AQUI.with_name("reconstruir.py").read_text(); _i = _r.index("def scan("); _s = _r[_i:_r.index("\n\n\n", _i)]; assert "0.15, 4.0, 128" in _s and "> 0" in _s
 exec(_s.replace("0.15, 4.0, 128", "0.15, a.alcance if a.objeto else 4.0, 128").replace("assert L.esc_scanner_integrate(s, C.byref(f)) > 0", "L.esc_scanner_integrate(s, C.byref(f))"))  # con poco alcance, una foto puede no aportar nada
@@ -65,7 +80,7 @@ for cap in a.capturas:
     P_ = np.concatenate(P_); lo, hi = np.percentile(P_, 1, 0) - .12, np.percentile(P_, 99, 0) + .12; caja = "caja=" + ",".join(f"{x:.4f}" for x in (*lo, *hi)); print(f"{D.name}: caja de {' × '.join(f'{100 * x:.0f}' for x in hi - lo)} cm, {len(fotos)} fotos", flush=True); cs = caras(*LI["objeto"])
     for var in filter(None, a.variantes.split(";")):
         n, op = var.split(":"); op = op.split(","); W = S / n
-        for g, guia in (("", "lidar_objeto"), (", guía ya corregida", "lidar_objeto_elementos")):
+        for g, guia in (("", "lidar_objeto"), (", guía ya corregida", "lidar_objeto_elementos"))[: 1 if a.rapido else 2]:
             shutil.rmtree(W, ignore_errors=True); shutil.copytree(base, W / "app"); e = C.create_string_buffer(512)
             if "alinea" in op and L.esc_fotos_alinear(str(W / "app").encode(), str(S / f"{guia}.ply").encode(), None, None, None, e, 512): print("  sin alinear:", e.value.decode())
             t1 = time.time(); r = subprocess.run([a.densa, W / "app", W, caja, *a.extra.split(","), f"guia={S / guia}.ply", *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
@@ -74,7 +89,11 @@ for cap in a.capturas:
                 v, t = np.full((3, 3), 1e3), np.array([[0, 1, 2]]); fila(f"densa {n}{g}", v, t, x=s + " | malla vacía"); fila(f"densa {n}{g} + elementos", v, t, x=" | malla vacía")
                 if not g and cs: fila(f"densa {n} + cara del LiDAR", *cambia_cara(v, t, LI["objeto"][0], cs), x=f" | {len(cs)} caras")
                 continue
-            fila(f"densa {n}{g}", v, t, x=s); v1, t2, _, inf, _ = corrige(L, W / "app", W / "malla.ply", z); fila(f"densa {n}{g} + elementos", v1, t2, inf)
+            fila(f"densa {n}{g}", v, t, x=s)
+            if not g:  # lo que hará la app: las caras que da el núcleo y, encima, elementos
+                qs, nq = caras_nucleo(L, base, S / "lidar_objeto.ply", z); fila(f"densa {n} + caras del núcleo", *pon_nucleo(L, W / "malla.ply", qs, nq, W / "caras.ply"), x=f" | {nq} caras: {', '.join(f'{q.clase} de {200 * q.medio[0]:.0f}×{200 * q.medio[1]:.0f} cm' for q in qs[:nq])}")
+                v1, t2, _, inf, _ = corrige(L, W / "app", W / "caras.ply", z); fila(f"densa {n} + caras + elementos", v1, t2, inf)
+            v1, t2, _, inf, _ = corrige(L, W / "app", W / "malla.ply", z); fila(f"densa {n}{g} + elementos", v1, t2, inf)
             if not g and cs: fila(f"densa {n} + cara del LiDAR", *cambia_cara(v, t, LI["objeto"][0], cs), x=f" | {len(cs)} caras")
 print()
 for n, m in tabla.items(): x = np.nanmean(m, 0); print(f"MEDIA de {len(m)} {n:34s} pantalla: rms {x[0]:5.2f} p95 {x[1]:5.1f} saltos {x[2]:3.0f} falta {x[3]:3.0f}  (planas, p95 < 1,5 mm y < 10 % de saltos y falta: {sum(q[1] < 1.5 and q[2] < 10 and q[3] < 10 for q in m)})  tablero: rms {x[4]:5.2f} p95 {x[5]:5.1f} saltos {x[6]:3.0f} falta {x[7]:3.0f}")

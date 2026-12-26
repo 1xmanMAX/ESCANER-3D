@@ -113,6 +113,8 @@ pub struct Elementos {
     pub dataset: Option<std::path::PathBuf>,
     detectados: Vec<Detectado>,
     pub elementos: Vec<Elemento>,
+    /// Pantallas y tapas que `corrige` ha dejado planas, para ponerlas en otra malla (`caras_lidar`).
+    pub caras: Vec<crate::caras_lidar::CaraPlana>,
 }
 
 impl Elementos {
@@ -135,7 +137,7 @@ impl Elementos {
             v.dedup();
         });
         let arista = largo / malla.indices.len().max(1) as f32;
-        Self { malla, pos, nor, vecinos, arista, vistas: vec![], camaras: vec![], dataset: None, nombres: FxHashMap::default(), detectados: vec![], elementos: vec![] }
+        Self { malla, pos, nor, vecinos, arista, vistas: vec![], camaras: vec![], dataset: None, nombres: FxHashMap::default(), detectados: vec![], elementos: vec![], caras: vec![] }
     }
 
     /// Da de alta una foto (una vez por nombre) y calcula qué vértices ve.
@@ -330,6 +332,7 @@ impl Elementos {
     /// Malla corregida. La original no cambia; `estado` de cada elemento dice qué se ha hecho.
     pub fn corrige(&mut self) -> Mesh {
         let mut nueva = self.pos.clone();
+        self.caras.clear();
         let leidas = std::cell::OnceCell::new();
         let fotos = || leidas.get_or_init(|| self.dataset.as_ref().and_then(|d| crate::acabado::lee_vistas(d).ok()).map(std::rc::Rc::new)).clone();
         let mut elementos = std::mem::take(&mut self.elementos);
@@ -339,6 +342,7 @@ impl Elementos {
         for e in &mut elementos {
             let mut q: Vec<(u32, Vec3)> = vec![];
             let mut caras: Vec<Cara> = vec![];
+            let mut planas = vec![];
             e.relleno = 0.0;
             e.medida = 0.0;
             e.estado = match tipo(e.clase) {
@@ -349,13 +353,14 @@ impl Elementos {
                     x if tipo(e.clase) == Tipo::Fino => x,
                     _ => {
                         q.clear();
-                        self.tableros(&e.vertices, &e.detectados, &fotos, &mut q, &mut caras)
+                        self.tableros(&e.vertices, &e.detectados, &fotos, &mut q, &mut caras, &mut planas)
                     }
                 },
                 Tipo::Revolucion => self.revolucion(&e.vertices, &mut q, &mut e.medida),
             };
             e.movido = 0.0;
             if e.estado == Estado::Corregido {
+                self.caras.extend(planas.iter().map(|(c, n)| crate::caras_lidar::CaraPlana { centro: c.centro.into(), x: c.x.into(), y: c.y.into(), medio: c.medio.into(), n: (*n).into(), clase: e.clase }));
                 e.movido = q.iter().map(|(i, p)| p.distance(self.pos[*i as usize])).sum::<f32>() / q.len().max(1) as f32;
                 q.iter().for_each(|(i, p)| nueva[*i as usize] = *p);
                 if tipo(e.clase) != Tipo::Revolucion {
@@ -505,7 +510,7 @@ impl Elementos {
     }
 
     /// Pantallas y tapas: cada cara grande, a su plano, y el contorno recto.
-    fn tableros(&self, v: &[u32], detectados: &[usize], fotos: &dyn Fn() -> Option<std::rc::Rc<Vec<Vista>>>, q: &mut Vec<(u32, Vec3)>, caras: &mut Vec<Cara>) -> Estado {
+    fn tableros(&self, v: &[u32], detectados: &[usize], fotos: &dyn Fn() -> Option<std::rc::Rc<Vec<Vista>>>, q: &mut Vec<(u32, Vec3)>, caras: &mut Vec<Cara>, planas: &mut Vec<(Rectangulo, Vec3)>) -> Estado {
         const TOL: f32 = 0.014;
         struct Lado {
             n: Vec3,
@@ -637,6 +642,7 @@ impl Elementos {
             l.dentro.retain(|i| l.caja.margen(self.pos[*i as usize]) > -0.012);
             q.extend(l.dentro.iter().map(|i| (*i, l.caja.recorta(self.pos[*i as usize]))));
             if l.rectangulo {
+                planas.push((l.caja, l.n));
                 confirmados += l.dentro.len();
             }
             caras.extend(l.cara.filter(|c| c.hueco > 0.08));
@@ -1094,6 +1100,18 @@ pub unsafe extern "C" fn esc_elementos_vertices(e: *const Elementos, de: *mut i3
 
 /// # Safety
 /// `e` válido o NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_elementos_caras(e: *const Elementos, sale: *mut crate::caras_lidar::CaraPlana, cabe: u32) -> i32 {
+    let Some(e) = (unsafe { e.as_ref() }) else { return -1 };
+    let n = e.caras.len().min(if sale.is_null() { 0 } else { cabe as usize });
+    if n > 0 {
+        unsafe { std::ptr::copy_nonoverlapping(e.caras.as_ptr(), sale, n) };
+    }
+    e.caras.len() as i32
+}
+
+/// # Safety
+/// Como dice `elementos.h`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn esc_elementos_corregir(e: *mut Elementos) -> *mut EscMesh {
     unsafe { e.as_mut() }.map_or(std::ptr::null_mut(), |e| crate::planos::entregar(&e.corrige()))
