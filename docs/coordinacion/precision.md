@@ -32,9 +32,10 @@ En camera, casi todo lo que faltaba era negro con brillo: a 5 mm pasa de 85 a 96
 | densa, relleno nuevo | 20 % | 9,2 mm | 0 de 5 | 3 % |
 | · + elementos | 8 % | 4,8 mm | 1 de 5 | 3 % |
 | · + cara del LiDAR (prototipo en Python) | 6 % | 0,2 mm | 5 de 5 | 13 % |
+| · **+ cara del LiDAR, con las llamadas del núcleo** (aquí, por CPU) | **1 %** | **0,1 mm** | **5 de 5** | 2 % |
 
-**La cara del LiDAR, ya en el núcleo.** Orden: elementos sobre el LiDAR → sus caras → densa con la malla del LiDAR sin corregir → poner las caras → elementos. De los cinco van dos, aquí por CPU:
-mm_13, p95 0,0 mm y no falta nada; mm_200, p95 0,5 mm, falta 3 % y el tablero se conserva (falta 1 %; el prototipo quitaba el 55 %). Faltan tres.
+**La cara del LiDAR, ya en el núcleo.** Orden: elementos sobre el LiDAR → sus caras → densa con la malla del LiDAR sin corregir → poner las caras. Pasar elementos otra vez encima no cambia nada en ninguno
+de los cinco. El prototipo quitaba el 55 % del tablero de mm_200; esto lo conserva (falta 1 %). Medido a 1 mm; a 2 mm, lo que usa la app en un escritorio, en marcha.
 
 ```c
 int32_t  esc_elementos_caras(const EscElementos *e, EscCara *sale, uint32_t cabe);   // elementos.h, después de esc_elementos_corregir
