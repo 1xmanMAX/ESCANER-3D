@@ -1,7 +1,8 @@
 """Fotogrametría densa con fotos y LiDAR REALES (MobileBrick, ver mobilebrick.py: solo para medir; nada de los datos va al repositorio), con las fotos originales de 1920×1440, como en la app.
   python densa_reales.py <carpeta> --objetos audi,camera --nucleo libescaner_core.so --densa target/release/examples/densa [--variantes "app:guia,alinea;solo fotos:"] [--extra clave=valor,…]
 Los baja si faltan. Sin GPU, unos 20 minutos por variante a 1920; en un Mac, un minuto o dos. Hace falta: cargo build --release --features densa --example densa, y el núcleo como cdylib.
-Variante = nombre:opciones; «guia»: la malla del LiDAR real como guía; «alinea»: esc_fotos_alinear antes, como la app; lo demás, clave=valor de examples/densa.rs.
+Variante = nombre:opciones; «guia»: la malla del LiDAR real como guía; «alinea»: esc_fotos_alinear antes, como la app; «red»: una profundidad por foto como guía
+(--red carpeta con mb_<objeto>_deriva_profundidad/NNNNN.bin, que hace motor_d.sh); lo demás, clave=valor de examples/densa.rs.
 La deriva es la de mobilebrick.py (misma semilla). «tamaño»: escala que falta o sobra; «movida»: cuánto hubo que desplazarla para que encajara."""
 import argparse, shutil, subprocess, sys
 from pathlib import Path
@@ -33,7 +34,7 @@ def mide_malla(v, t, G):
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("carpeta"); ap.add_argument("--objetos", default="mirar", help="separados por comas; mirar = los seis para ajustar; reservados = los doce de la comparación final"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--comun", action="store_true", help="medir además con comun.py contra mb_<objeto>_deriva, que hace mobilebrick.py con la misma deriva"); ap.add_argument("--fotos", type=int, default=48)
+ap.add_argument("carpeta"); ap.add_argument("--objetos", default="mirar", help="separados por comas; mirar = los seis para ajustar; reservados = los doce de la comparación final"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--red"); ap.add_argument("--comun", action="store_true", help="medir además con comun.py contra mb_<objeto>_deriva, que hace mobilebrick.py con la misma deriva"); ap.add_argument("--fotos", type=int, default=48)
 ap.add_argument("--deriva", type=float, default=3); ap.add_argument("--giro", type=float, default=.18)
 ap.add_argument("--variantes", default="app:guia,alinea;solo fotos:"); ap.add_argument("--extra", default="lado=1920"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo)
 L.esc_fotos_alinear.argtypes = [C.c_char_p] * 2 + [C.c_void_p] * 3 + [C.c_char_p, C.c_size_t]; L.esc_fotos_alinear.restype = C.c_int32
@@ -74,6 +75,8 @@ for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos
     for var in filter(None, a.variantes.split(";")):
         n, op = var.split(":"); op = [o for o in op.split(",") if o] ; W = S / n.replace(" ", "_"); shutil.rmtree(W, ignore_errors=True); shutil.copytree(base, W / "app"); x = []
         if "alinea" in op: e = C.create_string_buffer(512); assert L.esc_fotos_alinear(str(W / "app").encode(), str(S / "lidar5.ply").encode(), None, None, None, e, 512) == 0, e.value
+        if "red" in op:
+            q = Path(a.red) / f"mb_{ob}_deriva_profundidad"; assert len(list(q.glob("*.bin"))) == len(ns), f"faltan guías en {q}"; shutil.copytree(q, W / "app/profundidad"); op.append("ia=1")
         t0 = time.time(); r = subprocess.run([a.densa, W / "app", W, caja, *a.extra.split(","), *([f"guia={S / 'lidar5.ply'}"] if "guia" in op else []), *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
         m = trimesh.load(W / "malla.ply", process=False); fila(f"densa, {n}", np.asarray(m.vertices, float), np.asarray(m.faces, int), f"{time.time() - t0:.0f} s"); comun(n, np.asarray(m.vertices, float), np.asarray(m.faces, int))
 print()
