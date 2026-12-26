@@ -240,3 +240,19 @@ fn cuanto_tarda() {
     let malla = funde(&fotos, &m, &vec, None, &a, &|_| true).unwrap();
     println!("malla: {:.1} s, {} triángulos; {:.0} MB de pico", t.elapsed().as_secs_f64(), malla.indices.len() / 3, pico());
 }
+
+/// Con la focal un 1,5 % corta, las fotos la recuperan y la distancia sigue bien; con la buena, no se inventan otra.
+#[test]
+fn las_fotos_corrigen_la_focal() {
+    let Some(gpu) = gpu() else { return };
+    for (mal, tope) in [(1.0 / 1.015, 0.004), (1.0, 0.004)] {
+        let (mut fotos, _) = escena();
+        let buena = fotos[0].k.fx;
+        fotos.iter_mut().for_each(|f| (f.k.fx, f.k.fy) = (f.k.fx * mal, f.k.fy * mal));
+        let a = Ajustes { ajusta_poses: false, ajusta_focal: true, menor: W, ..ajustes() };
+        let (m, vec) = profundidades(&gpu, &mut fotos, None, &[], &[], &a, &|_| true).unwrap();
+        let inf = corrige_poses(&mut fotos, &m, &vec, &a).expect("bastantes coincidencias");
+        let e = fotos[0].k.fx / buena - 1.0;
+        assert!(e.abs() < tope, "partiendo de {mal}: error de focal {e}, {inf:?}");
+    }
+}

@@ -14,6 +14,8 @@ use rayon::prelude::*;
 const SIGMA_T: f64 = 0.002;
 const SIGMA_R: f64 = 0.0015;
 const SIGMA_P: f64 = 0.3;
+/// Lo que se fía de la focal que dan los datos (relativo).
+const SIGMA_F: f64 = 0.02;
 const R: i32 = 6;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -25,6 +27,8 @@ pub struct Informe {
     pub despues: f32,
     /// Lo que se han movido las cámaras, de media (m).
     pub movido: f32,
+    /// Factor por el que se ha multiplicado la focal de todas las fotos (1 = la de los datos).
+    pub focal: f32,
 }
 
 struct Obs {
@@ -125,16 +129,16 @@ pub(super) fn corrige(fotos: &mut [Vista], mapas: &[Mapa], vec: &[Vec<usize>], e
         }).collect()
     }).collect();
     let mut puntos: Vec<DVec3> = vec![];
-    let mut inf = Informe::default();
+    let mut inf = Informe { focal: 1.0, ..Default::default() };
     // Primero a poca resolución, que perdona más; luego, dos veces a más.
     let fina = 1.min(es.len() - 1);
     for (vuelta, ne) in [0, fina, fina].into_iter().enumerate() {
         let e = &es[ne];
         let tam = Vec2::new(e.w as f32, e.h as f32);
         let hallado: Vec<(DVec3, Vec<(u32, Vec2)>)> = (0..n).into_par_iter().flat_map_iter(|i| {
-            let (fotos, elegidos) = (&*fotos, &elegidos);
+            let (fotos, elegidos, foc) = (&*fotos, &elegidos, inf.focal);
             elegidos[i].iter().filter_map(move |(q, z, nor)| {
-                let (q, k) = (*q * tam, &e.k[i]);
+                let (q, k) = (*q * tam, &con_focal(&e.k[i], foc));
                 let x = rayo(k, q) * *z;
                 let mut o = vec![(i as u32, q)];
                 for j in &vec[i] {
@@ -144,7 +148,7 @@ pub(super) fn corrige(fotos: &mut [Vista], mapas: &[Mapa], vec: &[Vec<usize>], e
                         let c = nor.dot(u);
                         if c > -0.05 { return None }
                         let y = r.transform_point3(u * (nor.dot(x) / c));
-                        (y.z > 0.05).then(|| pon(&e.k[*j], y))
+                        (y.z > 0.05).then(|| pon(&con_focal(&e.k[*j], foc), y))
                     };
                     if let Some(p) = sigue(e, i, *j, q, &v) { o.push((*j as u32, p)) }
                 }
@@ -156,38 +160,45 @@ pub(super) fn corrige(fotos: &mut [Vista], mapas: &[Mapa], vec: &[Vec<usize>], e
         }
         puntos = hallado.iter().map(|h| h.0).collect();
         let obs: Vec<Obs> = hallado.iter().enumerate().flat_map(|(p, h)| h.1.iter().map(move |(j, q)| Obs { punto: p as u32, foto: *j, q: *q })).collect();
-        let (x, y) = resuelve(fotos, &ini, &mut puntos, &obs, &e.k, 2.0f64.powi(ne as i32) * 0.5)?;
+        let (x, y) = resuelve(fotos, &ini, &mut puntos, &obs, &e.k, 2.0f64.powi(ne as i32) * 0.5, a.ajusta_focal.then_some(&mut inf.focal))?;
         if vuelta == 0 { inf.antes = x * (es[fina].w as f32 / e.w as f32) }
         (inf.despues, inf.vistas) = (y, obs.len());
     }
+    fotos.iter_mut().for_each(|f| f.k = con_focal(&f.k, inf.focal));
     inf.puntos = puntos.len();
     inf.movido = fotos.iter().zip(&ini).map(|(f, i)| f.cam_a_mundo.w_axis.distance(i.w_axis)).sum::<f32>() / n as f32;
     Some(inf)
 }
 
-/// Ajuste de haces. Devuelve la mediana del error (píxeles) antes y después. `escala` agranda la confianza a poca resolución.
-fn resuelve(fotos: &mut [Vista], ini: &[Mat4], puntos: &mut [DVec3], obs: &[Obs], ks: &[Intrinsics], escala: f64) -> Option<(f32, f32)> {
+fn con_focal(k: &Intrinsics, f: f32) -> Intrinsics {
+    Intrinsics { fx: k.fx * f, fy: k.fy * f, ..*k }
+}
+
+/// Ajuste de haces; con `focal`, también un factor común a la de todas las fotos. Devuelve la mediana del error (píxeles) antes y después. `escala` agranda la confianza a poca resolución.
+fn resuelve(fotos: &mut [Vista], ini: &[Mat4], puntos: &mut [DVec3], obs: &[Obs], ks: &[Intrinsics], escala: f64, focal: Option<&mut f32>) -> Option<(f32, f32)> {
     let n = fotos.len();
     let descompone = |m: &Mat4| { let i = m.inverse(); (Mat3::from_mat4(i).as_dmat3(), i.w_axis.truncate().as_dvec3()) };
     let base: Vec<(DMat3, DVec3)> = ini.iter().map(descompone).collect();
     let mut cam: Vec<(DMat3, DVec3)> = fotos.iter().map(|f| descompone(&f.cam_a_mundo)).collect();
-    let error = |c: &(DMat3, DVec3), x: DVec3, o: &Obs| {
+    let ajusta = focal.is_some();
+    let mut foc = focal.as_ref().map_or(1.0, |f| **f as f64);
+    let error = |foc: f64, c: &(DMat3, DVec3), x: DVec3, o: &Obs| {
         let y = c.0 * x + c.1;
         let k = &ks[o.foto as usize];
-        (y, [k.fx as f64 * y.x / y.z + k.cx as f64 - o.q.x as f64, k.fy as f64 * y.y / y.z + k.cy as f64 - o.q.y as f64])
+        (y, [foc * k.fx as f64 * y.x / y.z + k.cx as f64 - o.q.x as f64, foc * k.fy as f64 * y.y / y.z + k.cy as f64 - o.q.y as f64])
     };
     let sp = SIGMA_P * escala.max(0.5);
-    let coste = |cam: &[(DMat3, DVec3)], pts: &[DVec3]| -> f64 {
-        let f: f64 = obs.par_iter().map(|o| { let (_, r) = error(&cam[o.foto as usize], pts[o.punto as usize], o); let e = (r[0] * r[0] + r[1] * r[1]) / (sp * sp); 4.0 * (1.0 + e / 4.0).ln() }).sum();
-        f + cam.iter().zip(&base).map(|(c, b)| { let (w, t) = resta(c, b); w.length_squared() / SIGMA_R.powi(2) + t.length_squared() / SIGMA_T.powi(2) }).sum::<f64>()
+    let coste = |foc: f64, cam: &[(DMat3, DVec3)], pts: &[DVec3]| -> f64 {
+        let f: f64 = obs.par_iter().map(|o| { let (_, r) = error(foc, &cam[o.foto as usize], pts[o.punto as usize], o); let e = (r[0] * r[0] + r[1] * r[1]) / (sp * sp); 4.0 * (1.0 + e / 4.0).ln() }).sum();
+        f + ((foc - 1.0) / SIGMA_F).powi(2) + cam.iter().zip(&base).map(|(c, b)| { let (w, t) = resta(c, b); w.length_squared() / SIGMA_R.powi(2) + t.length_squared() / SIGMA_T.powi(2) }).sum::<f64>()
     };
-    let mediana = |cam: &[(DMat3, DVec3)], pts: &[DVec3]| {
-        let mut e: Vec<f32> = obs.iter().map(|o| { let r = error(&cam[o.foto as usize], pts[o.punto as usize], o).1; (r[0] * r[0] + r[1] * r[1]).sqrt() as f32 }).collect();
+    let mediana = |foc: f64, cam: &[(DMat3, DVec3)], pts: &[DVec3]| {
+        let mut e: Vec<f32> = obs.iter().map(|o| { let r = error(foc, &cam[o.foto as usize], pts[o.punto as usize], o).1; (r[0] * r[0] + r[1] * r[1]).sqrt() as f32 }).collect();
         let m = e.len() / 2;
         *e.select_nth_unstable_by(m, f32::total_cmp).1
     };
-    let antes = mediana(&cam, puntos);
-    let (mut lambda, mut ahora) = (1e-3f64, coste(&cam, puntos));
+    let antes = mediana(foc, &cam, puntos);
+    let (mut lambda, mut ahora) = (1e-3f64, coste(foc, &cam, puntos));
     // Las observaciones van seguidas por punto.
     let mut trozos = vec![];
     let mut a = 0;
@@ -197,20 +208,23 @@ fn resuelve(fotos: &mut [Vista], ini: &[Mat4], puntos: &mut [DVec3], obs: &[Obs]
         a = b;
     }
     for _ in 0..25 {
-        let d = 6 * n;
+        // Seis por cámara y, al final, la focal.
+        let d = 6 * n + 1;
         // Por punto: su bloque, el de cada cámara y el cruzado.
-        type Bloque = (DMat3, DVec3, Vec<(usize, [[f64; 6]; 6], [f64; 6], [[f64; 3]; 6])>);
+        type Bloque = (DMat3, DVec3, Vec<(usize, [[f64; 6]; 6], [f64; 6], [[f64; 3]; 6], [f64; 6])>, (f64, f64, DVec3));
         let bloques: Vec<Bloque> = trozos.par_iter().map(|(a, b)| {
-            let (mut hp, mut gp, mut cs) = (DMat3::ZERO, DVec3::ZERO, vec![]);
+            let (mut hp, mut gp, mut cs, mut fo) = (DMat3::ZERO, DVec3::ZERO, vec![], (0.0, 0.0, DVec3::ZERO));
             for o in &obs[*a..*b] {
                 let c = &cam[o.foto as usize];
-                let (y, r) = error(c, puntos[o.punto as usize], o);
+                let (y, r) = error(foc, c, puntos[o.punto as usize], o);
                 let k = &ks[o.foto as usize];
                 let w = 1.0 / (sp * sp) / (1.0 + (r[0] * r[0] + r[1] * r[1]) / (4.0 * sp * sp));
-                let (iz, fx, fy) = (1.0 / y.z, k.fx as f64, k.fy as f64);
+                let (iz, fx, fy) = (1.0 / y.z, foc * k.fx as f64, foc * k.fy as f64);
                 let ju = [DVec3::new(fx * iz, 0.0, -fx * y.x * iz * iz), DVec3::new(0.0, fy * iz, -fy * y.y * iz * iz)];
-                let (mut hc, mut gc, mut hx) = ([[0.0; 6]; 6], [0.0; 6], [[0.0; 3]; 6]);
-                for (j, r) in ju.iter().zip(r) {
+                // Lo que se mueve la proyección con la focal.
+                let jf = if ajusta { [k.fx as f64 * y.x * iz, k.fy as f64 * y.y * iz] } else { [0.0; 2] };
+                let (mut hc, mut gc, mut hx, mut hf) = ([[0.0; 6]; 6], [0.0; 6], [[0.0; 3]; 6], [0.0; 6]);
+                for ((j, r), jf) in ju.iter().zip(r).zip(jf) {
                     // y' = y + ω×y + t
                     let jw = y.cross(*j);
                     let jc = [jw.x, jw.y, jw.z, j.x, j.y, j.z];
@@ -218,14 +232,18 @@ fn resuelve(fotos: &mut [Vista], ini: &[Mat4], puntos: &mut [DVec3], obs: &[Obs]
                     for u in 0..6 {
                         for v in 0..6 { hc[u][v] += w * jc[u] * jc[v] }
                         gc[u] += w * jc[u] * r;
+                        hf[u] += w * jc[u] * jf;
                         for v in 0..3 { hx[u][v] += w * jc[u] * jp[v] }
                     }
                     hp += DMat3::from_cols(jp * jp.x, jp * jp.y, jp * jp.z) * w;
                     gp += jp * (w * r);
+                    fo.0 += w * jf * jf;
+                    fo.1 += w * jf * r;
+                    fo.2 += jp * (w * jf);
                 }
-                cs.push((o.foto as usize, hc, gc, hx));
+                cs.push((o.foto as usize, hc, gc, hx, hf));
             }
-            (hp, gp, cs)
+            (hp, gp, cs, fo)
         }).collect();
         let mut avance = false;
         for _ in 0..6 {
@@ -237,18 +255,25 @@ fn resuelve(fotos: &mut [Vista], ini: &[Mat4], puntos: &mut [DVec3], obs: &[Obs]
                     g[6 * i + k] += v / (sg * sg);
                 }
             }
+            s[d * d - 1] += 1.0 / SIGMA_F.powi(2);
+            g[d - 1] += (foc - 1.0) / SIGMA_F.powi(2);
             let inv: Vec<DMat3> = bloques.iter().map(|b| {
                 let mut h = b.0;
                 for k in 0..3 { h.col_mut(k)[k] *= 1.0 + lambda; h.col_mut(k)[k] += 1e-6 }
                 h.inverse()
             }).collect();
-            for ((_, gp, cs), inv) in bloques.iter().zip(&inv) {
-                for (i, hc, gc, hx) in cs {
+            for ((_, gp, cs, fo), inv) in bloques.iter().zip(&inv) {
+                let ef = *inv * fo.2;
+                s[d * d - 1] += fo.0 * (1.0 + lambda) - ef.dot(fo.2);
+                g[d - 1] += fo.1 - ef.dot(*gp);
+                for (i, hc, gc, hx, hf) in cs {
                     for u in 0..6 {
                         for v in 0..6 { s[(6 * i + u) * d + 6 * i + v] += hc[u][v] * if u == v { 1.0 + lambda } else { 1.0 } }
                         let e = *inv * DVec3::from_array(hx[u]);
                         g[6 * i + u] += gc[u] - e.dot(*gp);
-                        for (j, _, _, hy) in cs {
+                        // Cholesky solo mira la mitad de abajo: la focal va en la última fila.
+                        s[(d - 1) * d + 6 * i + u] += hf[u] - e.dot(fo.2);
+                        for (j, _, _, hy, _) in cs {
                             for v in 0..6 { s[(6 * i + u) * d + 6 * j + v] -= e.dot(DVec3::from_array(hy[v])) }
                         }
                     }
@@ -260,16 +285,17 @@ fn resuelve(fotos: &mut [Vista], ini: &[Mat4], puntos: &mut [DVec3], obs: &[Obs]
                 let r = DMat3::from_quat(glam::DQuat::from_scaled_axis(w));
                 (r * c.0, r * c.1 + t)
             }).collect();
+            let nf = foc - x[d - 1];
             let mut np = puntos.to_vec();
-            for (((a, _), (_, gp, cs)), inv) in trozos.iter().zip(&bloques).zip(&inv) {
-                let mut v = *gp;
-                for (i, _, _, hx) in cs { for u in 0..6 { v -= DVec3::from_array(hx[u]) * x[6 * i + u] } }
+            for (((a, _), (_, gp, cs, fo)), inv) in trozos.iter().zip(&bloques).zip(&inv) {
+                let mut v = *gp - fo.2 * x[d - 1];
+                for (i, _, _, hx, _) in cs { for u in 0..6 { v -= DVec3::from_array(hx[u]) * x[6 * i + u] } }
                 np[obs[*a].punto as usize] -= *inv * v;
             }
-            let c = coste(&nc, &np);
+            let c = coste(nf, &nc, &np);
             if c < ahora {
                 avance = ahora - c > 1e-5 * ahora;
-                (cam, ahora, lambda) = (nc, c, (lambda * 0.2).max(1e-9));
+                (cam, foc, ahora, lambda) = (nc, nf, c, (lambda * 0.2).max(1e-9));
                 puntos.copy_from_slice(&np);
                 break;
             }
@@ -277,7 +303,8 @@ fn resuelve(fotos: &mut [Vista], ini: &[Mat4], puntos: &mut [DVec3], obs: &[Obs]
         }
         if !avance { break }
     }
-    let despues = mediana(&cam, puntos);
+    let despues = mediana(foc, &cam, puntos);
+    if let Some(f) = focal { *f = foc as f32 }
     for (f, (r, t)) in fotos.iter_mut().zip(&cam) {
         f.cam_a_mundo = Mat4::from_rotation_translation(Quat::from_mat3(&r.as_mat3()).normalize(), t.as_vec3()).inverse();
     }

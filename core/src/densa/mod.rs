@@ -33,6 +33,8 @@ pub struct Ajustes {
     pub peso_geo: f32,
     /// Corregir las poses con las propias fotos después de cada escala, menos la última.
     pub ajusta_poses: bool,
+    /// Y con ellas la focal, un solo factor para todas. En objetos reales la de los datos fallaba más de un 1 %, y el tamaño de la malla con ella.
+    pub ajusta_focal: bool,
     pub peso_previo: f32,
     /// Cuánto atan los planos propuestos para lo liso (0 = no se proponen).
     pub peso_liso: f32,
@@ -60,7 +62,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, banda: 0.006, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, banda: 0.006, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0, huecos: 0.0 }
     }
 }
 
@@ -332,15 +334,16 @@ fn a16(z: f32, (cerca, lejos): (f32, f32)) -> u16 {
 /// `guia`: una malla (la del LiDAR) por donde empezar; ata poco. `por_foto`: una guía para cada foto, o vacío. `sigue(avance)` puede cancelar.
 pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_foto: &[Guia], cuales: &[usize], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Vec<Mapa>, Vec<Vec<usize>>)> {
     let mut cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
-    let es = escalas(fotos, a.menor);
+    let mut es = escalas(fotos, a.menor);
     let mut mapas: Vec<Mapa> = vec![];
     let mut vec = vecinas(&cams, &es[0], None, a);
     let coste = |e: &Escala| (e.w * e.h) as f32;
     let total: f32 = es.iter().enumerate().map(|(i, e)| coste(e) * if i == 0 { 1.0 + a.geometricas as f32 } else { 1.0 }).sum::<f32>() * fotos.len() as f32;
     let mut hecho = 0.0;
     // Fotos (en gris) y ruido de la escala de `mapas`.
-    let mut antes = (&es[0].gris, &es[0].ruido);
-    for (ne, e) in es.iter().enumerate() {
+    let mut antes = 0;
+    for ne in 0..es.len() {
+        let e = &es[ne];
         for ronda in 0..if ne == 0 { 1 + a.geometricas } else { 1 } {
             let vec_antes = vec.clone();
             if !mapas.is_empty() {
@@ -363,7 +366,7 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                 let previo: Option<Vec<[f32; 4]>> = match mapas.get(i) {
                     Some(m) => {
                         let si = a.caja.map(|c| if ne > 0 { dentro(m, &fotos[i], c) } else { cruza(m.w, m.h, &fotos[i].k.scaled(m.w as f32 / fotos[i].w as f32, m.h as f32 / fotos[i].h as f32), &fotos[i], c) });
-                        let pr = propone(fotos, &mapas, &vec_antes, i, &antes.0[i], antes.1[i], por_foto.get(i), a);
+                        let pr = propone(fotos, &mapas, &vec_antes, i, &es[antes].gris[i], es[antes].ruido[i], por_foto.get(i), a);
                         Some((0..m.w * m.h).into_par_iter().map(|p| {
                             let (z, n, _) = pr.get(p).copied().unwrap_or((0.0, Vec3::NEG_Z, NADA));
                             if si.as_ref().is_some_and(|s| !s[p]) { return [0.0, 0.0, -1.0, -1.0] }
@@ -399,17 +402,18 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                 }
             }
             mapas = nuevos;
-            antes = (&e.gris, &e.ruido);
+            antes = ne;
         }
         // Después de cada escala menos la última: con más resolución, más precisas.
-        if (ne == 0 || ne + 1 < es.len()) && a.ajusta_poses && poses::corrige(fotos, &mapas, &vec, &es[ne..], a).is_some() {
+        if (ne == 0 || ne + 1 < es.len()) && a.ajusta_poses && let Some(inf) = poses::corrige(fotos, &mapas, &vec, &es[ne..], a) {
+            es.iter_mut().flat_map(|e| &mut e.k).for_each(|k| (k.fx, k.fy) = (k.fx * inf.focal, k.fy * inf.focal));
             cams = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
         }
     }
     // Lo liso que sigue en su plano se da por medido, a falta de que otras fotos digan lo mismo.
     let puesto: Vec<Vec<(u32, u16, [i8; 2], u8)>> = (0..fotos.len()).map(|i| {
         let m = &mapas[i];
-        propone(fotos, &mapas, &vec, i, &antes.0[i], antes.1[i], por_foto.get(i), a).par_iter().enumerate()
+        propone(fotos, &mapas, &vec, i, &es[antes].gris[i], es[antes].ruido[i], por_foto.get(i), a).par_iter().enumerate()
             .filter(|(p, l)| l.0 > 0.0 && m.c[*p] != NADA && (m.z(*p) - l.0).abs() < 0.01 * l.0).map(|(p, l)| (p as u32, a16(l.0, m.rango), a_octaedro(l.1), l.2)).collect()
     }).collect();
     for (m, l) in mapas.iter_mut().zip(puesto) {
