@@ -614,7 +614,11 @@ fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>, on
 /// Separación máxima al plano en las zonas grandes. En un cristal con brillo el LiDAR falla de 5 a 10 mm.
 const TOL_ONDAS: f32 = 0.014;
 /// Lado menor de una zona con ondas, en metros. Más pequeña, no se distingue de una forma de verdad.
-const LADO_ONDAS: f32 = 0.10;
+const LADO_ONDAS: f32 = 0.13;
+/// Lo que puede explicar de las ondas una forma suave. Medido: 0,83 en el lomo de un pato, 0,69 en una tableta con su faldón.
+const MAX_SUAVE: f32 = 0.76;
+/// Un plano sin ondas más estrecho que esto tiene que ser rectangular: en la pared de un balde salían planitos de 7 cm sin forma.
+const LADO_LIBRE: f32 = 0.15;
 /// Celdas con las que se promedian las ondas (m).
 const CELDA: f32 = 0.025;
 
@@ -788,7 +792,7 @@ fn detectar_ondas(c: &Contexto, mesh: &Mesh, planos: &mut Vec<Plano>, zona: &mut
         let hoja = Hoja::new(c, &vert, &pl);
         let (lado, lleno) = hoja.rectangulo();
         let (r2, perfil) = (curvatura(c, &vert, &pl), hoja.perfil(c, &vert, &pl));
-        if lado < LADO_ONDAS || lleno < 0.8 || hoja.macizo() < 0.45 || r2 > 0.5 || perfil > 0.5 {
+        if lado < LADO_ONDAS || lleno < 0.8 || hoja.macizo() < 0.45 || r2 > 0.5 || perfil > 0.5 || hoja.suave(c, &vert, &pl) > MAX_SUAVE {
             continue;
         }
         let mut cuenta: rustc_hash::FxHashMap<u32, usize> = rustc_hash::FxHashMap::default();
@@ -967,6 +971,53 @@ impl Hoja {
         }).fold(0.0, f32::max)
     }
 
+    /// Qué parte de la separación al plano explica una forma suave (polinomio de grado 4, menos lo que explicaría en puro ruido).
+    /// Casi toda en el lomo de una figura; poca en unas ondas de menos de medio lado.
+    fn suave(&self, c: &Contexto, vert: &[u32], pl: &Plano) -> f32 {
+        const T: usize = 15;
+        let centro = Vec2::new(self.ancho as f32, self.alto as f32) * 0.5;
+        let escala = 2.0 / self.ancho.max(self.alto) as f32;
+        let (mut a, mut b, mut total) = ([[0f64; T]; T], [0f64; T], 0f64);
+        for &i in vert {
+            let p = c.pos[i as usize];
+            let q = ((Vec2::new(p.dot(self.u), p.dot(self.v)) / self.paso - self.esquina.as_vec2()) - centro) * escala;
+            let (x, y, z, w) = (q.x as f64, q.y as f64, pl.dist(p) as f64, c.area[i as usize] as f64);
+            let mut f = [0f64; T];
+            let mut n = 0;
+            for g in 0..5 {
+                for k in 0..=g {
+                    f[n] = x.powi(g - k) * y.powi(k);
+                    n += 1;
+                }
+            }
+            for r in 0..T {
+                for k in 0..T {
+                    a[r][k] += w * f[r] * f[k];
+                }
+                b[r] += w * f[r] * z;
+            }
+            total += w * z * z;
+        }
+        // Gauss con un poco de amortiguación: en una hoja alargada los términos se parecen entre sí.
+        let rhs = b;
+        for i in 0..T {
+            a[i][i] *= 1.0 + 1e-6;
+        }
+        for i in 0..T {
+            if a[i][i].abs() < 1e-18 {
+                return 1.0;
+            }
+            for r in (0..T).filter(|r| *r != i) {
+                let k = a[r][i] / a[i][i];
+                for j in i..T {
+                    a[r][j] -= k * a[i][j];
+                }
+                b[r] -= k * b[i];
+            }
+        }
+        ((0..T).map(|i| b[i] / a[i][i] * rhs[i]).sum::<f64>() / total.max(1e-30)).clamp(0.0, 1.0) as f32
+    }
+
     /// Qué parte de la hoja cerrada tenía superficie.
     fn macizo(&self) -> f32 {
         self.llena.iter().filter(|x| **x).count() as f32 / self.cerrada.iter().filter(|x| **x).count().max(1) as f32
@@ -1057,6 +1108,16 @@ pub fn aplanar_objeto(mesh: &mut Mesh, params: ParamsPlanos) -> Vec<Plano> {
             *z = NADA;
         }
     }
+    let mut suyos: Vec<Vec<u32>> = vec![Vec::new(); planos.len()];
+    zona.iter().enumerate().filter(|x| *x.1 != NADA).for_each(|(i, z)| suyos[*z as usize].push(i as u32));
+    let vale: Vec<bool> = suyos.par_iter().zip(&planos).map(|(v, p)| {
+        if v.len() < 12 {
+            return false;
+        }
+        let (lado, lleno) = Hoja::new(&c, v, p).rectangulo();
+        lado > LADO_LIBRE || lleno > 0.85
+    }).collect();
+    zona.iter_mut().filter(|z| **z != NADA && !vale[**z as usize]).for_each(|z| *z = NADA);
     let ondas = planos.len();
     let (parches, sobra) = detectar_ondas(&c, mesh, &mut planos, &mut zona);
     if sobra.contains(&true) {
