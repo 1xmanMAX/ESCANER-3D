@@ -21,6 +21,8 @@ if ! xcrun simctl launch "$DEV" "$ID" -demo inicio; then
   exit 1
 fi
 for s in inicio metodos ajustes informe experimento resultado distancia area volumen recortar georef proyectos proyecto conjunto splat entrenar escaneos ajustes_ia comprobar foto ia lidar hibrido velocidad rapido textura miniatura objeto; do
+  # Cerrar antes y esperar: relanzarla al instante hizo fallar una vez el arranque sin que la app tuviera la culpa.
+  xcrun simctl terminate "$DEV" "$ID" >/dev/null 2>&1; sleep 2
   xcrun simctl launch --terminate-running-process --stdout="$OUT/$s.log" --stderr="$OUT/$s.err" "$DEV" "$ID" -demo "$s" >/dev/null || echo "no arranca: $s"
   # Los proyectos escanean tres veces la escena sintética.
   case $s in proyecto*|conjunto|textura) sleep 45 ;; *) sleep "${ESPERA:-12}" ;; esac
