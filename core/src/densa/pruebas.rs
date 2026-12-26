@@ -25,20 +25,26 @@ fn gris(p: Vec3) -> f32 {
 }
 
 fn escena() -> (Vec<Vista>, Vec<Vec<f32>>) {
-    let k = Intrinsics { fx: 260.0, fy: 260.0, cx: 160.0, cy: 120.0 };
-    (0..8).map(|i| {
-        let a = i as f32 * 0.22 - 0.77;
+    escena_de(8, 1)
+}
+
+/// `n` fotos repartidas por el mismo arco, `e` veces más grandes.
+fn escena_de(n: usize, e: usize) -> (Vec<Vista>, Vec<Vec<f32>>) {
+    let (w, h) = (W * e, H * e);
+    let k = Intrinsics { fx: 260.0, fy: 260.0, cx: 160.0, cy: 120.0 }.scaled(e as f32, e as f32);
+    (0..n).into_par_iter().map(|i| {
+        let a = i as f32 * 1.54 / (n - 1) as f32 - 0.77;
         let ojo = Vec3::new(0.55 * a.sin(), 0.5 + 0.04 * (i % 2) as f32, 0.55 * a.cos());
         let z = (Vec3::new(0.02, 0.0, 0.0) - ojo).normalize();
         let x = z.cross(Vec3::Y).normalize();
         let m = Mat3::from_cols(x, z.cross(x), z);
-        let (mut g, mut d) = (vec![0u8; W * H], vec![0f32; W * H]);
-        for p in 0..W * H {
-            let q = |dx: f32, dy: f32| m * rayo(&k, Vec2::new((p % W) as f32 + dx, (p / W) as f32 + dy));
+        let (mut g, mut d) = (vec![0u8; w * h], vec![0f32; w * h]);
+        for p in 0..w * h {
+            let q = |dx: f32, dy: f32| m * rayo(&k, Vec2::new((p % w) as f32 + dx, (p / w) as f32 + dy));
             d[p] = toca(ojo, q(0.5, 0.5)).0;
             g[p] = ((0..4).map(|s| gris(toca(ojo, q(0.25 + 0.5 * (s % 2) as f32, 0.25 + 0.5 * (s / 2) as f32)).1)).sum::<f32>() / 4.0) as u8;
         }
-        (Vista { w: W, h: H, gris: g, k, cam_a_mundo: Mat4::from_translation(ojo) * Mat4::from_mat3(m) }, d)
+        (Vista { w, h, gris: g, k, cam_a_mundo: Mat4::from_translation(ojo) * Mat4::from_mat3(m) }, d)
     }).unzip()
 }
 
@@ -193,4 +199,40 @@ fn las_fotos_corrigen_las_poses() {
     let inf = corrige_poses(&mut fotos, &m, &vec, &a).expect("bastantes coincidencias");
     let despues = desvio(&fotos);
     assert!(antes > 0.8 && despues < 0.3 * antes, "{antes} → {despues} píxeles, {inf:?}");
+}
+
+/// Memoria máxima del proceso hasta ahora (MB). En Apple incluye lo que la GPU comparte solo en parte.
+#[cfg(unix)]
+fn pico() -> f64 {
+    unsafe extern "C" { fn getrusage(quien: i32, r: *mut i64) -> i32; }
+    let mut r = [0i64; 32];
+    unsafe { getrusage(0, r.as_mut_ptr()) };
+    // Tras dos tiempos de 16 bytes: bytes en Apple, KB en Linux.
+    r[4] as f64 / if cfg!(target_vendor = "apple") { 1e6 } else { 1e3 }
+}
+
+/// No comprueba nada: mide. 20 fotos de 1920×1440 (2,8 MP) por defecto; DENSA_FOTOS y DENSA_ESCALA (6 = 1920) lo cambian.
+///   cargo test --release --features densa --lib cuanto_tarda -- --ignored --nocapture
+#[cfg(unix)]
+#[test]
+#[ignore = "tarda; solo mide"]
+fn cuanto_tarda() {
+    let gpu = Gpu::nueva().expect("hace falta GPU");
+    let v = |n: &str, d: usize| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (n, e) = (v("DENSA_FOTOS", 20), v("DENSA_ESCALA", 6));
+    let (mut fotos, _) = escena_de(n, e);
+    let a = Ajustes { lado: W * e, caja: Some((Vec3::new(-0.15, -0.1, -0.12), Vec3::new(0.25, 0.1, 0.12))), ..Default::default() };
+    let dentro: usize = fotos.iter().map(|f| cruza(f.w, f.h, &f.k, f, a.caja.unwrap()).iter().filter(|s| **s).count()).sum();
+    println!("{}: {n} fotos de {}×{}, la caja ocupa el {:.0} %; {:.0} MB antes de empezar", gpu.nombre, W * e, H * e, 100.0 * dentro as f64 / (n * W * H * e * e) as f64, pico());
+    let t = std::time::Instant::now();
+    let marcas = std::cell::RefCell::new(vec![]);
+    let (m, vec) = profundidades(&gpu, &mut fotos, None, &[], &[], &a, &|x| { marcas.borrow_mut().push((x, t.elapsed().as_secs_f64())); true }).unwrap();
+    let marcas = marcas.into_inner();
+    let total = marcas.last().unwrap().1;
+    // Las últimas `n` marcas son la escala final.
+    let fina = total - marcas[marcas.len() - n - 1].1;
+    println!("profundidad: {total:.1} s, {:.2} s por foto ({:.2} en la escala final); {:.0} MB", total / n as f64, fina / n as f64, pico());
+    let t = std::time::Instant::now();
+    let malla = funde(&fotos, &m, &vec, None, &a, &|_| true).unwrap();
+    println!("malla: {:.1} s, {} triángulos; {:.0} MB de pico", t.elapsed().as_secs_f64(), malla.indices.len() / 3, pico());
 }

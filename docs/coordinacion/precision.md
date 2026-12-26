@@ -20,7 +20,7 @@ Simulado, 48 fotos, una ejecución por caso, `comun.py`. Commits hasta 9fbe1c2. 
 El casco es `FlightHelmet --distancia 0.8 --alto 0.35`, no el de la tabla de la sesión principal.
 
 - **La resolución cuenta:** de 1 a 3 MP el error del casco baja un tercio. Lo que se cubre apenas cambia.
-- Más peso para el relleno del LiDAR no ayuda ni estorba: 1,75 mm sin él y 1,79 con él en el escritorio.
+- El relleno con la malla del LiDAR apenas cambia nada: 1,75 mm sin él y 1,79 con él en el escritorio.
 - **Zonas lisas:** manchas de color uniforme con planos ajustados a lo que sí se mide en ellas y en su borde (`densa/lisas.rs`), aceptados solo si las vecinas llegan al mismo sitio.
 
 **Poses, sin COLMAP** (`densa/poses.rs`, activado): tras la primera escala, puntos con dibujo seguidos con precisión subpíxel en las vecinas y ajuste de haces con ARKit de ancla. Error sobre el
