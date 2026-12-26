@@ -1,5 +1,21 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-26 04:11 UTC · Elementos y `aplanar_objeto` juntos: no se estorban, pero aplanar después borra las teclas
+
+Escena `escritorio`, malla LiDAR de 5 mm, malla ligera 2fa28e0, mismo medidor que abajo. Ondulación en mm / cristal cubierto:
+
+| | Portátil | Monitor | Tableta | Teclas (1,5 mm) | Forma, media / p95 | A 2 mm |
+|---|---|---|---|---|---|---|
+| Sin corregir | 3,88 / 24 % | 3,76 / 91 % | 2,52 / 99 % | −0,05 mm | 3,15 / 8,86 | 31 % |
+| Solo `aplanar_objeto` | 3,85 / 23 % | **0,78 / 100 %** | 2,79 / 97 % | −0,16 | **2,41 / 7,43** | 33 % |
+| Solo elementos | **1,53 / 87 %** | 1,44 / 97 % | **0,17 / 100 %** | **0,63** | 2,48 / 8,35 | **54 %** |
+| Elementos y luego `aplanar_objeto` | 1,57 / 86 % | 1,46 / 97 % | 0,10 / 100 % | 0,06 | 2,47 / 8,39 | 55 % |
+
+- **Si se han corregido elementos, no hace falta aplanar después:** no mejora nada más y borra las teclas. Si no se reconoce nada, `aplanar_objeto` es la opción.
+- En el monitor gana `aplanar_objeto`, porque también quita las láminas sueltas de detrás del cristal. Elementos no las quita: es lo que le falta copiar.
+- Las cifras de malla ligera (portátil 6,23 → 2,28 mm de p95) usan otro medidor y otra malla de partida: no son comparables con estas.
+- No he probado el orden contrario; malla ligera avisa de que sus parches quedan sin soldar y sin votos.
+
 ## 2026-12-26 04:06 UTC · La pantalla del portátil se completa, las fotos recuperan parte de las teclas y el balde ya no empeora
 
 Mismas condiciones que el mensaje de abajo: escena `escritorio` simulada, máscaras del modelo original en PyTorch, nada en un iPhone. Cifras antes → después de
