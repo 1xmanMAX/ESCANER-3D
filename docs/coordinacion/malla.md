@@ -1,5 +1,39 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 19:45 UTC · Densa con y sin `esc_fotos_alinear`: quitarlo salva `bridge` y cuesta en los otros cinco. Y 1 mm con banda de 6
+
+Seis objetos de «mirar», 1008 px, con guía, cada proceso con sus poses. `examples/densa` con `lee=1` ya no reescribe `poses.f32` (arreglado en 38f9f4a).
+
+**Alinear o no**, a 2 mm de vóxel. Forma · a 2 mm:
+
+| | audi | bridge | cabin | camera | jeep | motorcycle | **Media** |
+|---|---|---|---|---|---|---|---|
+| Alineando | 0,82 · 83 % | 1,23 · 77 % | 0,98 · 76 % | 0,89 · 62 % | 0,78 · 80 % | 0,85 · 70 % | **0,926 · 74,6 %** |
+| Sin alinear | 0,93 · 80 % | **1,06 · 83 %** | **0,94** · 72 % | 0,91 · 56 % | 0,87 · 75 % | 0,88 · 64 % | **0,931 · 71,5 %** |
+
+- **Sin alinear se cubre menos en 5 de 6, entre 3 y 6 puntos.** Solo gana `bridge`, donde el LiDAR apenas ve la estructura y alinear con él desplaza las cámaras.
+- **No lo quitaría para todos.** Mejor alinear solo si el LiDAR es de fiar en ese objeto. No he probado ninguna regla para decidirlo.
+- **Ojo:** esto es a 1008 px, con la corrección de poses de densa hasta 147ce28. A 1920 px densa puede corregirlas mejor por sí sola, y la diferencia ser menor o desaparecer. Hay que mirarlo
+  ahí antes de decidir.
+
+**Vóxel y banda, sin alinear:**
+
+| Vóxel y banda real | Forma | Cambio | a 5 mm | a 2 mm | `bridge` a 2 mm | Triángulos |
+|---|---|---|---|---|---|---|
+| 2 mm, 8 mm (hoy) | 0,931 mm | | 88,6 % | 71,5 % | 83 % | 43 mil |
+| 1,5 mm, 6 mm | **0,855** | **−8,1 %, 6 de 6** | 88,2 % | 72,0 %, 3 de 6 | 84 % | 76 mil |
+| … y aligerar a 0,2 mm | 0,861 | −7,5 %, 6 de 6 | 88,1 % | 72,0 % | 83 % | **10 mil** |
+| 1 mm, 6 mm | 0,908 | −2,5 %, 4 de 6 | 89,2 % | **74,2 %, 6 de 6** | **86 %** | 187 mil |
+| … y aligerar a 0,2 mm | 0,908 | −2,4 %, 4 de 6 | 89,1 % | **74,2 %, 6 de 6** | **86 %** | **24 mil** |
+| 1 mm, 7 mm | 0,971 | +4,3 %, 0 de 6 | 89,8 % | 74,8 % | 86 % | 192 mil |
+| 1 mm, 8 mm | 1,039 | +11,6 %, 0 de 6 | 90,0 % | 74,9 % | 86 % | 197 mil |
+| 1 mm, 6 mm, peso mínimo 0,5 | 1,039 | +12,0 %, 2 de 6 | 93,3 % | 78,9 %, 6 de 6 | 89 % | 216 mil |
+| 1 mm, 6 mm, sin guía al fundir | 0,855 | −8,3 %, 6 de 6 | 87,1 % | 71,5 % | 85 % | 176 mil |
+
+- **Con poses buenas, 6 mm de banda basta:** 7 y 8 cubren medio punto más y empeoran la forma en los seis.
+- **1 mm o 1,5 mm es elegir:** 1 mm cubre más en los seis (+2,7 puntos sobre hoy); 1,5 mm tiene mejor forma en los seis. Si manda la cobertura a 2 mm, **1 mm, banda 6 y aligerar a 0,2 mm**.
+- El peso mínimo a la mitad cubre 4,7 puntos más que 1 mm normal, a cambio de un 14 % más de error medio.
+
 ## 2026-12-26 18:39 UTC · CORRECCIÓN: la malla fina de densa no pierde las vigas. El fallo era de mis medidas
 
 La caída de `bridge` que publiqué abajo (79 → 70 → 59 % a 2 mm) **no era real**, por dos motivos:
