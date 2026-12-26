@@ -15,9 +15,10 @@ ap.add_argument("--habitacion", action="store_true", help="cuatro paredes a 2 m,
 ap.add_argument("--fotos", type=int, default=48); ap.add_argument("--muestras", type=int, default=12)
 ap.add_argument("--alto", type=float, help="escalar el modelo a esta altura (m)"); ap.add_argument("--solo", help="solo la pieza con este nombre")
 ap.add_argument("--opaco", action="store_true", help="quitar la transparencia")
+ap.add_argument("--escala", type=float, default=1, help="fotos más grandes: 2 = 2016×1512, 4 = 12 MP como el iPhone")
 a = ap.parse_args()
 out = Path(a.salida); out.mkdir(parents=True, exist_ok=True)
-W, H, F = 1008, 756, 761.0  # cámara principal del iPhone, a la resolución que usa la app con PromptDA
+W, H, F = round(1008 * a.escala), round(756 * a.escala), 761.0 * a.escala  # cámara principal del iPhone, a la resolución que usa la app con PromptDA
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
