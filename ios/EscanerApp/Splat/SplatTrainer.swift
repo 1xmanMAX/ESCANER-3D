@@ -33,6 +33,17 @@ final class SplatTrainer {
     /// Malla sacada de los splats.
     private(set) var fineMesh: ScanMesh?
 
+    /// Zonas donde el resultado menos se parece a las fotos, de peor a mejor. Llegan unos segundos después de terminar.
+    private(set) var weakZones: [WeakZone] = []
+    private(set) var checking = false
+
+    struct WeakZone: Identifiable, Sendable {
+        let id: Int
+        let center, eye: SIMD3<Float>
+        /// Diámetro aproximado (m).
+        let size: Float
+    }
+
     /// Una sola cola: dos entrenamientos a la vez agotarían la memoria.
     private nonisolated static let queue = DispatchQueue(label: "escaner.entrenamiento", qos: .userInitiated)
     private var job: Job?
@@ -83,6 +94,8 @@ final class SplatTrainer {
         progress = EscSplatProgress()
         pruneStats = nil
         fineMesh = nil
+        weakZones = []
+        checking = false
         let dataset = scanFolder.appending(path: "dataset")
         let exports = scanFolder.appending(path: "splat_entrenamiento")
         let lidar = scanFolder.appending(path: "puntos.ply")
@@ -141,6 +154,24 @@ final class SplatTrainer {
             default: final = .failed(message)
             }
             Self.deliver(self, job, final, stats, fine)
+            // Antes de devolver las poses de ARKit: hay que comparar con las mismas con las que se entrenó.
+            if case .finished(let url) = final, preset != .quick, !job.cancelled { Self.check(self, job, dataset, url) }
+        }
+    }
+
+    /// Qué partes no se parecen a las fotos. Usa la GPU, así que no se empieza si la app no está delante.
+    private nonisolated static func check(_ trainer: SplatTrainer?, _ job: Job, _ dataset: URL, _ splat: URL) {
+        guard DispatchQueue.main.sync(execute: { UIApplication.shared.applicationState == .active }) else { return }
+        Task { @MainActor in if let trainer, trainer.job === job { trainer.checking = true } }
+        var raw = [EscMissingZone](repeating: EscMissingZone(), count: 5)
+        let n = dataset.path.withCString { d in splat.path.withCString { esc_splat_error_zones(d, $0, &raw, nil) } }
+        let zones = raw.prefix(Int(max(0, n))).enumerated().map { i, z in
+            WeakZone(id: i + 1, center: SIMD3(z.center.0, z.center.1, z.center.2), eye: SIMD3(z.eye.0, z.eye.1, z.eye.2), size: z.size)
+        }
+        Task { @MainActor in
+            guard let trainer, trainer.job === job else { return }
+            trainer.checking = false
+            trainer.weakZones = zones
         }
     }
 

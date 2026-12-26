@@ -100,26 +100,26 @@ fn reduce(g: &[u8], w0: usize, h0: usize, paso: usize) -> (Vec<u8>, usize, usize
 }
 
 /// Una vista a una escala, con su mapa de profundidad de la malla.
-struct Nivel {
-    w: usize,
-    h: usize,
-    gris: Vec<u8>,
+pub struct Nivel {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) gris: Vec<u8>,
     /// σ del ruido, en niveles de gris.
-    ruido: f32,
-    k: Intrinsics,
-    r: glam::Mat3,
-    t: Vec3,
-    ojo: Vec3,
+    pub(crate) ruido: f32,
+    pub(crate) k: Intrinsics,
+    pub(crate) r: glam::Mat3,
+    pub(crate) t: Vec3,
+    pub(crate) ojo: Vec3,
     /// z de la malla a media resolución; infinito = nada.
-    z: Vec<f32>,
-    zw: usize,
-    zh: usize,
+    pub(crate) z: Vec<f32>,
+    pub(crate) zw: usize,
+    pub(crate) zh: usize,
 }
 
-const ZDIV: usize = 2;
+pub(crate) const ZDIV: usize = 2;
 
 impl Nivel {
-    fn nuevo(v: &Vista, malla: &Mesh, lado: usize) -> Nivel {
+    pub(crate) fn nuevo(v: &Vista, malla: &Mesh, lado: usize) -> Nivel {
         let paso = pasos(v.w, v.h, lado);
         let (gris, w, h) = reduce(&v.gris, v.w, v.h, paso);
         let ruido = ruido(&gris, w, h);
@@ -144,7 +144,13 @@ impl Nivel {
         n
     }
 
-    fn proyecta(&self, p: Vec3) -> Option<(Vec2, f32)> {
+    /// Ancho, alto y profundidad de la malla en cada píxel (infinito = nada).
+    pub fn guia(&self) -> (usize, usize, Vec<f32>) {
+        let z = (0..self.w * self.h).map(|i| self.z[(i / self.w / ZDIV).min(self.zh - 1) * self.zw + (i % self.w / ZDIV).min(self.zw - 1)]).collect();
+        (self.w, self.h, z)
+    }
+
+    pub(crate) fn proyecta(&self, p: Vec3) -> Option<(Vec2, f32)> {
         let c = self.r * p + self.t;
         (c.z > 0.05).then(|| (Vec2::new(self.k.fx * c.x / c.z + self.k.cx, self.k.fy * c.y / c.z + self.k.cy), c.z))
     }
@@ -164,7 +170,7 @@ impl Nivel {
     }
 
     #[inline]
-    fn lee(&self, q: Vec2) -> Option<f32> {
+    pub(crate) fn lee(&self, q: Vec2) -> Option<f32> {
         let (x, y) = (q.x - 0.5, q.y - 0.5);
         if !(x >= 0.0 && y >= 0.0 && x < (self.w - 1) as f32 && y < (self.h - 1) as f32) {
             return None;

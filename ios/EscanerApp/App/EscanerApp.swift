@@ -25,24 +25,24 @@ enum ScanMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .quick: "Escaneo rápido"
-        case .lidar: "LiDAR"
-        case .photo: "Fotos / Vídeo"
-        case .hybrid: "LiDAR + Fotos"
-        case .guided: "Captura guiada (Apple)"
-        case .room: "Habitación (RoomPlan)"
-        case .ai: "Generar con IA"
+        case .lidar: "Sencillo"
+        case .photo: "Desde fotos o vídeo"
+        case .hybrid: "Alta calidad"
+        case .guided: "Captura guiada de Apple"
+        case .room: "Plano de una habitación"
+        case .ai: "Crear desde una foto con IA"
         }
     }
 
     var subtitle: String {
         switch self {
         case .quick: "Graba 12 segundos, aunque sea solo de frente, y se genera una escena con calidad de foto."
-        case .lidar: "Fusión TSDF en tiempo real (Rust). Rápido, geometría métrica."
-        case .photo: "Fotogrametría en el dispositivo a partir de fotos o un vídeo."
-        case .hybrid: "Geometría LiDAR + fotos con pose → Gaussian Splatting en el iPhone (Brush)."
-        case .guided: "Object Capture de RealityKit: guía en pantalla, fotos con profundidad, USDZ."
-        case .room: "RoomPlan: paredes, puertas, ventanas y muebles con medidas reales."
-        case .ai: "Una foto → vistas desde varios ángulos con Gemini → reconstrucción."
+        case .lidar: "LiDAR con pocas fotos: ocupa menos y termina antes."
+        case .photo: "Reconstruye en el iPhone a partir de fotos que ya tienes o de un vídeo."
+        case .hybrid: "LiDAR y muchas fotos a máxima resolución. Se puede afinar después y crear una escena con calidad de foto."
+        case .guided: "Object Capture: te guía alrededor de un objeto pequeño."
+        case .room: "RoomPlan: paredes, puertas, ventanas y muebles con medidas."
+        case .ai: "Imagina el objeto desde otros ángulos con Gemini y lo reconstruye. Usa internet y tu clave."
         }
     }
 

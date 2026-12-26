@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.9.7 (sin publicar)
+
+- **«Reconocer objetos y corregirlos» (experimental):** sabe qué es una pantalla, un libro, una tableta o una taza y corrige cada uno según su forma, si las
+  medidas lo apoyan. En un escritorio simulado, las ondas del monitor bajan de 4,0 a 1,3 mm. La pantalla del portátil aún no mejora.
+- **Menos restos de la imagen de una pantalla en sus bordes:** la parte de atrás se pinta con las fotos que la ven. En el escritorio simulado, el color que no
+  toca baja de 1,88 a 1,45 %. Lo que queda viene de agujeros en la tapa.
+- «Volver a medir con IA y fotos» deja menos huecos en piezas finas.
+
+## 0.9.6 (sin publicar)
+
+- **Interfaz nueva** con tres pestañas: Biblioteca (miniaturas, búsqueda, nombres), Escanear (métodos y zona de experimentales) y Ajustes.
+- **Informe automático de cada escaneo**: avisos de movimiento, luz, seguimiento, partes que faltan, memoria… y sitio para decir qué ha fallado. Se
+  envía junto a los datos del escaneo, o todos los informes a la vez desde Ajustes (sin fotos).
+- **«Volver a medir con IA y fotos» (experimental):** al terminar un objeto, la IA mide cada foto y solo se queda lo que coincide desde varios ángulos.
+- Al crear una escena con calidad de foto, se señalan las zonas que no se parecen a las fotos.
+
 ## 0.9.5 (sin publicar)
 
 - **«Afinar la forma con las fotos» ** botón en el resultado, con vuelta atrás. En objetos simulados y fotos nítidas, entre un 6 y un 70 % menos

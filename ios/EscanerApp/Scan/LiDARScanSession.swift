@@ -1,4 +1,5 @@
 import ARKit
+import EscanerCore
 import Foundation
 
 /// Sesión ARKit que alimenta el núcleo Rust con cada frame de profundidad LiDAR.
@@ -67,6 +68,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     @ObservationIgnored private var recording: ScanRecording?
     /// Suma de tiempos (s) y fotogramas, para la grabación. En la cola de fusión.
     @ObservationIgnored private var cost = (ai: 0.0, aiCount: 0, fusion: 0.0, count: 0)
+    @ObservationIgnored private let report = ScanReportBuilder()
     /// Reconstrucción en directo, para la miniatura.
     @ObservationIgnored let live = LiveReconstruction()
 
@@ -210,6 +212,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             if d < 0.25 { text = "Aléjate un poco" } else if d > 3 { text = "Acércate: a más de 3 metros el LiDAR pierde detalle" }
         }
         if text != advice { advice = text }
+        let tracking = if case .normal = frame.camera.trackingState { true } else { false }
+        report.tick(advice: text, tracking: tracking)
     }
 
     /// Mediana de la profundidad en el centro de la imagen, con confianza media o alta.
@@ -286,6 +290,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             }
             self.cost.fusion += CACurrentMediaTime() - t0
             self.cost.count += 1
+            self.report.fused(correction: scanner.correction, camera: frame.camera.transform)
             let found = self.markers.observe(frame, correction: scanner.correction).map { _ in self.markers.solve().count }
             var added = false
             if let rec = self.recorder, !self.highResPending, rec.shouldCapture(frame, speed: turn) {
@@ -439,11 +444,27 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 // Liberar ya el volumen: lo que viene después (fotos, splats) necesita la memoria.
                 recording?.finish(aiMilliseconds: cost.ai / Double(max(cost.aiCount, 1)) * 1000,
                                   fusionMilliseconds: (cost.fusion - cost.ai) / Double(max(cost.count, 1)) * 1000)
+                saveReport(mesh)
                 if !keep { scanner = nil }
                 (enhancer, recording) = (nil, nil)
                 cont.resume(returning: (mesh, folder))
             }
         }
+    }
+
+    /// En la cola de fusión, al terminar.
+    private func saveReport(_ mesh: ScanMesh?) {
+        var r = ScanReport(mode: "\(photos)", object: objectMode, voxelMM: Double(voxelSize) * 1000, aiLive: enhancer != nil,
+                           refinePoses: ScanSettings.shared.refinePoses, frames: framesIntegrated, dropped: framesDropped, photos: keyframeCount,
+                           fusionMS: (cost.fusion - cost.ai) / Double(max(cost.count, 1)) * 1000, aiMS: cost.ai / Double(max(cost.aiCount, 1)) * 1000,
+                           covered: live.hint.covered.map(Double.init), triangles: mesh?.triangleCount ?? 0)
+        report.fill(&r)
+        if let mesh {
+            var n: UInt32 = 0
+            esc_mesh_free(esc_mesh_remove_loose(mesh.handle, 0, 150, &n))
+            r.looseParts = Int(n)
+        }
+        r.save(folder)
     }
 
     /// Tras terminar: seguir sobre el mismo escaneo. ARKit tiene que reconocer antes el sitio; hasta entonces no se funde nada.

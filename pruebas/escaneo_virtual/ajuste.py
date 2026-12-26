@@ -64,7 +64,7 @@ def error_poses(T, G):
 
 
 def medidor(D, depths, poses, k, voxel):
-    gt = np.load(D / "verdad.npz")["triangulos"].astype(np.float64); lo, hi = gt.reshape(-1, 3).min(0), gt.reshape(-1, 3).max(0)
+    gt = np.load(D / "verdad.npz")["triangulos"].astype(np.float64); lo, hi = gt.reshape(-1, 3).min(0), gt.reshape(-1, 3).max(0); lo[1] = max(lo[1], 0)  # el suelo está en 0: lo de debajo no se ve
     step = max((hi - lo).max() / 800, 0.0003); rng = np.random.default_rng(5); g = sample(gt, step, rng); g = g[seen(g, depths, poses, k, 0.002 + 2 * step)]
     tree, base = cKDTree(g), lo[1] + max(2 * voxel, 0.012); q = g[g[:, 1] > base]
 
@@ -100,6 +100,19 @@ def con_sesgo(fuente, poses, k, mm, tam=1008):
     return out
 
 
+def cristal(l, T, k, pantallas):
+    """El LiDAR en una pantalla con brillo: ondas de unos 6 mm fijas al cristal (se repiten en todas las fotos, no se promedian) y 3 mm que
+    cambian con el ángulo. Las cifras son nuestras, a partir de escaneos en los que una pantalla sale como un terreno; no están medidas."""
+    y, x = np.mgrid[0:l.shape[0], 0:l.shape[1]]; r = np.stack([(x + .5 - k[2]) / k[0], (y + .5 - k[3]) / k[1], np.ones(l.shape)], -1) @ T[:3, :3].T
+    X = T[:3, 3] + r * l[..., None]; out = l.copy()
+    for n, (c, u, v) in enumerate(pantallas):
+        a, b = np.linalg.norm(u), np.linalg.norm(v); w = np.cross(u, v) / (a * b); d = X - c; p, q, h = d @ u / a, d @ v / b, np.abs(d @ w)
+        m = (np.abs(p) < a) & (np.abs(q) < b) & (h < 0.03); s = T[:3, 3] - c; g = np.arctan2(s @ u / a, abs(s @ w))
+        e = 0.005 * (np.sin(p * 75 + n) * np.cos(q * 95 + 2 * n) + 0.7 * np.sin(p * 160 + q * 120 + 3)) + 0.003 * np.sin(p * 60 + 5 * g) * np.cos(q * 70 - 3 * g)
+        out[m] += e[m].astype(out.dtype)
+    return np.where(l > 0, out, 0)
+
+
 def carga(D, S, L, semilla=0, deriva=3.0):
     """Fotos, verdad, poses con deriva y las dos profundidades de la app (LiDAR; red filtrada y a la escala del LiDAR)."""
     rng = np.random.default_rng(semilla); cams = np.load(D / "camaras.npz"); poses, k = cams["cam_a_mundo"], cams["k"].astype(np.float64); n = len(poses)
@@ -115,6 +128,8 @@ def carga(D, S, L, semilla=0, deriva=3.0):
     else:
         lidar = [simulate_lidar(np.where(d < 5, d, 0), p / 255.0, rng, LidarParams()) for d, p in zip(depths, photos)]
         np.savez(cache, l=np.stack([x[0] for x in lidar]), c=np.stack([x[1] for x in lidar]))
+    if (D / "pantallas.npy").exists():
+        lidar = [(cristal(l, p, k * 256 / photos[0].shape[1], np.load(D / "pantallas.npy")), c) for (l, c), p in zip(lidar, poses)]
     lidar = [(np.ascontiguousarray(l, np.float32), np.ascontiguousarray(c, np.uint8)) for l, c in lidar]
     fuentes = {"LiDAR": ([l for l, _ in lidar], [c for _, c in lidar])}
     if (D / "promptda.npy").exists() and semilla == 0:  # la red se calculó con este mismo LiDAR

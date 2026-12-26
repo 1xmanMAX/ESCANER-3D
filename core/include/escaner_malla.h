@@ -15,6 +15,9 @@ typedef struct {
 
 // Copia con las zonas planas aplanadas y los cantos entre ellas afilados. `planos` puede ser NULL. NULL si `m` está vacía.
 EscMesh *esc_mesh_aplanar(const EscMesh *m, EscPlanosParams params, uint32_t *planos);
+// Para el modo objeto: aguanta las ondas del LiDAR en pantallas y cristales (hasta 1,4 cm en zonas rectangulares de 10 cm o más), y no
+// toca lo curvo ni lo que sobresale de un plano más que su ruido. Con `tolerancia` 0, los valores probados.
+EscMesh *esc_mesh_aplanar_objeto(const EscMesh *m, EscPlanosParams params, uint32_t *planos);
 
 typedef struct {
     float error_max;      // m, contra los vértices de `m`; 0 = 1 mm. En el borde de lo escaneado, al menos media arista

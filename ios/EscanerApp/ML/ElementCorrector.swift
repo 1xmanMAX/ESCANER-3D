@@ -1,0 +1,117 @@
+import CoreImage
+import CoreML
+import EscanerCore
+import Foundation
+
+/// Reconoce qué hay en las fotos (pantalla, portátil, libro, taza…), reparte la malla entre esos objetos y corrige cada uno según la forma
+/// que suele tener, solo donde las medidas lo apoyan. Modelo: ml/elementos (RF-DETR-Seg); núcleo: core/src/elementos.rs.
+@MainActor @Observable final class ElementCorrector {
+    nonisolated static let modelName = "Elementos"
+    nonisolated static var modelURL: URL? { Bundle.main.url(forResource: modelName, withExtension: "mlmodelc") }
+
+    struct Found: Identifiable, Sendable {
+        let id: Int
+        let name: String
+        let state: UInt32
+        let moved: Float
+        var text: String {
+            switch Int(state) {
+            case ESC_ELEMENTO_CORREGIDO: String(format: "corregido, %.1f mm de media", moved)
+            case ESC_ELEMENTO_OTRA_FORMA: "sin tocar: las medidas dicen que tiene otra forma"
+            case ESC_ELEMENTO_POCOS_DATOS: "sin tocar: faltan medidas"
+            default: "sin tocar"
+            }
+        }
+    }
+
+    private(set) var progress: Double?
+    private(set) var note = ""
+    private(set) var found: [Found] = []
+    private var stop: Stop?
+
+    private final class Stop: @unchecked Sendable { var now = false }
+
+    func cancel() { stop?.now = true }
+
+    /// nil si no ha corregido nada. No cambia nada en disco.
+    func correct(_ mesh: ScanMesh, folder: URL) async -> ScanMesh? {
+        guard progress == nil else { return nil }
+        let stop = Stop()
+        self.stop = stop
+        (progress, note, found) = (0, "", [])
+        let report: @Sendable (Double) -> Void = { v in Task { @MainActor [weak self] in if self?.progress != nil { self?.progress = v } } }
+        let (fixed, list, message) = await Task.detached(priority: .userInitiated) { Self.run(mesh, folder.appending(path: "dataset"), stop, report) }.value
+        (progress, note, found) = (nil, message, list)
+        return fixed
+    }
+
+    private nonisolated static func run(_ mesh: ScanMesh, _ dataset: URL, _ stop: Stop, _ report: (Double) -> Void) -> (ScanMesh?, [Found], String) {
+        guard let url = modelURL else { return (nil, [], "El modelo no está incluido en esta compilación.") }
+        Diagnostics.aiRunning(true)
+        Diagnostics.note("reconocer objetos: cargando")
+        defer { Diagnostics.aiRunning(false) }
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuAndGPU
+        guard let model = try? MLModel(contentsOf: url, configuration: config),
+              let side = model.modelDescription.inputDescriptionsByName["image"]?.imageConstraint?.pixelsWide,
+              let elements = esc_elementos_new(mesh.handle) else { return (nil, [], "No se ha podido cargar el modelo.") }
+        defer { esc_elementos_free(elements) }
+        let all = ((try? FileManager.default.contentsOfDirectory(at: dataset.appending(path: "images"), includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "jpg" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        // Repartidas por todo el recorrido: con más no se decide mejor.
+        let step = max(1, Double(all.count) / 48)
+        let photos = stride(from: 0, to: Double(all.count), by: step).map { all[Int($0)] }
+        let ci = CIContext(options: [.cacheIntermediates: false])
+        var buffer: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        guard CVPixelBufferCreate(nil, side, side, kCVPixelFormatType_32BGRA, attributes, &buffer) == kCVReturnSuccess, let buffer else { return (nil, [], "Falta memoria.") }
+        for (k, photo) in photos.enumerated() {
+            if stop.now { return (nil, [], "") }
+            autoreleasepool { look(at: photo, model, ci, buffer, side, elements, dataset) }
+            report(Double(k + 1) / Double(photos.count) * 0.9)
+        }
+        let n = esc_elementos_resolver(elements)
+        let out = esc_elementos_corregir(elements)
+        let list = (0..<n).compactMap { i -> Found? in
+            var info = EscElementoInfo()
+            guard esc_elementos_info(elements, i, &info) == 0 else { return nil }
+            return Found(id: Int(i), name: names[info.clase] ?? "Objeto", state: info.estado, moved: info.movido_mm)
+        }
+        guard let out else { return (nil, list, "No se ha podido corregir.") }
+        let fixed = ScanMesh(handle: out)
+        let done = list.filter { $0.state == UInt32(ESC_ELEMENTO_CORREGIDO) }.count
+        if done == 0 { return (nil, list, n == 0 ? "No he reconocido ningún objeto en las fotos." : "He reconocido \(n) objetos, pero ninguno necesitaba corrección.") }
+        return (fixed, list, "Corregidos \(done) de \(n) objetos.")
+    }
+
+    private nonisolated static func look(at photo: URL, _ model: MLModel, _ ci: CIContext, _ buffer: CVPixelBuffer, _ side: Int, _ elements: OpaquePointer, _ dataset: URL) {
+        guard let image = CIImage(contentsOf: photo) else { return }
+        // La foto entera, estirada a un cuadrado: así se entrenó.
+        ci.render(image.transformed(by: CGAffineTransform(scaleX: CGFloat(side) / image.extent.width, y: CGFloat(side) / image.extent.height)), to: buffer)
+        guard let input = try? MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: buffer)]), let r = try? model.prediction(from: input),
+              let scores = r.featureValue(for: "scores")?.multiArrayValue, let labels = r.featureValue(for: "labels")?.multiArrayValue,
+              let masks = r.featureValue(for: "masks")?.multiArrayValue, masks.shape.count == 3 else { return }
+        let (h, w) = (masks.shape[1].intValue, masks.shape[2].intValue)
+        var logits = [Float](repeating: 0, count: w * h)
+        for i in 0..<scores.count {
+            let score = scores[i].floatValue
+            guard score > 0.3 else { continue }
+            // El Neural Engine puede devolver filas con relleno: respetar los strides.
+            let (s0, s1, s2) = (masks.strides[0].intValue, masks.strides[1].intValue, masks.strides[2].intValue)
+            if masks.dataType == .float16 {
+                masks.withUnsafeBufferPointer(ofType: Float16.self) { b in for y in 0..<h { for x in 0..<w { logits[y * w + x] = Float(b[i * s0 + y * s1 + x * s2]) } } }
+            } else {
+                masks.withUnsafeBufferPointer(ofType: Float.self) { b in for y in 0..<h { for x in 0..<w { logits[y * w + x] = b[i * s0 + y * s1 + x * s2] } } }
+            }
+            _ = dataset.path.withCString { d in photo.lastPathComponent.withCString { esc_elementos_mascara(elements, d, $0, labels[i].uint32Value, score, logits, UInt32(w), UInt32(h)) } }
+        }
+    }
+
+    /// Clases de COCO que salen en una casa.
+    private nonisolated static let names: [UInt32: String] = [
+        1: "Persona", 17: "Gato", 18: "Perro", 27: "Mochila", 28: "Paraguas", 31: "Bolso", 33: "Maleta", 37: "Pelota", 44: "Botella", 46: "Copa", 47: "Taza",
+        48: "Tenedor", 49: "Cuchillo", 50: "Cuchara", 51: "Cuenco", 52: "Plátano", 53: "Manzana", 55: "Naranja", 62: "Silla", 63: "Sofá", 64: "Planta", 65: "Cama",
+        67: "Mesa", 70: "Inodoro", 72: "Pantalla", 73: "Portátil", 74: "Ratón", 75: "Mando", 76: "Teclado", 77: "Móvil", 78: "Microondas", 79: "Horno", 81: "Fregadero",
+        82: "Nevera", 84: "Libro", 85: "Reloj", 86: "Jarrón", 87: "Tijeras", 88: "Peluche",
+    ]
+}

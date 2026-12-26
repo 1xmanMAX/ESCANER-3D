@@ -18,6 +18,7 @@ pub mod atlas;
 pub mod camera;
 pub mod colmap;
 pub mod depth_prep;
+pub mod elementos;
 pub mod fit_model;
 pub mod geodesy;
 pub mod georef;
@@ -46,6 +47,7 @@ pub mod plane_check;
 pub mod planos;
 pub mod pointcloud;
 pub mod recorte;
+pub mod relieve;
 pub mod simplificar;
 pub mod spatial;
 #[cfg(feature = "splat")]

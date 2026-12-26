@@ -71,6 +71,7 @@ struct MeshResultView: View {
     @State private var folderSize = "…"
     @State private var sharing = false
     @State private var refiner = ShapeRefiner()
+    @State private var elements = ElementCorrector()
     /// La malla de antes de afinar, para volver atrás.
     @State private var beforeRefining: ScanMesh?
 
@@ -95,41 +96,44 @@ struct MeshResultView: View {
             .pickerStyle(.segmented)
             .padding(8)
             List {
-                Text("\(output.triangleCount) triángulos" + (light == nil ? "" : " (de \(mesh.triangleCount))") + (version > 0 ? " · editada" : ""))
-                if ScanFolder(url: result.folder).hasDataset { textureRow; refineRow }
-                Button {
-                    sharing = true
-                    let (m, url) = (output, result.folder.appending(path: "modelo_3d.usdz"))
-                    Task {
-                        let ok = await Task.detached { () -> Bool in
-                            let scene = SCNScene()
-                            scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(m)))
-                            return scene.write(to: url, options: nil, delegate: nil, progressHandler: nil)
-                        }.value
-                        sharing = false
-                        if ok { exported = [url] }
-                    }
-                } label: {
-                    HStack { Label("Preparar la malla sin fotos para compartir", systemImage: "square.and.arrow.up"); if sharing { Spacer(); ProgressView() } }
-                }
-                .disabled(sharing)
-                if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent) (\(ScanStorage.sizeText(url)))", item: url) }
-                NavigationLink { Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) } } label: {
-                    Label("Medir y recortar", systemImage: "ruler")
-                }
-                NavigationLink {
-                    Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) }
-                } label: { Label("Georreferenciar con puntos de control", systemImage: "mappin.and.ellipse") }
-                if ScanFolder(url: result.folder).hasDataset {
-                    NavigationLink { Lazy { SplatTrainView(scanFolder: result.folder) } } label: {
-                        Label("Entrenar Gaussian Splat (fotos + LiDAR)", systemImage: "sparkles")
+                let folder = ScanFolder(url: result.folder)
+                if folder.hasDataset { Section("Compartir") { textureRow } }
+                if folder.hasDataset { Section { refineRow } header: { Text("Mejorar la forma") } }
+                Section("Revisar") {
+                    NavigationLink { Lazy { ScanReportView(folder: result.folder) } } label: {
+                        let n = ScanReport.load(result.folder)?.problems.count ?? 0
+                        Label { HStack { Text("Qué ha salido bien y mal"); if n > 0 { Badge("\(n) \(n == 1 ? "aviso" : "avisos")") } } } icon: { Image(systemName: "checklist") }
                     }
                 }
-                let data = ScanFolder(url: result.folder).recording
-                if !data.isEmpty {
-                    ShareLink(items: data) { Label("Enviar datos del escaneo (\(data.count) \(data.count == 1 ? "archivo" : "archivos"))", systemImage: "paperplane") }
+                Section("Herramientas") {
+                    NavigationLink { Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) } } label: {
+                        Label("Medir y recortar", systemImage: "ruler")
+                    }
+                    if folder.hasDataset {
+                        NavigationLink { Lazy { SplatTrainView(scanFolder: result.folder) } } label: {
+                            Label("Crear escena con calidad de foto", systemImage: "sparkles")
+                        }
+                    }
+                    NavigationLink {
+                        Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) }
+                    } label: { Label("Situar con puntos de control", systemImage: "mappin.and.ellipse") }
                 }
                 Section("Otros formatos") {
+                    Text("\(output.triangleCount) triángulos" + (light == nil ? "" : " (de \(mesh.triangleCount))") + (version > 0 ? " · editada" : "")).foregroundStyle(.secondary)
+                    Button {
+                        sharing = true
+                        let (m, url) = (output, result.folder.appending(path: "modelo_3d.usdz"))
+                        Task {
+                            let ok = await Task.detached { () -> Bool in
+                                let scene = SCNScene()
+                                scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(m)))
+                                return scene.write(to: url, options: nil, delegate: nil, progressHandler: nil)
+                            }.value
+                            sharing = false
+                            if ok { exported = [url] }
+                        }
+                    } label: { HStack { Text("Modelo sin fotos (USDZ)"); if sharing { Spacer(); ProgressView() } } }
+                    .disabled(sharing)
                     ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in
                         Button(f.label) {
                             let url = result.folder.appending(path: "export_\(f.rawValue).\(f.ext)")
@@ -140,12 +144,14 @@ struct MeshResultView: View {
                         let url = result.folder.appending(path: "nube_local.las")
                         if (try? mesh.exportLAS(to: url, transform: nil, epsgHorizontal: 0, epsgVertical: 0)) != nil { exported = [url] }
                     }
+                    if let url = exported.first { ShareLink("Compartir \(url.lastPathComponent) (\(ScanStorage.sizeText(url)))", item: url) }
                     ShareLink("Todos los datos: fotos, volumen… (\(folderSize))", item: result.folder)
                 }
             }
             .frame(maxHeight: 340)
         }
-        .navigationTitle("Resultado")
+        .navigationTitle(ScanFolder(url: result.folder).name ?? "Resultado")
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: version) {
             // Con fotos es como se aprecia el detalle: se hace solo. Tras editar la malla hay que repetirlo.
             look = look == .photos ? .mesh : look
@@ -156,35 +162,92 @@ struct MeshResultView: View {
             folderSize = await Task.detached { [folder = result.folder] in ScanStorage.sizeText(folder) }.value
             if ScanSettings.shared.lightModels { let (m, object) = (mesh, ScanFolder(url: result.folder).isObject); light = await Task.detached { m.lightened(textured: false, object: object) }.value }
         }
-        .onDisappear { texture.cancel(); refiner.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
-        .onChange(of: texture.state) { if case .ready = texture.state { look = .photos } }
+        .onDisappear { texture.cancel(); refiner.cancel(); elements.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
+        .onChange(of: texture.state) {
+            switch texture.state {
+            case .ready:
+                look = .photos
+                drawThumbnail()
+                ScanReport.note(result.folder, "Fotos sobre el modelo: \(texture.note)")
+            case .failed(let m): ScanReport.note(result.folder, "Fotos sobre el modelo: ha fallado (\(m))")
+            default: break
+            }
+        }
     }
 
     private var output: ScanMesh { light ?? mesh }
 
+    /// Para la biblioteca.
+    private func drawThumbnail() {
+        let (m, folder) = (mesh, result.folder)
+        Task.detached(priority: .utility) { autoreleasepool { _ = Thumbnail.make(folder, mesh: m) } }
+    }
+
     @ViewBuilder private var refineRow: some View {
-        if let p = refiner.progress {
+        if let p = elements.progress {
             VStack(alignment: .leading) {
-                HStack { Text("Afinando la forma con las fotos…").font(.callout); Spacer(); Button("Cancelar") { refiner.cancel() } }
+                HStack { Text("Reconociendo los objetos…").font(.callout); Spacer(); Button("Cancelar") { elements.cancel() } }
                 ProgressView(value: p)
             }
-        } else if let old = beforeRefining {
-            Button { replace(old); beforeRefining = nil } label: { Label("Volver a la forma del LiDAR", systemImage: "arrow.uturn.backward") }
+        } else if let p = refiner.progress {
+            VStack(alignment: .leading) {
+                HStack { Text(refiner.stage).font(.callout); Spacer(); Button("Cancelar") { refiner.cancel() } }
+                ProgressView(value: p)
+            }
         } else {
+            if let old = beforeRefining {
+                Button { replace(old); beforeRefining = nil } label: { Label("Volver a la forma del LiDAR", systemImage: "arrow.uturn.backward") }
+            }
             VStack(alignment: .leading, spacing: 4) {
-                Button {
-                    texture.cancel() // comparten las poses de las fotos
-                    let before = mesh
-                    Task {
-                        guard let m = await refiner.refine(before, folder: result.folder) else { texture.start(mesh: before, folder: result.folder); return }
-                        beforeRefining = before
-                        replace(m)
-                    }
-                } label: { Label("Afinar la forma con las fotos", systemImage: "wand.and.rays") }
-                Text("Recomendado para objetos: en las simulaciones quita hasta un tercio del error. Tarda, y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+                Button { refine(ai: false) } label: { Label("Afinar la forma con las fotos", systemImage: "wand.and.rays") }
+                Text("Recomendado para objetos. Se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+            }
+            if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { fixElements() } label: { HStack { Label("Reconocer objetos y corregirlos", systemImage: "rectangle.3.group"); Badge("Experimental") } }
+                    Text("Endereza pantallas, libros o tabletas. Si las medidas dicen que algo es curvo, no lo toca.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if ScanSettings.shared.improveWithAI, ScanFolder(url: result.folder).isObject, DepthEnhancer.kind(voxelSize: 0.005) != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { refine(ai: true) } label: { HStack { Label("Volver a medir con IA y fotos", systemImage: "wand.and.stars"); Badge("Experimental") } }
+                    Text("Para piezas finas y bordes. Tarda más, y también se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
+        if !elements.note.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(elements.note)
+                ForEach(elements.found) { Text("\($0.name): \($0.text)") }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
         if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
+    }
+
+    private func fixElements() {
+        texture.cancel()
+        let before = mesh
+        Task {
+            let better = await elements.correct(before, folder: result.folder)
+            let list = elements.found.map { "\($0.name): \($0.text)" }.joined(separator: "; ")
+            ScanReport.note(result.folder, "Reconocer objetos: \(elements.note.isEmpty ? "cancelado" : elements.note) \(list)")
+            guard let better else { texture.start(mesh: before, folder: result.folder); return }
+            beforeRefining = beforeRefining ?? before
+            replace(better)
+        }
+    }
+
+    private func refine(ai: Bool) {
+        texture.cancel() // comparten las poses de las fotos
+        let before = mesh
+        Task {
+            let better = await refiner.refine(before, folder: result.folder, ai: ai)
+            ScanReport.note(result.folder, "\(ai ? "Medir con IA y fotos" : "Afinar"): \(refiner.note.isEmpty ? "cancelado" : refiner.note)")
+            guard let better else { texture.start(mesh: before, folder: result.folder); return }
+            beforeRefining = beforeRefining ?? before
+            replace(better)
+        }
     }
 
     /// Como en «Medir y recortar»: el escaneo original no se toca.
@@ -225,6 +288,17 @@ struct ScanFolder {
     /// Escaneado en modo objeto.
     var isObject: Bool { exists("objeto.txt") }
     var recording: [URL] { ScanRecording.parts(url) }
+    /// Lo que se envía para mejorar la app: el informe y las grabaciones del sensor.
+    var shareData: [URL] { (exists("informe.json") ? [ScanReport.url(url)] : []) + recording }
+    var thumbnail: URL { url.appending(path: "miniatura.jpg") }
+    var photoModel: URL? { exists("modelo_fotos.usdz") ? url.appending(path: "modelo_fotos.usdz") : nil }
+    /// El mejor modelo que se puede abrir o compartir tal cual.
+    var model: URL? { photoModel ?? usdz }
+    /// Nombre que le ha puesto el usuario.
+    var name: String? { (try? String(contentsOf: url.appending(path: "nombre.txt"), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 } }
+    func rename(_ name: String) {
+        try? name.trimmingCharacters(in: .whitespacesAndNewlines).write(to: url.appending(path: "nombre.txt"), atomically: true, encoding: .utf8)
+    }
     /// Quedó a medias (la app se cerró escaneando): hay volumen guardado, pero no malla.
     var interrupted: Bool { hasVolume && !exists("malla.ply") }
 
@@ -240,63 +314,4 @@ struct ScanFolder {
         return m
     }
     var usdz: URL? { exists("modelo.usdz") ? url.appending(path: "modelo.usdz") : nil }
-}
-
-struct ScanLibraryView: View {
-    @State private var scans = ScanStorage.allScans()
-    @State private var opening: URL?
-    @State private var opened: ScanResult?
-    @State private var failed = false
-    @State private var sizes: [URL: String] = [:]
-    @State private var deleting: URL?
-    var body: some View {
-        List(scans, id: \.self) { url in
-            let f = ScanFolder(url: url)
-            Section(url.lastPathComponent) {
-                if f.hasVolume {
-                    Button {
-                        opening = url
-                        Task {
-                            let mesh = await Task.detached { f.loadMesh() }.value
-                            opening = nil
-                            if let mesh { opened = ScanResult(mesh: mesh, folder: url) } else { failed = true }
-                        }
-                    } label: {
-                        HStack {
-                            Label(f.interrupted ? "Recuperar escaneo interrumpido" : "Abrir la malla",
-                                  systemImage: f.interrupted ? "arrow.counterclockwise" : "cube")
-                            if opening == url { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(opening != nil)
-                }
-                if let splat = f.splat {
-                    NavigationLink("Ver Gaussian Splat") { SplatViewerScreen(url: splat) }
-                }
-                if f.hasDataset {
-                    NavigationLink(f.splat == nil ? "Entrenar Gaussian Splat" : "Reentrenar Gaussian Splat") {
-                        SplatTrainView(scanFolder: url)
-                    }
-                }
-                ShareLink(item: url) { Label("Compartir todos los datos", systemImage: "square.and.arrow.up") }
-                LabeledContent("Ocupa", value: sizes[url] ?? "…")
-                Button("Borrar", systemImage: "trash", role: .destructive) { deleting = url }
-            }
-        }
-        .overlay { if scans.isEmpty { ContentUnavailableView("Sin escaneos", systemImage: "cube.transparent") } }
-        .navigationTitle("Escaneos")
-        .navigationDestination(item: $opened) { MeshResultView(result: $0) }
-        .alert("No se pudo abrir el escaneo", isPresented: $failed) {} message: { Text("El archivo está dañado o no tiene superficie.") }
-        .task(id: scans) {
-            for url in scans where sizes[url] == nil { sizes[url] = await Task.detached { ScanStorage.sizeText(url) }.value }
-        }
-        .confirmationDialog("¿Borrar este escaneo con sus fotos? No se puede deshacer.", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible, presenting: deleting) { url in
-            Button("Borrar \(url.lastPathComponent)", role: .destructive) {
-                try? FileManager.default.removeItem(at: url)
-                scans = ScanStorage.allScans()
-            }
-        }
-        .refreshable { scans = ScanStorage.allScans() }
-    }
 }

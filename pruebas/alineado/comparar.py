@@ -23,7 +23,7 @@ def colmap(d, poses, k, w, h, nombres):
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("captura"); ap.add_argument("caso"); ap.add_argument("--nucleo", required=True); ap.add_argument("--zipp"); ap.add_argument("--deriva", type=float, default=3.0); ap.add_argument("--semilla", type=int, default=0)
-ap.add_argument("--voxel", type=float, default=0.005); ap.add_argument("--fotos-duras", action="store_true"); ap.add_argument("--vecinas", type=int, default=8)
+ap.add_argument("--voxel", type=float, default=0.005); ap.add_argument("--objeto", action="store_true", help="fundir en modo objeto"); ap.add_argument("--fotos-duras", action="store_true"); ap.add_argument("--vecinas", type=int, default=8)
 o = ap.parse_args(); D, S = Path(o.captura), Path(o.caso); (S / "images").mkdir(parents=True, exist_ok=True)
 import os
 import types
@@ -36,7 +36,8 @@ for n, p, d, c in zip(nombres, fotos, prof, conf):
     Image.fromarray(p).save(S / "images" / n, quality=92)
     for q, x in (("prof", d), ("conf", c)): (S / q).mkdir(exist_ok=True); np.save(S / q / n.replace("jpg", "npy"), np.asarray(x, np.float32))
 colmap(S, arkit, k, w, h, nombres); colmap(S / "exactas", poses, k, w, h, nombres)
-aj.a = types.SimpleNamespace(objeto=False); aj.PESO, aj.MOTAS, aj.PLANO = 0.5, 150, -1
+for n, d in zip(nombres, depths): (S / "verdad").mkdir(exist_ok=True); np.save(S / "verdad" / n.replace("jpg", "npy"), np.asarray(d, np.float32))  # para examples/bordes.rs
+aj.a = types.SimpleNamespace(objeto=o.objeto); aj.PESO, aj.MOTAS, aj.PLANO = 0.5, 150, -1
 aj.scan(L, list(zip(prof, conf, fotos, arkit)), k, o.voxel, S / "malla.ply")
 if o.zipp:
     from zipp_cpu import Zipp, carga_red
