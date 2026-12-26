@@ -7,7 +7,7 @@ import simd
 /// Solo en compilaciones de depuración: abre una pantalla concreta con un escaneo sintético. Lo usa la
 /// integración continua en el simulador (sin cámara ni LiDAR): `-demo <pantalla>`.
 enum Demo {
-    static let screens = ["inicio", "miniatura", "objeto", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
+    static let screens = ["inicio", "metodos", "ajustes", "informe", "experimento", "miniatura", "objeto", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
                           "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura"]
 
     static var screen: String? {
@@ -110,6 +110,11 @@ enum Demo {
         return url
     }
 
+    static func report() -> ScanReport {
+        ScanReport(mode: "dense", object: true, voxelMM: 5, seconds: 48, frames: 610, photos: 34, warnings: ["Muévete más despacio": 0.18], maxDriftMM: 12,
+                   covered: 0.7, triangles: 48_210, looseParts: 6, events: ["Fotos sobre el modelo: 34 de 34 fotos usadas"])
+    }
+
     static func project() -> Project {
         var p = Project(name: "Demo", voxelSize: 0.015, recordKeyframes: true)
         p.id = UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!
@@ -143,12 +148,24 @@ struct DemoView: View {
 
     var body: some View {
         NavigationStack {
-            if screen == "inicio" { ContentView() } else if folder == nil { ProgressView("Preparando la demostración…") } else { content }
+            if screen == "inicio" { ContentView() } else if screen == "metodos" { MethodsView() } else if screen == "ajustes" { SettingsView() }
+            else if screen == "experimento" { ExperimentView(experiment: .improve) } else if folder == nil { ProgressView("Preparando la demostración…") } else { content }
         }
         .task {
-            guard screen != "inicio" else { return }
+            guard !["inicio", "metodos", "ajustes", "experimento"].contains(screen) else { return }
             let url = Demo.folder()
-            if screen == "escaneos" { folder = url; return }
+            if screen == "escaneos" {
+                // Uno terminado, con su miniatura e informe, y otro interrumpido.
+                let done = ScanStorage.root.appending(path: "hibrido-demo", directoryHint: .isDirectory)
+                try? FileManager.default.removeItem(at: done)
+                try? FileManager.default.copyItem(at: url, to: done)
+                _ = ScanFolder(url: done).loadMesh()
+                ScanFolder(url: done).rename("Mesa con dos cajas")
+                Demo.report().save(done)
+                folder = url
+                return
+            }
+            Demo.report().save(url)
             // Por el mismo camino que «Recuperar escaneo interrumpido».
             if screen == "textura" { Demo.photos(url.appending(path: "dataset")) }
             mesh = ScanFolder(url: url).loadMesh()
@@ -166,7 +183,8 @@ struct DemoView: View {
     @ViewBuilder private var content: some View {
         if let folder {
             switch screen {
-            case "escaneos": ScanLibraryView()
+            case "escaneos": LibraryView()
+            case "informe": ScanReportView(folder: folder)
             case "proyectos": ProjectListView()
             case "ajustes_ia": AISettingsView()
             case "comprobar": LiDARCheckView()
