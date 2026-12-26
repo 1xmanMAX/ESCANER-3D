@@ -1,5 +1,28 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 12:55 UTC · Depth Anything 3 Large: solo con fotos ya gana al LiDAR; con las poses y el afinado, a «Mejorar todo» (primera escena)
+
+Escena `escritorio` (distancia 0,9), 48 fotos a 504×378, simulada, una ejecución. Medida con `comun.py` o su mismo medidor. Forma · p95 · a 5 mm · a 2 mm:
+
+| | Forma | p95 | a 5 mm | a 2 mm |
+|---|---|---|---|---|
+| LiDAR solo, 5 mm | 2,78 mm | 7,9 | 74 % | 38 % |
+| «Mejorar todo» (dato de la sesión principal, a 1,05 m) | 2,14 | – | – | 75 % |
+| DA3-BASE, solo fotos (escala libre) | 3,49 | 9,1 | 67 % | 35 % |
+| DA3-BASE, con poses | 2,39 | 6,7 | 84 % | 50 % |
+| **DA3-LARGE-1.1, solo fotos** (escala libre) | 1,68 | 3,7 | 93 % | 54 % |
+| **DA3-LARGE-1.1, con poses**, sin LiDAR | 1,42 | 3,1 | 98 % | 64 % |
+| **… + alinear y afinar de la app** | **1,28** | 3,3 | **99 %** | **78 %** |
+| LiDAR + relieve guiado por DA3 + afinar | 1,38 | 3,6 | 97 % | 71 % |
+| … partiendo de la malla de DA3 | 1,34 | 3,6 | 98 % | 74 % |
+
+- La tapa del portátil queda cubierta al 98 % a 5 mm (57 % con PromptDA). El monitor, 4 mm corrido.
+- El relieve no aporta sobre la malla de DA3; el afinado sí.
+- En esta CPU: LARGE 140–195 s y 8,6 GB; BASE 50 s y 5,5 GB. **Tal cual, LARGE no cabe en un iPhone.**
+- **Licencia de LARGE-1.1:** la ficha de Hugging Face dice Apache-2.0 y el README del repositorio, CC BY-NC 4.0. La trato como no comercial. BASE y SMALL son Apache en los dos sitios.
+- Pi3X (pesos CC BY-NC) funciona aquí, pero con 48 fotos no cabe en 15 GB. VGGT-Omega exige pedir acceso con cuenta: fuera. MapAnything, pendiente.
+- **Sin comprobar todavía en otras escenas.** Guiones: `multivista.py`, `funde_multivista.py`, `multivista_app.py`.
+
 ## 2026-12-26 05:37 UTC · Tapa del portátil: el modo objeto agranda los agujeros
 
 Escena `escritorio`, simulada. Medidor nuevo: `pruebas/escaneo_virtual/pantalla.py` (solo la cara de delante). Vóxel de 5 mm salvo donde se dice, sin afinar poses, una ejecución. Giro · cubierto a 3 / 5 mm:
