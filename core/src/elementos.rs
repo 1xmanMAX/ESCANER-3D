@@ -70,19 +70,6 @@ pub struct Elemento {
     detectados: Vec<usize>,
 }
 
-/// Una cara plana entera que `corrige` ha puesto en una pantalla o una tapa.
-#[derive(Clone, Copy, Debug)]
-pub struct CaraPlana {
-    pub clase: u32,
-    pub centro: Vec3,
-    /// Ejes del rectángulo, de longitud 1, y la mitad de su ancho y de su alto (m).
-    pub x: Vec3,
-    pub y: Vec3,
-    pub medio: Vec2,
-    /// Hacia donde mira.
-    pub n: Vec3,
-}
-
 /// Una cara completa de pantalla o tapa que sustituye a los trozos que había.
 struct Cara {
     caja: Rectangulo,
@@ -128,7 +115,6 @@ pub struct Elementos {
     pub dataset: Option<std::path::PathBuf>,
     detectados: Vec<Detectado>,
     pub elementos: Vec<Elemento>,
-    caras: Vec<CaraPlana>,
 }
 
 impl Elementos {
@@ -151,7 +137,7 @@ impl Elementos {
             v.dedup();
         });
         let arista = largo / malla.indices.len().max(1) as f32;
-        Self { malla, pos, nor, vecinos, arista, vistas: vec![], camaras: vec![], dataset: None, nombres: FxHashMap::default(), detectados: vec![], elementos: vec![], caras: vec![] }
+        Self { malla, pos, nor, vecinos, arista, vistas: vec![], camaras: vec![], dataset: None, nombres: FxHashMap::default(), detectados: vec![], elementos: vec![] }
     }
 
     /// Da de alta una foto (una vez por nombre) y calcula qué vértices ve.
@@ -343,11 +329,6 @@ impl Elementos {
         trozos.into_iter().filter(|t| 25 * t.len() >= mayor).flatten().collect()
     }
 
-    /// Las caras enteras que ha puesto el último `corrige`.
-    pub fn caras(&self) -> &[CaraPlana] {
-        &self.caras
-    }
-
     /// Malla corregida. La original no cambia; `estado` de cada elemento dice qué se ha hecho.
     pub fn corrige(&mut self) -> Mesh {
         let mut nueva = self.pos.clone();
@@ -357,7 +338,6 @@ impl Elementos {
         let mut fuera = vec![false; self.malla.indices.len() / 3];
         let mut nuevas: Vec<(Rectangulo, Vec3, [u8; 3])> = vec![];
         let mut planos: Vec<u32> = vec![];
-        self.caras.clear();
         for e in &mut elementos {
             let mut q: Vec<(u32, Vec3)> = vec![];
             let mut caras: Vec<Cara> = vec![];
@@ -399,7 +379,6 @@ impl Elementos {
                 let mut color = [0f32; 3];
                 e.vertices.iter().for_each(|i| (0..3).for_each(|k| color[k] += self.malla.colors[*i as usize][k] as f32));
                 e.relleno += c.hueco * 4.0 * c.caja.medio.x * c.caja.medio.y;
-                self.caras.push(CaraPlana { clase: e.clase, centro: c.caja.centro, x: c.caja.x, y: c.caja.y, medio: c.caja.medio, n: c.n });
                 nuevas.push((c.caja, c.n, color.map(|x| (x / e.vertices.len() as f32) as u8)));
             }
         }
@@ -1299,7 +1278,6 @@ mod tests {
         let marco = |u: f32, v: f32| u.abs() > 0.1 || v < -0.05;
         let (e, area, m) = prueba(marco, |_, _| true, |_| 0.0);
         let relleno = e.elementos[0].relleno;
-        assert!(e.caras()[0].centro.length() < 0.004 && (e.caras()[0].medio.max_element() - 0.15).abs() < 0.006);
         assert!(relleno > 0.01 && (area - 0.06).abs() < 0.004, "{relleno} {area}");
         // Entera, plana y mirando a donde miraba.
         assert!(m.positions.iter().zip(&m.normals).skip(61 * 41).all(|(p, n)| p[2].abs() < 0.002 && n[2] > 0.99));
