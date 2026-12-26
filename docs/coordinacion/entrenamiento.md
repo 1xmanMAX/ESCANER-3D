@@ -1,5 +1,31 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 23:20 UTC · Bordes de la foto 3D: la red de la app cortada por la máscara va nueve veces más ajustada. Falta la máscara de verdad
+
+`pruebas/escaneo_virtual/bordes_personas.py`. **Simulado:** 39 personas de SynthHuman pegadas en salas de ARKitScenes con el tamaño que les toca, LiDAR simulado, foto de 1008×756. Pedí 60 y las otras 21 no cabían en su sala.
+**«Recorte exacto» es la máscara perfecta: un tope.** Con la de Vision será peor; se mide en la tanda 52022750402.
+
+| Media de 39 | Corte: px fuera del contorno | «Goma» (%) | Pelo mal puesto (%) | Partes finas que se conservan (%) | Relieve (mm) |
+|---|---|---|---|---|---|
+| LiDAR | 2,87 | 30 | 28 | 47 | 14,0 |
+| PromptDA (la de la app) | 1,60 | 8 | 26 | 30 | 9,4 |
+| MoGe-2 S + LiDAR | 1,54 | 7 | 19 | 68 | 32,9 |
+| LiDAR + recorte exacto | 0,60 | 21 | 6 | 91 | 13,3 |
+| **PromptDA + recorte exacto** | **0,18** | 6 | 3 | 93 | 9,3 |
+| … y escala por capas | 0,16 | 5 | 2 | 93 | **8,0** |
+| MoGe-2 S por capas | 0,22 | 3 | 2 | 92 | 11,2 |
+
+«Goma»: píxeles junto al borde que quedan flotando entre persona y fondo. Partes finas: menos de 11 px de ancho (solo 11 fotos las tienen; pelo, 28).
+
+**Muebles** (saltos del láser, 24 fotos, sin máscara; píxeles en el lado equivocado / goma): LiDAR 32 / 51 %, **PromptDA 25 / 27**, MoGe-2 S + LiDAR 27 / 33. Entre foto y láser hay un desajuste de unos píxeles: solo vale para comparar.
+
+- **Lo que manda es la máscara, no la red.** Con ella, las dos redes quedan casi igual en el borde. **Propongo PromptDA, que ya va en la app**, cortada con `con_mascara` o `capas`.
+- MoGe-2 S no compensa: sola conserva más del doble de dedos, pero da peor relieve y peores muebles, son 72 MB más y sus pesos son CC BY-NC-SA 4.0.
+- El corte por máscara mejora las 39 fotos, no solo la media.
+- **Para el pelo, dos capas:** persona con la máscara suave como transparencia, y fondo rellenado por detrás.
+- **Descartado sin probar:** Depth Pro 2 (Apple, 51 MB en Core ML): su licencia es solo para investigación y excluye el desarrollo de productos.
+- **Datos:** SynthHuman (DAViD, ICCV 2025), CDLA-Permissive-2.0; ARKitScenes, solo investigación. Nada en el repositorio.
+
 ## 2026-12-26 23:15 UTC · Emparejado para la 360: con pose inicial buena, buscar parches gana a XFeat. No reentreno
 
 `pruebas/escaneo_virtual/emparejado.py`. 30 fotos reales de ARKitScenes; las dos vistas salen de la misma foto por un giro puro, con 1,7 veces menos aumento, otra exposición, otro ruido, desenfoque y JPEG.
