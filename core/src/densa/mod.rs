@@ -598,8 +598,15 @@ pub unsafe extern "C" fn esc_densa(
     }
     let guia = if guia.is_null() { None } else { unsafe { crate::planos::leer(guia) } };
     let mut fotos = match lee_fotos(Path::new(dir), a.lado) { Ok(f) => f, Err(e) => return falla(&e) };
+    let mut por_foto = match lee_guias(Path::new(dir), fotos.len()) { Ok(g) => g, Err(e) => return falla(&e) };
+    // Si una foto a resolución completa falla, la app guarda en su lugar un fotograma de vídeo: se queda con el tamaño que más se repite.
+    let tam: Vec<(usize, usize)> = fotos.iter().map(|f| (f.w, f.h)).collect();
+    if let Some(&manda) = tam.iter().max_by_key(|t| tam.iter().filter(|o| o == t).count()) {
+        let (mut i, mut j) = (0, 0);
+        fotos.retain(|_| { i += 1; tam[i - 1] == manda });
+        por_foto.retain(|_| { j += 1; tam[j - 1] == manda });
+    }
     let n = fotos.len();
-    let mut por_foto = match lee_guias(Path::new(dir), n) { Ok(g) => g, Err(e) => return falla(&e) };
     if n > MAX_FOTOS {
         // Repartidas a lo largo del recorrido.
         let (mut i, mut j) = (0, 0);

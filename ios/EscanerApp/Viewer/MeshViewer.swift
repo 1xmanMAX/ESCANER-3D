@@ -216,6 +216,12 @@ struct MeshResultView: View {
                     Text("Vuelve a medir con IA y fotos, y después corrige cada objeto que reconoce. Tarda minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
                 }
             }
+            if ScanSettings.shared.denseEngine {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { improve(objects ? [.dense, .elements] : [.dense]) } label: { HStack { Label("Rehacer con fotogrametría propia", systemImage: "camera.metering.matrix"); Badge("Experimental") } }
+                    Text("Vuelve a medir la forma comparando las fotos a alta resolución. Tarda varios minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             DisclosureGroup("Solo un paso") {
                 Button { improve([.photos]) } label: { Label("Afinar con las fotos", systemImage: "wand.and.rays") }
                 if ai { Button { improve([.ai]) } label: { Label("Volver a medir con IA y fotos", systemImage: "brain") } }
@@ -232,7 +238,7 @@ struct MeshResultView: View {
         if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
     }
 
-    private enum Step { case photos, ai, elements }
+    private enum Step { case photos, ai, dense, elements }
 
     /// Los pasos en orden, cada uno sobre lo que deja el anterior. Si uno no puede, se sigue con lo que haya; si se cancela, se para.
     private func improve(_ steps: [Step]) {
@@ -248,9 +254,9 @@ struct MeshResultView: View {
                     let list = elements.found.map { "\($0.name): \($0.text)" }.joined(separator: "; ")
                     ScanReport.note(result.folder, "Reconocer objetos: \(note.isEmpty ? "cancelado" : note) \(list)")
                 } else {
-                    better = await refiner.refine(current, folder: result.folder, ai: s == .ai)
+                    better = await refiner.refine(current, folder: result.folder, engine: s == .ai ? .network : s == .dense ? .dense : .photos)
                     note = refiner.note
-                    ScanReport.note(result.folder, "\(s == .ai ? "Medir con IA y fotos" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
+                    ScanReport.note(result.folder, "\(s == .ai ? "Medir con IA y fotos" : s == .dense ? "Fotogrametría propia" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
                 }
                 if let better { (current, fixed) = (better, s == .elements) }
                 if note.isEmpty { break }

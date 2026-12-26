@@ -1,5 +1,6 @@
 import ARKit
 import CoreImage
+import EscanerCore
 import PhotosUI
 import SwiftUI
 
@@ -102,18 +103,53 @@ struct PhotoScanView: View {
                                                          options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.95])) != nil
     }
 
+    private func ownEngine(_ folder: URL) async throws -> ScanMesh {
+        let dataset = folder.appending(path: "dataset")
+        let step = PhotoTexture.Progress()
+        step.onChange = { v in Task { @MainActor in if progress != nil { progress = 0.15 + v * 0.8 } } }
+        return try await withTaskCancellationHandler {
+            try await Task.detached {
+                var out: OpaquePointer?, error = [CChar](repeating: 0, count: 512)
+                let code = withExtendedLifetime(step) {
+                    dataset.path.withCString {
+                        esc_densa($0, nil, nil, 1280, 0.003, { v, user in Unmanaged<PhotoTexture.Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v)) ? 1 : 0 },
+                                  Unmanaged.passUnretained(step).toOpaque(), &out, &error, error.count)
+                    }
+                }
+                if code == 1 { throw CancellationError() }
+                guard code == 0, let out else { throw PhotogrammetryReconstructor.Failure.failed(String(cString: error)) }
+                let mesh = ScanMesh(handle: out)
+                try mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
+                try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)
+                try? mesh.export(to: dataset.appending(path: "init.ply"), format: .gaussianPLY)
+                return mesh
+            }.value
+        } onCancel: { step.cancelled = true }
+    }
+
     private func build(_ folder: URL, arkit: Bool, ordered: Bool, photos: Int) async throws {
         let object = ScanSettings.shared.objectMode, start = Date()
         if object { try? Data("Modo objeto\n".utf8).write(to: folder.appending(path: "objeto.txt")) }
         var report = ScanReport(mode: arkit ? "solo fotos" : "fotos traídas", object: object, photos: photos)
         do {
             status = "Reconstruyendo con \(photos) fotos…"
-            let out = try await PhotogrammetryReconstructor.run(images: folder.appending(path: "dataset/images"), output: folder, ordered: ordered, object: object) { p in
-                Task { @MainActor in if progress != nil { progress = 0.15 + p * 0.8 } }
+            let mesh: ScanMesh
+            do {
+                let out = try await PhotogrammetryReconstructor.run(images: folder.appending(path: "dataset/images"), output: folder, ordered: ordered, object: object) { p in
+                    Task { @MainActor in if progress != nil { progress = 0.15 + p * 0.8 } }
+                }
+                status = "Preparando el modelo…"
+                let (m, note) = try await Task.detached { try PhotogrammetryReconstructor.adopt(out, folder: folder, arkit: arkit) }.value
+                report.events.append("\(out.poses.count) de \(photos) fotos colocadas. \(note)")
+                mesh = m
+            } catch let failure where arkit && !(failure is CancellationError) {
+                // Lo de Apple no ha salido, pero las fotos tienen posición: se intenta con el motor propio, sin guía.
+                report.events.append("Fotogrametría de Apple: \(failure.localizedDescription)")
+                status = "Probando con la fotogrametría propia…"
+                progress = 0.15
+                mesh = try await ownEngine(folder)
+                report.events.append("Hecho con la fotogrametría propia.")
             }
-            status = "Preparando el modelo…"
-            let (mesh, note) = try await Task.detached { try PhotogrammetryReconstructor.adopt(out, folder: folder, arkit: arkit) }.value
-            report.events.append("\(out.poses.count) de \(photos) fotos colocadas. \(note)")
             (report.triangles, report.seconds) = (mesh.triangleCount, Date().timeIntervalSince(start))
             report.save(folder)
             result = ScanResult(mesh: mesh, folder: folder)

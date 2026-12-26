@@ -1,5 +1,7 @@
 import EscanerCore
 import Foundation
+import os
+import simd
 
 /// «Afinar la forma con las fotos»: mueve la superficie hasta donde coinciden varias fotos. Opcional: en objetos con dibujo gana (simulado: de un
 /// 9 a un 70 % menos de error con fotos nítidas) y en lo liso deja lo que midió el LiDAR. docs/coordinacion/precision.md
@@ -17,21 +19,35 @@ import Foundation
         let report: @Sendable (Double) -> Void
         /// Solo al medir con IA.
         var network: DepthEnhancer?
+        var dense = false
         init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
     }
 
     func cancel() { job?.cancelled = true }
 
-    /// nil si no se ha podido, se ha cancelado o las fotos no ayudan. No cambia nada en disco. `ai`: antes, volver a medir cada foto con
-    /// la red y fundir solo lo que coincide entre varias (core/src/relieve.rs).
-    func refine(_ mesh: ScanMesh, folder: URL, ai: Bool = false) async -> ScanMesh? {
+    enum Engine {
+        /// Mueve la superficie que hay hasta donde coinciden las fotos.
+        case photos
+        /// Vuelve a medir cada foto con la red y funde lo que coincide entre varias (core/src/relieve.rs).
+        case network
+        /// Vuelve a medir todo comparando las fotos entre sí, a mucha más resolución, en la GPU (core/src/densa).
+        case dense
+    }
+
+    /// nil si no se ha podido, se ha cancelado o las fotos no ayudan. No cambia nada en disco.
+    func refine(_ mesh: ScanMesh, folder: URL, engine: Engine = .photos) async -> ScanMesh? {
         guard progress == nil else { return nil }
         progress = 0
-        stage = ai ? "Preparando la IA (la primera vez tarda)…" : "Afinando la forma con las fotos…"
+        stage = switch engine {
+        case .photos: "Afinando la forma con las fotos…"
+        case .network: "Preparando la IA (la primera vez tarda)…"
+        case .dense: "Comparando todas las fotos entre sí… No salgas de la app."
+        }
         note = ""
         let job = Job { v in Task { @MainActor [weak self] in if self?.progress != nil { self?.progress = v } } }
         self.job = job
-        if ai {
+        job.dense = engine == .dense
+        if engine == .network {
             job.network = await DepthEnhancer.shared(voxelSize: 0.005)?.value
             guard job.network != nil, !job.cancelled else {
                 note = job.cancelled ? "" : "No se ha podido cargar la IA."
@@ -65,12 +81,13 @@ import Foundation
         return withExtendedLifetime((mesh, job)) {
             let user = Unmanaged.passUnretained(job).toOpaque()
             // Si no se pueden alinear, siguen valiendo las del escaneo.
-            job.range = job.network == nil ? 0...0.5 : 0...0.15
+            job.range = job.network == nil && !job.dense ? 0...0.5 : 0...0.1
             _ = dataset.withCString { d in ply.path.withCString { esc_fotos_alinear(d, $0, step, user, nil, nil, 0) } }
             if job.cancelled { return (nil, "") }
+            if job.dense { return dense(mesh, folder, dataset, job, step, user) }
             var mesh = mesh, summary = ""
             if job.network != nil {
-                job.range = 0.15...0.8
+                job.range = 0.1...0.8
                 var out: OpaquePointer?, info = EscRelieveInforme()
                 let red: EscRelieveRed = { photo, input, output, user in
                     let j = Unmanaged<Job>.fromOpaque(user!).takeUnretainedValue()
@@ -97,5 +114,24 @@ import Foundation
             if info.medidos < 0.02 { return summary.isEmpty ? (nil, "Las fotos no tienen dibujo suficiente para afinar: se queda como estaba.") : (mesh, summary) }
             return (refined, summary + String(format: "Afinado con %d fotos: %.0f %% de la superficie medida, movida %.1f mm de media.", Int(info.fotos), info.medidos * 100, info.movido_mm))
         }
+    }
+
+    private nonisolated static func dense(_ mesh: ScanMesh, _ folder: URL, _ dataset: String, _ job: Job, _ step: @escaping EscTexturaProgreso, _ user: UnsafeMutableRawPointer) -> (ScanMesh?, String) {
+        job.range = 0.1...1
+        // Un objeto se rodea de cerca: lo que quede a más de 80 cm del centro no interesa y multiplica el tiempo.
+        var box: [Float]?
+        if ScanFolder(url: folder).isObject {
+            let (lo, hi) = mesh.bounds(), c = (lo + hi) / 2
+            let a = simd_max(lo - 0.02, c - 0.8), b = simd_min(hi + 0.02, c + 0.8)
+            box = [a.x, a.y, a.z, b.x, b.y, b.z]
+        }
+        // 60 fotos a 3 MP son 1,5 GB; con menos memoria, a algo más de 1 MP.
+        let side: UInt32 = os_proc_available_memory() > 3_500_000_000 ? 2016 : 1280
+        var out: OpaquePointer?, error = [CChar](repeating: 0, count: 512)
+        let start = Date()
+        let code = dataset.withCString { esc_densa($0, mesh.handle, box, side, 0, step, user, &out, &error, error.count) }
+        if code == 1 { return (nil, "") }
+        guard code == 0, let out else { return (nil, "No se ha podido: \(String(cString: error))") }
+        return (ScanMesh(handle: out), "Medido comparando las fotos a \(side) píxeles, en \(Int(Date().timeIntervalSince(start))) s.")
     }
 }

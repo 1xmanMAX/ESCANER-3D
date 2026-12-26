@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.11.0 (sin publicar)
+
+- **Fotogrametría propia a alta resolución (experimental):** botón «Rehacer con fotogrametría propia» en LiDAR + fotos y en Solo fotos. Compara las fotos entre sí
+  en la GPU, sin IA. En el escritorio simulado, solo con fotos de 0,8 MP y poses ajustadas aparte: 1,56 mm frente a 3,22 del LiDAR, y del 30 al 76 % de la superficie
+  a menos de 2 mm. Probada en la GPU de un Mac, no en un iPhone. Si la de Apple falla en Solo fotos, se usa esta.
+
 ## 0.10.0 (sin publicar)
 
 - **Tres modos: LiDAR + fotos, solo fotos y solo LiDAR.**
