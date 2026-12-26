@@ -9,6 +9,7 @@ final class PhotoTexture {
     private(set) var state = State.idle
     private(set) var note = ""
     private var job: Progress?
+    private var work: Task<Void, Never>?
 
     nonisolated static func url(_ folder: URL) -> URL { folder.appending(path: "modelo_fotos.usdz") }
 
@@ -18,7 +19,7 @@ final class PhotoTexture {
         job = progress
         state = .running(0)
         progress.onChange = { [weak self] v in Task { @MainActor in if let self, case .running = self.state { self.state = .running(v) } } }
-        Task {
+        work = Task {
             let result = await Task.detached(priority: .userInitiated) { Self.run(mesh, folder, progress) }.value
             guard job === progress else { return }
             switch result {
@@ -34,6 +35,12 @@ final class PhotoTexture {
         job?.cancelled = true
         job = nil
         if case .running = state { state = .idle }
+    }
+
+    /// Como `cancel`, y espera a que suelte la memoria y las poses de las fotos.
+    func stop() async {
+        cancel()
+        await work?.value
     }
 
     struct Failure: Error { let message: String }

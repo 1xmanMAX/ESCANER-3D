@@ -45,7 +45,7 @@ cd ios && brew install xcodegen && xcodegen && open Escaner3D.xcodeproj
 ```
 
 Necesitas un iPhone Pro (con LiDAR) para los modos LiDAR e híbrido. Para el modo IA, pon tu API
-key de Gemini en *Ajustes de IA* dentro de la app.
+key de Gemini en *Crear › Otras formas › Crear desde una foto con IA › Claves*.
 
 ## Tests del núcleo (cualquier plataforma)
 

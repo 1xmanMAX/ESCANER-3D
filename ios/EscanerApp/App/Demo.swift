@@ -7,7 +7,7 @@ import simd
 /// Solo en compilaciones de depuración: abre una pantalla concreta con un escaneo sintético. Lo usa la
 /// integración continua en el simulador (sin cámara ni LiDAR): `-demo <pantalla>`.
 enum Demo {
-    static let screens = ["inicio", "metodos", "ajustes", "informe", "experimento", "miniatura", "objeto", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
+    static let screens = ["inicio", "metodos", "ajustes", "laboratorio", "informe", "experimento", "miniatura", "objeto", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
                           "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura"]
 
     static var screen: String? {
@@ -149,10 +149,10 @@ struct DemoView: View {
     var body: some View {
         NavigationStack {
             if screen == "inicio" { ContentView() } else if screen == "metodos" { MethodsView() } else if screen == "ajustes" { SettingsView() }
-            else if screen == "experimento" { ExperimentView(experiment: .improve) } else if folder == nil { ProgressView("Preparando la demostración…") } else { content }
+            else if screen == "laboratorio" { LaboratoryView() } else if screen == "experimento" { ExperimentView(experiment: .improve) } else if folder == nil { ProgressView("Preparando la demostración…") } else { content }
         }
         .task {
-            guard !["inicio", "metodos", "ajustes", "experimento"].contains(screen) else { return }
+            guard !["inicio", "metodos", "ajustes", "laboratorio", "experimento"].contains(screen) else { return }
             let url = Demo.folder()
             if screen == "escaneos" {
                 // Uno terminado, con su miniatura e informe, y otro interrumpido.
@@ -189,8 +189,8 @@ struct DemoView: View {
             case "ajustes_ia": AISettingsView()
             case "comprobar": LiDARCheckView()
             case "rapido": QuickScanView()
-            case "lidar": LiDARScanView(recordKeyframes: false)
-            case "hibrido": LiDARScanView(recordKeyframes: true)
+            case "lidar": LiDARScanView(recordKeyframes: false, object: true)
+            case "hibrido": LiDARScanView(recordKeyframes: true, object: true)
             case "velocidad": SpeedTestView()
             case "miniatura": MiniatureDemo()
             case "foto": PhotoScanView()

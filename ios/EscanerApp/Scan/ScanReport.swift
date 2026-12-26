@@ -161,7 +161,7 @@ struct ScanReportView: View {
                     ForEach(Self.opinions, id: \.self) { o in
                         Button {
                             if let i = report?.opinion.firstIndex(of: o) { report?.opinion.remove(at: i) } else { report?.opinion.append(o) }
-                            report?.save(folder)
+                            keep()
                         } label: {
                             HStack { Text(o); Spacer(); if r.opinion.contains(o) { Image(systemName: "checkmark").foregroundStyle(.tint) } }
                         }
@@ -191,8 +191,14 @@ struct ScanReportView: View {
         .onAppear { report = ScanReport.load(folder); comment = report?.comment ?? "" }
         .onDisappear {
             guard report != nil, report?.comment != comment else { return }
-            report?.comment = comment
-            report?.save(folder)
+            keep()
         }
+    }
+
+    /// Solo lo que dice quien escanea: mientras tanto, la mejora puede haber apuntado cosas en el archivo.
+    private func keep() {
+        guard let report, var saved = ScanReport.load(folder) else { return }
+        (saved.opinion, saved.comment) = (report.opinion, comment)
+        saved.save(folder)
     }
 }
