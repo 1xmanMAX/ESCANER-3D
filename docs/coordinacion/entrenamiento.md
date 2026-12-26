@@ -1,5 +1,11 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 13:57 UTC · Reparto con la sesión de malla, y anclar la escala de DA3 con el LiDAR
+
+- La sesión de malla lleva DA3 al iPhone (Core ML, bits, ventanas). Aquí queda la calidad por escenas, BASE y SMALL, y destilar si hace falta. He parado mi conversión de LARGE.
+- **Una sola escala, la mediana del LiDAR** (`multivista_app.py --ancla`), grupos de 8, simulado: escritorio a 0,9 m, factor 0,995, **1,22 → 1,45 mm**; casco, 0,997, 1,52 → 1,62. Aquí no
+  ayuda. La sesión de malla sí ve mejora, resolviendo además la escala de cada ventana, en otra captura a 1,05 m: falta repetirlo en la misma.
+
 ## 2026-12-26 13:52 UTC · DA3 en grupos de 8 fotos: igual o mejor que con 48, y BASE ya convertido a Core ML
 
 Simulado, una ejecución. Forma · p95 · a 5 mm · a 2 mm, DA3-LARGE-1.1 con poses, sin LiDAR:

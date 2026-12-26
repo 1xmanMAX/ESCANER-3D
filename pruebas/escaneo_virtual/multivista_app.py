@@ -9,14 +9,18 @@ from scipy import ndimage
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("captura"); ap.add_argument("red"); ap.add_argument("--nucleo", required=True); ap.add_argument("--ejemplos", required=True); ap.add_argument("--salida", default=".")
-ap.add_argument("--voxel", type=float, default=0.003); ap.add_argument("--pasos", default="red,red+afinar,lidar+relieve+afinar,red+relieve+afinar"); ap.add_argument("--relieve", default="", help="clave=valor,… para examples/relieve")
-a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = 0.5, 150, -1; L = core(a.nucleo); D = Path(a.captura); S = Path(a.salida) / f"{D.name}_{Path(a.red).stem}"; S.mkdir(parents=True, exist_ok=True)
+ap.add_argument("--voxel", type=float, default=0.003); ap.add_argument("--pasos", default="red,red+afinar,lidar+relieve+afinar,red+relieve+afinar"); ap.add_argument("--ancla", action="store_true", help="corregir la escala con una sola mediana del LiDAR"); ap.add_argument("--relieve", default="", help="clave=valor,… para examples/relieve")
+a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = 0.5, 150, -1; L = core(a.nucleo); D = Path(a.captura); S = Path(a.salida) / f"{D.name}_{Path(a.red).stem}{'_ancla' * a.ancla}"; S.mkdir(parents=True, exist_ok=True)
 L.esc_fotos_alinear.argtypes = [C.c_char_p, C.c_char_p, C.c_void_p, C.c_void_p, C.c_void_p, C.c_char_p, C.c_size_t]
 k, poses, depths, photos, arkit, fu = carga(D, S, L); lidar, conf = fu["LiDAR"]; z = np.load(a.red); assert str(z["entrada"]) != "fotos"; d, c, usa = z["d"], z["c"], z["usa"]; T = z["T"].astype(float)
 ca, cb = T[:, :3, 3], arkit[usa][:, :3, 3]; A, B = ca - ca.mean(0), cb - cb.mean(0); U, s_, Vt = np.linalg.svd(A.T @ B); e = (s_ * np.array([1, 1, np.sign(np.linalg.det(Vt.T @ U.T))])).sum() / (A**2).sum()
 corte = np.quantile(c, 0.1); prof = []
 for x, q in zip(d, c):
     x = np.where((q > corte) & (x * e < 4), x * e, 0).astype(np.float32); y = np.where(x > 0, x, 9); x[ndimage.maximum_filter(x, 3) - ndimage.minimum_filter(y, 3) > 0.03 * np.maximum(x, .1)] = 0; prof.append(np.ascontiguousarray(x))
+if a.ancla:  # una sola escala para todas las fotos: la mediana del LiDAR fiable (idea de la sesión de malla)
+    def razon(x, l, q):
+        h, w = x.shape; y = x[((np.arange(192) + .5) * h / 192).astype(int)][:, ((np.arange(256) + .5) * w / 256).astype(int)]; m = (y > 0) & (l > 0) & (q == 2); return np.median(l[m] / y[m]) if m.sum() > 500 else np.nan
+    r = np.array([razon(x, lidar[j], conf[j]) for x, j in zip(prof, usa)]); g = np.nanmedian(r); prof = [x * np.float32(g) for x in prof]; print(f"escala del LiDAR: {g:.4f} (entre fotos, {np.nanstd(r):.4f})")
 mide = medidor(D, depths, poses, k, 0.005); fotos = [photos[i] for i in usa]
 
 
