@@ -15,10 +15,17 @@ def apano():
     if not hasattr(torch.jit, "script"): torch.jit.script = lambda f=None, **_: f if f else (lambda g: g)
 
 
+def tiene_bf16():
+    """Sin bf16 en la CPU, PyTorch lo emula y tarda muchísimo más que en precisión completa (los Mac M1 de GitHub no lo tienen)."""
+    import platform, subprocess
+    if platform.system() == "Darwin": return subprocess.run(["sysctl", "-n", "hw.optional.arm.FEAT_BF16"], capture_output=True, text=True).stdout.strip() == "1"
+    f = Path("/proc/cpuinfo"); return f.exists() and any(x in f.read_text() for x in ("amx_bf16", "avx512_bf16", " bf16"))
+
+
 def rapido(a, f, *x, **y):
     """bf16 en las capas que lo admiten (AMX, unas veces más rápido en esta CPU); --exacto lo quita para comprobar que no cambia nada."""
     import torch
-    with torch.inference_mode(), torch.autocast("cpu", dtype=torch.bfloat16, enabled=not a.exacto): return f(*x, **y)
+    with torch.inference_mode(), torch.autocast("cpu", dtype=torch.bfloat16, enabled=not a.exacto and tiene_bf16()): return f(*x, **y)
 
 
 RED = None  # para no cargar los pesos en cada ventana

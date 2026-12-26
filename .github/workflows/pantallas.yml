@@ -1,0 +1,34 @@
+name: Pantallas reales en Metal
+# Planitud de cinco monitores grabados con un iPhone con LiDAR (MuSHRoom, CC BY 4.0). Los datos se descargan aquí y no se suben: solo salen cifras.
+on:
+  workflow_dispatch:
+    inputs:
+      rama: { description: "Rama con el código", default: "claude/admiring-babbage-4kjctf" }
+      variantes: { description: "densa_pantallas.py --variantes", default: "app:alinea,voxel=0.002,vecinas=6;candidata:voxel=0.001,vecinas=10" }
+      extra: { description: "Opciones para densa", default: "lado=1008" }
+permissions:
+  contents: read
+jobs:
+  medir:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.rama }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-metal-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: cargo-metal-
+      - name: Compilar
+        env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
+        run: |
+          rustup update stable --no-self-update
+          cd core && cargo rustc --release --lib --crate-type cdylib && cargo build --release --features densa --example densa --example acabado
+      - name: Medir
+        env: { VARIANTES: "${{ inputs.variantes }}", EXTRA: "${{ inputs.extra }}" }
+        run: bash pruebas/escaneo_virtual/pantallas_ci.sh "$RUNNER_TEMP/pantallas" "$VARIANTES" "$EXTRA"
