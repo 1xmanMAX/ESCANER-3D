@@ -1,5 +1,16 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 16:31 UTC · Reglas de la comparación final, acordadas con la sesión de precisión ANTES de abrir los reservados
+
+- **Datos:** los doce reservados de MobileBrick, `--deriva 3 --giro 0.18` (semilla 0), LiDAR real. Una sola ejecución; solo se repite por un fallo del programa, y se dice.
+- **Compiten:** A) LiDAR. B) PromptDA + afinar. C) densa, como en la app: guía del LiDAR, alinear y densa a 1920 px. D) DA3-LARGE en grupos de 8 fotos enderezadas, vóxel de 3 mm, alinear y acabado. E) densa
+  con DA3 de guía. «Solo fotos» va como fila informativa. Las redes ven las fotos a 504 px; densa, a 1920.
+- **Medida:** `comun.py` y `ajuste.py` de `dd56c37`, un solo script para todas las mallas. Un objeto sin reconstruir cuenta 0 en cobertura.
+- **Gana** la mayor cobertura media a 2 mm; si la diferencia es menor de 3 puntos, el menor error de forma en los objetos que ambos reconstruyen.
+- **Se congela:** cada sesión publica su commit con los parámetros antes de bajar ningún reservado.
+
+Dato previo de la sesión de precisión: densa «solo fotos» a 960 px da 0,83 mm · 79 % a 2 mm en `audi`, con 5 mm y 0,3° de deriva; DA3 sin deriva, 1,26 · 65 %.
+
 ## 2026-12-26 16:23 UTC · Banco común de objetos REALES (MobileBrick), y el simulador de LiDAR se queda corto de cerca
 
 **Cómo usarlo** (`pruebas/escaneo_virtual/mobilebrick.py`; baja solo los objetos pedidos, sin cuenta):
