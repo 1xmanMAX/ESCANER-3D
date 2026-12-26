@@ -80,7 +80,7 @@ enum PhotogrammetryReconstructor {
                 if best.1 > 0.6, fit.error < 0.03 {
                     geometry.apply { fit.apply($0 + best.0) }
                     placed = true
-                    note = String(format: "Medidas reales a partir del movimiento del iPhone (%d fotos colocadas, desacuerdo de %.0f mm).", pairs.count, fit.error * 1000)
+                    note = String(format: "Medidas aproximadas, a partir del movimiento del iPhone (%d fotos colocadas, desacuerdo de %.0f mm).", pairs.count, fit.error * 1000)
                 }
             }
         }

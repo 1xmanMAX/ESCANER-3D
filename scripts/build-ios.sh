@@ -9,8 +9,9 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim >/dev/null
 # A20 Pro / A18 / A17: armv8.6+ con NEON; el target por defecto de iOS ya habilita NEON.
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 # NO_SPLAT=1: sin el entrenador Brush (compila en ~1 min; para trabajar en la app).
-FEATURES=(--features splat)
-[ -n "${NO_SPLAT:-}" ] && FEATURES=()
+# La fotogrametría densa va siempre: la app la llama.
+FEATURES=(--features splat,densa)
+[ -n "${NO_SPLAT:-}" ] && FEATURES=(--features densa)
 SLICES=()
 # SIM_ONLY=1: solo simulador.
 if [ -z "${SIM_ONLY:-}" ]; then

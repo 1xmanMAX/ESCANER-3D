@@ -8,7 +8,7 @@ lidar_real.npz (LiDAR y confianza de ARKit), que ajuste.py usa en vez del simula
 
 POSES: son las refinadas por sus autores con un ajuste conjunto; las de ARKit tal cual NO se publican. Con ellas, todo sale algo optimista. --deriva (mm) y --giro (grados) les añaden un error suave como
 el de ajuste.py. Su artículo mide entre pares de fotos 4,45 mm y 0,58° en ARKit, y 2,06 y 0,52 en las refinadas; restando en cuadrado y repartiendo entre dos fotos salen unos 3 mm y 0,18°."""
-import argparse, io, subprocess, zipfile
+import argparse, io, subprocess, time, zipfile
 from pathlib import Path
 
 import numpy as np
@@ -31,12 +31,19 @@ class Remoto(io.RawIOBase):
     def trozo(s, i):
         if i not in s.c:
             if len(s.c) > 12: s.c.pop(next(iter(s.c)))
-            s.c[i] = subprocess.run(["curl", "-sSfL", "--retry", "4", "-r", f"{i * s.B}-{min(s.n, (i + 1) * s.B) - 1}", s.u], capture_output=True, check=True).stdout
+            fin = min(s.n, (i + 1) * s.B); falta = fin - i * s.B
+            for _ in range(5):
+                d = subprocess.run(["curl", "-sSfL", "--retry", "4", "-r", f"{i * s.B}-{fin - 1}", s.u], capture_output=True).stdout
+                if len(d) == falta: break
+                time.sleep(5)
+            else: raise OSError(f"el servidor no da el trozo {i} entero ({len(d)} de {falta} bytes)")
+            s.c[i] = d
         return s.c[i]
     def readinto(s, b):
-        i, r = divmod(s.p, s.B)
-        if s.p >= s.n: return 0
-        d = s.trozo(i)[r:r + len(b)]; b[:len(d)] = d; s.p += len(d); return len(d)
+        k = 0  # zipfile no repite una lectura corta: hay que llenarla entera aunque cruce varios trozos
+        while k < len(b) and s.p < s.n:
+            i, r = divmod(s.p, s.B); d = s.trozo(i)[r:r + len(b) - k]; b[k:k + len(d)] = d; s.p += len(d); k += len(d)
+        return k
 
 
 def a_k(im, k, w, h, k0, modo):

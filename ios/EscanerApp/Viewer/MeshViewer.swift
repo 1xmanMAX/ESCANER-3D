@@ -210,9 +210,21 @@ struct MeshResultView: View {
             }
             let ai = ScanSettings.shared.improveWithAI && ScanFolder(url: result.folder).isObject && DepthEnhancer.kind(voxelSize: 0.005) != nil
             let objects = ScanSettings.shared.fixElements && ElementCorrector.modelURL != nil
+            if ScanSettings.shared.denseEngine {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { improve(objects ? [.dense, .elements] : [.dense]) } label: { HStack { Label("Máxima calidad", systemImage: "camera.metering.matrix"); Badge("Recomendado") } }
+                    Text("Rehace la forma comparando todas las fotos entre sí a alta resolución, y endereza pantallas y libros. Tarda unos minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if ScanSettings.shared.multiview, MultiviewNetwork.best() != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { improve([.multiview]) } label: { HStack { Label("Rehacer con la IA multivista", systemImage: "sparkles.rectangle.stack"); Badge("Experimental") } }
+                    Text("La IA mira las fotos en grupos y rehace la forma. Lo que mejor resultado da en las simulaciones. Tarda minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if ai, objects {
                 VStack(alignment: .leading, spacing: 4) {
-                    Button { improve([.ai, .elements]) } label: { HStack { Label("Mejorar todo", systemImage: "wand.and.stars"); Badge("Experimental") } }
+                    Button { improve([.ai, .elements]) } label: { HStack { Label("Mejorar con IA", systemImage: "wand.and.stars"); Badge("Experimental") } }
                     Text("Vuelve a medir con IA y fotos, y después corrige cada objeto que reconoce. Tarda minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -232,7 +244,7 @@ struct MeshResultView: View {
         if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
     }
 
-    private enum Step { case photos, ai, elements }
+    private enum Step { case multiview, photos, ai, dense, elements }
 
     /// Los pasos en orden, cada uno sobre lo que deja el anterior. Si uno no puede, se sigue con lo que haya; si se cancela, se para.
     private func improve(_ steps: [Step]) {
@@ -248,9 +260,9 @@ struct MeshResultView: View {
                     let list = elements.found.map { "\($0.name): \($0.text)" }.joined(separator: "; ")
                     ScanReport.note(result.folder, "Reconocer objetos: \(note.isEmpty ? "cancelado" : note) \(list)")
                 } else {
-                    better = await refiner.refine(current, folder: result.folder, ai: s == .ai)
+                    better = await refiner.refine(current, folder: result.folder, engine: s == .multiview ? .multiview : s == .ai ? .network : s == .dense ? .dense : .photos)
                     note = refiner.note
-                    ScanReport.note(result.folder, "\(s == .ai ? "Medir con IA y fotos" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
+                    ScanReport.note(result.folder, "\(s == .multiview ? "IA multivista" : s == .ai ? "Medir con IA y fotos" : s == .dense ? "Máxima calidad (fotogrametría)" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
                 }
                 if let better { (current, fixed) = (better, s == .elements) }
                 if note.isEmpty { break }

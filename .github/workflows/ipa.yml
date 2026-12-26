@@ -6,6 +6,9 @@ on:
       version:
         description: "Publicar como versión (p. ej. 0.9.0); vacío = solo generar el archivo"
         default: ""
+      da3:
+        description: "Redes de Depth Anything 3, p. ej. DA3-BASE:da3-base; vacío = sin ellas"
+        default: ""
   push:
     branches: [claude/admiring-babbage-4kjctf] # las demás ramas solo pasan CI: macOS admite pocos a la vez
     paths: [".github/workflows/ipa.yml"]
@@ -31,6 +34,8 @@ jobs:
           key: rust-ios-splat-${{ hashFiles('core/Cargo.lock') }}
       - run: rustup update stable --no-self-update
       - name: Modelos Core ML
+        # Sin Depth Anything 3: 600 MB, y con fotos reales gana la fotogrametría propia. Para incluirla, poner sus dos redes en DA3.
+        env: { DA3: "${{ inputs.da3 }}" }
         run: ./ml/build_models.sh
       - name: Núcleo Rust con Brush
         env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16", DEVICE_ONLY: "1" }
