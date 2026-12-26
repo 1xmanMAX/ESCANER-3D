@@ -91,7 +91,7 @@ def moge(M, foto, l, c, fichas):
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("personas"); ap.add_argument("up"); ap.add_argument("raw")
 for x in ("--nucleo", "--promptda-repo", "--ckpt", "--moge", "--moge-pesos", "--salida"): ap.add_argument(x, required=True)
-ap.add_argument("--n", type=int, default=60); ap.add_argument("--fichas", type=int, default=1800); ap.add_argument("--imagenes", type=int, default=6)
+ap.add_argument("--birefnet", help="BiRefNet_lite en ONNX (MIT): además del recorte exacto, el suyo"); ap.add_argument("--n", type=int, default=60); ap.add_argument("--fichas", type=int, default=1800); ap.add_argument("--imagenes", type=int, default=6)
 if __name__ == "__main__":
     import torch
     from unittest.mock import MagicMock
@@ -100,6 +100,7 @@ if __name__ == "__main__":
     from promptda.promptda import PromptDA
     from moge.model.v2 import MoGeModel
     pda, mg = PromptDA("vits", a.ckpt).eval(), MoGeModel.from_pretrained(a.moge_pesos).eval()
+    if a.birefnet: import onnxruntime as ort; bi = ort.InferenceSession(a.birefnet, providers=["CPUExecutionProvider"])
     ps = sorted({(f.name.split("_")[0], f.stem.split("_")[2]) for f in Path(a.personas).glob("*_cam_*.txt")}); rng = np.random.default_rng(0); ps = [ps[i] for i in rng.permutation(len(ps))]; vids = sorted(p.name for p in Path(a.up).iterdir()); tabla, muebles, hechas = {}, {}, 0
     cuartos = [r for v in vids for r in lee(v, Path(a.up), Path(a.raw), 6)]; cuartos = [cuartos[i] for i in rng.permutation(len(cuartos))]
     for j, x in enumerate(ps):
@@ -111,12 +112,16 @@ if __name__ == "__main__":
         gira = lambda y: np.rot90(y, q).copy(); h, w = A.shape; amplia = lambda y: np.asarray(Image.fromarray(np.asarray(y, np.float32)).resize((w, h), Image.BILINEAR)); lv = vecino(gira(li), gira(li) > 0)
         t0 = time.time(); p = gira(red(L, pda, sens(foto), li, co)); t1 = time.time(); m = moge(mg, foto, gira(li), gira(co), a.fichas); t2 = time.time()
         ms = np.rot90(con_lidar(sens(m), li, co), q).copy(); casos = {"LiDAR": amplia(lv), "PromptDA": p, "MoGe-2 S": m, "MoGe-2 S + LiDAR suave": ms}; casos |= {n + " + recorte exacto": con_mascara(casos[n], A) for n in ("LiDAR", "PromptDA")} | {n + " por capas": capas(casos[n], A, gira(li), gira(co)) for n in ("PromptDA", "MoGe-2 S")}
+        if a.birefnet:
+            x_ = (np.asarray(Image.fromarray(foto).resize((1024, 1024), Image.BILINEAR)).astype(np.float32) / 255 - np.float32([.485, .456, .406])) / np.float32([.229, .224, .225]); y_ = bi.run(None, {bi.get_inputs()[0].name: x_.transpose(2, 0, 1)[None].astype(np.float32)})[-1].squeeze(); y_ = 1 / (1 + np.exp(-y_)) if y_.min() < -.01 or y_.max() > 1.01 else y_; B_ = amplia(y_)
+            if (B_ > .5).sum() > 2000: casos |= {"PromptDA + BiRefNet": con_mascara(p, B_), "PromptDA + BiRefNet por capas": capas(p, B_, gira(li), gira(co))}
+            else: casos |= {n: p for n in ("PromptDA + BiRefNet", "PromptDA + BiRefNet por capas")}; print("BiRefNet no ve a nadie", flush=True)
         dentro = A > .5; banda = ndimage.binary_dilation(dentro, iterations=12) & ~ndimage.binary_erosion(dentro, iterations=12, border_value=1); zf, zb = vecino(Z, A > .95), vecino(fondo, (A < .05) & (fondo > 0)); banda &= zb > zf * 1.1; centro = ndimage.binary_erosion(dentro, iterations=8)
         # Muebles: los saltos del láser de más del 15 %, lejos de la persona.
         g = np.rot90(r["g"], q); lleno = np.where(g > 0, g, 0); mx, mn = ndimage.maximum_filter(lleno, 9), ndimage.minimum_filter(np.where(g > 0, g, 99), 9); salto = (mx > 1.15 * mn) & (mx < 5) & (ndimage.minimum_filter(g, 9) > 0) & ~ndimage.binary_dilation(A > .02, iterations=20); del_ = g < (mx + mn) / 2
         for n, y in casos.items():
             e = 1000 * (y - Z)[centro]; tabla.setdefault(n, []).append([*corte(y, dentro, zf, zb, banda, A).values(), np.abs(e - np.median(e)).mean()])
-            if salto.sum() > 2000 and "recorte" not in n and "capas" not in n: b = corte(y, del_, mn, mx, salto); muebles.setdefault(n, []).append([100 * ((((y - mn) / (mx - mn)) < .5) != del_)[salto].mean(), b["goma"]])
+            if salto.sum() > 2000 and not any(q_ in n for q_ in ("recorte", "capas", "BiRefNet")): b = corte(y, del_, mn, mx, salto); muebles.setdefault(n, []).append([100 * ((((y - mn) / (mx - mn)) < .5) != del_)[salto].mean(), b["goma"]])
         if hechas < a.imagenes:
             f = np.where(dentro)[0], np.where(dentro)[1]; cy, cx = int(np.percentile(f[0], 6)), int(np.median(f[1][f[0] < np.percentile(f[0], 15)])); rec = np.s_[max(cy - 60, 0):cy + 160, max(cx - 130, 0):cx + 130]; lo, hi = np.percentile(zf[banda], 5) * .9, np.percentile(zb[banda], 80); pinta = lambda y: np.repeat((255 * np.clip((hi - y[rec]) / (hi - lo), 0, 1)).astype(np.uint8)[..., None], 3, -1)
             Image.fromarray(np.concatenate([foto[rec], pinta(np.where(dentro, Z, fondo)), pinta(casos["LiDAR"]), pinta(p), pinta(m), pinta(casos["PromptDA por capas"]), pinta(casos["MoGe-2 S por capas"])], 1)).save(S / f"persona_{hechas}.png")
