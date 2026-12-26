@@ -28,6 +28,7 @@ pub mod georef;
 pub mod global_reg;
 pub mod glb;
 pub mod grabacion;
+pub mod huecos;
 pub mod icp;
 pub mod las;
 pub mod edit;
