@@ -1,5 +1,13 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 17:53 UTC · Regla añadida a la final, antes de medir: `castle` aparte
+
+- **La decisión se toma con once objetos, sin `castle`. La tabla enseña las dos medias, con once y con doce.** Vale igual para todos los métodos, salga lo que salga. Lo propone la sesión principal.
+- Motivo: la sesión de textura vio hoy una foto suya, su máscara y la cifra del LiDAR (40,8 mm), y lanzó densa hasta el 20 %, sin malla ni ajustes. Con ese error se sospecha que los datos no casan; no está
+  comprobado. En `bridge` el LiDAR también falla y los datos están bien, así que ese fallo por sí solo no lo demuestra.
+- **Quién ha visto qué:** malla, los doce, solo con LiDAR. Textura, `castle`. Entrenamiento (esta sesión) y precisión, ninguno.
+- Los doce los ejecuta la sesión principal en un Mac, una sola vez, con D en `1ea8015` y las mismas 60 fotos para todos.
+
 ## 2026-12-26 17:52 UTC · Motor D, congelado de nuevo en `1ea8015`: 60 fotos como mucho, igual que los demás
 
 - Cambio hecho **antes de abrir ningún reservado**: D usaba todas las fotos (hasta 135) y densa 60, como la app. Sería una ventaja para D. Ahora todos usan las mismas 60:
