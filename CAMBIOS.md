@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.13.0 (sin publicar)
+
+- **Foto 3D (nuevo):** enmarca a una persona o un objeto, pulsa y muévete un poco a los lados. Lo de delante queda en 3D con sus fotos; el fondo, detrás como un
+  mural con relieve. Se gira arrastrando o moviendo el iPhone, y no deja llegar a lo que no se escaneó. Se puede compartir como vídeo.
+- **Recorrido 360 (nuevo):** gira en un sitio, camina y vuelve a girar; luego se recorre como en Street View, con flechas y un plano. Lo que no se fotografió desde un
+  punto se rellena con fotos hechas desde otros, colocadas gracias al LiDAR. Cada punto es también una foto 360 estándar que se puede compartir.
+- **Interfaz por lo que quieres hacer:** escanear un objeto, escanear un espacio, Foto 3D o Recorrido 360. Lo que mejora la calidad va ya puesto y arranca solo al terminar;
+  lo técnico y experimental está en Ajustes › Laboratorio.
+- **La mejora de calidad ya no borra pantallas negras ni mesas lisas:** donde las fotos no pueden medir, se queda lo que midió el LiDAR.
+- El modelo se pinta con las fotos más nítidas: ahora se detectan las movidas.
+
 ## 0.12.0 (sin publicar)
 
 - **«Máxima calidad»:** la fotogrametría propia pasa a ser el botón recomendado, ahora corrigiendo ella misma la posición de las fotos y enderezando después

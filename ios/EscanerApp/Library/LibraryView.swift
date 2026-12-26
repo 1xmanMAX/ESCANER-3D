@@ -16,7 +16,8 @@ struct ScanEntry: Identifiable, Hashable {
 
     private static let kinds: [(prefix: String, kind: String, symbol: String)] = [
         ("rapido", "Rápido", "bolt.fill"), ("lidar", "Solo LiDAR", "dot.radiowaves.right"), ("hibrido", "LiDAR + fotos", "square.3.layers.3d"),
-        ("objectcapture", "Guiado", "viewfinder"), ("habitacion", "Habitación", "house"), ("fotos", "Solo fotos", "camera.fill"), ("ia", "IA", "sparkles"),
+        ("objectcapture", "Guiado", "viewfinder"), ("habitacion", "Habitación", "house"), ("fotos", "Solo fotos", "camera.fill"),
+        ("foto3d", "Foto 3D", "person.crop.rectangle.fill"), ("recorrido", "Recorrido 360", "pano.fill"), ("ia", "IA", "sparkles"),
     ]
 
     /// nil si la carpeta no tiene nada que enseñar (se abrió la cámara y no se escaneó). Lee el disco: fuera del hilo principal.
@@ -84,6 +85,8 @@ struct LibraryView: View {
     @State private var opening: URL?
     @State private var opened: ScanResult?
     @State private var model: ScanEntry?
+    @State private var tour: ScanEntry?
+    @State private var photo: ScanEntry?
     @State private var failed = false
     @State private var renaming: ScanEntry?
     @State private var newName = ""
@@ -119,6 +122,8 @@ struct LibraryView: View {
         .toolbar { NavigationLink { Lazy { ProjectListView() } } label: { Label("Proyectos", systemImage: "building.2") } }
         .navigationDestination(item: $opened) { MeshResultView(result: $0) }
         .navigationDestination(item: $model) { ModelView(entry: $0) }
+        .navigationDestination(item: $tour) { TourScreen(folder: $0.url) }
+        .navigationDestination(item: $photo) { Photo3DScreen(folder: $0.url) }
         .onAppear { reload() }
         .refreshable { reload() }
         .alert("No se pudo abrir el escaneo", isPresented: $failed) {} message: { Text("El archivo está dañado o no tiene superficie.") }
@@ -146,6 +151,8 @@ struct LibraryView: View {
     }
 
     private func open(_ s: ScanEntry) {
+        if ScanFolder(url: s.url).isTour { tour = s; return }
+        if ScanFolder(url: s.url).isPhoto3D { photo = s; return }
         guard ScanFolder(url: s.url).hasMesh else { model = s; return }
         opening = s.url
         Task {

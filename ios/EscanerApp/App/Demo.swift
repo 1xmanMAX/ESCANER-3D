@@ -8,7 +8,7 @@ import simd
 /// integración continua en el simulador (sin cámara ni LiDAR): `-demo <pantalla>`.
 enum Demo {
     static let screens = ["inicio", "metodos", "ajustes", "laboratorio", "informe", "experimento", "miniatura", "objeto", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
-                          "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura"]
+                          "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura", "recorrido", "foto3d", "capturar_recorrido", "capturar_foto3d"]
 
     static var screen: String? {
         let a = ProcessInfo.processInfo.arguments
@@ -81,13 +81,14 @@ enum Demo {
     }
 
     /// Fotos de la misma escena, escritas como las del escáner (JPEG de iOS + poses COLMAP). Prueba el camino de la textura.
-    static func photos(_ dataset: URL) {
-        let (w, h, n) = (320, 240, 12), ci = CIContext()
+    /// `every`: una de cada tantas vistas de la vuelta de `of`; con pocas y juntas, un arco como el de una foto 3D.
+    static func photos(_ dataset: URL, count n: Int = 12, every: Int = 2, of turn: Int = 24) {
+        let (w, h) = (320, 240), ci = CIContext()
         let images = dataset.appending(path: "images", directoryHint: .isDirectory), sparse = dataset.appending(path: "sparse/0", directoryHint: .isDirectory)
         for d in [images, sparse] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
         var cameras = "", poses = ""
         for i in 0..<n {
-            let v = view(i * 2, of: n * 2, w: w, h: h, offset: 0), name = String(format: "%05d.jpg", i)
+            let v = view(i * every, of: turn, w: w, h: h, offset: 0), name = String(format: "%05d.jpg", i)
             let bytes = Data(v.color)
             let image = CIImage(bitmapData: bytes, bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .BGRA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
             try? ci.writeJPEGRepresentation(of: image, to: images.appending(path: name), colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -167,8 +168,13 @@ struct DemoView: View {
             }
             Demo.report().save(url)
             // Por el mismo camino que «Recuperar escaneo interrumpido».
-            if screen == "textura" { Demo.photos(url.appending(path: "dataset")) }
+            if screen == "textura" || screen == "recorrido" { Demo.photos(url.appending(path: "dataset")) }
+            if screen == "foto3d" { Demo.photos(url.appending(path: "dataset"), every: 1, of: 90) }
             mesh = ScanFolder(url: url).loadMesh()
+            if screen == "recorrido" || screen == "foto3d", let mesh {
+                let maker = PanoramaMaker()
+                if !(await maker.make(screen == "foto3d" ? .photo : .tour, mesh: mesh, folder: url)) { print("ERROR: \(maker.failure ?? "cancelado")") }
+            }
             if ["proyecto", "proyectos", "conjunto"].contains(screen) { project = ProjectController(Demo.project()) }
             if screen == "conjunto" { mesh = await project?.mergedMesh() }
             if screen == "splat", let mesh {
@@ -189,6 +195,10 @@ struct DemoView: View {
             case "ajustes_ia": AISettingsView()
             case "comprobar": LiDARCheckView()
             case "rapido": QuickScanView()
+            case "recorrido": TourScreen(folder: folder)
+            case "foto3d": Photo3DScreen(folder: folder)
+            case "capturar_recorrido": TourCaptureView()
+            case "capturar_foto3d": Photo3DCaptureView()
             case "lidar": LiDARScanView(recordKeyframes: false, object: true)
             case "hibrido": LiDARScanView(recordKeyframes: true, object: true)
             case "velocidad": SpeedTestView()

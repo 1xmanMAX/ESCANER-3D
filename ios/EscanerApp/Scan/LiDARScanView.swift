@@ -142,10 +142,12 @@ struct ScanResult: Identifiable, Hashable {
 /// Vista de cámara AR con la malla de reconstrucción de ARKit como guía de cobertura.
 struct ARPreview: UIViewRepresentable {
     let session: ARSession
+    /// Enseñar lo que ARKit va reconociendo.
+    var showMesh = true
     func makeUIView(context: Context) -> ARView {
         let view = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
         view.session = session
-        view.debugOptions.insert(.showSceneUnderstanding)
+        if showMesh { view.debugOptions.insert(.showSceneUnderstanding) }
         view.environment.sceneUnderstanding.options = []
         view.renderOptions = [.disableMotionBlur, .disableDepthOfField, .disablePersonOcclusion]
         return view

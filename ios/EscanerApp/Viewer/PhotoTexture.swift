@@ -51,6 +51,8 @@ final class PhotoTexture {
         var cancelled = false
         private let lock = NSLock()
         private var last = 0.0
+        /// Antes de otra tarea con la misma barra.
+        func restart() { lock.lock(); last = 0; lock.unlock() }
         func report(_ v: Double) -> Bool {
             lock.lock()
             let send = v - last > 0.01
@@ -61,7 +63,8 @@ final class PhotoTexture {
         }
     }
 
-    private nonisolated static func run(_ mesh: ScanMesh, _ folder: URL, _ progress: Progress) -> Result<EscTexturaInforme, Failure> {
+    /// Bloqueante.
+    nonisolated static func run(_ mesh: ScanMesh, _ folder: URL, _ progress: Progress) -> Result<EscTexturaInforme, Failure> {
         var options = EscTexturaOpciones()
         // Un atlas de 8192 aprovecha las fotos de 12 MP, pero puede ocupar 0,9 GB mientras se pinta.
         if os_proc_available_memory() > 3_000_000_000 { (options.max_lado, options.detalle) = (8192, 0.5) }
