@@ -17,5 +17,6 @@ module EscanerCore {
     header "densa.h"
     header "panorama.h"
     header "caras.h"
+    header "odometria.h"
     export *
 }

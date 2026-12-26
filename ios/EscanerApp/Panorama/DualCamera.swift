@@ -126,7 +126,7 @@ final class DualCamera: NSObject {
         let rate = CMTime(value: 1, timescale: 30)
         (device.activeVideoMinFrameDuration, device.activeVideoMaxFrameDuration) = (rate, rate)
         // Mejor algo de ruido que una foto movida: se dispara girando.
-        let longest = CMTime(value: 1, timescale: 90)
+        let longest = CMTime(value: 1, timescale: 125)
         if longest >= format.minExposureDuration, longest <= format.maxExposureDuration { device.activeMaxExposureDuration = longest }
         // Líneas rectas también en los bordes de la ultra gran angular.
         if device.isGeometricDistortionCorrectionSupported { device.isGeometricDistortionCorrectionEnabled = true }
@@ -190,6 +190,8 @@ final class DualCamera: NSObject {
     func lockLook(exposure: Bool) {
         for d in [wideDevice, ultraDevice].compactMap({ $0 }) where (try? d.lockForConfiguration()) != nil {
             if d.isWhiteBalanceModeSupported(.locked) { d.whiteBalanceMode = .locked }
+            // Al enfocar cambia un poco el campo de visión, y las fotos dejan de casar.
+            if d.isFocusModeSupported(.locked) { d.focusMode = .locked }
             if exposure, d.isExposureModeSupported(.locked) { d.exposureMode = .locked }
             d.unlockForConfiguration()
         }

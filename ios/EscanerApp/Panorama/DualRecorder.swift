@@ -9,6 +9,7 @@ import UIKit
 /// - `movimiento.csv`: tiempo, actitud (x, y, z, w), giro, gravedad y aceleración, a 100 Hz.
 /// - `prof/NNNNN.f16`: u32 ancho, u32 alto y Float16 en metros (0 = sin medida). `gris/NNNNN.jpg`: ultra gran angular a 640 de ancho.
 /// - `images/NNNNN.jpg` y `images/uNNNNN.jpg`: principal y ultra gran angular completas, solo en las tomas `P`.
+/// - `poses.csv`: la posición que ha calculado el núcleo: tiempo, estado y 4×4 por columnas.
 /// - `camaras.txt`: formatos y paso de una cámara a la otra (4×4 por columnas).
 /// Se usa desde una sola cola.
 final class DualRecorder {
@@ -49,7 +50,7 @@ final class DualRecorder {
         let n = frames
         frames += 1
         var photo = false
-        if let a = attitude, a.speed < 0.9 {
+        if let a = attitude, a.speed < 0.4 {
             let turned = lastPhoto.map { 2 * acos(min(1, abs(simd_dot($0.vector, a.q.vector)))) } ?? .infinity
             if turned > 0.21 || (f.time - lastPhotoTime > 1 && turned > 0.02) { (photo, lastPhoto, lastPhotoTime) = (true, a.q, f.time) }
         }
@@ -90,6 +91,15 @@ final class DualRecorder {
             line.withUnsafeBytes { out.append(contentsOf: $0) }
         }
         return out
+    }
+
+    /// Las poses calculadas, ya corregidas.
+    func write(_ poses: [Odometry.Pose]) {
+        let rows = poses.map { p in
+            let c = [p.camera.columns.0, p.camera.columns.1, p.camera.columns.2, p.camera.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] }
+            return "\(p.time),\(p.state.rawValue)," + c.map { "\($0)" }.joined(separator: ",")
+        }
+        try? rows.joined(separator: "\n").write(to: folder.appending(path: "poses.csv"), atomically: true, encoding: .utf8)
     }
 
     /// Bloqueante: espera a que todo esté en el disco.

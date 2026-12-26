@@ -224,6 +224,7 @@ impl TsdfVolume {
     }
 
     /// Índice del bloque, reservándolo si no estaba.
+    #[cfg_attr(not(feature = "densa"), allow(dead_code))]
     pub(crate) fn reserva(&mut self, b: IVec3) -> usize {
         self.get_or_alloc(b)
     }

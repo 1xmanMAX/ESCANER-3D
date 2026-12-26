@@ -50,7 +50,7 @@ struct MethodsView: View {
         }
         .navigationDestination(for: CreateOption.self) { option in
             switch option {
-            case .object: LiDARScanView(recordKeyframes: true, object: true)
+            case .object: ObjectScanChooser()
             case .space: LiDARScanView(recordKeyframes: true, object: false)
             case .photo3D: Lazy { Photo3DCaptureView() }
             case .tour: Lazy { TourCaptureView() }

@@ -28,6 +28,8 @@ final class KeyframeRecorder {
     var minTranslation: Float = 0.06   // m
     var minRotation: Float = 0.17      // rad (~10°)
     var maxKeyframes = 400
+    /// Píxeles que puede salir corrida una foto. Con 2 y la luz de una habitación hay que girar a menos de 5° por segundo.
+    var maxBlur: Float = 2
 
     init(folder: URL) {
         self.folder = folder
@@ -38,14 +40,14 @@ final class KeyframeRecorder {
     /// Decide si este frame merece un fotograma clave: movimiento suficiente desde la última foto guardada y sin quedar movida.
     /// `speed`: giro de la cámara en rad/s.
     func shouldCapture(_ frame: ARFrame, speed: Float) -> Bool {
-        guard keyframes.count < maxKeyframes, blur(frame, speed) < 2 else { return false }
+        guard keyframes.count < maxKeyframes, blur(frame, speed) < maxBlur else { return false }
         if let last = lastPose, !movedEnough(frame.camera.transform, last) { return false }
         if ScanSettings.shared.saveTrainingData { lastLidar = Self.lidar(frame) }
         return true
     }
 
     /// Píxeles que se corre la imagen durante la exposición.
-    private func blur(_ frame: ARFrame, _ speed: Float) -> Float {
+    func blur(_ frame: ARFrame, _ speed: Float) -> Float {
         speed * Float(frame.camera.exposureDuration) * frame.camera.intrinsics.columns.0.x
     }
 
