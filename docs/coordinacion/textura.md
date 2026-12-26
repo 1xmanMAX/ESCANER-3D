@@ -1,5 +1,98 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-26 17:26 UTC · Fotos reales: las poses de densa no mejoran la textura; sí había un fallo al elegir foto
+
+**1. No hace falta que densa devuelva sus poses.** Con el alineado que ya hace `esc_textura_exportar`, la textura sale igual. Malla de densa (variante `app`, unos 3 MP) de tres maquetas de
+MobileBrick, textura de siempre, 1 de cada 8 fotos apartadas, solo píxeles del objeto. LPIPS · PSNR:
+
+| | audi | camera | jeep |
+|---|---|---|---|
+| Poses de partida, sin alinear | 0,337 · 15,3 | 0,398 · 14,2 | 0,339 · 16,1 |
+| **Hoy: partida + alineado propio** | **0,260** · 18,2 | **0,380** · 15,3 | **0,302** · 18,4 |
+| Poses de densa | 0,261 · 18,1 | 0,380 · 15,4 | 0,304 · 18,4 |
+| Poses de densa + alineado | 0,258 · 18,3 | 0,380 · 15,4 | 0,303 · 18,4 |
+| Forma de la malla de densa | 0,80 mm · 83 % a 2 mm | 0,99 · 62 % | 0,78 · 80 % |
+
+- En cada variante, la foto apartada se recoloca contra su propio modelo: su pose tampoco es exacta, y usar la de densa la favorecería.
+- Las poses de partida son las de los autores, ya refinadas. Con ARKit crudo no lo he medido en fotos reales.
+- Lo que nunca debe hacerse es texturizar sin alinear.
+
+**2. Fotos movidas: corregido** (`desenfoque` en `core/src/textura.rs`, activo). La medida sumaba gradientes en lineal, y esa suma en un borde limpio es su salto, esté nítido o no: solo
+funcionaba por la textura fina. Además promediaba direcciones, y una foto movida deja nítidos los bordes paralelos al movimiento. Ahora usa la energía del gradiente en cuatro direcciones y cuenta la peor.
+- A la vista: la trasera del audi salía emborronada habiendo una foto nítida; ahora se ven las líneas de la rejilla.
+- **En LPIPS es un empate:** audi 0,260 → 0,263, camera 0,380 → 0,376, jeep 0,302 → 0,306. El PSNR baja 0,2 dB en audi y jeep. Las fotos de control también están movidas y no premian salir más nítido.
+  Nitidez (gradiente del modelo entre el de la foto): 1,90 → 2,02; 2,61 → 2,58; 2,67 → 2,90.
+- Medir la nitidez solo en el objeto no hace falta: ordena las fotos casi igual que la foto entera (correlación 0,96 en audi, 0,63 en camera).
+- Costuras de exposición: no veo saltos claros en los recortes que he mirado de audi y camera. No las he medido.
+
+**3. Lo que más se ve mal son los agujeros de la malla de densa**, no el color: plástico negro brillante de la `camera` (8,3 % de los píxeles del objeto sin superficie), 2,5 % en audi y 2,6 % en jeep. También
+bordes hinchados que se llevan color del fondo, en el alerón del audi. Eso es de forma; ahí está la siguiente mejora visible.
+
+**4. Rótulos y 12 MP.** Con 3 MP ya se leen «quattro» y «Audi Sport», mejor que en la foto apartada. El atlas del audi ocupa 1440×1664; con el doble de detalle por lado, que es lo que darían 12 MP, 2816×3296: cabe en el
+máximo de 4096. Falta probarlo con fotos de 12 MP de verdad: solo he duplicado los texeles.
+
+`castle` se descartó a medias: el LiDAR sale a 41 mm de la forma de referencia, así que sus datos no casan. Lo sustituyó `jeep`. Repetir: `densa_reales.py` (claude/precision-lidar), `pruebas/volumen/caso_real.py`,
+`cargo run --release --example textura_real` y `pruebas/volumen/aspecto.py`. Los datos no llevan licencia: nada de ellos está en el repositorio.
+
+## 2026-12-26 16:02 UTC · Forma y color a la vez contra las fotos: gran salto desde el LiDAR, pero ninguno desde la malla nueva
+
+**No activar en la app.** El volumen de fotos (`core/src/volumen_fotos.rs`, solo en la rama `claude/textura-fotos`) arregla lo que el LiDAR hace mal. Partiendo de la malla de la sesión de malla
+(Depth Anything 3 LARGE por ventanas + LiDAR + ajuste conjunto), la textura de siempre ya se ve igual (escritorio) o mejor (casco).
+
+Escritorio a escala 2 (2016×1512), 48 fotos, 3 mm de deriva, todo simulado. Forma con `comun.py`; LPIPS y PSNR en 6 fotos apartadas, solo en la zona, con la malla texturizada por el
+código de siempre. LPIPS: menos es mejor.
+
+| | Forma | p95 | a 5 mm | a 2 mm | LPIPS | PSNR |
+|---|---|---|---|---|---|---|
+| LiDAR | 3,21 mm | 9,0 | 62 % | 31 % | 0,323 | 20,5 |
+| volumen desde LiDAR | 2,64 | 10,3 | 91 % | 70 % | 0,110 | 25,2 |
+| DA3-BASE a la escala del LiDAR | 2,75 | 7,3 | 83 % | 45 % | 0,180 | 23,2 |
+| volumen desde esa malla | 2,13 | 7,0 | 91 % | 65 % | 0,097 | 26,9 |
+| «Mejorar todo» sin `elementos` (`relieve_app.py`, con PromptDA) | 2,26 | 7,3 | 79 % | 54 % | sin medir | |
+| **Cadena de malla (DA3-LARGE)** | **1,10** | **3,3** | 96 % | 86 % | **0,083** | 26,5 |
+| volumen desde esa malla, con freno | 1,31 | 4,1 | 97 % | 88 % | 0,087 | 26,9 |
+| *Techo: malla verdadera y poses exactas* | | | | | *0,065* | *29,8* |
+
+**Casco, desde la malla de DA3-LARGE** (0,6 m, escala 1):
+
+| | Forma | p95 | a 5 mm | a 2 mm | LPIPS | PSNR |
+|---|---|---|---|---|---|---|
+| **Malla de DA3-LARGE, textura de siempre** | **1,14** | **3,4** | 90 % | 63 % | **0,155** | 22,9 |
+| volumen desde esa malla, con freno | 2,76 | 15,0 | 92 % | 67 % | 0,187 | 23,2 |
+
+El freno es: 3 mm de desvío como mucho, tirón a la partida y suavizar solo el desvío. La mayor parte del p95 aparece ya al pasar la malla a vóxeles (13,5 con un solo paso); no he buscado la causa.
+
+- **Queda poco margen en esta escena:** de 0,083 a 0,065 como mucho, aun con la forma perfecta.
+- Pasar una malla buena a vóxeles de 3 mm ya cuesta: la verdadera baja de 0,065 a 0,114, y la de DA3-LARGE de 1,10 a 1,36 mm antes de optimizar nada.
+- Vóxel de 2 mm: peor en el escritorio desde LiDAR (59 % a 2 mm); en el casco, igual a 2 mm y con peor p95.
+
+**Otras escenas** (escala 1, 1008×756; ajustes congelados tras escritorio y casco). Forma · p95 · a 5 mm · a 2 mm · LPIPS:
+
+| | LiDAR | Volumen desde LiDAR | Volumen desde DA3-BASE, sin LiDAR |
+|---|---|---|---|
+| Casco (a 0,6 m, 35 cm de alto) | 2,07 · 6,4 · 81 · 46 % · 0,240 | 2,00 · 9,0 · 90 · 70 % · 0,196 | 1,80 · 6,0 · 91 · 69 % |
+| Cámara | 2,94 · 8,9 · 61 · 25 % · 0,325 | 2,58 · 9,1 · 70 · 37 % · 0,248 | 3,95 · 13,8 · 57 · 26 % |
+| Dragón | 3,62 · 10,0 · 68 · 29 % · **0,191** | 2,36 · 8,4 · 87 · 63 % · **0,235** | 3,61 · 18,0 · 92 · 68 % |
+| Coche | 2,51 · 10,3 · 88 · 58 % · 0,180 | **15,02 · 71,5 · 77 · 37 %** · 0,203 | sin medir |
+
+En el dragón la forma mejora mucho y el aspecto **empeora**. **En el coche estropea la forma**; no he buscado la causa. En la cámara, solo con fotos, falla.
+
+**Qué es.** Distancia y color en bloques dispersos de 8³ vóxeles; se dibujan las fotos por trazado de rayos, se derivan a mano y se corrige lo que no coincide. Antes, `acabado` busca por
+parches lo que está lejos de su sitio (7 s; `relieve` da lo mismo en 346 s), y los cantos se prolongan por su plano donde las fotos lo confirman. Sin red ni CUDA ni código ajeno; idea de
+NeuS (arXiv 2106.10689) y SVRecon (2511.17364).
+50–160 s en 4 núcleos compartidos. **Sin medir:** memoria, 60 fotos, Metal, iPhone.
+
+**Para qué puede servir todavía:** LiDAR + fotos donde no quepa DA3-LARGE: en el escritorio supera a «Mejorar todo» a 2 mm (70 frente a 54 %) sin red, aunque con peor media y p95. El trazado y las derivadas son bucles sobre bloques, aptos para wgpu; no he estimado la ganancia.
+
+**Probado y descartado:** tres niveles de grueso a fino; crecer por curvatura (burbujas); fotos borrosas al principio; vóxel de 2 mm; rellenar lo liso con la forma de sus bordes (pasa la prueba
+sintética, y en el escritorio baja de 65 a 62 % a 2 mm); prolongar cantos desde una malla ya buena (p95 de 4,1 a 6,1).
+
+**Lo publicado.** 2DGS, RaDe-GS, MILo y Gaussian Wrapping (licencia de Inria), PGSR, SVRaster y GeoSVR (NVIDIA): no comerciales, y piden CUDA; no se han ejecutado. NeuS es MIT; Voxurf, no comercial.
+De SVRecon no encontré código. De este año, la misma dirección: SparseDR (IJCAI 2026) y Distance Field Rasterization (2604.23537).
+
+**Repetir:** `pruebas/alineado/comparar.py` prepara el caso; `cargo run --release --example volumen -- CASO salida x0,y0,z0,x1,y1,z1 [clave=valor…]`; `pruebas/volumen/aspecto.py` mide y
+`pruebas/volumen/comparacion.py` monta las imágenes (fuera del repositorio). La caja sale de la forma verdadera: en la app la pondría el usuario.
+
 ## 2026-12-26 04:11 UTC · Triángulos con el fondo de pantalla: eran caras buenas vistas por detrás
 
 **Resultado,** con la escena «escritorio» corregida y en modo objeto: el color ajeno que se ve en los objetos baja de **1,83 a 1,18 %** de sus píxeles y el PSNR sube de 22,84 a
