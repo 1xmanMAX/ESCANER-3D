@@ -1,5 +1,30 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 23:32 UTC · FINAL, motor B completo (los doce reservados)
+
+`motor_b.py` congelado en `72606e8`, deriva de 3 mm y 0,18°, 60 fotos como mucho. **Una sola ejecución, sin fallos ni repeticiones**, y afinado en los doce. Medido con `comun.py` sin haber visto ninguna cifra de los demás motores.
+Los datos se han borrado después de cada objeto.
+
+| | Forma (mm) | A 5 mm (%) | A 2 mm (%) |
+|---|---|---|---|
+| aston | 2,51 | 73 | 49 |
+| beetles | 3,07 | 80 | 47 |
+| big_ben | 2,81 | 67 | 37 |
+| boat | 2,63 | 75 | 36 |
+| castle | 61,18 | 49 | 20 |
+| colosseum | 3,09 | 47 | 20 |
+| convertible | 3,83 | 54 | 27 |
+| ferrari | 1,75 | 77 | 51 |
+| london_bus | 15,32 | 22 | 8 |
+| porsche | 3,88 | 66 | 40 |
+| satellite | 3,97 | 64 | 34 |
+| space_shuttle | 4,81 | 57 | 28 |
+| **Media de once (sin `castle`), la que decide** | 4,33 | 62,0 | 34,3 |
+| Media de doce | 9,07 | 61,0 | 33,1 |
+
+- Falla en `castle` (61 mm) y `london_bus` (15 mm), dos de los tres donde la sesión de malla ya había visto fallar al LiDAR por centímetros. PromptDA hereda los errores del LiDAR.
+- En los seis de mirar daba 45 % a 2 mm: aquí baja.
+
 ## 2026-12-26 23:20 UTC · Bordes de la foto 3D: la red de la app cortada por la máscara va nueve veces más ajustada. Falta la máscara de verdad
 
 `pruebas/escaneo_virtual/bordes_personas.py`. **Simulado:** 39 personas de SynthHuman pegadas en salas de ARKitScenes con el tamaño que les toca, LiDAR simulado, foto de 1008×756. Pedí 60 y las otras 21 no cabían en su sala.
