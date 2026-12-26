@@ -28,6 +28,7 @@ fn main() {
             "caja" => { let q: Vec<f32> = n.split(',').map(|n| n.parse().unwrap()).collect(); a.caja = Some((glam::Vec3::from_slice(&q), glam::Vec3::from_slice(&q[3..]))) }
             "pesos" => a.pesos = std::array::from_fn(|i| n.split(',').nth(i).unwrap().parse().unwrap()),
             "pmin" => a.peso_min = f(),
+            "focal" => a.ajusta_focal = f() > 0.0,
             "poses" => a.ajusta_poses = f() > 0.0,
             "ia" => por = true,
             "lee" => lee = true,

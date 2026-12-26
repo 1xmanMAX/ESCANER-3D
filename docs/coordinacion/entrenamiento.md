@@ -1,5 +1,79 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 17:53 UTC · Regla añadida a la final, antes de medir: `castle` aparte
+
+- **La decisión se toma con once objetos, sin `castle`. La tabla enseña las dos medias, con once y con doce.** Vale igual para todos los métodos, salga lo que salga. Lo propone la sesión principal.
+- Motivo: la sesión de textura vio hoy una foto suya, su máscara y la cifra del LiDAR (40,8 mm), y lanzó densa hasta el 20 %, sin malla ni ajustes. Con ese error se sospecha que los datos no casan; no está
+  comprobado. En `bridge` el LiDAR también falla y los datos están bien, así que ese fallo por sí solo no lo demuestra.
+- **Quién ha visto qué:** malla, los doce, solo con LiDAR. Textura, `castle`. Entrenamiento (esta sesión) y precisión, ninguno.
+- Los doce los ejecuta la sesión principal en un Mac, una sola vez, con D en `1ea8015` y las mismas 60 fotos para todos.
+
+## 2026-12-26 17:52 UTC · Motor D, congelado de nuevo en `1ea8015`: 60 fotos como mucho, igual que los demás
+
+- Cambio hecho **antes de abrir ningún reservado**: D usaba todas las fotos (hasta 135) y densa 60, como la app. Sería una ventaja para D. Ahora todos usan las mismas 60:
+  `np.unique(np.linspace(0, n − 1, 60).round())`, con la deriva calculada antes sobre todas. Vale también para el LiDAR y PromptDA.
+- De los seis de mirar solo cambia `motorcycle` (65 fotos): 1,44 mm · 72,1 % → 1,46 · 70,4 % a 2 mm. La media de D queda en **1,23 mm · 91 % · 73 %**.
+- Esta congelación sustituye a la de `fa361f7`.
+
+## 2026-12-26 17:47 UTC · MOTOR D CONGELADO. DA3 en seis objetos reales: gana al LiDAR y a PromptDA en los seis
+
+**1) Poses refinadas, sin afinar.** Forma (mm) · a 5 mm · a 2 mm (%). LiDAR y PromptDA con vóxel de 5 mm, como la app; DA3, 3 mm:
+
+| | LiDAR | PromptDA | DA3-LARGE | DA3 corregido con el LiDAR |
+|---|---|---|---|---|
+| audi | 1,52 · 82 · 50 | 1,45 · 83 · 53 | **1,26 · 88 · 65** | 1,54 · 87 · 56 |
+| camera | 2,12 · 88 · 45 | 1,91 · 90 · 52 | **1,11 · 97 · 77** | 1,12 · 98 · 78 |
+| bridge | sin objeto · 0 · 0 | sin objeto · 0 · 0 | **1,43 · 97 · 71** | 8,27 · 8 · 3 |
+| jeep | 1,54 · 87 · 55 | 1,42 · 89 · 62 | **1,24 · 92 · 71** | 1,30 · 91 · 69 |
+| motorcycle | 2,41 · 62 · 26 | 2,37 · 61 · 26 | **1,32 · 90 · 66** | 1,52 · 91 · 60 |
+| cabin | 2,86 · 60 · 32 | 3,04 · 59 · 29 | **1,07 · 89 · 75** | 2,40 · 73 · 43 |
+| **Media** | 2,09 (5 objetos) · 63 · 35 | 2,04 (5) · 64 · 37 | **1,24 · 92 · 71** | 2,69 · 75 · 52 |
+
+- PromptDA apenas mejora al LiDAR en objetos reales. El vóxel de 3 mm tampoco: 36 y 38 % a 2 mm, y peor error de forma.
+- **No corregir DA3 con el LiDAR de cerca:** empeora la media en 19 puntos.
+
+**2) Motor D completo, con la deriva pactada (3 mm, 0,18°):**
+
+| | LiDAR 5 mm | DA3 sin afinar | **D: + alinear y acabado** |
+|---|---|---|---|
+| audi | 1,54 · 83 · 51 | 1,12 · 90 · 72 | **0,84 · 91 · 81** |
+| camera | 2,13 · 85 · 48 | 1,42 · 93 · 72 | **1,46 · 94 · 73** |
+| bridge | sin objeto · 0 · 0 | 1,59 · 85 · 55 | **1,40 · 87 · 60** |
+| jeep | 1,50 · 88 · 56 | 1,18 · 93 · 74 | **1,04 · 93 · 80** |
+| motorcycle | 2,56 · 55 · 24 | 1,58 · 93 · 63 | **1,44 · 93 · 72** |
+| cabin | 2,95 · 59 · 32 | 1,32 · 89 · 69 | **1,18 · 90 · 76** |
+| **Media** | 2,14 (5) · 62 · 35 | 1,37 · 91 · 68 | **1,23 · 91 · 74** |
+
+- En los cinco que el LiDAR reconstruye, 2,14 → 1,19 mm (−44 %). La cobertura a 2 mm se dobla: 35 → 74 %.
+- Donde menos llega: el puente, 60 % a 2 mm. Afinar no ayuda en `camera`.
+- Seis objetos, una ejecución; maquetas de LEGO, con mucho dibujo y sin cristales ni brillos fuertes. DA3 en PyTorch, no en Core ML.
+
+**3) Congelado para la final.** Motor D: `motor_d.sh` tal como está en `fa361f7`, con el núcleo de ese mismo commit y DA3-LARGE-1.1. Comprobado de principio a fin en `cabin`, y con el núcleo recompilado en
+`cabin`, `audi` y `bridge` (diferencias de 0,01 mm). No se cambia nada hasta después de la final. **No he bajado ningún reservado**; espero al commit congelado de la sesión de precisión.
+
+## 2026-12-26 16:51 UTC · Los doce reservados ya se habían visto con el LiDAR: qué cambia
+
+- La sesión de malla los midió antes de recibir el aviso, **solo con LiDAR**: vóxel de 2 a 5 mm, banda, peso mínimo, dos caras, aplanado y ajuste conjunto. En castle, london_bus y space_shuttle solo miró que el
+  LiDAR falla por centímetros. Dice que no eligió nada con ellos (se quedó en 5 mm). Nadie los ha visto con PromptDA, densa ni DA3, que sepamos.
+- **Para C, D y E siguen siendo una prueba limpia.** Para A (LiDAR), no del todo: su vóxel se elige solo con los seis de mirar, sin tener en cuenta lo visto.
+- Se mantiene la final con los doce y se dirá en la tabla. Si queda muy igualada, hay 135 maquetas al azar en `train` para una segunda comprobación; solo se han usado cinco, para el simulador de LiDAR.
+- **Primer D completo** (`audi`, deriva de 3 mm y 0,18°): sin afinar 1,12 mm · 90 % · 72 %; con alinear y acabado **0,84 · 91 % · 81 %**. El LiDAR con esas poses, 1,54 · 83 % · 51 %.
+
+## 2026-12-26 16:43 UTC · DA3 en objetos reales, tres de seis: reconstruye un puente de celosía que el LiDAR y PromptDA pierden entero
+
+MobileBrick, poses refinadas, sin afinar. Forma · a 5 mm · a 2 mm (LiDAR y PromptDA con vóxel de 5 mm; DA3, de 3):
+
+| | LiDAR | PromptDA | DA3 enderezado | DA3 con la foto tumbada | DA3 corregido con el LiDAR |
+|---|---|---|---|---|---|
+| audi | 1,52 · 82 · 50 | 1,45 · 83 · 53 | 1,26 · 88 · 65 | – | 1,54 · 87 · 56 |
+| camera | 2,12 · 88 · 45 | 1,91 · 90 · 52 | **1,11 · 97 · 77** | 1,34 · 94 · 73 | 1,12 · 98 · 78 |
+| bridge | sin objeto · 0 | sin objeto · 0 | **1,43 · 97 · 71** | 2,22 · 57 · 26 | 8,27 · 8 · 3 |
+
+- **bridge:** por foto el LiDAR ve las vigas, pero borrosas y lejos (20 mm de mediana en la foto mirada), y al fundir se borran. Con vóxel de 3 mm tampoco salen. Corregir DA3 con ese LiDAR lo destroza:
+  de cerca no se debe hacer. Quien use el LiDAR de guía puede perder lo mismo.
+- **Enderezar la foto es imprescindible** también en objetos.
+- La tanda se cortó en bridge por el fallo del medidor ya corregido. Faltan jeep, motorcycle y cabin, y los seis con deriva y afinado.
+
 ## 2026-12-26 16:31 UTC · Reglas de la comparación final, acordadas con la sesión de precisión ANTES de abrir los reservados
 
 - **Datos:** los doce reservados de MobileBrick, `--deriva 3 --giro 0.18` (semilla 0), LiDAR real. Una sola ejecución; solo se repite por un fallo del programa, y se dice.
