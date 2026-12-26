@@ -406,6 +406,11 @@ mod train_stub {
     pub extern "C" fn esc_splat_mesh(_ds: *const c_char, _ply: *const c_char, _voxel: f32, _max: f32) -> *mut EscMesh {
         ptr::null_mut()
     }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn esc_splat_error_zones(_ds: *const c_char, _ply: *const c_char, _out: *mut crate::que_falta::Zone, _errors: *mut f32) -> i32 {
+        -1
+    }
 }
 
 #[cfg(feature = "splat")]
@@ -525,6 +530,29 @@ mod train_ffi {
             Ok(Ok(mesh)) => Box::into_raw(Box::new(EscMesh { mesh })),
             _ => ptr::null_mut(),
         }
+    }
+
+    /// Zonas del resultado que menos se parecen a las fotos, de peor a mejor. Devuelve cuántas, o -1 si falla.
+    ///
+    /// # Safety
+    /// Cadenas UTF-8 con NUL; `out` con sitio para 5 zonas; `errors` nulo o con sitio para 5 float.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn esc_splat_error_zones(dataset: *const c_char, ply: *const c_char, out: *mut crate::que_falta::Zone, errors: *mut f32) -> i32 {
+        let (Some(ds), Some(p)) = (unsafe { path_of(dataset) }, unsafe { path_of(ply) }) else { return -1 };
+        if out.is_null() {
+            return -1;
+        }
+        let r = std::panic::catch_unwind(|| crate::zonas_error::samples(std::path::Path::new(ds), std::path::Path::new(p)).map(|(s, edge)| crate::zonas_error::zones(&s, edge)));
+        let Ok(Ok(found)) = r else { return -1 };
+        for (i, z) in found.iter().enumerate() {
+            unsafe {
+                out.add(i).write(z.zone);
+                if !errors.is_null() {
+                    errors.add(i).write(z.error);
+                }
+            }
+        }
+        found.len() as i32
     }
 
     /// Pide cancelar el entrenamiento en curso (se detiene en el siguiente paso).

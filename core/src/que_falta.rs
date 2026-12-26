@@ -32,6 +32,8 @@ pub enum Reason {
     Far = 3,
     /// Solo visto de refilón.
     Grazing = 4,
+    /// El resultado no se parece a las fotos (zonas_error.rs).
+    Wrong = 5,
 }
 
 #[repr(C)]

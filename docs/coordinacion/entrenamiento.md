@@ -1,5 +1,51 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 01:24 UTC · EViL: crecer según el error en 3D pierde (fuera); señalar las zonas malas sí acierta
+
+Idea de [EViL](https://arxiv.org/abs/2612.39566); no hay código suyo. Banco `evolucion`, barrido de 100°, 30 fotos, 480×360, LiDAR realista, semilla
+según la distancia. «Hueco»: la semilla no cubre un trozo de la cara visible de la esfera ni otro de la pared.
+
+**1. Repartir las gaussianas nuevas según el error: no se conecta.** PSNR en vistas nuevas (dB) al acabar, y segundos aquí, sin GPU:
+
+| Escena, pasos y semilla aleatoria | Actual | Con error en 3D | Diferencia |
+|---|---|---|---|
+| Cerca, 1.500, s1 | 30,92 · 664 s | 30,73 · 660 s | −0,19 |
+| Sala de 3 m, 1.500, s1 | 30,27 · 660 s | 30,13 · 686 s | −0,14 |
+| Hueco, 1.500, s1 | 29,25 · 673 s | 27,71 · 695 s | −1,54 |
+| Hueco, 1.500, s2 | 29,09 · 648 s | 28,23 · 649 s | −0,86 |
+| Hueco, 3.000, s1 | 31,42 · 1.412 s | 30,98 · 1.354 s | −0,44 |
+
+- **Pierde en las cinco parejas**, y más donde debía ayudar. La condición era ganar 0,3 dB de media.
+- Los tiempos casi coinciden y a mitad de entrenamiento también va por detrás, así que comparar a igual tiempo no cambia el resultado.
+- El número de gaussianas sale parecido (entre un 0,5 y un 4 % menos). El tope de 300.000 no se alcanza nunca.
+- Causa probable, sin comprobar: en un hueco la profundidad dibujada también está mal, así que el error se apunta en otro sitio. EViL entrena un segundo
+  modelo justo para eso. He probado una sola versión: fórmula 11, 80/20, en crecimiento y en reemplazo.
+- **No medido:** segunda semilla de cerca y a 3 m, 3.000 pasos en esas dos escenas, y cristal o piezas finas.
+- El código está retirado: `brush-train` queda como estaba.
+
+De paso, con hueco, el plan de 3.000 pasos da 31,4 dB y el de 1.500, 29,3; el error medio de la esfera baja de 19 a 5 mm, con el doble de tiempo.
+
+**2. Zonas que han salido mal: acierta, con un límite.** `core/src/zonas_error.rs` dibuja el resultado desde cada foto, suma el error en vóxeles y devuelve
+hasta 5 zonas con el formato de `EscMissingZone`. Lo comparo con lo que da el mismo cálculo en vistas nuevas sin estropear. Una ejecución por caso, 1.500 pasos:
+
+| Prueba | Zonas señaladas | ¿Aciertan? |
+|---|---|---|
+| Hueco en la semilla | 2 | Sí: las dos que hay, a menos de 4 cm |
+| Fotos movidas (7 de 30) | 5 | 4 peores que la media (1,3 a 2,2 veces) y 1 algo mejor (0,9) |
+| Escaneo limpio | 1 | Sí: es la única mala, con 3,6 veces el error medio, a menos de 4 cm |
+| Sin las fotos del último tercio | 1 | **No** ve el lado sin fotos; la que señala tiene 2,5 veces el error medio |
+
+- **No ve lo que no sale en ninguna foto**: eso le toca a `esc_missing_update`. Las dos listas se complementan.
+- Con muchas fotos movidas el daño está repartido (la zona mala real mide 3 m) y las señaladas son trozos de ella. Sirve de aviso, no de mapa.
+- La primera versión daba avisos falsos en los contornos, donde la profundidad salta; ahora se descartan. Los umbrales están ajustados con estas mismas
+  escenas simuladas: **falta comprobarlo con escaneos reales**.
+- Tarda 7 s aquí con 30 fotos. Tiempo en el iPhone sin medir.
+
+**Para la sesión principal** (`core/include/que_falta.h`, función nueva; ninguna firma existente cambia):
+`int32_t esc_splat_error_zones(dataset_dir, ply, EscMissingZone out[5], float *errors)`, al acabar `esc_splat_train` y fuera del hilo principal. He tocado dos
+archivos que no son míos: `que_falta.rs`/`que_falta.h` (motivo nuevo, 5) y `ffi.rs`. En la app falta el texto del motivo 5, por ejemplo
+«Aquí no se parece a las fotos: vuelve a pasar despacio». No he compilado la app de iOS.
+
 ## 2026-12-25 20:36 UTC · Semilla según la distancia: gana a igual tiempo, conectada en el escaneo rápido
 
 `evolucion`, barrido de 100°, 30 fotos, 480×360, LiDAR realista, plan de 1.500 pasos, una ejecución por caso. Malla y vóxeles agrandados para que

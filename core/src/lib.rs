@@ -52,6 +52,8 @@ pub mod spatial;
 pub mod splat;
 #[cfg(feature = "splat")]
 pub mod splat_geometry;
+#[cfg(feature = "splat")]
+pub mod zonas_error;
 pub mod splat_merge;
 pub mod splat_ply;
 pub mod surface_nets;
