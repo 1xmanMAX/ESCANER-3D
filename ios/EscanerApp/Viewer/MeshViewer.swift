@@ -85,11 +85,13 @@ struct MeshResultView: View {
         VStack(spacing: 0) {
             if look == .photos, case .ready(let url) = texture.state {
                 TexturedViewer(url: url).id(version)
+            } else if look == .photos, let url = appleModel {
+                TexturedViewer(url: url)
             } else {
                 MeshViewer(mesh: look == .mesh ? output : mesh, points: look == .points).id("\(version)-\(look)-\(light == nil)")
             }
             Picker("Vista", selection: $look) {
-                if case .ready = texture.state { Text("Con fotos").tag(Look.photos) }
+                if case .ready = texture.state { Text("Con fotos").tag(Look.photos) } else if appleModel != nil { Text("Con fotos").tag(Look.photos) }
                 Text("Malla").tag(Look.mesh)
                 Text("Nube de puntos").tag(Look.points)
             }
@@ -98,6 +100,7 @@ struct MeshResultView: View {
             List {
                 let folder = ScanFolder(url: result.folder)
                 if folder.hasDataset { Section("Compartir") { textureRow } }
+                if let url = appleModel { Section("Compartir") { ShareLink(item: url) { Label("Compartir el modelo con fotos (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") } } }
                 if folder.hasDataset { Section { refineRow } header: { Text("Mejorar la forma") } }
                 Section("Revisar") {
                     NavigationLink { Lazy { ScanReportView(folder: result.folder) } } label: {
@@ -156,6 +159,7 @@ struct MeshResultView: View {
             // Con fotos es como se aprecia el detalle: se hace solo. Tras editar la malla hay que repetirlo.
             look = look == .photos ? .mesh : look
             if texturedVersion != version { light = nil }
+            if appleModel != nil { look = .photos }
             if case .ready = texture.state, texturedVersion == version { look = .photos; return }
             texture.cancel() // la que estuviera a medias era de la malla sin editar
             if ScanFolder(url: result.folder).hasDataset { texturedVersion = version; texture.start(mesh: mesh, folder: result.folder) }
@@ -176,6 +180,12 @@ struct MeshResultView: View {
     }
 
     private var output: ScanMesh { light ?? mesh }
+
+    /// Fotogrametría sin poses propias: el color es el que trae el modelo de Apple, mientras no se edite la malla.
+    private var appleModel: URL? {
+        let f = ScanFolder(url: result.folder)
+        return version == 0 && !f.hasDataset ? f.usdz : nil
+    }
 
     /// Para la biblioteca.
     private func drawThumbnail() {
@@ -200,9 +210,21 @@ struct MeshResultView: View {
             }
             let ai = ScanSettings.shared.improveWithAI && ScanFolder(url: result.folder).isObject && DepthEnhancer.kind(voxelSize: 0.005) != nil
             let objects = ScanSettings.shared.fixElements && ElementCorrector.modelURL != nil
+            if ScanSettings.shared.denseEngine {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { improve(objects ? [.dense, .elements] : [.dense]) } label: { HStack { Label("Máxima calidad", systemImage: "camera.metering.matrix"); Badge("Recomendado") } }
+                    Text("Rehace la forma comparando todas las fotos entre sí a alta resolución, y endereza pantallas y libros. Tarda unos minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if ScanSettings.shared.multiview, MultiviewNetwork.best() != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { improve([.multiview]) } label: { HStack { Label("Rehacer con la IA multivista", systemImage: "sparkles.rectangle.stack"); Badge("Experimental") } }
+                    Text("La IA mira las fotos en grupos y rehace la forma. Lo que mejor resultado da en las simulaciones. Tarda minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if ai, objects {
                 VStack(alignment: .leading, spacing: 4) {
-                    Button { improve([.ai, .elements]) } label: { HStack { Label("Mejorar todo", systemImage: "wand.and.stars"); Badge("Experimental") } }
+                    Button { improve([.ai, .elements]) } label: { HStack { Label("Mejorar con IA", systemImage: "wand.and.stars"); Badge("Experimental") } }
                     Text("Vuelve a medir con IA y fotos, y después corrige cada objeto que reconoce. Tarda minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -222,7 +244,7 @@ struct MeshResultView: View {
         if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
     }
 
-    private enum Step { case photos, ai, elements }
+    private enum Step { case multiview, photos, ai, dense, elements }
 
     /// Los pasos en orden, cada uno sobre lo que deja el anterior. Si uno no puede, se sigue con lo que haya; si se cancela, se para.
     private func improve(_ steps: [Step]) {
@@ -238,9 +260,9 @@ struct MeshResultView: View {
                     let list = elements.found.map { "\($0.name): \($0.text)" }.joined(separator: "; ")
                     ScanReport.note(result.folder, "Reconocer objetos: \(note.isEmpty ? "cancelado" : note) \(list)")
                 } else {
-                    better = await refiner.refine(current, folder: result.folder, ai: s == .ai)
+                    better = await refiner.refine(current, folder: result.folder, engine: s == .multiview ? .multiview : s == .ai ? .network : s == .dense ? .dense : .photos)
                     note = refiner.note
-                    ScanReport.note(result.folder, "\(s == .ai ? "Medir con IA y fotos" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
+                    ScanReport.note(result.folder, "\(s == .multiview ? "IA multivista" : s == .ai ? "Medir con IA y fotos" : s == .dense ? "Máxima calidad (fotogrametría)" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
                 }
                 if let better { (current, fixed) = (better, s == .elements) }
                 if note.isEmpty { break }
@@ -287,6 +309,8 @@ struct ScanFolder {
     var hasDataset: Bool { exists("dataset/sparse/0/images.txt") }
     var splat: URL? { exists("splat.ply") ? url.appending(path: "splat.ply") : nil }
     var hasVolume: Bool { exists("tsdf.bin") }
+    /// Se puede abrir como malla: escaneo con LiDAR o modelo hecho solo con fotos.
+    var hasMesh: Bool { hasVolume || exists("malla.ply") }
     /// Escaneado en modo objeto.
     var isObject: Bool { exists("objeto.txt") }
     /// La malla ya se ha corregido objeto a objeto.

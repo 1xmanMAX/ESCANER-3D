@@ -560,14 +560,14 @@ impl Elementos {
             let Some(mut a) = a.filter(|a| self.area(&a.dentro) >= 0.006) else {
                 if busca.is_some() { continue } else { break }
             };
-            let mut caja = Rectangulo::nuevo(&puntos(&a.dentro), a.plano, d);
+            let mut caja = Rectangulo::nuevo(&puntos(&a.dentro), a.plano, d).sin_apendices(&puntos(&a.dentro));
             // Junto al borde la malla hace rampa hacia lo de al lado, y una placa con rampas parece abombada: se juzga por dentro.
             let interior: Vec<u32> = a.dentro.iter().copied().filter(|i| caja.margen(self.pos[*i as usize]) > 0.012).collect();
             if caja.medio.min_element() > 0.03
                 && let Some(b) = self.ajusta(&[(&interior, TOL)]).pop().flatten()
             {
                 (a.plano, a.curvo) = (b.plano, b.curvo);
-                caja = Rectangulo::nuevo(&puntos(&a.dentro), a.plano, d);
+                caja = Rectangulo::nuevo(&puntos(&a.dentro), a.plano, d).sin_apendices(&puntos(&a.dentro));
             }
             let lleno = self.area(&a.dentro) / (4.0 * caja.medio.x * caja.medio.y).max(1e-6);
             if a.curvo {
@@ -633,6 +633,8 @@ impl Elementos {
             l.dentro.sort_unstable();
             let mas: Vec<u32> = quedan.iter().copied().filter(|i| l.dentro.binary_search(i).is_err() && self.nor[*i as usize].dot(l.n) > 0.2 && l.caja.contiene(self.pos[*i as usize], 0.025)).collect();
             l.dentro.extend(mas);
+            // Lo que sobresale mucho es otra cosa (el pie de un monitor): llevarlo al borde estiraría la malla.
+            l.dentro.retain(|i| l.caja.margen(self.pos[*i as usize]) > -0.012);
             q.extend(l.dentro.iter().map(|i| (*i, l.caja.recorta(self.pos[*i as usize]))));
             if l.rectangulo {
                 confirmados += l.dentro.len();
@@ -907,6 +909,34 @@ impl Rectangulo {
         let (ex, ey) = (a * k + b * s, b * k - a * s);
         let centro = c + ex * (x.0 + x.1) * 0.5 + ey * (y.0 + y.1) * 0.5;
         Self { plano, centro, x: ex, y: ey, medio: Vec2::new(x.1 - x.0, y.1 - y.0) * 0.5 }
+    }
+
+    /// Recorta por cada lado lo que solo ocupa parte del ancho: el pie de un monitor, un cable.
+    fn sin_apendices(mut self, p: &[Vec3]) -> Self {
+        const PASO: f32 = 0.008;
+        for eje in 0..2 {
+            let (u, v, mu, mv) = if eje == 0 { (self.x, self.y, self.medio.x, self.medio.y) } else { (self.y, self.x, self.medio.y, self.medio.x) };
+            let (nu, nv) = ((2.0 * mu / PASO) as usize + 1, (2.0 * mv / PASO) as usize + 1);
+            if nu < 8 || nv < 4 { continue }
+            let mut hay = vec![false; nu * nv];
+            for p in p {
+                let d = *p - self.centro;
+                let (a, b) = (d.dot(u) + mu, d.dot(v) + mv);
+                if a >= 0.0 && b >= 0.0 && a <= 2.0 * mu && b <= 2.0 * mv { hay[(a / PASO) as usize * nv + (b / PASO) as usize] = true }
+            }
+            let ancho: Vec<usize> = hay.chunks(nv).map(|f| f.iter().filter(|h| **h).count()).collect();
+            let mut o = ancho.clone();
+            o.sort_unstable();
+            // Del cuarto más lleno, para que un pie largo no baje la cuenta.
+            let tope = o[o.len() * 3 / 4] / 2;
+            let (Some(a), Some(b)) = (ancho.iter().position(|n| *n >= tope), ancho.iter().rposition(|n| *n >= tope)) else { continue };
+            // Unas filas a medio llenar en el borde son normales.
+            let (lo, hi) = (if a > 2 { a as f32 * PASO } else { 0.0 }, if b + 3 < nu { (b + 1) as f32 * PASO } else { 2.0 * mu });
+            self.centro += u * ((lo + hi) * 0.5 - mu);
+            let m = (hi - lo) * 0.5;
+            if eje == 0 { self.medio.x = m } else { self.medio.y = m }
+        }
+        self
     }
 
     /// Añade a `m` la cara entera, mirando a `n`. El color, del vértice de `pos` más cercano.

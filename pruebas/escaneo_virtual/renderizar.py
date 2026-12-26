@@ -16,6 +16,7 @@ ap.add_argument("--fotos", type=int, default=48); ap.add_argument("--muestras", 
 ap.add_argument("--alto", type=float, help="escalar el modelo a esta altura (m)"); ap.add_argument("--solo", help="solo la pieza con este nombre")
 ap.add_argument("--opaco", action="store_true", help="quitar la transparencia")
 ap.add_argument("--escala", type=float, default=1, help="fotos más grandes: 2 = 2016×1512, 4 = 12 MP como el iPhone")
+ap.add_argument("--recorte", type=float, default=0, help="calcular solo el objeto y este margen (parte del ancho de la foto); lo demás, negro. Para 12 MP")
 a = ap.parse_args()
 out = Path(a.salida); out.mkdir(parents=True, exist_ok=True)
 W, H, F = round(1008 * a.escala), round(756 * a.escala), 761.0 * a.escala  # cámara principal del iPhone, a la resolución que usa la app con PromptDA
@@ -188,6 +189,11 @@ for ang, part in rings:
         M = np.array(cam.matrix_world); T = np.eye(4)
         T[:3, :3] = np.stack([Y(M[:3, 0]), -Y(M[:3, 1]), -Y(M[:3, 2])], 1); T[:3, 3] = Y(M[:3, 3])
         poses.append(T)
+        if a.recorte:
+            from bpy_extras.object_utils import world_to_camera_view
+            q = t.reshape(-1, 3); l0, l1 = q.min(0), q.max(0); q = [world_to_camera_view(sc, cam, Vector((x, y, z))) for x in (l0[0], l1[0]) for y in (l0[1], l1[1]) for z in (l0[2], l1[2])]
+            m = a.recorte; r.use_border = True; r.use_crop_to_border = False
+            r.border_min_x, r.border_max_x = max(min(p.x for p in q) - m, 0), min(max(p.x for p in q) + m, 1); r.border_min_y, r.border_max_y = max(min(p.y for p in q) - m * W / H, 0), min(max(p.y for p in q) + m * W / H, 1)
         r.image_settings.file_format = "PNG"; r.image_settings.color_mode = "RGB"; sc.view_layers[0].material_override = None
         sc.cycles.samples = a.muestras; sc.cycles.use_denoising = True; r.film_transparent = False; r.filter_size = 1.5
         r.filepath = str(out / f"foto_{i:03}.png"); bpy.ops.render.render(write_still=True)

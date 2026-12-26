@@ -2,6 +2,7 @@ import CoreImage
 import CoreML
 import EscanerCore
 import Foundation
+import simd
 
 /// Reconoce qué hay en las fotos (pantalla, portátil, libro, taza…), reparte la malla entre esos objetos y corrige cada uno según la forma
 /// que suele tener, solo donde las medidas lo apoyan. Modelo: ml/elementos (RF-DETR-Seg); núcleo: core/src/elementos.rs.
@@ -68,9 +69,10 @@ import Foundation
         var buffer: CVPixelBuffer?
         let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
         guard CVPixelBufferCreate(nil, side, side, kCVPixelFormatType_32BGRA, attributes, &buffer) == kCVReturnSuccess, let buffer else { return (nil, [], "Falta memoria.") }
+        let turns = Dictionary((KeyframeRecorder.read(dataset) ?? []).map { ($0.name, turn($0.camToWorld)) }, uniquingKeysWith: { a, _ in a })
         for (k, photo) in photos.enumerated() {
             if stop.now { return (nil, [], "") }
-            autoreleasepool { look(at: photo, model, ci, buffer, side, elements, dataset) }
+            autoreleasepool { look(at: photo, turns[photo.lastPathComponent] ?? 0, model, ci, buffer, side, elements, dataset) }
             report(Double(k + 1) / Double(photos.count) * 0.9)
         }
         let n = esc_elementos_resolver(elements)
@@ -87,8 +89,18 @@ import Foundation
         return (fixed, list, "Corregidos \(done) de \(n) objetos.")
     }
 
-    private nonisolated static func look(at photo: URL, _ model: MLModel, _ ci: CIContext, _ buffer: CVPixelBuffer, _ side: Int, _ elements: OpaquePointer, _ dataset: URL) {
-        guard let image = CIImage(contentsOf: photo) else { return }
+    /// Cuartos de vuelta en sentido horario que hay que dar a la foto para verla derecha: con el iPhone en vertical, la del sensor sale tumbada.
+    nonisolated static func turn(_ camToWorld: simd_float4x4) -> Int {
+        let up = camToWorld.inverse * SIMD4<Float>(0, 1, 0, 0) // en la cámara de OpenCV, y va hacia abajo
+        guard simd_length(SIMD2(up.x, up.y)) > 0.3 else { return 0 } // mirando casi recto hacia abajo no hay «arriba»
+        if abs(up.x) <= abs(up.y) { return up.y <= 0 ? 0 : 2 }
+        return up.x < 0 ? 1 : 3
+    }
+
+    private nonisolated static func look(at photo: URL, _ turn: Int, _ model: MLModel, _ ci: CIContext, _ buffer: CVPixelBuffer, _ side: Int, _ elements: OpaquePointer, _ dataset: URL) {
+        guard let raw = CIImage(contentsOf: photo) else { return }
+        let turned = raw.oriented([.up, .right, .down, .left][turn])
+        let image = turned.transformed(by: CGAffineTransform(translationX: -turned.extent.minX, y: -turned.extent.minY))
         // La foto entera, estirada a un cuadrado: así se entrenó.
         ci.render(image.transformed(by: CGAffineTransform(scaleX: CGFloat(side) / image.extent.width, y: CGFloat(side) / image.extent.height)), to: buffer)
         guard let input = try? MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: buffer)]), let r = try? model.prediction(from: input),
@@ -106,8 +118,23 @@ import Foundation
             } else {
                 masks.withUnsafeBufferPointer(ofType: Float.self) { b in for y in 0..<h { for x in 0..<w { logits[y * w + x] = b[i * s0 + y * s1 + x * s2] } } }
             }
-            _ = dataset.path.withCString { d in photo.lastPathComponent.withCString { esc_elementos_mascara(elements, d, $0, labels[i].uint32Value, score, logits, UInt32(w), UInt32(h)) } }
+            let mask = straighten(logits, w, h, turn)
+            _ = dataset.path.withCString { d in photo.lastPathComponent.withCString { esc_elementos_mascara(elements, d, $0, labels[i].uint32Value, score, mask, UInt32(w), UInt32(h)) } }
         }
+    }
+
+    /// La máscara de la foto girada, de vuelta a la foto original (las dos ocupan la foto entera, estirada).
+    private nonisolated static func straighten(_ m: [Float], _ w: Int, _ h: Int, _ turn: Int) -> [Float] {
+        guard turn != 0 else { return m }
+        var out = m
+        for y in 0..<h {
+            for x in 0..<w {
+                let (u, v) = ((Float(x) + 0.5) / Float(w), (Float(y) + 0.5) / Float(h))
+                let (a, b) = turn == 1 ? (1 - v, u) : turn == 2 ? (1 - u, 1 - v) : (v, 1 - u)
+                out[y * w + x] = m[min(h - 1, Int(b * Float(h))) * w + min(w - 1, Int(a * Float(w)))]
+            }
+        }
+        return out
     }
 
     /// Clases de COCO que salen en una casa.

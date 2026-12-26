@@ -25,9 +25,9 @@ enum ScanMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .quick: "Escaneo rápido"
-        case .lidar: "Sencillo"
-        case .photo: "Desde fotos o vídeo"
-        case .hybrid: "Alta calidad"
+        case .lidar: "Solo LiDAR"
+        case .photo: "Solo fotos"
+        case .hybrid: "LiDAR + fotos"
         case .guided: "Captura guiada de Apple"
         case .room: "Plano de una habitación"
         case .ai: "Crear desde una foto con IA"
@@ -37,9 +37,9 @@ enum ScanMode: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .quick: "Graba 12 segundos, aunque sea solo de frente, y se genera una escena con calidad de foto."
-        case .lidar: "LiDAR con pocas fotos: ocupa menos y termina antes."
-        case .photo: "Reconstruye en el iPhone a partir de fotos que ya tienes o de un vídeo."
-        case .hybrid: "LiDAR y muchas fotos a máxima resolución. Se puede afinar después y crear una escena con calidad de foto."
+        case .lidar: "El más rápido y ligero. Forma y medidas, con color aproximado y sin guardar fotos."
+        case .photo: "Para objetos con dibujo o relieve, sin usar el LiDAR. También con fotos o vídeos que ya tengas."
+        case .hybrid: "El más completo: medidas del LiDAR y detalle de las fotos. Vale también para lo liso, como mesas y pantallas."
         case .guided: "Object Capture: te guía alrededor de un objeto pequeño."
         case .room: "RoomPlan: paredes, puertas, ventanas y muebles con medidas."
         case .ai: "Imagina el objeto desde otros ángulos con Gemini y lo reconstruye. Usa internet y tu clave."
@@ -50,7 +50,7 @@ enum ScanMode: String, CaseIterable, Identifiable {
         switch self {
         case .quick: "bolt.fill"
         case .lidar: "dot.radiowaves.right"
-        case .photo: "camera.aperture"
+        case .photo: "camera.fill"
         case .hybrid: "square.3.layers.3d"
         case .guided: "viewfinder"
         case .room: "house"

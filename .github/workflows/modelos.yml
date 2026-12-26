@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: ./ml/build_models.sh
+        env: { DA3: "" } # tiene su propio flujo (da3.yml)
       - name: Ejecutar en Core ML y comparar con PyTorch
         run: |
           . ml/.work/venv/bin/activate

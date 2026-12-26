@@ -1,0 +1,55 @@
+name: Objetos reales en Metal
+# Mide la fotogrametría densa con MobileBrick (móvil con LiDAR, forma exacta). Los datos se descargan aquí, no se guardan ni se suben: solo salen cifras.
+on:
+  workflow_dispatch:
+    inputs:
+      rama: { description: "Rama con el código", default: "claude/admiring-babbage-4kjctf" }
+      objetos: { description: "Lista JSON", default: '["audi","camera","bridge","jeep","motorcycle","cabin"]' }
+      variantes: { description: "densa_reales.py --variantes", default: "app:guia,alinea;solo fotos:;app 960:guia,alinea,lado=960" }
+      extra: { description: "Otras opciones del guion, p. ej. --deriva 3", default: "" }
+      da3: { description: "1 = antes, los motores con Depth Anything 3 (D, y la guía de E)", default: "" }
+permissions:
+  contents: read
+jobs:
+  medir:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        objeto: ${{ fromJSON(inputs.objetos) }}
+    name: ${{ matrix.objeto }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.rama }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-metal-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: cargo-metal-
+      - name: Compilar
+        env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
+        run: |
+          rustup update stable --no-self-update
+          cd core && cargo rustc --release --lib --crate-type cdylib && cargo build --release --features densa --example densa --example acabado
+          pip install -q numpy scipy pillow trimesh
+      - name: Depth Anything 3 en grupos de 8 (motor D y guías del E)
+        if: inputs.da3 != ''
+        env: { OBJETO: "${{ matrix.objeto }}" }
+        run: |
+          T="$RUNNER_TEMP"; git clone -q --depth 1 https://github.com/ByteDance-Seed/Depth-Anything-3 "$T/da3"
+          pip install -q torch==2.7.0 torchvision==0.22.0 "numpy<2.4" safetensors einops omegaconf addict huggingface_hub opencv-python-headless imageio evo
+          for i in 1 2 3; do hf download depth-anything/DA3-LARGE-1.1 model.safetensors --local-dir "$T/pesos" && break; sleep 60; done
+          python pruebas/escaneo_virtual/mobilebrick.py "$T/mb" --objetos "$OBJETO" --deriva 3 --giro 0.18
+          PY=python CODIGO="$T/da3/src" PESOS="$T/pesos" NUCLEO=core/target/release/libescaner_core.dylib EJEMPLOS=core/target/release/examples SALIDA="$T/res" \
+            ORIGINALES="$T/mb/original/test" pruebas/escaneo_virtual/motor_d.sh "$T/mb/mb_${OBJETO}_deriva"
+      - name: Medir
+        env: { OBJETO: "${{ matrix.objeto }}", VARIANTES: "${{ inputs.variantes }}", EXTRA: "${{ inputs.extra }}" }
+        run: |
+          python pruebas/escaneo_virtual/densa_reales.py "$RUNNER_TEMP/mb" --objetos "$OBJETO" --nucleo core/target/release/libescaner_core.dylib \
+            --densa core/target/release/examples/densa --variantes "$VARIANTES" $EXTRA ${{ inputs.da3 != '' && '--red "$RUNNER_TEMP/res"' || '' }}

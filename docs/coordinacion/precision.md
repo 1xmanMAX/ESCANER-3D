@@ -1,5 +1,65 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-26 15:25 UTC · Fotogrametría densa: menos de la mitad de error que el LiDAR, sin red y sin COLMAP
+
+Simulado, 48 fotos, una ejecución por caso, `comun.py`. Commits hasta 9fbe1c2. Las tres primeras pruebas pasan en Metal (macos-15, 6,4 s, dato de la sesión principal); en un iPhone, nada.
+
+**La cadena de la app** (malla LiDAR de guía, `esc_fotos_alinear`, `esc_densa`), sin la corrección de poses nueva:
+
+| | Forma | p95 | a 5 mm | a 2 mm |
+|---|---|---|---|---|
+| **Casco**, LiDAR | 2,55 mm | 7,5 | 72 % | 38 % |
+| · densa, fotos de 1 MP | 1,53 | 4,9 | 83 % | 57 % |
+| · **densa, fotos de 3 MP** | **1,01** | **3,1** | **84 %** | **61 %** |
+| **Escritorio**, LiDAR | 3,22 | 8,8 | 61 % | 30 % |
+| · densa, 1 MP | 1,79 | 6,2 | 92 % | 70 % |
+| · **densa, 1 MP + elementos** | **1,69** | **6,0** | – | **79 %** |
+| · densa, 1 MP, solo fotos, poses de COLMAP | 1,56 | 5,0 | 91 % | 76 % |
+| · OpenMVS, las mismas poses de COLMAP | 3,56 | 13,8 | 79 % | 70 % |
+
+El casco es `FlightHelmet --distancia 0.8 --alto 0.35`, no el de la tabla de la sesión principal.
+
+- **La resolución cuenta:** de 1 a 3 MP el error del casco baja un tercio. Lo que se cubre apenas cambia.
+- El relleno con la malla del LiDAR apenas cambia nada: 1,75 mm sin él y 1,79 con él en el escritorio.
+- **Zonas lisas:** manchas de color uniforme con planos ajustados a lo que sí se mide en ellas y en su borde (`densa/lisas.rs`), aceptados solo si las vecinas llegan al mismo sitio.
+
+**Poses, sin COLMAP** (`densa/poses.rs`, activado): tras la primera escala, puntos con dibujo seguidos con precisión subpíxel en las vecinas y ajuste de haces con ARKit de ancla. Error sobre el
+objeto en el escritorio: ARKit 4,09 mm; `esc_fotos_alinear` 1,49; COLMAP 1,29; **densa 0,90**, partiendo de ARKit crudo y sin LiDAR. 9 s de CPU. **La malla con estas poses se está midiendo.**
+
+**Elementos** empeoraba el error medio sobre densa (1,79 → 1,94): se llevaba el pie del monitor al borde del panel. Corregido.
+
+**Lo que falla o falta:**
+- Casco: huecos bajo las gafas y junto al tubo, y correas a trozos. Escritorio: pie del monitor a trozos; cables y teclas, casi nada.
+- Memoria en 60 fotos de 3 MP: unos 900 MB de planos, 240 de grises y 400 de GPU, calculado. No medido en un iPhone.
+- Aquí, 10 min a 1 MP y 20–30 a 3 MP por software; no dice nada del iPhone.
+- En marcha: ARKit crudo sin guía (con y sin corregir poses), DA3-LARGE-1.1 en grupos de 8 sola y como guía, y el casco a 3 MP con poses corregidas.
+
+## 2026-12-26 13:20 UTC · Fotogrametría densa: el techo a 0,8 MP, y la nuestra ya funciona sin LiDAR
+
+Primer aviso; falta repetirlo con fotos de 3 y 12 MP (se están renderizando). Medido con `comun.py`, 48 fotos de 1008×756, **solo fotos, sin LiDAR**:
+
+| | Forma, media | p95 | A 5 mm | A 2 mm | Tiempo aquí |
+|---|---|---|---|---|---|
+| **Casco de piloto** · LiDAR, poses ajustadas | 2,52 mm | 7,3 | – | 38 % | |
+| · OpenMVS, poses exactas | 1,72 | 7,1 | **90 %** | **68 %** | 12 min |
+| · **la nuestra, poses exactas** | **1,60** | **5,1** | 83 % | 58 % | 18 min |
+| **Escritorio** · LiDAR | 3,22 | 8,8 | 61 % | 30 % | |
+| · relieve + afinar (con LiDAR y red) | **2,14** | **6,8** | 77 % | 51 % | |
+| · OpenMVS, poses exactas | 3,03 | 11,7 | **80 %** | **70 %** | 17 min |
+| · OpenMVS, poses de ARKit ajustadas con las fotos | 3,56 | 13,8 | 79 % | 70 % | |
+
+- **Las fotos solas ya dan más superficie buena que el LiDAR:** el 70 % del escritorio a menos de 2 mm, frente al 30 %.
+- OpenMVS falla en lo liso (trasera del monitor, tapa): une con láminas inventadas y el p95 se dispara.
+- Las poses no son el freno: ajustándolas solo con las fotos, el error baja de 2,0 a 1,4 mm (escritorio) y 1,0 (casco), y la cobertura casi no cambia.
+- Los tiempos son con dos o tres trabajos a la vez en 4 núcleos y sin GPU: solo orientan.
+- **El escritorio simulado casi no tiene detalle fino** (mesa borrosa, plásticos lisos): más megapíxeles no pueden aportar mucho ahí. La
+  comparación útil para la resolución es el casco, que lleva texturas de 2048 px. En una mesa real habría más.
+- COLMAP denso y ACMMP exigen CUDA: aquí no se pueden ejecutar. OpenMVS (AGPL) corre aparte, sin copiar ni enlazar nada.
+
+**La nuestra** (`core/src/densa/`, función opcional `densa` de Cargo): PatchMatch multiescala con consistencia geométrica en wgpu, planos
+propuestos en las manchas lisas y caja de interés. Dos pruebas: escena exacta con franja lisa, y coste de la GPU igual al recalculado en CPU.
+Aquí corre con Vulkan por software; **no se ha ejecutado en Metal**. Es una primera versión sin ajustar: aún no hay API C.
+
 ## 2026-12-26 05:35 UTC · Tapa del portátil arreglada sobre la malla de relieve, y la cámara ya no depende de un corte de nota
 
 Todo simulado, con las máscaras del modelo original en PyTorch; nada en un iPhone. «Antes» es el código de 0.9.7.

@@ -32,10 +32,11 @@ struct ObjectCaptureFlowView: View {
                     Text("Reconstruyendo en el iPhone… \(Int(progress * 100)) %")
                 }.padding()
             } else if let result {
+                TexturedViewer(url: result).ignoresSafeArea(edges: .bottom)
                 VStack(spacing: 16) {
                     Label("Modelo listo", systemImage: "checkmark.circle.fill").font(.title2)
                     ShareLink("Compartir USDZ (AR Quick Look)", item: result)
-                }.padding()
+                }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14)).padding()
             }
             if let errorText { Text(errorText).foregroundStyle(.red).padding().background(.thinMaterial) }
         }
@@ -108,11 +109,11 @@ struct ObjectCaptureFlowView: View {
         reconstructing = true
         defer { reconstructing = false }
         do {
-            result = try await PhotogrammetryReconstructor.reconstruct(
-                images: folder.appending(path: "images"), output: folder,
+            result = try await PhotogrammetryReconstructor.run(
+                images: folder.appending(path: "images"), output: folder, ordered: true, object: true,
                 checkpoint: folder.appending(path: "checkpoint")) { p in
                 Task { @MainActor in progress = p }
-            }
+            }.model
         } catch {
             errorText = error.localizedDescription
         }
