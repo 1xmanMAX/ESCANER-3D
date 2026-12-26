@@ -38,11 +38,15 @@ def error(ds, r):
 def mide_malla(v, t, G):
     lo, hi = G.reshape(-1, 3).min(0), G.reshape(-1, 3).max(0); rng = np.random.default_rng(5); step = max((hi - lo).max() / 500, .0004); g = sample(G, step, rng); base = lo[1] + .012; tree = cKDTree(g); q = g[g[:, 1] > base]; r = []
     near = ((v > lo - .05) & (v < hi + .05)).all(1); p0 = sample(v[t[near[t].all(1)]], step * 1.5, rng); corta = lambda p: p[((p > lo - .025) & (p < hi + .025)).all(1) & (p[:, 1] > base)]
+    antes = p0
+    if len(corta(p0)) < 200: return [np.nan, np.nan, 0, 0] * 2
     for vez in range(2):
         if vez:
             for _ in range(30):
                 p = corta(p0); p = p[:: max(1, len(p) // 30000)]; d, i = tree.query(p, workers=-1); u = d < max(np.percentile(d, 85), .002); R, s = encaja(p[u], g[i[u]]); p0 = p0 @ R.T + s
-        p = corta(p0); e = 1000 * tree.query(p, workers=-1)[0]; c = 1000 * cKDTree(p).query(q, workers=-1)[0]; r += [e.mean(), np.percentile(e, 95), (c < 5).mean() * 100, (c < 2).mean() * 100]
+        p = corta(p0); e = 1000 * tree.query(p, workers=-1)[0] if len(p) else np.array([np.inf])
+        if vez and (e.mean() > r[0] or np.linalg.norm(p0 - antes, axis=1).max() > .04): p = corta(antes); e = 1000 * tree.query(p, workers=-1)[0]  # el encaje se ha torcido con la mesa: vale sin encajar
+        c = 1000 * cKDTree(p).query(q, workers=-1)[0]; r += [e.mean(), np.percentile(e, 95), (c < 5).mean() * 100, (c < 2).mean() * 100]
     return r
 
 
@@ -72,4 +76,4 @@ if __name__ == "__main__":
             v, t, _ = scan(L, [(d, c, x["foto"], x["T"]) for d, c, x in zip(ds, cs, r)], Ks(ks), vox, S / "tmp.ply"); e, m = error(ds, r), mide_malla(v, t, G); np.savez(S / f"malla_{suf}_{n.replace(' ', '_')}.npz", v=v, t=t); tabla.setdefault(n, []).append([*e, *m])
             print(f"{ob:11s} {n:14s} foto: total {e[0]:5.1f} desfase {e[1]:+6.1f} interior {e[2]:4.1f} borde {e[3]:5.1f} | malla: sitio {m[0]:5.2f} · {m[2]:3.0f} % | forma {m[4]:5.2f} (p95 {m[5]:4.1f}) · a 5 mm {m[6]:3.0f} % · a 2 mm {m[7]:3.0f} %", flush=True)
     print("\nMEDIA")
-    for n, x in tabla.items(): e = np.mean(x, 0); print(f"{'':11s} {n:14s} foto: total {e[0]:5.1f} desfase {e[1]:+6.1f} interior {e[2]:4.1f} borde {e[3]:5.1f} | malla: sitio {e[4]:5.2f} · {e[6]:3.0f} % | forma {e[8]:5.2f} (p95 {e[9]:4.1f}) · a 5 mm {e[10]:3.0f} % · a 2 mm {e[11]:3.0f} %")
+    for n, x in tabla.items(): e = np.nanmean(x, 0); print(f"{'':11s} {n:14s} foto: total {e[0]:5.1f} desfase {e[1]:+6.1f} interior {e[2]:4.1f} borde {e[3]:5.1f} | malla: sitio {e[4]:5.2f} · {e[6]:3.0f} % | forma {e[8]:5.2f} (p95 {e[9]:4.1f}) · a 5 mm {e[10]:3.0f} % · a 2 mm {e[11]:3.0f} %")

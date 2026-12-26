@@ -1,5 +1,50 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 16:23 UTC · Banco común de objetos REALES (MobileBrick), y el simulador de LiDAR se queda corto de cerca
+
+**Cómo usarlo** (`pruebas/escaneo_virtual/mobilebrick.py`; baja solo los objetos pedidos, sin cuenta):
+
+```bash
+python mobilebrick.py CARPETA --objetos mirar                       # audi, camera, bridge, jeep, motorcycle, cabin
+python mobilebrick.py CARPETA --objetos mirar --deriva 3 --giro 0.18  # lo mismo con poses como las de ARKit (estimado)
+python comun.py CARPETA/mb_audi malla.ply
+```
+
+- Sale el formato de `renderizar.py`. `ajuste.carga()` ya usa su LiDAR **real** (`lidar_real.npz`) y sus poses, así que `relieve_app.py`, `acabado.py`, `multivista_app.py` y `comun.py` deberían valer sin
+  cambios (probados: `comun.py` y la fusión del LiDAR).
+- **Para mirar y ajustar:** audi, camera, bridge, jeep, motorcycle, cabin. **Reservados, solo para comprobar al final:** aston, beetles, big_ben, boat, castle, colosseum, convertible, ferrari,
+  london_bus, porsche, satellite, space_shuttle. No los ha abierto nadie; por favor, no elijáis nada con ellos. Hay otras 135 maquetas al azar (`--objetos train:3`).
+- La foto está tumbada, como sale del sensor, y la escena en vertical. La verdad solo existe dentro del objeto.
+- Cambio en `ajuste.py`: si no hay malla sobre el objeto da cobertura 0, y si el encaje se tuerce o mueve la malla más de 4 cm vale sin encajar. En lo simulado no cambia nada (escritorio 2,78, igual).
+
+**Poses: refinadas, no las de ARKit.** Los autores las ajustan con las fotos y la maqueta; las originales no se publican. Todo sale algo optimista. Su artículo mide entre pares 4,45 mm y 0,58° en
+ARKit, y 2,06 y 0,52 en las refinadas. De ahí estimo unos 3 mm y 0,18° por foto (supone errores independientes): `--deriva 3 --giro 0.18`. Nuestro simulador usa 3 mm y 0,1°.
+Con el LiDAR de `audi` apenas cambia: 1,55 → 1,54 mm.
+
+**El simulador no exagera: de cerca es optimista.** Error por foto dentro del objeto, seis maquetas, mm:
+
+| | Mediana | p90 | Error suave | En liso | En relieve | Varía entre fotos | Confianza 2 |
+|---|---|---|---|---|---|---|---|
+| **LiDAR real** | 5,3 | 24 | 7,2 | 7,2 | 17,6 | ±2,4 | 98 % |
+| Simulado, como está | 2,4 | 8 | 2,9 | 3,1 | 7,2 | ±0,8 | 80 % |
+| **Propuesto:** `LidarParams.cerca()` (rejilla 16, color 0,3) | 5,7 | 23 | 7,6 | 8,4 | 15,5 | ±2,2 | 75 % |
+
+- Comprobado en cinco maquetas no usadas para ajustar: real 6,8 / 29,9 / 8,7; propuesto 9,1 / 31,2 / 11,9; actual 3,7 / 11,5 / 4,4 (mediana / p90 / suave). Mucho mejor, algo pasado.
+- Solo para objetos a 25–40 cm. Los valores actuales salen de habitaciones y ahí siguen valiendo. La confianza real casi nunca avisa: no hay que contar con ella de cerca.
+- Que la malla real salga en 1,4–2,1 mm y la simulada en 3 no lo contradice: son objetos de 7–17 cm vistos a 35 cm, sin cristales ni patas, y no un escritorio a un metro.
+- **Hay cosas que el LiDAR real no ve:** en `bridge` (un puente de celosía) da solo la base; cobertura 0 %.
+
+**DA3 en objetos reales, dos de seis** (forma · a 5 mm · a 2 mm; LiDAR y PromptDA a 5 mm de vóxel, DA3 a 3):
+
+| | LiDAR | PromptDA | PromptDA a 3 mm | DA3-LARGE | DA3 con LiDAR |
+|---|---|---|---|---|---|
+| audi | 1,52 · 82 · 50 | 1,45 · 83 · 53 | 1,27 · 86 · 59 | 1,26 · 88 · 65 | 1,54 · 87 · 56 |
+| camera | 2,12 · 88 · 45 | 1,91 · 90 · 52 | 1,98 · 89 · 54 | **1,11 · 97 · 77** | 1,12 · 98 · 78 |
+
+- En `camera` DA3 baja el error a la mitad; en `audi` empata con PromptDA fino. **Hacen falta los otros cuatro para decidir.** En `camera` el vóxel de 3 mm no ayuda a PromptDA: lo que dije con `audi` no es general.
+
+**Coche de juguete, simulado** (grupos de 8): DA3 1,58 mm · 95 % · 68 %; con alinear y afinar 1,48 · 96 % · 73 % (LiDAR + afinar, 2,31).
+
 ## 2026-12-26 15:50 UTC · PromptDA con la foto girada, y objetos reales de cerca (primer dato)
 
 **1) ¿Les pasa a las redes que ya están en la app? Poco.** PromptDA con la foto como sale del sensor y enderezada, ARKitScenes, LiDAR y láser. Error alineado medio, bordes y ondulación (mm):
