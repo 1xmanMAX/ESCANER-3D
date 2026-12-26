@@ -19,6 +19,14 @@ class Ks:
     def __mul__(s, e): s.i += 1; return s.ks[s.i] * e
 
 
+def abre():
+    """El zip remoto. A veces el servidor no contesta bien a la primera."""
+    for vez in range(8):
+        try: return zipfile.ZipFile(io.BufferedReader(Remoto(URL), 1 << 20))
+        except Exception as e: print(f"  el servidor de los datos ha fallado ({type(e).__name__}); reintento", flush=True); time.sleep(20 * (vez + 1))
+    raise SystemExit("no se puede leer el zip de MobileBrick")
+
+
 def mide_malla(v, t, G):
     """Forma tras encajarla con un giro y un desplazamiento: medio, p95, y parte del objeto a 5 y 2 mm. Igual que en objetos_reales.py."""
     if not len(t): return np.nan, np.nan, 0.0, 0.0, np.nan, np.nan
@@ -36,7 +44,7 @@ def mide_malla(v, t, G):
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("carpeta"); ap.add_argument("--objetos", default="mirar", help="separados por comas; mirar = los seis para ajustar; reservados = los doce de la comparación final"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--red"); ap.add_argument("--comun", action="store_true", help="medir además con comun.py contra mb_<objeto>_deriva, que hace mobilebrick.py con la misma deriva"); ap.add_argument("--fotos", type=int, default=48)
+ap.add_argument("carpeta"); ap.add_argument("--objetos", default="mirar", help="separados por comas; mirar = los seis para ajustar; reservados = los doce de la comparación final"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--red"); ap.add_argument("--comun", action="store_true", help="medir además con comun.py contra mb_<objeto>_deriva, que hace mobilebrick.py con la misma deriva"); ap.add_argument("--fotos", type=int, default=60, help="como mucho, repartidas; la app usa hasta 60")
 ap.add_argument("--deriva", type=float, default=3); ap.add_argument("--giro", type=float, default=.18)
 ap.add_argument("--variantes", default="app:guia,alinea;solo fotos:"); ap.add_argument("--extra", default="lado=1920"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo)
 L.esc_fotos_alinear.argtypes = [C.c_char_p] * 2 + [C.c_void_p] * 3 + [C.c_char_p, C.c_size_t]; L.esc_fotos_alinear.restype = C.c_int32
@@ -44,15 +52,16 @@ Z, mm, gr, todo = None, a.deriva, a.giro, {}
 for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos.split(","):
     D, S = Path(a.carpeta) / "original/test" / ob, Path(a.carpeta) / "densa" / f"{ob}_{mm:g}_{gr:g}"
     if not (D / "mesh/gt_mesh.ply").exists():
-        Z = Z or zipfile.ZipFile(io.BufferedReader(Remoto(URL), 1 << 20))  # sin búfer da lecturas cortas al cruzar un bloque, y zipfile lo toma por un zip roto
+        Z = Z or abre()
         for i in sorted((i for i in Z.infolist() if i.filename.startswith(f"test/{ob}/")), key=lambda i: i.header_offset): assert ".." not in i.filename; Z.extract(i, Path(a.carpeta) / "original")
     S.mkdir(parents=True, exist_ok=True); G = trimesh.load(D / "mesh/gt_mesh.ply", process=False); G = np.asarray(G.vertices)[np.asarray(G.faces)].astype(float)
-    ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; ns = [ns[i] for i in np.unique(np.linspace(0, len(ns) - 1, a.fotos).round().astype(int))]
-    T = np.stack([np.loadtxt(D / f"pose/{n}.txt") for n in ns]); ks = [np.loadtxt(D / f"intrinsic/{n}.txt") for n in ns]; ks = [np.array([k[0, 0], k[1, 1], k[0, 2], k[1, 2]]) for k in ks]; w, h = Image.open(D / f"image/{ns[0]}.jpg").size
+    ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; todos = ns; todas = len(ns); cuales = np.unique(np.linspace(0, len(ns) - 1, a.fotos).round().astype(int)); ns = [ns[i] for i in cuales]
+    T = np.stack([np.loadtxt(D / f"pose/{n}.txt") for n in todos]); ks = [np.loadtxt(D / f"intrinsic/{n}.txt") for n in ns]; ks = [np.array([k[0, 0], k[1, 1], k[0, 2], k[1, 2]]) for k in ks]; w, h = Image.open(D / f"image/{ns[0]}.jpg").size
 
     if mm or gr:
         rng = np.random.default_rng(0); suave = lambda s: (lambda e: e / e.std() * s)(gaussian_filter1d(rng.normal(size=(len(T), 3)), 8 / 2.35, axis=0, mode="nearest"))
         T[:, :3, 3] += suave(mm / 1000 / 3**0.5); T[:, :3, :3] = Rotation.from_rotvec(suave(np.radians(gr) / 3**0.5)).as_matrix() @ T[:, :3, :3]
+    T = T[cuales]  # la deriva, sobre todas las fotos: así es la misma que en mobilebrick.py
 
     def fila(n, v, t, x=""): m = mide_malla(v, t, G); todo.setdefault(n, []).append(m); print(f"{S.name:13s} {n:28s} forma {m[0]:5.2f} (p95 {m[1]:4.1f}) mm  a 5 mm {m[2]:3.0f} %, a 2 mm {m[3]:3.0f} %, tamaño {m[4]:+.2f} %, movida {m[5]:.1f} mm  {x}", flush=True)
 
@@ -78,7 +87,8 @@ for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos
         n, op = var.split(":"); op = [o for o in op.split(",") if o] ; W = S / n.replace(" ", "_"); shutil.rmtree(W, ignore_errors=True); shutil.copytree(base, W / "app"); x = []
         if "alinea" in op: e = C.create_string_buffer(512); r = L.esc_fotos_alinear(str(W / "app").encode(), str(S / "lidar5.ply").encode(), None, None, None, e, 512); r and print(f"  {ob}, {n}: no se han podido alinear las fotos con el LiDAR ({e.value.decode()}); sigue con las poses de partida", flush=True)
         if "red" in op:
-            q = Path(a.red) / f"mb_{ob}_deriva_profundidad"; assert len(list(q.glob("*.bin"))) == len(ns), f"faltan guías en {q}"; shutil.copytree(q, W / "app/profundidad"); op.append("ia=1")
+            q = Path(a.red) / f"mb_{ob}_deriva_profundidad"; assert len(list(q.glob("*.bin"))) == todas, f"tiene que haber {todas} guías en {q}, una por foto del objeto"; (W / "app/profundidad").mkdir(); op.append("ia=1")
+            for i, j in enumerate(cuales): shutil.copy(q / f"{j:05}.bin", W / f"app/profundidad/{i:05}.bin")
         t0 = time.time(); r = subprocess.run([a.densa, W / "app", W, caja, *a.extra.split(","), *([f"guia={S / 'lidar5.ply'}"] if "guia" in op else []), *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
         m = trimesh.load(W / "malla.ply", process=False); fila(f"densa, {n}", np.asarray(m.vertices, float), np.asarray(m.faces, int), f"{time.time() - t0:.0f} s"); comun(n, np.asarray(m.vertices, float), np.asarray(m.faces, int))
 print()
