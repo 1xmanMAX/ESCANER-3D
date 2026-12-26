@@ -28,12 +28,22 @@ tokio = { version = "1", default-features = false, features = ["rt"], optional =
 tokio-stream = { version = "0.1", optional = true }
 log = { version = "0.4.35", optional = true }
 
+# Fotogrametría densa en la GPU: la misma versión de wgpu que Brush, para no llevar dos (MIT/Apache-2.0).
+wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "metal", "vulkan", "std"] }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", optional = true, features = ["derive"] }
+
 [features]
 default = []
+densa = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 splat = ["dep:brush-process", "dep:brush-train", "dep:brush-render", "dep:brush-serde", "dep:image", "dep:tokio", "dep:tokio-stream", "dep:log"]
 
 [lib]
 crate-type = ["staticlib", "rlib"]
+
+[[example]]
+name = "densa"
+required-features = ["densa"]
 
 [profile.release]
 opt-level = 3

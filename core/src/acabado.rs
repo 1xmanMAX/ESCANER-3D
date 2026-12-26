@@ -66,13 +66,17 @@ pub struct Informe {
 
 /// Fotos de un dataset de la app (`images/` y `sparse/0/`), en gris y reducidas a lo que usa `acaba`.
 pub fn lee_vistas(dataset: &Path) -> Result<Vec<Vista>, String> {
+    lee_vistas_a(dataset, FINO)
+}
+
+pub(crate) fn lee_vistas_a(dataset: &Path, lado: usize) -> Result<Vec<Vista>, String> {
     read_photos(dataset)?
         .par_iter()
         .map(|p| {
             let i = lee_jpeg(&dataset.join("images").join(&p.name))?;
             let gris: Vec<u8> = i.rgb.chunks_exact(3).map(|c| ((c[0] as u32 * 77 + c[1] as u32 * 150 + c[2] as u32 * 29) >> 8) as u8).collect();
             let k = p.intrinsics.scaled(i.w as f32 / p.width as f32, i.h as f32 / p.height as f32);
-            let paso = pasos(i.w, i.h, FINO);
+            let paso = pasos(i.w, i.h, lado);
             let (gris, w, h) = reduce(&gris, i.w, i.h, paso);
             Ok(Vista { w, h, gris, k: k.scaled(1.0 / paso as f32, 1.0 / paso as f32), cam_a_mundo: p.cam_to_world })
         })
@@ -185,7 +189,7 @@ impl Nivel {
 
 /// σ del ruido de la foto: lo que queda, en sus zonas más lisas, al quitar la pendiente local (Immerkær, 1996). Nunca menos de 1:
 /// el redondeo a 8 bits y el JPEG también cuentan.
-fn ruido(g: &[u8], w: usize, h: usize) -> f32 {
+pub(crate) fn ruido(g: &[u8], w: usize, h: usize) -> f32 {
     const B: usize = 16;
     let mut s: Vec<f32> = (0..(w / B) * (h / B))
         .map(|b| {

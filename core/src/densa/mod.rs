@@ -1,0 +1,622 @@
+//! Fotogrametría densa a la resolución de las fotos: mide la profundidad de cada píxel comparando las fotos entre sí, de poca a mucha resolución,
+//! y la contrasta con lo que miden las vecinas. No necesita LiDAR, solo las poses; una malla puede guiarla.
+//!
+//! Ideas de los artículos de PatchMatch estéreo (Bleyer 2011), Gipuma (Galliani 2015) y ACMH/ACMM (Xu y Tao 2019); código propio.
+
+pub mod gpu;
+pub mod lisas;
+#[cfg(test)]
+mod pruebas;
+
+use crate::acabado::Vista;
+use crate::camera::Intrinsics;
+use crate::mesh::Mesh;
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat3, Mat4, Vec2, Vec3};
+use gpu::{Gpu, Par};
+use rayon::prelude::*;
+use std::path::Path;
+
+#[derive(Clone, Debug)]
+pub struct Ajustes {
+    /// Lado mayor de las fotos en la última escala.
+    pub lado: usize,
+    /// Y en la primera, como mínimo.
+    pub menor: usize,
+    pub vecinas: usize,
+    pub mejores: usize,
+    /// Vueltas en la primera escala y en cada una de las siguientes.
+    pub vueltas: (u32, u32),
+    /// Rondas con consistencia geométrica en la primera escala.
+    pub geometricas: usize,
+    pub peso_geo: f32,
+    pub peso_previo: f32,
+    /// Cuánto atan los planos propuestos para lo liso (0 = no se proponen).
+    pub peso_liso: f32,
+    /// Entre qué distancias se busca (m).
+    pub cerca: f32,
+    pub lejos: f32,
+    /// Coste máximo para creer un plano.
+    pub coste_max: f32,
+    /// Vecinas que deben medir lo mismo; error relativo de profundidad y desvío de ida y vuelta (píxeles).
+    pub acuerdo: usize,
+    pub margen: f32,
+    pub desvio: f32,
+    /// Solo interesa lo de dentro (m, en el mundo). Lo demás apenas se busca.
+    pub caja: Option<(Vec3, Vec3)>,
+    /// De la malla: vóxel (m), peso de lo que confirman 2, 3 y 4 o más vecinas, el de la guía donde las fotos no miden y el mínimo para que haya superficie.
+    pub voxel: f32,
+    pub pesos: [f32; 3],
+    pub peso_guia: f32,
+    pub peso_min: f32,
+}
+
+impl Default for Ajustes {
+    fn default() -> Self {
+        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, pesos: [0.1, 0.5, 1.0], peso_guia: 0.1, peso_min: 1.0 }
+    }
+}
+
+/// Una cámara vista desde la de referencia, como la lee la GPU: filas de [R|t], focales y centro.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Relativa {
+    pub f: [[f32; 4]; 3],
+    pub k: [f32; 4],
+    pub capa: u32,
+    pub ruido: f32,
+    pub nada: [u32; 2],
+}
+
+/// Profundidad estimada por otro (una red multivista, el LiDAR), con el encuadre de su foto y a la resolución que sea. 0 = nada.
+/// Acota la búsqueda y manda donde las fotos no dicen nada, siempre que las guías de las vecinas digan lo mismo.
+pub struct Guia {
+    pub w: usize,
+    pub h: usize,
+    pub z: Vec<f32>,
+}
+
+impl Guia {
+    /// Con la normal de cada píxel, a otra resolución.
+    fn a(&self, w: usize, h: usize, k: &Intrinsics) -> Vec<(f32, Vec3)> {
+        // Entre píxeles se interpola solo si no hay un salto.
+        let z: Vec<f32> = (0..w * h).into_par_iter().map(|i| {
+            let p = Vec2::new(((i % w) as f32 + 0.5) * self.w as f32 / w as f32 - 0.5, ((i / w) as f32 + 0.5) * self.h as f32 / h as f32 - 0.5);
+            let q = p.max(Vec2::ZERO).min(Vec2::new(self.w as f32 - 1.0, self.h as f32 - 1.0));
+            let (x, y) = (q.x as usize, q.y as usize);
+            let g = |a: usize, b: usize| self.z[(y + b).min(self.h - 1) * self.w + (x + a).min(self.w - 1)];
+            let v = [g(0, 0), g(1, 0), g(0, 1), g(1, 1)];
+            let (lo, hi) = v.iter().fold((f32::MAX, 0f32), |m, v| (m.0.min(*v), m.1.max(*v)));
+            if lo > 0.0 && hi < 1.02 * lo {
+                let f = q - Vec2::new(x as f32, y as f32);
+                (v[0] * (1.0 - f.x) + v[1] * f.x) * (1.0 - f.y) + (v[2] * (1.0 - f.x) + v[3] * f.x) * f.y
+            } else {
+                g((q.x.fract() > 0.5) as usize, (q.y.fract() > 0.5) as usize)
+            }
+        }).collect();
+        let s = (w / 500).max(1) + 1;
+        (0..w * h).into_par_iter().map(|i| {
+            let (x, y) = (i % w, i / w);
+            let p = |x: usize, y: usize| rayo(k, Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) * z[y * w + x];
+            if z[i] <= 0.0 { return (0.0, Vec3::NEG_Z) }
+            let r = rayo(k, Vec2::new(x as f32 + 0.5, y as f32 + 0.5)).normalize();
+            let n = (p((x + s).min(w - 1), y) - p(x.saturating_sub(s), y)).cross(p(x, (y + s).min(h - 1)) - p(x, y.saturating_sub(s))).normalize_or(-r);
+            let n = if n.dot(r) > 0.0 { -n } else { n };
+            (z[i], if n.dot(r) < -0.15 { n } else { -r })
+        }).collect()
+    }
+}
+
+/// Guías de un dataset: `profundidad/NNNNN.bin` por número de foto (ancho y alto u32, y f32 en metros). Vacío si no hay.
+pub fn lee_guias(dataset: &Path, fotos: usize) -> Result<Vec<Guia>, String> {
+    let dir = dataset.join("profundidad");
+    if !dir.is_dir() {
+        return Ok(vec![]);
+    }
+    (0..fotos).map(|i| {
+        let r = dir.join(format!("{i:05}.bin"));
+        let b = std::fs::read(&r).map_err(|e| format!("{}: {e}", r.display()))?;
+        let u = |i: usize| b.get(4 * i..4 * i + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+        let (w, h) = (u(0), u(1));
+        if w < 16 || h < 16 || b.len() != 8 + 4 * w * h { return Err(format!("{}: tamaño raro", r.display())) }
+        Ok(Guia { w, h, z: b[8..].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).map(|z| if z.is_finite() { z.max(0.0) } else { 0.0 }).collect() })
+    }).collect()
+}
+
+/// Plano de cada píxel de una foto, en 5 bytes: con 60 fotos de 3 MP son unos 900 MB.
+#[derive(Clone, Default)]
+pub struct Mapa {
+    pub w: usize,
+    pub h: usize,
+    /// Uniforme en 1/z entre `cerca` y `lejos`, como en la GPU; 0 = no se sabe.
+    z: Vec<u16>,
+    /// Normal en octaedro.
+    n: Vec<[i8; 2]>,
+    /// Coste en doscientasavas partes (1 = no se parecen en nada), o DE_LISA, DE_GUIA, NADA.
+    c: Vec<u8>,
+    rango: (f32, f32),
+}
+
+/// Lo ha puesto el plano de una zona lisa, o la guía; no lo dicen las fotos.
+const DE_LISA: u8 = 201;
+const DE_GUIA: u8 = 202;
+const NADA: u8 = 255;
+
+impl Mapa {
+    fn nuevo(w: usize, h: usize, planos: &[[f32; 4]], costes: &[f32], a: &Ajustes) -> Self {
+        Self {
+            w, h, rango: (a.cerca, a.lejos),
+            z: planos.par_iter().map(|p| a16(p[3], (a.cerca, a.lejos))).collect(),
+            n: planos.par_iter().map(|p| a_octaedro(Vec3::new(p[0], p[1], p[2]))).collect(),
+            c: costes.par_iter().map(|c| if *c < 9.0 { (c.min(1.0) * 200.0).round() as u8 } else { NADA }).collect(),
+        }
+    }
+    fn vacio(w: usize, h: usize, a: &Ajustes) -> Self {
+        Self { w, h, z: vec![0; w * h], n: vec![[0; 2]; w * h], c: vec![NADA; w * h], rango: (a.cerca, a.lejos) }
+    }
+    #[inline]
+    pub fn z(&self, p: usize) -> f32 {
+        let (c, l) = self.rango;
+        if self.z[p] == 0 { 0.0 } else { 1.0 / (1.0 / l + (self.z[p] - 1) as f32 / 65534.0 * (1.0 / c - 1.0 / l)) }
+    }
+    #[inline]
+    pub fn n(&self, p: usize) -> Vec3 {
+        let (x, y) = (self.n[p][0] as f32 / 127.0, self.n[p][1] as f32 / 127.0);
+        let z = 1.0 - x.abs() - y.abs();
+        let t = (-z).max(0.0);
+        // El eje del octaedro mira a la cámara: ahí es más fino.
+        Vec3::new(x - t.copysign(x), y - t.copysign(y), -z).normalize()
+    }
+    #[inline]
+    pub fn c(&self, p: usize) -> f32 {
+        match self.c[p] { DE_LISA | DE_GUIA => 0.0, NADA => 9.0, c => c as f32 / 200.0 }
+    }
+}
+
+/// Para guardarlos y repetir solo la fusión (examples/densa.rs).
+impl Mapa {
+    pub fn escribe(&self) -> Vec<u8> {
+        let mut b = bytemuck::cast_slice(&[self.w as f32, self.h as f32, self.rango.0, self.rango.1]).to_vec();
+        b.extend_from_slice(bytemuck::cast_slice(&self.z));
+        b.extend_from_slice(bytemuck::cast_slice(&self.n));
+        b.extend_from_slice(&self.c);
+        b
+    }
+    pub fn lee(b: &[u8]) -> Self {
+        let f: Vec<f32> = bytemuck::pod_collect_to_vec(&b[..16]);
+        let (w, h) = (f[0] as usize, f[1] as usize);
+        let (n, b) = (w * h, &b[16..]);
+        Self { w, h, z: bytemuck::pod_collect_to_vec(&b[..2 * n]), n: bytemuck::pod_collect_to_vec(&b[2 * n..4 * n]), c: b[4 * n..].to_vec(), rango: (f[2], f[3]) }
+    }
+}
+
+fn a_octaedro(n: Vec3) -> [i8; 2] {
+    let n = Vec3::new(n.x, n.y, -n.z);
+    let v = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-6);
+    let (x, y) = if v.z >= 0.0 { (v.x, v.y) } else { ((1.0 - v.y.abs()).copysign(v.x), (1.0 - v.x.abs()).copysign(v.y)) };
+    [(x * 127.0).round() as i8, (y * 127.0).round() as i8]
+}
+
+struct Escala {
+    w: usize,
+    h: usize,
+    gris: Vec<Vec<u8>>,
+    ruido: Vec<f32>,
+    k: Vec<Intrinsics>,
+}
+
+/// Fotos de un dataset (`images/`, `sparse/0/`) en gris, reducidas hasta `lado`.
+pub fn lee_fotos(dataset: &Path, lado: usize) -> Result<Vec<Vista>, String> {
+    crate::acabado::lee_vistas_a(dataset, lado)
+}
+
+fn mitad(g: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let (a, b) = (w / 2, h / 2);
+    (0..a * b).map(|i| {
+        let (x, y) = (2 * (i % a), 2 * (i / a));
+        ((g[y * w + x] as u32 + g[y * w + x + 1] as u32 + g[(y + 1) * w + x] as u32 + g[(y + 1) * w + x + 1] as u32 + 2) / 4) as u8
+    }).collect()
+}
+
+/// Escalas de menor a mayor; la menor tiene al menos `menor` píxeles de lado.
+fn escalas(fotos: &[Vista], menor: usize) -> Vec<Escala> {
+    let de = |gris: Vec<Vec<u8>>, w, h, k| Escala { ruido: gris.par_iter().map(|g| crate::acabado::ruido(g, w, h) / 255.0).collect(), w, h, gris, k };
+    let mut e = vec![de(fotos.iter().map(|f| f.gris.clone()).collect(), fotos[0].w, fotos[0].h, fotos.iter().map(|f| f.k).collect())];
+    while e[e.len() - 1].w.max(e[e.len() - 1].h) >= 2 * menor {
+        let u = &e[e.len() - 1];
+        let (w, h) = (u.w, u.h);
+        let g = u.gris.par_iter().map(|g| mitad(g, w, h)).collect();
+        let k = u.k.iter().map(|k| k.scaled(0.5, 0.5)).collect();
+        e.push(de(g, w / 2, h / 2, k));
+    }
+    e.reverse();
+    e
+}
+
+struct Camara {
+    r: Mat3,
+    t: Vec3,
+    ojo: Vec3,
+}
+
+impl Camara {
+    fn nueva(m: Mat4) -> Self {
+        let i = m.inverse();
+        Self { r: Mat3::from_mat4(i), t: i.w_axis.truncate(), ojo: m.w_axis.truncate() }
+    }
+}
+
+#[inline]
+fn rayo(k: &Intrinsics, q: Vec2) -> Vec3 {
+    Vec3::new((q.x - k.cx) / k.fx, (q.y - k.cy) / k.fy, 1.0)
+}
+
+#[inline]
+fn pon(k: &Intrinsics, c: Vec3) -> Vec2 {
+    Vec2::new(k.fx * c.x / c.z + k.cx, k.fy * c.y / c.z + k.cy)
+}
+
+/// Fotos con las que comparar cada una: las que miran a lo mismo con un ángulo útil, repartidas alrededor. `z`: lo que se sabe ya.
+fn vecinas(cams: &[Camara], e: &Escala, z: Option<&[Mapa]>, a: &Ajustes) -> Vec<Vec<usize>> {
+    // Sin profundidades: el punto que más cerca queda de todos los ejes, y distancias alrededor.
+    let (mut h, mut b) = (Mat3::ZERO, Vec3::ZERO);
+    for c in cams {
+        let d = c.r.row(2);
+        let m = Mat3::IDENTITY - Mat3::from_cols(d * d.x, d * d.y, d * d.z);
+        h += m;
+        b += m * c.ojo;
+    }
+    let centro = if h.determinant() > 1e-3 * (cams.len() as f32).powi(3) { Some(h.inverse() * b) } else { None };
+    (0..cams.len()).into_par_iter().map(|i| {
+        let c = &cams[i];
+        let rt = c.r.transpose();
+        let mut pts = vec![];
+        for q in 0..225 {
+            let q = Vec2::new((q % 15) as f32 + 0.5, (q / 15) as f32 + 0.5) / 15.0 * Vec2::new(e.w as f32, e.h as f32);
+            match z {
+                Some(z) if !z.is_empty() => {
+                    let m = &z[i];
+                    let v = m.z((q.y * m.h as f32 / e.h as f32) as usize * m.w + (q.x * m.w as f32 / e.w as f32) as usize);
+                    if v > 0.0 { pts.push(rt * (rayo(&e.k[i], q) * v - c.t)) }
+                }
+                _ => {
+                    let z0 = centro.map(|p| (c.r * p + c.t).z).filter(|z| *z > a.cerca && *z < a.lejos);
+                    let d = z0.map_or([0.4, 1.0, 2.5], |z| [0.8 * z, z, 1.25 * z]);
+                    pts.extend(d.map(|v| rt * (rayo(&e.k[i], q) * v - c.t)));
+                }
+            }
+        }
+        let mut cand: Vec<(f32, usize, Vec3)> = (0..cams.len()).filter(|j| *j != i).filter_map(|j| {
+            let o = &cams[j];
+            let (mut nota, mut dir) = (0.0, Vec3::ZERO);
+            for p in &pts {
+                let x = o.r * *p + o.t;
+                if x.z < 0.05 { continue }
+                let q = pon(&e.k[j], x);
+                if q.x < 8.0 || q.y < 8.0 || q.x > e.w as f32 - 8.0 || q.y > e.h as f32 - 8.0 { continue }
+                let (da, db) = ((c.ojo - *p).normalize(), (o.ojo - *p).normalize());
+                let g = da.dot(db).clamp(-1.0, 1.0).acos().to_degrees();
+                let ang = if g < 10.0 { (g / 10.0).powi(2) } else { (-((g - 10.0) / 18.0).powi(2)).exp() };
+                let s = (o.ojo - *p).length() / (c.ojo - *p).length();
+                nota += ang * s.min(1.0 / s);
+                dir += db;
+            }
+            let n = nota / pts.len().max(1) as f32;
+            (n > 0.03).then(|| (n, j, dir.normalize()))
+        }).collect();
+        let mut out: Vec<(usize, Vec3)> = vec![];
+        while out.len() < a.vecinas && !cand.is_empty() {
+            let nota = |c: &(f32, usize, Vec3)| c.0 * (out.iter().map(|o| o.1.dot(c.2).clamp(-1.0, 1.0).acos().to_degrees()).fold(90.0, f32::min) / 8.0).min(1.0);
+            let k = (0..cand.len()).max_by(|x, y| nota(&cand[*x]).total_cmp(&nota(&cand[*y]))).unwrap();
+            if nota(&cand[k]) < 0.01 { break }
+            let c = cand.swap_remove(k);
+            out.push((c.1, c.2));
+        }
+        out.into_iter().map(|o| o.0).collect()
+    }).collect()
+}
+
+/// Profundidad en 16 bits, uniforme en 1/z.
+fn a16(z: f32, (cerca, lejos): (f32, f32)) -> u16 {
+    if z <= 0.0 { 0 } else { 1 + (((1.0 / z - 1.0 / lejos) / (1.0 / cerca - 1.0 / lejos)).clamp(0.0, 1.0) * 65534.0).round() as u16 }
+}
+
+/// Profundidad de cada foto de `cuales` (todas si está vacío; las demás solo se calculan a las escalas anteriores).
+/// `guia`: una malla (la del LiDAR) por donde empezar; ata poco. `por_foto`: una guía para cada foto, o vacío. `sigue(avance)` puede cancelar.
+pub fn profundidades(gpu: &Gpu, fotos: &[Vista], guia: Option<&Mesh>, por_foto: &[Guia], cuales: &[usize], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Vec<Mapa>, Vec<Vec<usize>>)> {
+    let cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
+    let es = escalas(fotos, a.menor);
+    let mut mapas: Vec<Mapa> = vec![];
+    let mut vec = vecinas(&cams, &es[0], None, a);
+    let coste = |e: &Escala| (e.w * e.h) as f32;
+    let total: f32 = es.iter().enumerate().map(|(i, e)| coste(e) * if i == 0 { 1.0 + a.geometricas as f32 } else { 1.0 }).sum::<f32>() * fotos.len() as f32;
+    let mut hecho = 0.0;
+    // Fotos (en gris) y ruido de la escala de `mapas`.
+    let mut antes = (&es[0].gris, &es[0].ruido);
+    for (ne, e) in es.iter().enumerate() {
+        for ronda in 0..if ne == 0 { 1 + a.geometricas } else { 1 } {
+            let vec_antes = vec.clone();
+            if !mapas.is_empty() {
+                vec = vecinas(&cams, e, Some(&mapas), a);
+            }
+            let z16: Vec<Vec<u16>> = mapas.par_iter().map(|m| m.z.iter().zip(&m.c).map(|(z, c)| if *c < 160 || *c == DE_LISA || *c == DE_GUIA { *z } else { 0 }).collect()).collect();
+            let gris: Vec<&[u8]> = e.gris.iter().map(|g| &g[..]).collect();
+            let capas = gpu.capas(e.w, e.h, &gris, mapas.first().map(|m| (m.w, m.h, &z16[..])));
+            let ultima = ne + 1 == es.len();
+            let mut nuevos = vec![Mapa::default(); fotos.len()];
+            for i in 0..fotos.len() {
+                hecho += coste(e);
+                if (ultima && !cuales.is_empty() && !cuales.contains(&i)) || vec[i].len() < 2 {
+                    nuevos[i] = Mapa::vacio(e.w, e.h, a);
+                    continue;
+                }
+                let mut rel: Vec<Relativa> = vec[i].iter().map(|j| relativa(&cams, e, i, *j)).collect();
+                rel.push(relativa(&cams, e, i, i));
+                let k = e.k[i];
+                let previo: Option<Vec<[f32; 4]>> = match mapas.get(i) {
+                    Some(m) => {
+                        let si = a.caja.map(|c| if ne > 0 { dentro(m, &fotos[i], c) } else { cruza(m.w, m.h, &fotos[i].k.scaled(m.w as f32 / fotos[i].w as f32, m.h as f32 / fotos[i].h as f32), &fotos[i], c) });
+                        let pr = propone(fotos, &mapas, &vec_antes, i, &antes.0[i], antes.1[i], por_foto.get(i), a);
+                        Some((0..m.w * m.h).into_par_iter().map(|p| {
+                            let (z, n, _) = pr.get(p).copied().unwrap_or((0.0, Vec3::NEG_Z, NADA));
+                            if si.as_ref().is_some_and(|s| !s[p]) { return [0.0, 0.0, -1.0, -1.0] }
+                            if z > 0.0 { return [n.x + 4.0, n.y, n.z, z] }
+                            let n = m.n(p);
+                            [n.x, n.y, n.z, m.z(p)]
+                        }).collect())
+                    }
+                    None if guia.is_some() || !por_foto.is_empty() => {
+                        let g = match por_foto.get(i) { Some(g) => g.a(e.w, e.h, &k), None => ve_malla(guia.unwrap(), &cams[i], &k, e.w, e.h) };
+                        let si = a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fotos[i], c));
+                        Some(g.iter().enumerate().map(|(p, (z, n))| if si.as_ref().is_some_and(|s| !s[p]) { [0.0, 0.0, -1.0, -1.0] } else { [n.x, n.y, n.z, *z] }).collect())
+                    }
+                    None => a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fotos[i], c).iter().map(|s| [0.0, 0.0, -1.0, if *s { 0.0 } else { -1.0 }]).collect()),
+                };
+                // Entre qué profundidades está la caja vista desde aquí.
+                let (cerca1, lejos1) = a.caja.map_or((a.cerca, a.lejos), |(lo, hi)| {
+                    let z = (0..8).map(|n| (cams[i].r * Vec3::select(glam::BVec3::new(n & 1 > 0, n & 2 > 0, n & 4 > 0), hi, lo) + cams[i].t).z);
+                    (z.clone().fold(f32::MAX, f32::min).max(a.cerca), z.fold(0.0, f32::max).clamp(a.cerca * 1.1, a.lejos))
+                });
+                let (pw, ph) = mapas.get(i).map_or(if previo.is_some() { (e.w as u32, e.h as u32) } else { (1, 1) }, |m| (m.w as u32, m.h as u32));
+                // La misma escala otra vez: se sigue desde donde estaba, sin atarse a ello.
+                let nueva = ronda == 0;
+                let par = Par {
+                    w: e.w as u32, h: e.h as u32, nv: vec[i].len() as u32, y0: 0, color: 0, vuelta: 0, modo: previo.is_some() as u32 + if !mapas.is_empty() { 2 } else if por_foto.is_empty() { 4 } else { 0 }, semilla: (i + 97 * ronda + 991 * ne) as u32,
+                    cerca: a.cerca, lejos: a.lejos, paso: if mapas.is_empty() { 0.05 } else if nueva { 0.01 } else { 0.015 }, ruido: e.ruido[i], k: [k.fx, k.fy, k.cx, k.cy],
+                    pw, ph, peso_previo: if nueva { a.peso_previo } else { 0.0 }, peso_geo: a.peso_geo, mejores: a.mejores as u32, dw: pw, dh: ph, libre: 0.01, peso_liso: a.peso_liso, cerca1, lejos1, nada: 0.0,
+                };
+                let (p, c) = gpu.mide(&capas, &rel, previo.as_deref(), par, if mapas.is_empty() { a.vueltas.0 } else { a.vueltas.1 });
+                nuevos[i] = Mapa::nuevo(e.w, e.h, &p, &c, a);
+                if !sigue(hecho / total) {
+                    return None;
+                }
+            }
+            mapas = nuevos;
+            antes = (&e.gris, &e.ruido);
+        }
+    }
+    // Lo liso que sigue en su plano se da por medido, a falta de que otras fotos digan lo mismo.
+    let puesto: Vec<Vec<(u32, u16, [i8; 2], u8)>> = (0..fotos.len()).map(|i| {
+        let m = &mapas[i];
+        propone(fotos, &mapas, &vec, i, &antes.0[i], antes.1[i], por_foto.get(i), a).par_iter().enumerate()
+            .filter(|(p, l)| l.0 > 0.0 && m.c[*p] != NADA && (m.z(*p) - l.0).abs() < 0.01 * l.0).map(|(p, l)| (p as u32, a16(l.0, m.rango), a_octaedro(l.1), l.2)).collect()
+    }).collect();
+    for (m, l) in mapas.iter_mut().zip(puesto) {
+        for (p, z, n, c) in l { (m.z[p as usize], m.n[p as usize], m.c[p as usize]) = (z, n, c) }
+    }
+    Some((mapas, vec))
+}
+
+/// Profundidad y normal de una malla vista desde una cámara; 0 = nada.
+fn ve_malla(m: &Mesh, c: &Camara, k: &Intrinsics, w: usize, h: usize) -> Vec<(f32, Vec3)> {
+    let mut out = vec![(0f32, Vec3::NEG_Z); w * h];
+    let p: Vec<Vec3> = m.positions.iter().map(|p| c.r * Vec3::from(*p) + c.t).collect();
+    for t in m.indices.chunks_exact(3) {
+        let v = [p[t[0] as usize], p[t[1] as usize], p[t[2] as usize]];
+        if v.iter().any(|v| v.z < 0.05) { continue }
+        let n = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero();
+        let n = if n.dot(v[0]) > 0.0 { -n } else { n };
+        crate::atlas::rasteriza(v.map(|v| pon(k, v)), w, h, 0.0, |x, y, b| {
+            let d = 1.0 / (b.x / v[0].z + b.y / v[1].z + b.z / v[2].z);
+            let o = &mut out[y * w + x];
+            if o.0 == 0.0 || d < o.0 { *o = (d, n) }
+        });
+    }
+    out
+}
+
+/// Píxeles cuyo rayo cruza la caja.
+fn cruza(w: usize, h: usize, k: &Intrinsics, f: &Vista, (lo, hi): (Vec3, Vec3)) -> Vec<bool> {
+    let o = f.cam_a_mundo.w_axis.truncate();
+    (0..w * h).into_par_iter().map(|p| {
+        let d = f.cam_a_mundo.transform_vector3(rayo(k, Vec2::new((p % w) as f32 + 0.5, (p / w) as f32 + 0.5)));
+        let (a, b) = ((lo - o) / d, (hi - o) / d);
+        a.min(b).max_element().max(0.0) <= a.max(b).min_element()
+    }).collect()
+}
+
+/// Píxeles que caen en la caja, y los de alrededor: el fondo pegado al contorno también hace falta.
+fn dentro(m: &Mapa, f: &Vista, (lo, hi): (Vec3, Vec3)) -> Vec<bool> {
+    let k = f.k.scaled(m.w as f32 / f.w as f32, m.h as f32 / f.h as f32);
+    let si: Vec<bool> = (0..m.w * m.h).into_par_iter().map(|p| {
+        let z = m.z(p);
+        let x = f.cam_a_mundo.transform_point3(rayo(&k, Vec2::new((p % m.w) as f32 + 0.5, (p / m.w) as f32 + 0.5)) * z);
+        z > 0.0 && x.cmpge(lo).all() && x.cmple(hi).all()
+    }).collect();
+    let r = m.w / 80;
+    let filas: Vec<bool> = (0..si.len()).into_par_iter().map(|p| { let (x, y) = (p % m.w, p / m.w); si[y * m.w + x.saturating_sub(r)..y * m.w + (x + r + 1).min(m.w)].contains(&true) }).collect();
+    (0..si.len()).into_par_iter().map(|p| { let (x, y) = (p % m.w, p / m.w); (y.saturating_sub(r)..(y + r + 1).min(m.h)).any(|y| filas[y * m.w + x]) }).collect()
+}
+
+/// Dónde podría estar lo que las fotos no han podido medir: el plano de su mancha lisa y, si no, la guía. (z, normal, de qué sale)
+#[allow(clippy::too_many_arguments)]
+fn propone(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, gris: &[u8], ruido: f32, guia: Option<&Guia>, a: &Ajustes) -> Vec<(f32, Vec3, u8)> {
+    let m = &mapas[i];
+    if (a.peso_liso <= 0.0 && guia.is_none()) || m.c.iter().all(|c| *c == NADA) {
+        return vec![];
+    }
+    let k = fotos[i].k.scaled(m.w as f32 / fotos[i].w as f32, m.h as f32 / fotos[i].h as f32);
+    let z = contrasta(fotos, mapas, vec, i, a);
+    let l = if a.peso_liso > 0.0 { lisas::propone(m.w, m.h, gris, 255.0 * ruido, &k, &z) } else { vec![(0.0, Vec3::NEG_Z); z.len()] };
+    let g = guia.map(|g| g.a(m.w, m.h, &k));
+    (0..z.len()).into_par_iter().map(|p| {
+        if z[p] > 0.0 { return (0.0, Vec3::NEG_Z, NADA) }
+        if l[p].0 > 0.0 { return (l[p].0, l[p].1, DE_LISA) }
+        g.as_ref().map_or((0.0, Vec3::NEG_Z, NADA), |g| (g[p].0, g[p].1, DE_GUIA))
+    }).collect()
+}
+
+fn relativa(cams: &[Camara], e: &Escala, i: usize, j: usize) -> Relativa {
+    let r = cams[j].r * cams[i].r.transpose();
+    let t = cams[j].t - r * cams[i].t;
+    let f = |n: usize| [r.row(n).x, r.row(n).y, r.row(n).z, t[n]];
+    Relativa { f: [f(0), f(1), f(2)], k: [e.k[j].fx, e.k[j].fy, e.k[j].cx, e.k[j].cy], capa: j as u32, ruido: e.ruido[j], nada: [0; 2] }
+}
+
+/// Deja solo lo que miden igual al menos `acuerdo` vecinas, promediado con ellas.
+pub fn contrasta(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, a: &Ajustes) -> Vec<f32> {
+    acuerdos(fotos, mapas, vec, i, a).into_iter().map(|(z, n)| if n as usize >= a.acuerdo { z } else { 0.0 }).collect()
+}
+
+/// Profundidad promediada con las vecinas que miden lo mismo, y cuántas son.
+pub fn acuerdos(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, a: &Ajustes) -> Vec<(f32, u8)> {
+    let m = &mapas[i];
+    let esc = |j: usize| fotos[j].k.scaled(mapas[j].w as f32 / fotos[j].w as f32, mapas[j].h as f32 / fotos[j].h as f32);
+    let k = esc(i);
+    let ci = fotos[i].cam_a_mundo;
+    let rel: Vec<(usize, Intrinsics, Mat4, Mat4)> = vec[i].iter().map(|j| { let r = fotos[*j].cam_a_mundo.inverse() * ci; (*j, esc(*j), r, r.inverse()) }).collect();
+    (0..m.w * m.h).into_par_iter().map(|p| {
+        if m.c(p) > a.coste_max || m.z[p] == 0 {
+            return (0.0, 0);
+        }
+        let q = Vec2::new((p % m.w) as f32 + 0.5, (p / m.w) as f32 + 0.5);
+        let x = rayo(&k, q) * m.z(p);
+        let np = m.n(p);
+        let (mut n, mut s) = (0, m.z(p));
+        for (j, kj, r, inv) in &rel {
+            let (o, c) = (&mapas[*j], r.transform_point3(x));
+            if c.z < 0.05 { continue }
+            let u = pon(kj, c);
+            if u.x < 0.0 || u.y < 0.0 || u.x >= o.w as f32 || u.y >= o.h as f32 { continue }
+            let l = u.y as usize * o.w + u.x as usize;
+            if o.c(l) > a.coste_max || o.z[l] == 0 { continue }
+            // Su plano, en el punto exacto.
+            let (ray, no) = (rayo(kj, u), o.n(l));
+            let z = o.z(l) * no.dot(rayo(kj, Vec2::new(u.x.floor() + 0.5, u.y.floor() + 0.5))) / no.dot(ray).min(-1e-3);
+            if (z - c.z).abs() > a.margen * c.z || r.transform_vector3(np).dot(no) < 0.6 { continue }
+            let y = inv.transform_point3(ray * z);
+            if (pon(&k, y) - q).length() > a.desvio { continue }
+            n += 1;
+            s += y.z;
+        }
+        // Que varias guías coincidan vale menos que verlo en las fotos.
+        (s / (n + 1) as f32, if n >= a.acuerdo && m.c[p] == DE_GUIA { 2 } else { n as u8 })
+    }).collect()
+}
+
+/// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco, o la guía si la hay.
+pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
+    use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
+    let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(0.006), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
+    vol.options = FusionOptions { confidence_weight: a.pesos, ..FusionOptions::object() };
+    for (i, (f, m)) in fotos.iter().zip(mapas).enumerate() {
+        if !sigue(i as f32 / fotos.len() as f32) { return None }
+        let z = contrasta_en_caja(fotos, mapas, vec, i, a);
+        let k = f.k.scaled(m.w as f32 / f.w as f32, m.h as f32 / f.h as f32);
+        let conf: Vec<u8> = z.iter().map(|z| z.1.clamp(2, 4) - 2).collect();
+        let d: Vec<f32> = z.iter().map(|z| if z.1 >= 2 { z.0 } else { 0.0 }).collect();
+        vol.integrate(&DepthFrame { depth: &d, width: m.w, height: m.h, stride: m.w, confidence: Some((&conf, m.w)), min_confidence: 0, intrinsics: k, cam_to_world: f.cam_a_mundo, color: None });
+        if let Some(g) = guia {
+            // A un cuarto de resolución: la malla no tiene más.
+            let (w, h) = (m.w / 4, m.h / 4);
+            let r = ve_malla(g, &Camara::nueva(f.cam_a_mundo), &k.scaled(0.25, 0.25), w, h);
+            let d: Vec<f32> = r.iter().enumerate().map(|(p, r)| {
+                let hay = (0..16).any(|q| d[(p / w * 4 + q / 4) * m.w + p % w * 4 + q % 4] > 0.0);
+                if hay || !en_caja(a, f, &k.scaled(0.25, 0.25), p % w, p / w, r.0) { 0.0 } else { r.0 }
+            }).collect();
+            let peso = std::mem::replace(&mut vol.options.confidence_weight, [a.peso_guia; 3]);
+            vol.integrate(&DepthFrame { depth: &d, width: w, height: h, stride: w, confidence: Some((&vec![0; w * h], w)), min_confidence: 0, intrinsics: k.scaled(0.25, 0.25), cam_to_world: f.cam_a_mundo, color: None });
+            vol.options.confidence_weight = peso;
+        }
+    }
+    let m = crate::surface_nets::extract_mesh(&vol, a.peso_min);
+    let (mut m, _) = crate::edit::remove_loose_parts(&m, 0.0, 200);
+    m.taubin_smooth(2, 0.5, -0.53);
+    Some(m)
+}
+
+fn en_caja(a: &Ajustes, f: &Vista, k: &Intrinsics, x: usize, y: usize, z: f32) -> bool {
+    a.caja.is_none_or(|(lo, hi)| {
+        let p = f.cam_a_mundo.transform_point3(rayo(k, Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) * z);
+        p.cmpge(lo).all() && p.cmple(hi).all()
+    })
+}
+
+/// Todo seguido. `None` = cancelado.
+pub fn reconstruye(gpu: &Gpu, fotos: &[Vista], guia: Option<&Mesh>, por_foto: &[Guia], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
+    let (m, vec) = profundidades(gpu, fotos, guia, por_foto, &[], a, &|x| sigue(0.9 * x))?;
+    funde(fotos, &m, &vec, guia, a, &|x| sigue(0.9 + 0.1 * x))
+}
+
+pub fn contrasta_en_caja(fotos: &[Vista], m: &[Mapa], vec: &[Vec<usize>], i: usize, a: &Ajustes) -> Vec<(f32, u8)> {
+    let k = fotos[i].k.scaled(m[i].w as f32 / fotos[i].w as f32, m[i].h as f32 / fotos[i].h as f32);
+    let mut z = acuerdos(fotos, m, vec, i, a);
+    z.par_iter_mut().enumerate().for_each(|(p, z)| if !en_caja(a, &fotos[i], &k, p % m[i].w, p / m[i].w, z.0) { *z = (0.0, 0) });
+    z
+}
+
+// ───────────────────────────── API C (core/include/densa.h) ─────────────────────────────
+
+/// Fotos como mucho.
+const MAX_FOTOS: usize = 60;
+
+/// # Safety
+/// Punteros como dice `densa.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_densa(
+    dataset: *const std::ffi::c_char, guia: *const crate::ffi::EscMesh, caja: *const f32, lado: u32, voxel: f32,
+    progreso: crate::textura_ffi::EscTexturaProgreso, usuario: *mut std::ffi::c_void, salida: *mut *mut crate::ffi::EscMesh, error: *mut std::ffi::c_char, cabe: usize,
+) -> i32 {
+    let falla = |t: &str| {
+        if !error.is_null() && cabe > 0 {
+            let n = t.len().min(cabe - 1);
+            unsafe { std::ptr::copy_nonoverlapping(t.as_ptr(), error.cast(), n); *error.add(n) = 0 }
+        }
+        -1
+    };
+    if dataset.is_null() || salida.is_null() {
+        return falla("faltan datos");
+    }
+    unsafe { *salida = std::ptr::null_mut() };
+    let Ok(dir) = unsafe { std::ffi::CStr::from_ptr(dataset) }.to_str() else { return falla("ruta no válida") };
+    let mut a = Ajustes::default();
+    if lado > 0 { a.lado = lado as usize }
+    if voxel > 0.0 { a.voxel = voxel }
+    if !caja.is_null() {
+        let c = unsafe { std::slice::from_raw_parts(caja, 6) };
+        a.caja = Some((Vec3::from_slice(c), Vec3::from_slice(&c[3..])));
+    }
+    let guia = if guia.is_null() { None } else { unsafe { crate::planos::leer(guia) } };
+    let mut fotos = match lee_fotos(Path::new(dir), a.lado) { Ok(f) => f, Err(e) => return falla(&e) };
+    let n = fotos.len();
+    let mut por_foto = match lee_guias(Path::new(dir), n) { Ok(g) => g, Err(e) => return falla(&e) };
+    if n > MAX_FOTOS {
+        // Repartidas a lo largo del recorrido.
+        let (mut i, mut j) = (0, 0);
+        fotos.retain(|_| { i += 1; (i - 1) * MAX_FOTOS / n != i * MAX_FOTOS / n });
+        por_foto.retain(|_| { j += 1; (j - 1) * MAX_FOTOS / n != j * MAX_FOTOS / n });
+    }
+    if fotos.len() < 4 || fotos.iter().any(|f| (f.w, f.h) != (fotos[0].w, fotos[0].h)) {
+        return falla("hacen falta al menos 4 fotos del mismo tamaño");
+    }
+    let gpu = match Gpu::nueva() { Ok(g) => g, Err(e) => return falla(&e) };
+    let u = usuario as usize;
+    let sigue = move |x: f32| progreso.is_none_or(|f| unsafe { f(x, u as *mut std::ffi::c_void) } != 0);
+    let Some(mut m) = reconstruye(&gpu, &fotos, guia.as_ref(), &por_foto, &a, &sigue) else { return 1 };
+    if m.indices.is_empty() {
+        return falla("las fotos no coinciden en ninguna superficie");
+    }
+    m.colors.resize(m.positions.len(), [180; 3]);
+    unsafe { *salida = crate::planos::entregar(&m) };
+    0
+}
