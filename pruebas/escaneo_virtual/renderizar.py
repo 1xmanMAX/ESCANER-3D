@@ -107,7 +107,7 @@ elif a.modelo == "escritorio":
         for q, (x, y) in zip(sp.points, pts): q.co = (x, y, rad, 1)
         o = bpy.data.objects.new("cable", cu); sc.collection.objects.link(o); o.data.materials.append(mat); parts.append(o)
     # Ratón y estuche.
-    for dim, donde, mat in (((0.032, 0.055, 0.03), (0.42, -0.12, 0.004), blanco), ((0.11, 0.04, 0.032), (-0.1, -0.31, 0.03), material("estuche", (0.1, 0.35, 0.5), (0.8, 0.5, 0.15), 30))):
+    for dim, donde, mat in (((0.032, 0.055, 0.018), (0.42, -0.12, 0.018), blanco), ((0.11, 0.04, 0.032), (-0.1, -0.31, 0.032), material("estuche", (0.1, 0.35, 0.5), (0.8, 0.5, 0.15), 30))):
         bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=32); o = bpy.context.object; o.scale = dim; o.location = donde; o.data.materials.append(mat); parts.append(o)
 else:
     before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=a.modelo)
