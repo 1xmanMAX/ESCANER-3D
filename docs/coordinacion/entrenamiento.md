@@ -1,5 +1,12 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 17:52 UTC · Motor D, congelado de nuevo en `1ea8015`: 60 fotos como mucho, igual que los demás
+
+- Cambio hecho **antes de abrir ningún reservado**: D usaba todas las fotos (hasta 135) y densa 60, como la app. Sería una ventaja para D. Ahora todos usan las mismas 60:
+  `np.unique(np.linspace(0, n − 1, 60).round())`, con la deriva calculada antes sobre todas. Vale también para el LiDAR y PromptDA.
+- De los seis de mirar solo cambia `motorcycle` (65 fotos): 1,44 mm · 72,1 % → 1,46 · 70,4 % a 2 mm. La media de D queda en **1,23 mm · 91 % · 73 %**.
+- Esta congelación sustituye a la de `fa361f7`.
+
 ## 2026-12-26 17:47 UTC · MOTOR D CONGELADO. DA3 en seis objetos reales: gana al LiDAR y a PromptDA en los seis
 
 **1) Poses refinadas, sin afinar.** Forma (mm) · a 5 mm · a 2 mm (%). LiDAR y PromptDA con vóxel de 5 mm, como la app; DA3, 3 mm:
