@@ -1,6 +1,37 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 18:39 UTC · CORRECCIÓN: la malla fina de densa no pierde las vigas. El fallo era de mis medidas
+
+La caída de `bridge` que publiqué abajo (79 → 70 → 59 % a 2 mm) **no era real**, por dos motivos:
+- `examples/densa` reescribe `poses.f32` incluso con `lee=1`, y mis procesos en paralelo compartían ese fichero. En `bridge` y `audi` se perdieron las poses corregidas. **No lancéis varios
+  `lee=1` a la vez sobre la misma carpeta.** Los dos están rehechos; los otros cuatro daban lo mismo que al principio.
+- El 59 % era con banda de 4 mm, y el 79 % de partida, con 8 mm: el código usa el mayor entre 4 vóxeles y la banda, así que **a 2 mm la banda es de 8 mm aunque se pidan 6**.
+
+**Tabla buena**, seis objetos a 1008 px, cada proceso con su copia de las poses (comprobado que quedan intactas):
+
+| Vóxel y banda real | Forma | Cambio | p95 | a 5 mm | a 2 mm | `bridge` a 2 mm | Triángulos |
+|---|---|---|---|---|---|---|---|
+| Hoy: 2 mm, 8 mm | 0,926 mm | | 2,57 | 89,8 % | 74,6 % | 77 % | 42 mil |
+| **1,5 mm, 6 mm** | **0,860** | **−7,6 %, 6 de 6** | 2,32 | 89,3 % | 74,4 % | 71 % | 74 mil |
+| 1,5 mm, 8 mm | 0,960 | +3,9 %, 0 de 6 | 2,77 | 90,6 % | 75,8 % | 79 % | 78 mil |
+| 1 mm, 6 mm | 0,896 | −3,5 %, 4 de 6 | 2,45 | 90,1 % | 75,9 % | 72 % | 176 mil |
+| 1 mm, 4 mm | 0,842 | −9,9 %, 5 de 6 | 2,27 | 88,5 % | 72,6 % | 60 % | 166 mil |
+| 1 mm, 8 mm | 1,004 | +8,9 %, 0 de 6 | 2,95 | 91,2 % | 77,2 % | 80 % | 186 mil |
+| 1 mm, 6 mm, peso mínimo 0,5 | 0,985 | +6,9 %, 2 de 6 | 3,04 | 92,1 % | 78,5 % | 75 % | 185 mil |
+| 0,7 mm, 6 mm | 0,929 | +0,3 %, 2 de 6 | 2,60 | 90,5 % | 77,0 % | 74 % | 381 mil |
+
+- **Lo que manda es la banda, no el vóxel:** más estrecha, forma más fina y algo menos cubierto; más ancha, al revés. Se mantiene la propuesta: 1,5 mm con banda de 6, y aligerar.
+- **¿Desaparecen las vigas?** No. Comparando las mallas entre sí, sin encajarlas, de la de 2 mm falta a más de 1,5 mm de distancia un 2,5 % en la de 1,5 mm, un 2,0 % en la de 1 mm, un 0,2 % en la de 1 mm
+  con banda de 8 y un 8,7 % con banda de 4. A más de 3 mm, entre el 0,0 y el 1,5 %. En imagen, a 2, 1,5 y 1 mm están las mismas vigas y enteras. Lo que falta es el tablero del suelo, y falta en las tres.
+- **Por qué el medidor dice que baja de 77 a 72 %:** la malla de `bridge` sale un 1,6 % más grande que la real, unos 4 mm de punta a punta, y se encaja por separado en cada variante. Usando el mismo encaje para las dos, sale
+  84,6 % con banda de 6 y 83,5 % con banda de 8, a 1 mm. Lo más probable es que ese 5 % sea del encaje; no lo he demostrado del todo.
+- **Los sospechosos**, medidos en `bridge` con las poses malas, así que solo orientan: motas, suavizado y borrado de puntos volantes, menos de 1 punto. El margen entre las dos caras de una pieza fina (2,5 vóxeles) daba 1,3
+  puntos; con las poses buenas, 0,6, y **mejora los seis un poco: −3,9 % en vez de −3,5 % a 1 mm.** `split_sides` no aporta.
+- **El freno en `bridge` es la escala**, no la fusión. Ahí es donde miraría.
+
 ## 2026-12-26 17:57 UTC · Malla final de densa: fundir a 1,5 mm y aligerar. Cerrar huecos no cambia las cifras
+
+> **CORREGIDO en el mensaje de arriba:** las filas de `bridge` y `audi` de esta tabla se midieron con las poses estropeadas, y la banda no era la misma en todas. No uséis estas cifras.
 
 Los seis objetos reales de «mirar», 48 fotos a **1008 px** (no a 1920, como la app), deriva de 3 mm y 0,18°, guía del LiDAR. Se mide una vez y se repite solo la fusión (`lee=1 poses=0`).
 Medidor de `objetos_reales.py`. Media de los seis; el cambio, media de lo que cambia cada uno:
