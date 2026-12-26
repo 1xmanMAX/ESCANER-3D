@@ -1,5 +1,34 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 14:58 UTC · DA3 con fotos REALES: solo, pierde contra el LiDAR en distancia; más plano, y con el LiDAR encima gana en las dos cosas
+
+**Fotos reales** (`reales.py`): cuatro grabaciones de habitaciones de ARKitScenes (iPad, LiDAR, láser FARO), 31 fotos con láser, a 0,7–1,9 m de mediana. DA3-LARGE-1.1 en grupos de 8 con
+fotogramas cercanos del vídeo y las poses de ARKit, fotos enderezadas. Error por foto contra el láser, en mm. «Alineado»: sin la diferencia constante de cada foto.
+
+| | Error total | Desfase | Alineado: medio / mediano | Bordes | **Ondulación en trozos planos de 40 cm** |
+|---|---|---|---|---|---|
+| LiDAR | 26,5 | −20,9 | 14,4 / 6,6 | 134 | 1,94 |
+| PromptDA S (la app, espacios) | 15,5 | +1,1 | 13,2 / 6,6 | 126 | 2,07 |
+| DA3 solo | **51,5** | −33,9 | **19,7 / 11,9** | 132 | **1,15** |
+| **DA3 corregido con el LiDAR (σ 16)** | 25,3 | −20,6 | **12,6 / 6,3** | 130 | **1,36** |
+| DA3 corregido con PromptDA (σ 8) | 15,2 | +1,2 | 12,8 / 6,4 | 130 | sin medir |
+
+- **DA3 solo no sirve para medir en fotos reales:** su forma local es mejor (903 trozos que el láser confirma planos, −41 % de ondulación), pero la distancia se va poco a poco. En lo simulado esto no se veía.
+- **Arreglo:** conservar su detalle y tomar del LiDAR lo suave: profundidad × (LiDAR / red) promediado con σ = 16 píxeles del LiDAR. Es `con_lidar` en `multivista_app.py --mezcla 16`. σ elegida con estas mismas fotos.
+- **Hay que enderezar las fotos.** En la grabación con el iPad en vertical, 54,1 mm sin girar y 21,0 girando 90° (alineado). El sensor da siempre la foto tumbada: la app debe girarla, con su K y su pose, antes de la red (`derecho()`).
+- Límites: el láser y las poses solo concuerdan a 8–16 mm entre fotos, así que las diferencias pequeñas de distancia no se distinguen; son habitaciones, no objetos de cerca; cuatro grabaciones.
+
+**Simulado, grupos de 8 + alinear y afinar** (forma · a 5 mm · a 2 mm; referencias de la sesión principal):
+
+| | LiDAR + afinar | Mejor cadena anterior | DA3 | DA3 + afinar | DA3 con LiDAR σ 16, sin afinar |
+|---|---|---|---|---|---|
+| Escritorio (0,9 m) | – | 2,14 · – · 75 % (a 1,05 m) | 1,22 · 96 · 81 | sin medir | 1,35 · 97 · 74 |
+| Casco de piloto | 2,38 · 76 | 1,45 · 78 | 1,52 · 79 · 50 | **1,37 · 85 · 58** | 1,66 · 81 · 49 |
+| Dragón | 3,14 | – | 1,78 · 92 · 64 | **1,63 · 94 · 70** | 1,71 · 93 · 65 |
+| Cámara con trípode | 2,62 · 68 | 1,99 · 64 | 2,33 · 59 · 28 | **1,77 · 68 · 37** | 2,30 · 59 · 28 |
+
+- Donde peor va: la cámara, por el trípode fino; cubre solo el 68 % a 5 mm, igual que antes. Falta el coche y el escritorio a 1,05 m.
+
 ## 2026-12-26 13:57 UTC · Reparto con la sesión de malla, y anclar la escala de DA3 con el LiDAR
 
 - La sesión de malla lleva DA3 al iPhone (Core ML, bits, ventanas). Aquí queda la calidad por escenas, BASE y SMALL, y destilar si hace falta. He parado mi conversión de LARGE.
