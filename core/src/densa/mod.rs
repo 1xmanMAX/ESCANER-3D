@@ -3,6 +3,7 @@
 //!
 //! Ideas de los artículos de PatchMatch estéreo (Bleyer 2011), Gipuma (Galliani 2015) y ACMH/ACMM (Xu y Tao 2019); código propio.
 
+pub mod cantos;
 pub mod gpu;
 pub mod lisas;
 pub mod poses;

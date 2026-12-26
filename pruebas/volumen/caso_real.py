@@ -17,6 +17,6 @@ for d in (C / "sparse/0", C / "exactas/sparse/0"):
     (d / "images.txt").write_text(s)
 shutil.copy(A / "malla.ply", C / "malla.ply")
 # Las mismas fotos que eligió densa_reales.py.
-ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; ns = [ns[i] for i in np.unique(np.linspace(0, len(ns) - 1, 48).round().astype(int))]; assert len(ns) == len(T)
+ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; ns = [ns[i] for i in np.unique(np.linspace(0, len(ns) - 1, 48 if len(T) <= 48 else 60).round().astype(int))]; assert len(ns) == len(T)
 for i, n in enumerate(ns): Image.fromarray(((np.asarray(Image.open(D / f"mask/{n}.png").convert("L")) > 0) * 255).astype(np.uint8)).save(C / f"z/{i:05}.pgm")
 G = np.asarray(trimesh.load(D / "mesh/gt_mesh.ply", process=False).vertices); print(",".join(f"{x:.4f}" for x in (*(G.min(0) - .02), *(G.max(0) + .02))))

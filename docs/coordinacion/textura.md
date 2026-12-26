@@ -1,5 +1,137 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-26 22:55 UTC · Recorrido 360: los muebles cercanos dejan de ondularse; las costuras entre fotos siguen ahí
+
+**Cómo se mide** (`examples/panorama_mide.rs` y `aspecto.py --centra`): se aparta una de cada cinco fotos, se pinta la vista desde su posición y se compara con ella. No he encontrado una captura pública hecha
+girando en el sitio; `pruebas/panorama/mushroom_pano.py --giro 0.5` deja de cada sala de MuSHRoom solo las 33–59 fotos hechas a menos de 50 cm de un punto. `--centra` corre antes la vista hasta 16 px, para no
+castigar un desplazamiento uniforme, que no se ve.
+
+**Cambio:** antes cada foto se colocaba con la distancia de la malla vista desde la parada. Ahora, con la distancia vista desde la propia foto y sus saltos llevados a los bordes de color.
+
+| LPIPS (menos es mejor) | computer | vr_room | coffee_room | kokko | honka | Media | PSNR | SSIM |
+|---|---|---|---|---|---|---|---|---|
+| Antes | 0,165 | 0,147 | 0,258 | 0,209 | 0,179 | 0,192 | 21,04 | 0,742 |
+| Ahora | 0,171 | 0,129 | 0,220 | 0,176 | 0,196 | **0,178** | **21,85** | **0,755** |
+
+- **Mejor a la vista:** en kokko la butaca, el marco de la ventana, la mesa blanca y la cortina salían derretidos y ahora se reconocen enteros; en computer, los monitores y las patas de las mesas quedan rectos.
+- **Peor en computer y honka.** Donde dos fotos no casan, antes la malla lo disimulaba ondulando y ahora se ve un corte limpio: monitor o silla dobles en computer, «HONKA» repetido en la puerta de cristal, y un cuadro
+  partido y un corte en el techo de vr_room.
+- **Sala entera** (computer, 472 fotos, sin acotar el giro): PSNR 20,10 → 20,44, SSIM 0,731 → 0,748, LPIPS 0,196 → 0,191. Medida antes de los últimos ajustes de memoria. Los objetos muy cercanos siguen rotos.
+- **Coste** (aquí, 4 núcleos; 14 paradas a 5120 px, 472 fotos): 122 → 69 s; memoria 0,89 → 0,99 GB. Sin medir: 60 paradas, y nada en un iPhone. Buena parte del ahorro es preparar las fotos una vez y no en cada lote.
+- **Foto 3D:** el mural sale igual que antes de tocar el motor (ningún píxel cambia más de 8 niveles), comprobado antes de unir la rama principal. Después de unirla solo han pasado las pruebas.
+- **API de Rust:** `prepara` + `pinta`, y `Ajustes::por_foto`. Las firmas C no cambian.
+
+**Probado y descartado:**
+- Corregir la distancia buscando concordancia de color entre fotos: LPIPS peor (0,202–0,224 frente a 0,186–0,195). En lo liso todo coincide, y la pared se come las sillas.
+- Costuras por mínima diferencia de color: nada en los giros, porque las fotos casi no se solapan; con propagación de creencias, peor en la sala entera (0,182 → 0,188) y más lento.
+- Girar las fotos de cada parada para que casen: arregla el cuadro de vr_room, pero la media empeora (0,177 → 0,183).
+- Afinar las poses con `poses_alineadas`: SSIM 0,755 → 0,765, pero LPIPS solo 0,179 → 0,177, y con 472 fotos cuesta 65 s y 2,6 GB.
+- Mapa de distancias más fino o más basto que 384 celdas por vuelta: no mejora.
+
+**Pendiente:** los cortes entre fotos, el suelo junto a los pies, el relleno de lo no visto (sigue siendo un difuminado) y la exposición. Esta última es inestable: mover un poco las muestras con que se ajusta
+(una de cada 107 celdas y no de cada 97) quema una pared blanca en honka.
+
+## 2026-12-26 20:22 UTC · Corrimiento de la verdad proyectada: en bridge es la focal; en los demás no hay una causa común
+
+`corrimiento.py`: por foto, semejanza entre el contorno de la máscara y el real (`contorno.py`). «Focal»: cuánto se aleja el objeto del centro de la imagen según su distancia a él. «Escala»: separada de un inflado
+igual en todo el borde, que puede ser de mi contorno. «Tamaño»: el de la malla de densa frente a la verdad 3D; no usa máscaras.
+
+| | Escala en la foto | Focal | Inflado | Tamaño de densa |
+|---|---|---|---|---|
+| **bridge** | **−1,31 ± 0,09 %** | **−1,50 ± 0,39 %** | 1,2 px | **−1,12 %** |
+| audi | +1,33 ± 0,14 | −0,38 ± 0,18 | 2,5 | +0,58 |
+| camera | +1,62 ± 0,50 | +0,09 ± 0,27 | 1,0 | −0,47 |
+| jeep | +1,06 ± 0,35 | +0,46 ± 0,25 | 1,3 | −0,24 |
+| motorcycle | +0,50 ± 0,19 | +0,41 ± 0,27 | 0,1 | +0,26 |
+| cabin | +0,36 ± 0,09 | −0,27 ± 0,47 | 0,0 | +1,13 |
+
+- **bridge:** todo encoge hacia el centro de la imagen, y en la misma proporción. Es lo que hace una focal de los datos un 1,3–1,5 % larga, y daría una malla pequeña en esa medida, como la que sale.
+- **audi, camera y jeep:** el objeto se ve mayor de lo que dice la verdad, pero sin alejarse del centro: no es la focal. Puede ser la distancia de las poses, el tamaño del modelo o mi contorno. El tamaño de densa no lo acompaña.
+- **cabin:** la malla sale un 1,13 % grande y la foto no lo explica con la focal; su margen (± 0,47) no descarta un error pequeño.
+- **Corrección:** dije que en camera la máscara casa. Casa mejor a la vista, pero también tiene desvío: 4,7 px de mediana frente a mi contorno.
+- Los contornos de color fallan en lo negro sobre la alfombra (camera, motorcycle, jeep). Los de audi, bridge y cabin son los más limpios. Sin probar: repetir bridge con la focal corregida.
+
+## 2026-12-26 20:16 UTC · Hinchazón junto a los cantos: existe, es pequeña y quitarla apenas baja el error. El shader no se toca
+
+**Medida con contornos fiables** (`contorno.py`: la máscara corregida con el color de cada foto y mirada encima; camera, con la suya). Profundidad contrastada fuera del contorno, sin lo pegado a la mesa:
+
+| | audi | jeep | camera |
+|---|---|---|---|
+| Frente al área del objeto | 3,4 % | 2,7 % | 2,1 % |
+| Distancia mediana | 0,8 mm | 0,9 mm | 0,6 mm |
+
+En jeep el contorno falla en las ruedas negras: su cifra es un máximo.
+
+**La idea (a) ya estaba:** `plano.wgsl` pondera por color (caída a unos 30 niveles de gris) y por distancia. Lo probado es un paso final, `densa/cantos.rs`: junto a un salto, cada píxel se queda en el lado al que
+se parece en color. Se repite solo la fusión, con los planos ya medidos. Forma · a 2 mm:
+
+| | audi | jeep | bridge (solo fotos) | camera | motorcycle | cabin | Media |
+|---|---|---|---|---|---|---|---|
+| Como está | 0,802 · 82,7 % | 0,775 · 79,5 % | 1,034 · 88,4 % | 0,990 · 62,1 % | 0,835 · 72,7 % | 0,912 · 74,7 % | 0,891 · 76,7 % |
+| Con el paso | 0,790 · 82,7 % | 0,763 · 79,4 % | 1,020 · 88,5 % | 0,964 · 63,0 % | 0,818 · **71,5 %** | 0,899 · 74,6 % | 0,876 · 76,6 % |
+
+- **Un 2 % menos de error, y motorcycle pierde 1,2 puntos.** No activado; solo lo llama `examples/densa` con `canto=1`. Cuesta 0,1–0,4 s por foto en 4 núcleos. No tiene prueba automática.
+- **El techo es bajo:** en audi, la variante más fuerte quita la mitad de la hinchazón (3,4 → 1,6 %) y baja el error un 7 % (0,747), con menos cobertura; en jeep, 0,753 y 76,6 % a 2 mm (antes 79,5).
+- Por eso no he probado (b), ventana pequeña o medias ventanas, ni (c), quitar en `acuerdos` lo pegado al salto: atacan lo mismo. Podrían aportar en piezas finas, que es otra cosa; no lo he medido.
+
+## 2026-12-26 19:24 UTC · RECTIFICACIÓN: las máscaras de MobileBrick no casan con las fotos
+
+En audi, jeep y cabin su contorno va corrido de 5 a 20 píxeles (1–4 mm) y corta por dentro del objeto real; en camera casa. Las usé como verdad sin dibujarlas encima de la foto.
+
+- **Anulado** en las dos secciones siguientes: malla fuera de la silueta, distancias a las que sobresale («hasta 12 mm»), objeto pintado con color del fondo, profundidad contrastada fuera de la máscara y de
+  dónde sale el sobrante. También el techo del recorte «con máscaras reales»: máscara y forma de referencia comparten el desvío, así que favorece al recorte.
+- **Sigue en pie** lo medido contra la forma 3D, incluido el recorte con MobileSAM (0,863 → 0,826 mm), que solo mira las fotos. PSNR y LPIPS usan la misma máscara en todas las variantes: valen para compararlas.
+- bridge sí sirve: solo falla su LiDAR.
+
+## 2026-12-26 19:17 UTC · Recorte por silueta: con máscaras reales funciona; con las de la app, gana poco. Apagado
+
+`core/src/silueta.rs`. Lo que varias fotos ven fuera del objeto se empuja hasta su contorno y se suaviza sin encoger. Malla de densa (variante `app`, sin deriva), hasta 48 fotos.
+Forma en mm · p95 · a 2 mm:
+
+| | Sin recorte | Máscaras reales (techo) | MobileSAM, como en la app |
+|---|---|---|---|
+| audi | 0,80 · 2,50 · 82,7 % | 0,67 · 1,70 · 82,4 % | 0,69 · 1,85 · 83,0 % |
+| camera | 0,99 · 2,92 · 62,1 % | 0,95 · 2,79 · 63,1 % | 0,97 · 2,86 · 62,7 % |
+| jeep | 0,78 · 2,21 · 79,5 % | 0,75 · 2,02 · 79,6 % | 0,77 · 2,16 · 79,4 % |
+| motorcycle | 0,84 · 2,26 · 72,7 % | 0,80 · 2,10 · 72,8 % | 0,82 · 2,18 · 71,6 % |
+| cabin | 0,91 · 2,77 · 74,7 % | 0,84 · 2,41 · 75,8 % | 0,89 · 2,68 · 75,0 % |
+| **Media** | **0,863** · 2,53 · 74,3 % | **0,802** · 2,20 · 74,7 % | **0,826** · 2,35 · 74,3 % |
+
+- **Techo: 7 % menos de error y 13 % menos de p95.** Malla fuera de la silueta: del 3,0–6,1 % al 1,1–1,6 %. A simple vista solo lo he visto en el alerón del audi.
+- **Con MobileSAM: 4 % menos de error, 7 % menos de p95, misma cobertura.** No llega al listón de «la mitad o se ve a simple vista». No recomiendo activarlo.
+- El límite son las máscaras: les falta entre el 1 y el 15 % del objeto (ruedas y plástico negro) y se repite en muchas fotos. Usadas tal cual destrozan el jeep (0,78 → 2,40 mm).
+  `corrige` les devuelve lo grueso y los agujeros, y solo deja quitar franjas de 5 mm, en tres pasadas y con el 20 % de las fotos de acuerdo.
+- **Cómo se ha ajustado:** franja, tope y pasadas, con audi, camera y jeep. Motorcycle y cabin salieron peor de lo esperado con el 10 % de acuerdo (−1,6 y −0,7 puntos a 2 mm), y el 20 % se eligió ya con los cinco: no queda ninguno sin ver.
+- Borrar en vez de empujar abre agujeros (audi, de 2,3 a 5,6 % del objeto).
+
+**De dónde sale el sobrante** (pregunta de precisión): en audi, 1,8 puntos de los 2,3 que sobresalen más de 2 mm ya están en `z_NNN.f32`, antes de fundir. La fusión alarga la cola: p95 de 3,4 a 6,0 mm.
+
+| Profundidad contrastada fuera de la máscara | audi | camera | jeep | motorcycle | cabin |
+|---|---|---|---|---|---|
+| Frente al área del objeto | 6,1 % | 2,1 % | 3,1 % | 1,0 % | 2,7 % |
+| Distancia, mediana / p95 (mm) | 1,3 / 3,4 | 0,6 / 1,5 | 0,6 / 2,0 | 0,6 / 1,8 | 1,0 / 2,9 |
+
+**Sin medir:** bridge (parado; su LiDAR sale a 11 mm de la referencia y un 16 % fuera de escala), la cadena final (vóxel de 1 mm, sin alinear con el LiDAR), junto con `huecos.rs`, y la altura de la mesa, que aquí sale de la verdad.
+Repetir: `mascaras_sam.py`, `examples/recorte_silueta.rs`, `examples/bordes_real.rs`, `forma_real.py`.
+
+## 2026-12-26 17:46 UTC · Bordes hinchados: es forma, no color. El arreglo barato en la textura no se nota y no se activa
+
+Malla de densa (variante `app`), todas las fotos, máscaras reales. Sin lo que queda a menos de 12 mm de la mesa.
+
+| | audi | camera | jeep |
+|---|---|---|---|
+| Malla fuera de la silueta, frente al área del objeto | 6,1 % | 3,4 % | 3,6 % |
+| Distancia a la que sobresale, mediana / p95 | 1,4 / **6,0 mm** | 0,8 / 2,5 | 0,8 / 2,7 |
+| Parte del sobrante a más de 2 mm | 37 % | 10 % | 11 % |
+| **Objeto pintado con píxeles del fondo** | 1,16 % | 0,07 % | 0,57 % |
+
+- Un milímetro escaso de sobrante es poco más que el error de la propia malla. **Lo malo es el alerón del audi: hasta unos 12 mm.**
+- **Castigar más las fotos junto a un salto de profundidad (0,5 → 0,1):** 1,16 → 0,92, 0,07 → 0,07 y 0,57 → 0,52 %. LPIPS y nitidez, iguales. En las imágenes no se distingue. No activado.
+- También probado: franja más ancha y umbral de salto proporcional a la distancia (jeep baja a 0,38 %, audi sube a 1,27 %). Acercar la tolerancia de «tapado» deja más caras sin foto (audi, de 2,35 a 3,0 %).
+- El color del fondo aparece porque ahí hay malla donde no hay objeto. Quitarla es cosa de la fusión de densa. Fotos y píxeles, pasados a la sesión de precisión.
+
+Repetir: `cargo run --release --example bordes_real` y `pruebas/volumen/silueta.py`.
+
 ## 2026-12-26 17:26 UTC · Fotos reales: las poses de densa no mejoran la textura; sí había un fallo al elegir foto
 
 **1. No hace falta que densa devuelva sus poses.** Con el alineado que ya hace `esc_textura_exportar`, la textura sale igual. Malla de densa (variante `app`, unos 3 MP) de tres maquetas de

@@ -31,6 +31,7 @@ struct LaboratoryView: View {
                 NavigationLink("Claves y servidor") { Lazy { AISettingsView() } }
             }
             Section {
+                NavigationLink("Grabar con dos cámaras (para mejorar el 360 y la foto 3D)") { Lazy { DualTestView() } }
                 NavigationLink("Prueba de velocidad") { Lazy { SpeedTestView() } }
                 Toggle("Guardar LiDAR para entrenar", isOn: $settings.saveTrainingData)
             } header: { Text("Pruebas") } footer: { Text("«Guardar LiDAR» suma unos 0,25 MB por foto.") }

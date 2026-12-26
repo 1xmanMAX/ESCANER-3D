@@ -357,6 +357,8 @@ struct MeshResultView: View {
 
     /// Lo que mejor resultado da de lo que hay puesto en esta versión.
     private var bestSteps: [Step] {
+        // En una habitación manda el LiDAR y las fotos ponen el color: rehacer la forma con ellas dejaba paredes dobles y ruido.
+        guard ScanFolder(url: result.folder).isObject else { return [] }
         var steps: [Step] = []
         if ScanSettings.shared.denseEngine { steps.append(.dense) }
         if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil { steps.append(.elements) }
