@@ -1,5 +1,20 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 16:43 UTC · DA3 en objetos reales, tres de seis: reconstruye un puente de celosía que el LiDAR y PromptDA pierden entero
+
+MobileBrick, poses refinadas, sin afinar. Forma · a 5 mm · a 2 mm (LiDAR y PromptDA con vóxel de 5 mm; DA3, de 3):
+
+| | LiDAR | PromptDA | DA3 enderezado | DA3 con la foto tumbada | DA3 corregido con el LiDAR |
+|---|---|---|---|---|---|
+| audi | 1,52 · 82 · 50 | 1,45 · 83 · 53 | 1,26 · 88 · 65 | – | 1,54 · 87 · 56 |
+| camera | 2,12 · 88 · 45 | 1,91 · 90 · 52 | **1,11 · 97 · 77** | 1,34 · 94 · 73 | 1,12 · 98 · 78 |
+| bridge | sin objeto · 0 | sin objeto · 0 | **1,43 · 97 · 71** | 2,22 · 57 · 26 | 8,27 · 8 · 3 |
+
+- **bridge:** por foto el LiDAR ve las vigas, pero borrosas y lejos (20 mm de mediana en la foto mirada), y al fundir se borran. Con vóxel de 3 mm tampoco salen. Corregir DA3 con ese LiDAR lo destroza:
+  de cerca no se debe hacer. Quien use el LiDAR de guía puede perder lo mismo.
+- **Enderezar la foto es imprescindible** también en objetos.
+- La tanda se cortó en bridge por el fallo del medidor ya corregido. Faltan jeep, motorcycle y cabin, y los seis con deriva y afinado.
+
 ## 2026-12-26 16:31 UTC · Reglas de la comparación final, acordadas con la sesión de precisión ANTES de abrir los reservados
 
 - **Datos:** los doce reservados de MobileBrick, `--deriva 3 --giro 0.18` (semilla 0), LiDAR real. Una sola ejecución; solo se repite por un fallo del programa, y se dice.
