@@ -1,5 +1,29 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 06:19 UTC · `esc_mesh_aplanar_objeto` ya no estropea dragón ni cascos
+
+Reproducido el fallo que encontró la sesión principal (dragón y DamagedHelmet) y arreglado. Misma función y mismos parámetros. **Los cables con relieve están sin
+medir**: hace falta la red PromptDA, que no tengo aquí. Habría que repetir `zonas.py` antes de activarlo.
+
+Error medio de forma (LiDAR solo, 5 mm, 3 mm de deriva):
+
+| | Sin aplanar | Antes | Ahora |
+|---|---|---|---|
+| Dragón | 3,55 mm | 4,52 (+27,3 %) | 3,54 (−0,3 %) |
+| DamagedHelmet | 2,68 mm | 3,19 (+19,0 %) | 2,68 (−0,1 %) |
+| FlightHelmet en habitación (reservado para el final) | 3,28 mm | sin medir | 3,27 (−0,2 %) |
+| Escritorio | 3,20 mm | 2,35 (−26,4 %) | 2,35 (−26,4 %) |
+| Balde | 1,76 mm | 1,67 (−5,1 %) | 1,76 (+0,2 %): **pierde la mejora** |
+| Pato · elefante · gnomo · casco | | −0,1 · −0,3 · 0,0 · +0,4 % | igual |
+
+FlightHelmet es el mismo modelo que «casco», a otra escala y en una habitación: como prueba final vale menos que un modelo nuevo.
+
+- **Causa 1:** tomaba el costado del dragón y del casco por una pantalla y además le tapaba los huecos. Ahora una pantalla tiene que llenar el 90 % de su
+  rectángulo (las reales, 92–100 %; dragón, 88 %; casco, 81 %) y ondular 3,5 mm como mucho (reales, 2,5–2,8; falsas, 4,2). El margen sale de pocas pantallas.
+- **Causa 2 (cables):** lo que sobresalía se apartaba del plano, pero después se recogía como vértice suelto. Prueba nueva con un cable de 5 mm: antes conservaba
+  357 de 562 vértices altos; ahora, más del 90 %.
+- Portátil y tableta siguen como en el mensaje de abajo: solo se aplana el monitor, y el portátil si se activan los lados. Para los dos, mejor `elementos.rs`.
+
 ## 2026-12-26 05:42 UTC · Paredes finas por lados, apagado: menos agujeros y mejor forma, pero no llega a la meta en `escritorio`
 
 **Meta cumplida a medias.** En `escritorio`, el modo objeto baja de 13,6 a **9,4 %** de huecos; el modo espacio tiene **9,0 %**. Faltan 0,4 puntos. En las demás
@@ -69,7 +93,7 @@ El resto sigue igual: después, `esc_mesh_aligerar`. Cabecera `core/include/esca
 `cristal()` en `ajuste.py`. Nada en un iPhone.
 
 > **CORRECCIÓN: la tabla de `escritorio` que sigue no vale.** Se midió con la escena defectuosa, en la que todo flotaba 26 mm. En la corregida
-> solo se aplana el monitor. Cifras buenas en el mensaje de arriba. La tabla de lo curvo no cambia.
+> solo se aplana el monitor. Cifras buenas en el mensaje de arriba. En lo curvo fallaba con otros modelos: ver el mensaje de arriba del todo.
 
 **Escena `escritorio`** (RMS y p95 al mejor plano; posición de ese plano respecto al real):
 

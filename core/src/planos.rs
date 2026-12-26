@@ -494,12 +494,13 @@ pub fn aplanar(mesh: &mut Mesh, params: ParamsPlanos) -> Vec<Plano> {
     }
     let c = contexto(mesh, &pos, params);
     let (planos, zona) = detectar_en(&c);
-    aplicar(mesh, &c, planos, zona, usize::MAX)
+    aplicar(mesh, &c, planos, zona, usize::MAX, &[])
 }
 
 /// Lleva cada zona a su plano y afila los cantos entre ellas. Desde el plano `ondas`, la superficie puede venir plegada: en vez de
-/// renunciar al plano donde un triángulo se da la vuelta, se quita el triángulo, que tapa a otro.
-fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>, ondas: usize) -> Vec<Plano> {
+/// renunciar al plano donde un triángulo se da la vuelta, se quita el triángulo, que tapa a otro. `tope`: por plano, a partir de qué
+/// distancia un vértice suelto sobresale de verdad y no se recoge (vacío = la tolerancia).
+fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>, ondas: usize, tope: &[f32]) -> Vec<Plano> {
     if planos.is_empty() {
         return planos;
     }
@@ -542,7 +543,7 @@ fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>, on
         }
         match cand.first() {
             // Suelto entre dos planos: resto de un canto romo. Junto a uno solo: ruido, salvo que mire a otro lado.
-            Some(&k) if cand.len() > 1 || (planos[k as usize].dist(p).abs() < c.tol && c.nor[i].dot(planos[k as usize].normal) > 0.8) => {
+            Some(&k) if cand.len() > 1 || (planos[k as usize].dist(p).abs() < tope.get(k as usize).map_or(c.tol, |t| t.min(c.tol)) && c.nor[i].dot(planos[k as usize].normal) > 0.8) => {
                 (planos[k as usize].proyectar(p), [k, NADA, NADA])
             }
             _ => (p, [NADA; 3]),
@@ -617,6 +618,10 @@ const TOL_ONDAS: f32 = 0.014;
 const LADO_ONDAS: f32 = 0.13;
 /// Lo que puede explicar de las ondas una forma suave. Medido: 0,83 en el lomo de un pato, 0,69 en una tableta con su faldón.
 const MAX_SUAVE: f32 = 0.76;
+/// Lo que llena de su rectángulo y lo que ondula como mucho. Medido: pantallas, 0,92–1,00 y 2,5–2,8 mm; costado de un dragón, 0,88 y
+/// 4,2 mm; paredes lejanas, 0,82 y 3,7 mm.
+const MIN_LLENO: f32 = 0.9;
+const MAX_RMS: f32 = 0.0035;
 /// Un plano sin ondas más estrecho que esto tiene que ser rectangular: en la pared de un balde salían planitos de 7 cm sin forma.
 const LADO_LIBRE: f32 = 0.15;
 /// Celdas con las que se promedian las ondas (m).
@@ -792,7 +797,7 @@ fn detectar_ondas(c: &Contexto, mesh: &Mesh, planos: &mut Vec<Plano>, zona: &mut
         let hoja = Hoja::new(c, &vert, &pl);
         let (lado, lleno) = hoja.rectangulo();
         let (r2, perfil) = (curvatura(c, &vert, &pl), hoja.perfil(c, &vert, &pl));
-        if lado < LADO_ONDAS || lleno < 0.8 || hoja.macizo() < 0.45 || r2 > 0.5 || perfil > 0.5 || hoja.suave(c, &vert, &pl) > MAX_SUAVE {
+        if lado < LADO_ONDAS || lleno < MIN_LLENO || pl.rms > MAX_RMS || hoja.macizo() < 0.45 || r2 > 0.5 || perfil > 0.5 || hoja.suave(c, &vert, &pl) > MAX_SUAVE {
             continue;
         }
         let mut cuenta: rustc_hash::FxHashMap<u32, usize> = rustc_hash::FxHashMap::default();
@@ -1123,7 +1128,7 @@ pub fn aplanar_objeto(mesh: &mut Mesh, params: ParamsPlanos) -> Vec<Plano> {
     if sobra.contains(&true) {
         mesh.indices = mesh.indices.chunks_exact(3).zip(&sobra).filter(|x| !x.1).flat_map(|x| x.0).copied().collect();
     }
-    let planos = aplicar(mesh, &c, planos, zona, ondas);
+    let planos = aplicar(mesh, &c, planos, zona, ondas, &tope);
     if !parches.indices.is_empty() {
         let base = mesh.positions.len() as u32;
         mesh.positions.extend(parches.positions);
@@ -1231,6 +1236,27 @@ mod tests {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
             (b - a).cross(c - a).z > -1e-9
         }));
+    }
+
+    #[test]
+    fn un_cable_sobre_la_mesa_no_se_aplasta() {
+        // Mesa de 60×40 cm con 0,3 mm de ruido y un cable de 5 mm de alto de lado a lado.
+        let (nx, ny) = (241u32, 161u32);
+        let mut m = Mesh::default();
+        for i in 0..nx * ny {
+            let (x, y) = ((i % nx) as f32 * 0.0025, (i / nx) as f32 * 0.0025);
+            let d = (y - 0.2 - 0.03 * (x * 12.0).sin()) / 0.004;
+            m.positions.push([x, y, 0.0003 * (x * 900.0).sin() * (y * 1100.0).cos() + 0.005 * (-d * d).exp()]);
+            m.colors.push([90; 3]);
+        }
+        for i in (0..nx * (ny - 1)).filter(|i| i % nx != nx - 1) {
+            m.indices.extend([i, i + 1, i + nx, i + 1, i + nx + 1, i + nx]);
+        }
+        m.recompute_normals();
+        let altos = |m: &Mesh| m.positions.iter().filter(|p| p[2] > 0.003).count();
+        let antes = altos(&m);
+        assert!(!aplanar_objeto(&mut m, ParamsPlanos::default()).is_empty());
+        assert!(altos(&m) * 10 > antes * 9, "{} de {antes}", altos(&m));
     }
 
     #[test]
