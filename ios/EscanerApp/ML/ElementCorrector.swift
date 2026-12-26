@@ -6,7 +6,7 @@ import Foundation
 /// Reconoce qué hay en las fotos (pantalla, portátil, libro, taza…), reparte la malla entre esos objetos y corrige cada uno según la forma
 /// que suele tener, solo donde las medidas lo apoyan. Modelo: ml/elementos (RF-DETR-Seg); núcleo: core/src/elementos.rs.
 @MainActor @Observable final class ElementCorrector {
-    static let modelName = "Elementos"
+    nonisolated static let modelName = "Elementos"
     nonisolated static var modelURL: URL? { Bundle.main.url(forResource: modelName, withExtension: "mlmodelc") }
 
     struct Found: Identifiable, Sendable {
@@ -16,9 +16,9 @@ import Foundation
         let moved: Float
         var text: String {
             switch Int(state) {
-            case Int(ESC_ELEMENTO_CORREGIDO.rawValue): String(format: "corregido, %.1f mm de media", moved)
-            case Int(ESC_ELEMENTO_OTRA_FORMA.rawValue): "sin tocar: las medidas dicen que tiene otra forma"
-            case Int(ESC_ELEMENTO_POCOS_DATOS.rawValue): "sin tocar: faltan medidas"
+            case ESC_ELEMENTO_CORREGIDO: String(format: "corregido, %.1f mm de media", moved)
+            case ESC_ELEMENTO_OTRA_FORMA: "sin tocar: las medidas dicen que tiene otra forma"
+            case ESC_ELEMENTO_POCOS_DATOS: "sin tocar: faltan medidas"
             default: "sin tocar"
             }
         }
@@ -79,7 +79,7 @@ import Foundation
         }
         guard let out else { return (nil, list, "No se ha podido corregir.") }
         let fixed = ScanMesh(handle: out)
-        let done = list.filter { $0.state == UInt32(ESC_ELEMENTO_CORREGIDO.rawValue) }.count
+        let done = list.filter { $0.state == UInt32(ESC_ELEMENTO_CORREGIDO) }.count
         if done == 0 { return (nil, list, n == 0 ? "No he reconocido ningún objeto en las fotos." : "He reconocido \(n) objetos, pero ninguno necesitaba corrección.") }
         return (fixed, list, "Corregidos \(done) de \(n) objetos.")
     }

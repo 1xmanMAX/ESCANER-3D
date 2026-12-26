@@ -4,6 +4,8 @@
 
 - **«Reconocer objetos y corregirlos» (experimental):** sabe qué es una pantalla, un libro, una tableta o una taza y corrige cada uno según su forma, si las
   medidas lo apoyan. En un escritorio simulado, las ondas del monitor bajan de 4,0 a 1,3 mm. La pantalla del portátil aún no mejora.
+- **Menos restos de la imagen de una pantalla en sus bordes:** la parte de atrás se pinta con las fotos que la ven. En el escritorio simulado, el color que no
+  toca baja de 1,88 a 1,45 %. Lo que queda viene de agujeros en la tapa.
 - «Volver a medir con IA y fotos» deja menos huecos en piezas finas.
 
 ## 0.9.6 (sin publicar)
