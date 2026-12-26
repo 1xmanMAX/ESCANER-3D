@@ -19,6 +19,14 @@ class Ks:
     def __mul__(s, e): s.i += 1; return s.ks[s.i] * e
 
 
+def abre():
+    """El zip remoto. A veces el servidor no contesta bien a la primera."""
+    for vez in range(8):
+        try: return zipfile.ZipFile(io.BufferedReader(Remoto(URL), 1 << 20))
+        except Exception as e: print(f"  el servidor de los datos ha fallado ({type(e).__name__}); reintento", flush=True); time.sleep(20 * (vez + 1))
+    raise SystemExit("no se puede leer el zip de MobileBrick")
+
+
 def mide_malla(v, t, G):
     """Forma tras encajarla con un giro y un desplazamiento: medio, p95, y parte del objeto a 5 y 2 mm. Igual que en objetos_reales.py."""
     if not len(t): return np.nan, np.nan, 0.0, 0.0, np.nan, np.nan
@@ -44,7 +52,7 @@ Z, mm, gr, todo = None, a.deriva, a.giro, {}
 for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos.split(","):
     D, S = Path(a.carpeta) / "original/test" / ob, Path(a.carpeta) / "densa" / f"{ob}_{mm:g}_{gr:g}"
     if not (D / "mesh/gt_mesh.ply").exists():
-        Z = Z or zipfile.ZipFile(io.BufferedReader(Remoto(URL), 1 << 20))  # sin búfer da lecturas cortas al cruzar un bloque, y zipfile lo toma por un zip roto
+        Z = Z or abre()
         for i in sorted((i for i in Z.infolist() if i.filename.startswith(f"test/{ob}/")), key=lambda i: i.header_offset): assert ".." not in i.filename; Z.extract(i, Path(a.carpeta) / "original")
     S.mkdir(parents=True, exist_ok=True); G = trimesh.load(D / "mesh/gt_mesh.ply", process=False); G = np.asarray(G.vertices)[np.asarray(G.faces)].astype(float)
     ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; ns = [ns[i] for i in np.unique(np.linspace(0, len(ns) - 1, a.fotos).round().astype(int))]
