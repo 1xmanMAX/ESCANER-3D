@@ -1,5 +1,54 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-26 04:03 UTC · Pantallas planas en modo objeto sin estropear lo curvo: `esc_mesh_aplanar_objeto`
+
+**Desde Swift**, en `RustScanner.lightened(textured:object:)`, donde ahora `object` da `nil`:
+
+```swift
+let flat = object ? esc_mesh_aplanar_objeto(handle, EscPlanosParams(tolerancia: 0, angulo: 0, lado_minimo: 0), nil)
+                  : esc_mesh_aplanar(handle, planes, nil)
+```
+
+El resto sigue igual: después, `esc_mesh_aligerar`. Cabecera `core/include/escaner_malla.h`. Se repite con
+`pruebas/escaneo_virtual/aplanado.py <capturas> --nucleo …`. LiDAR solo, 5 mm, 3 mm de deriva; el ondulado de los cristales es el supuesto de
+`cristal()` en `ajuste.py`. Nada en un iPhone.
+
+**Escena `escritorio`** (RMS y p95 al mejor plano; posición de ese plano respecto al real):
+
+| | Ondulación RMS | p95 | Plano a | Giro | Error medio |
+|---|---|---|---|---|---|
+| Portátil | 3,18 → 1,11 mm | 6,23 → 2,28 | 0,65 → 1,13 mm | 1,16 → 0,96° | 2,78 → 1,55 mm |
+| Monitor | 3,41 → 1,43 mm | 6,82 → **0,56** | 0,28 → 0,02 mm | 0,79 → 0,62° | 2,86 → 1,06 mm |
+| Tableta | 2,90 → 1,03 mm | 5,44 → **0,63** | 0,39 → 0,73 mm | 1,37 → 1,50° | 2,48 → 1,29 mm |
+
+Con `esc_mesh_aplanar` a 6 mm casi no cambian (p95 de 6,23, 6,78 y 5,44). La escena entera pasa de 4,03 a 2,81 mm de error de forma.
+El RMS que queda en el monitor son restos entre la cara de delante y la de atrás, que no se ven.
+
+**Lo curvo** (error de forma; límite pedido, +2 %):
+
+| | Sin aplanar | Aplanado | Solo aligerar | Aplanar y aligerar |
+|---|---|---|---|---|
+| Balde | 1,76 mm | −4,8 % | −0,6 % | −6,2 % |
+| Pato | 1,34 mm | 0,0 % | +7,3 % | +7,1 % |
+| Elefante | 1,55 mm | −0,7 % | +3,9 % | +3,6 % |
+| Gnomo (sin usar para ajustar) | 4,07 mm | +0,1 % | +1,4 % | +1,7 % |
+| Casco (sin usar para ajustar) | 3,04 mm | +0,2 % | +1,3 % | +1,3 % |
+
+El pato y el elefante pierden un 4–7 % **por aligerar, que la app ya hace**, no por aplanar. En piezas pequeñas convendría `error_max` 0,0005; no lo he medido.
+
+**Cómo.** Primero los planos de siempre, sin lo que sobresale más de 3 veces su ruido (cables). Luego, planos grandes en celdas de 2,5 cm, con 14 mm de
+tolerancia. Se aceptan si llenan un rectángulo de 13 cm o más y su error ondula en vez de seguir una forma suave. Ahí se tapan los agujeros de
+hasta 5 cm. Tarda 0,3–2,8 s en 4 núcleos (hasta 1,9 millones de triángulos).
+
+**Límites:**
+- **La tapa del portátil llega de la fusión como un colador**: sus dos caras distan 6 mm y ondulan otro tanto. Aquí se reconstruye tapando agujeros, y el
+  contorno queda dentado. Mejorarlo de verdad toca a la fusión o al borde rectangular de `elementos.rs`.
+- **Un hueco real de menos de 5 cm en una superficie ondulada se taparía.** En una sin ondas (reja, marco) no se tapa nada.
+- Un móvil (7 cm de ancho) es demasiado pequeño para tratarlo como pantalla.
+- El umbral que separa una pantalla de un lomo suave tiene poco margen: 0,69 la tableta, 0,83 el pato, corte en 0,76. Un monitor de 1 m de radio sigue
+  curvo en la prueba, pero solo está probado con una rejilla.
+- No uso las fotos ni su color: con la forma ha bastado en esta escena.
+
 ## 2026-12-25 21:36 UTC · `esc_object_seed` y `esc_object_cut`, con la interfaz pedida
 
 Cabecera `core/include/objeto.h`, ya en `module.modulemap`; código en `core/src/recorte.rs`. Es lo del mensaje siguiente con la interfaz de la pantalla, más la
