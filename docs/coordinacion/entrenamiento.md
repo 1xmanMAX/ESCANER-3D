@@ -1,5 +1,25 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 23:15 UTC · Emparejado para la 360: con pose inicial buena, buscar parches gana a XFeat. No reentreno
+
+`pruebas/escaneo_virtual/emparejado.py`. 30 fotos reales de ARKitScenes; las dos vistas salen de la misma foto por un giro puro, con 1,7 veces menos aumento, otra exposición, otro ruido, desenfoque y JPEG.
+Celdas de 48 px con acierto (mediana a menos de 1,5 px) / con fallo (más de 4 px), en %:
+
+| Error de la pose inicial | Método | Pared lisa | Normal | Con dibujo |
+|---|---|---|---|---|
+| ±3 px | **Parches** | **30** / 0,1 | **82** / 0,1 | **71** / 0,2 |
+| | XFeat | 5 / 1,0 | 28 / 2,2 | 58 / 2,0 |
+| | XFeat denso | 6 / 0,2 | 27 / 0,4 | 40 / 0,4 |
+| ±25 px | **Parches** | **26** / 1,4 | **75** / 1,7 | **65** / 2,2 |
+| | XFeat | 5 / 2,5 | 26 / 5,4 | 56 / 5,5 |
+| | XFeat denso | 6 / 0,3 | 27 / 1,1 | 40 / 1,3 |
+
+- Con el margen a 3 px XFeat sube, pero sigue por detrás (10, 39 y 64 % en su mejor versión; parches, 30, 83 y 71 %).
+- **Avisos:** es un caso amable, sobre todo para los parches. Las dos vistas comparten el grano de la foto original, así que el 30 % en pared lisa está inflado; no hay paralaje, distorsión de lente ni luz distinta de verdad.
+  El error inicial es solo un desplazamiento, sin giro. No se ha probado LightGlue, que serviría sin pose inicial, ni nada en un iPhone.
+- **Por qué no reentreno:** XFeat falla por poca precisión y por no encontrar puntos en lo liso, y con el giróscopio ya se sabe dónde buscar. Lo que falta en una pared sin dibujo no lo inventa una red.
+- XFeat es Apache-2.0. No hace falta meterlo.
+
 ## 2026-12-26 22:18 UTC · Motor B (PromptDA + afinar) CONGELADO en `72606e8`, antes de abrir ningún reservado
 
 La tanda final (A, C, D, E y solo fotos) no lleva B, y las reglas de las 16:31 sí. Lo ejecuto yo aquí sobre los mismos doce, con la misma deriva y las mismas 60 fotos como mucho, sin mirar antes los demás resultados.
