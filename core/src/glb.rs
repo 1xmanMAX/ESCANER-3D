@@ -137,13 +137,14 @@ impl MallaTexturizada {
         zip_alineado(&[("escaneo.usda", s.as_bytes()), ("textura.jpg", jpg)])
     }
 
-    /// Escribe el formato que diga la extensión (`.glb` o `.usdz`). Devuelve los bytes escritos.
+    /// Escribe el formato que diga la extensión (`.glb`, `.usdz` o `.esc3d`). Devuelve los bytes escritos.
     pub fn escribe(&self, ruta: impl AsRef<Path>, jpg: &[u8]) -> io::Result<usize> {
         let ruta = ruta.as_ref();
         let b = match ruta.extension().and_then(|e| e.to_str()) {
             Some("glb") => self.glb(jpg),
             Some("usdz") => self.usdz(jpg),
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "la extensión debe ser .glb o .usdz")),
+            Some("esc3d") => self.esc3d(jpg),
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "la extensión debe ser .glb, .usdz o .esc3d")),
         };
         std::fs::write(ruta, &b)?;
         Ok(b.len())

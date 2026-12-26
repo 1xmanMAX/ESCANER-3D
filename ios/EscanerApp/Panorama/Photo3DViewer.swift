@@ -71,7 +71,7 @@ final class Photo3DScene {
         base = (atan2(d.x, -d.z), asin(d.y / r), r)
         let files = Photo3D.folder(folder)
         guard let wall = Relief.node(image: files.appending(path: "mural.jpg"), depth: files.appending(path: "mural.prof"), lon: photo.lon[0]...photo.lon[1], lat: photo.lat[0]...photo.lat[1]),
-              let figure = try? SCNScene(url: PhotoTexture.url(folder)) else { return nil }
+              let figure = ScanFolder(url: folder).photoModel.flatMap(CompactModel.open) else { return nil }
         wall.simdPosition = photo.eye
         // El mural va siempre por detrás, pase lo que pase con las distancias.
         wall.renderingOrder = -10

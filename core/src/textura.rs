@@ -541,6 +541,28 @@ fn exposicion(vistas: &[Vista], poses: &[Pose], p: &[Vec3], ven: &[Vistas]) -> V
     g.into_iter().map(|g| g.map(f32::exp)).collect()
 }
 
+/// Fotos oscuras: apuntando a una pantalla encendida, el iPhone baja la exposición y todo lo demás queda casi negro. Se decide con las fotos enteras, no con el
+/// modelo (un objeto negro bien expuesto se queda negro), y con una curva que no quema las luces.
+fn aclara(atlas: &mut [u8], vistas: &[Vista]) {
+    let mut medianas: Vec<f32> = vistas.iter().filter_map(|v| {
+        let mut l: Vec<f32> = v.mini[1].d.iter().step_by(7).map(|&x| x as f32).collect();
+        let m = l.len() / 2;
+        (!l.is_empty()).then(|| *l.select_nth_unstable_by(m, f32::total_cmp).1)
+    }).collect();
+    if medianas.is_empty() {
+        return;
+    }
+    let m = medianas.len() / 2;
+    let normal = 95.0f32;
+    let foto = medianas.select_nth_unstable_by(m, f32::total_cmp).1.max(4.0);
+    if foto >= normal {
+        return;
+    }
+    let g = ((normal / 255.0).ln() / (foto / 255.0).ln()).max(0.6);
+    let tabla: [u8; 256] = std::array::from_fn(|i| ((i as f32 / 255.0).powf(g) * 255.0).round() as u8);
+    atlas.par_iter_mut().for_each(|x| *x = tabla[*x as usize]);
+}
+
 /// Mejores fotos de cada cara: (foto, calidad), de mejor a peor.
 type Candidatas = Vec<[(u16, f32); K]>;
 
@@ -1206,6 +1228,9 @@ pub fn texturiza(
         }
     }
     rellena(&mut atlas, &mut lleno, w, h);
+    if op.nivelar {
+        aclara(&mut atlas, &vistas);
+    }
 
     let mut out = MallaTexturizada { ancho: w, alto: h, atlas, ..Default::default() };
     for t in &trozos {
