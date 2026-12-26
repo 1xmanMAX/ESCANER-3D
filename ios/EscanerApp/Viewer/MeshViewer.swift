@@ -224,7 +224,7 @@ struct MeshResultView: View {
             }
             if ScanSettings.shared.denseEngine {
                 VStack(alignment: .leading, spacing: 4) {
-                    Button { improve([.dense]) } label: { HStack { Label("Rehacer con fotogrametría propia", systemImage: "camera.metering.matrix"); Badge("Experimental") } }
+                    Button { improve(objects ? [.dense, .elements] : [.dense]) } label: { HStack { Label("Rehacer con fotogrametría propia", systemImage: "camera.metering.matrix"); Badge("Experimental") } }
                     Text("Vuelve a medir la forma comparando las fotos a alta resolución. Tarda varios minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
                 }
             }
