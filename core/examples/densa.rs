@@ -6,6 +6,7 @@ use std::{io::Write, path::Path, time::Instant};
 fn main() {
     let v: Vec<String> = std::env::args().skip(1).collect();
     let (mut a, mut cuales, mut guia, mut lee, mut por) = (Ajustes::default(), vec![], None, false, false);
+    let (mut canto, mut zetas, mut cc, mut saca) = (false, false, escaner_core::densa::cantos::Cantos::default(), v[1].clone());
     for x in &v[2..] {
         let (c, n) = x.split_once('=').expect("clave=valor");
         let f = || n.parse::<f32>().unwrap();
@@ -37,13 +38,21 @@ fn main() {
             "banda" => a.banda = f(),
             "voxel" => a.voxel = f(),
             "desvio" => a.desvio = f(),
+            "canto" => canto = f() > 0.0,
+            "zetas" => zetas = f() > 0.0,
+            "cr" => cc.radio = f() as i32,
+            "cv" => cc.vueltas = f() as usize,
+            "cg" => cc.gris = f(),
+            "cs" => cc.salto = f(),
+            "cm" => cc.ventaja = f(),
+            "saca" => saca = n.to_string(),
             _ => panic!("{c}"),
         }
     }
     let (t, sal) = (Instant::now(), Path::new(&v[1]));
     std::fs::create_dir_all(sal).unwrap();
     let mut fotos = lee_fotos(Path::new(&v[0]), a.lado).unwrap();
-    let (m, vec) = if lee {
+    let (mut m, vec): (Vec<Mapa>, Vec<Vec<usize>>) = if lee {
         (0..fotos.len()).map(|i| {
             let v: Vec<f32> = bytemuck::pod_collect_to_vec(&std::fs::read(sal.join(format!("v_{i:03}.f32"))).unwrap());
             (Mapa::lee(&std::fs::read(sal.join(format!("m_{i:03}.bin"))).unwrap()), v.iter().map(|v| *v as usize).collect::<Vec<_>>())
@@ -65,6 +74,13 @@ fn main() {
     let p: Vec<f32> = fotos.iter().flat_map(|f| f.cam_a_mundo.transpose().to_cols_array()).collect();
     std::fs::write(sal.join("poses.f32"), bytemuck::cast_slice(&p)).unwrap();
     println!("medido en {:.1} s; vecinas de la 0: {:?}", t.elapsed().as_secs_f32(), vec[0]);
+    if canto {
+        let t = Instant::now();
+        let n: usize = m.iter_mut().zip(&fotos).map(|(m, f)| escaner_core::densa::cantos::afila(m, &f.gris, &f.k, &a, &cc)).sum();
+        println!("cantos: {} píxeles por foto, {:.2} s por foto", n / fotos.len(), t.elapsed().as_secs_f32() / fotos.len() as f32);
+    }
+    let sal = Path::new(&saca);
+    std::fs::create_dir_all(sal).unwrap();
     if cuales.is_empty() {
         let malla = funde(&fotos, &m, &vec, guia.as_ref(), &a, &|_| true).unwrap();
         malla.write_ply(&sal.join("malla.ply")).unwrap();
@@ -73,9 +89,10 @@ fn main() {
     let guarda = |n: String, z: &[f32]| std::fs::File::create(sal.join(n)).unwrap().write_all(bytemuck::cast_slice(z)).unwrap();
     for i in 0..m.len() {
         if cuales.is_empty() || cuales.contains(&i) {
-            if lee { continue }
+            if lee && !zetas { continue }
             let n = m[i].w * m[i].h;
             guarda(format!("z_{i:03}.f32"), &contrasta_en_caja(&fotos, &m, &vec, i, &a).iter().map(|z| if z.1 as usize >= 2 { z.0 } else { 0.0 }).collect::<Vec<_>>());
+            if lee { continue }
             guarda(format!("v_{i:03}.f32"), &vec[i].iter().map(|v| *v as f32).collect::<Vec<_>>());
             guarda(format!("b_{i:03}.f32"), &(0..n).map(|p| m[i].z(p)).collect::<Vec<_>>());
             std::fs::write(sal.join(format!("m_{i:03}.bin")), m[i].escribe()).unwrap();

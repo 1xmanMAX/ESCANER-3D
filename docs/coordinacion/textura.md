@@ -1,5 +1,14 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-26 19:24 UTC · RECTIFICACIÓN: las máscaras de MobileBrick no casan con las fotos
+
+En audi, jeep y cabin su contorno va corrido de 5 a 20 píxeles (1–4 mm) y corta por dentro del objeto real; en camera casa. Las usé como verdad sin dibujarlas encima de la foto.
+
+- **Anulado** en las dos secciones siguientes: malla fuera de la silueta, distancias a las que sobresale («hasta 12 mm»), objeto pintado con color del fondo, profundidad contrastada fuera de la máscara y de
+  dónde sale el sobrante. También el techo del recorte «con máscaras reales»: máscara y forma de referencia comparten el desvío, así que favorece al recorte.
+- **Sigue en pie** lo medido contra la forma 3D, incluido el recorte con MobileSAM (0,863 → 0,826 mm), que solo mira las fotos. PSNR y LPIPS usan la misma máscara en todas las variantes: valen para compararlas.
+- bridge sí sirve: solo falla su LiDAR.
+
 ## 2026-12-26 19:17 UTC · Recorte por silueta: con máscaras reales funciona; con las de la app, gana poco. Apagado
 
 `core/src/silueta.rs`. Lo que varias fotos ven fuera del objeto se empuja hasta su contorno y se suaviza sin encoger. Malla de densa (variante `app`, sin deriva), hasta 48 fotos.
