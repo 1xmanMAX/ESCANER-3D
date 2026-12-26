@@ -62,7 +62,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 6, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.002, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, peso_min: 1.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, peso_min: 1.0 }
     }
 }
 
@@ -618,6 +618,11 @@ fn escribe_poses(dir: &Path, nombres: &[String], fotos: &[Vista]) -> Result<(), 
 /// Fotos como mucho.
 const MAX_FOTOS: usize = 60;
 
+/// Una pieza que se rodea, a 1 mm; una mesa entera a 1 mm pasa de 1 GB y no cabe en un teléfono: de 60 cm a 1,2 m de diagonal sube hasta 2 mm.
+fn voxel_para(caja: Option<(Vec3, Vec3)>) -> f32 {
+    caja.map_or(0.002, |(a, b)| (a.distance(b) / 600.0).clamp(0.001, 0.002))
+}
+
 /// # Safety
 /// Punteros como dice `densa.h`.
 #[unsafe(no_mangle)]
@@ -639,11 +644,11 @@ pub unsafe extern "C" fn esc_densa(
     let Ok(dir) = unsafe { std::ffi::CStr::from_ptr(dataset) }.to_str() else { return falla("ruta no válida") };
     let mut a = Ajustes::default();
     if lado > 0 { a.lado = lado as usize }
-    if voxel > 0.0 { a.voxel = voxel }
     if !caja.is_null() {
         let c = unsafe { std::slice::from_raw_parts(caja, 6) };
         a.caja = Some((Vec3::from_slice(c), Vec3::from_slice(&c[3..])));
     }
+    a.voxel = if voxel > 0.0 { voxel } else { voxel_para(a.caja) };
     let guia = if guia.is_null() { None } else { unsafe { crate::planos::leer(guia) } };
     let mut fotos = match lee_fotos(Path::new(dir), a.lado) { Ok(f) => f, Err(e) => return falla(&e) };
     let mut nombres: Vec<String> = match crate::colmap::read_photos(Path::new(dir)) { Ok(p) => p.into_iter().map(|p| p.name).collect(), Err(e) => return falla(&e) };
