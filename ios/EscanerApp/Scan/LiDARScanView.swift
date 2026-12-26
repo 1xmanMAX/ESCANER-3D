@@ -11,13 +11,12 @@ struct LiDARScanView: View {
         ZStack {
             if let session { LiDARScanContent(session: session, recordKeyframes: recordKeyframes) } else { ProgressView("Abriendo la cámara…") }
         }
-        .navigationTitle(recordKeyframes ? "Alta calidad" : "Sencillo")
+        .navigationTitle(recordKeyframes ? "LiDAR + fotos" : "Solo LiDAR")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard session == nil else { return }
             await Task.yield() // que la pantalla se dibuje antes
-            // El modo LiDAR también guarda fotos, menos: sin ellas la malla solo tendría un color por vértice.
-            session = LiDARScanSession(voxelSize: ScanSettings.shared.scanVoxel, recordKeyframes: true, photos: recordKeyframes ? .dense : .sparse,
+            session = LiDARScanSession(voxelSize: ScanSettings.shared.scanVoxel, recordKeyframes: recordKeyframes, photos: recordKeyframes ? .dense : .sparse,
                                        object: ScanSettings.shared.objectMode)
         }
     }

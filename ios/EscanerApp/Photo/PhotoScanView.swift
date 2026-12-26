@@ -1,62 +1,187 @@
+import ARKit
+import CoreImage
 import PhotosUI
 import SwiftUI
 
-/// Modo fotos/vídeo: importar un vídeo (o fotos), elegir fotogramas nítidos y reconstruir en el dispositivo.
+/// Modo «Solo fotos»: hacerlas con la app o traerlas, y reconstruir en el iPhone sin usar el LiDAR.
 struct PhotoScanView: View {
-    @State private var item: PhotosPickerItem?
-    @State private var status = "Graba un vídeo rodeando el objeto despacio (2–3 vueltas a distintas alturas) e impórtalo."
+    @State private var items: [PhotosPickerItem] = []
+    @State private var capturing = false
+    @State private var status = ""
     @State private var progress: Double?
-    @State private var modelURL: URL?
+    @State private var failure: String?
+    @State private var result: ScanResult?
+    @State private var job: Task<Void, Never>?
 
     var body: some View {
-        Form {
-            Section {
-                Text(status)
-                if let progress { ProgressView(value: progress) }
-            }
-            Section {
-                PhotosPicker("Importar vídeo o fotos", selection: $item, matching: .any(of: [.videos, .images]))
-                    .disabled(progress != nil)
-            }
-            if let modelURL {
-                Section("Resultado") {
-                    ShareLink("Compartir modelo USDZ", item: modelURL)
-                    Text(modelURL.deletingLastPathComponent().lastPathComponent).font(.caption)
+        List {
+            if let progress {
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(status)
+                        ProgressView(value: progress)
+                        Text("No bloquees el iPhone. Puede tardar varios minutos.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Cancelar", role: .destructive) { job?.cancel() }
                 }
+            } else {
+                Section {
+                    Button { capturing = true } label: { Label("Hacer fotos ahora", systemImage: "camera.fill").font(.headline) }
+                        .disabled(!ARWorldTrackingConfiguration.isSupported)
+                } footer: { Text("Rodea lo que quieras escanear. La app dispara sola, te enseña qué lados faltan y saca las medidas del movimiento del iPhone.") }
+                Section {
+                    PhotosPicker(selection: $items, maxSelectionCount: 200, matching: .any(of: [.videos, .images])) { Label("Traer fotos o un vídeo", systemImage: "photo.on.rectangle") }
+                } footer: { Text("Al menos 20 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. Sin medidas reales.") }
             }
-            Section("Consejos de precisión") {
-                Text("• Luz uniforme, sin reflejos ni objetos transparentes.")
-                Text("• Solapamiento alto: cada punto debe verse en ≥ 3 fotos.")
-                Text("• Para escala métrica exacta usa el modo LiDAR + Fotos.")
+            if let failure { Section { Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) } }
+            Section("Para que salga bien") {
+                Label("Luz repartida y sin sombras duras", systemImage: "sun.max")
+                Label("Dos vueltas: una a su altura y otra desde arriba", systemImage: "arrow.triangle.2.circlepath")
+                Label("Lo liso, brillante o transparente sale mejor con LiDAR + fotos", systemImage: "exclamationmark.circle")
+            }
+            .font(.callout)
+        }
+        .navigationTitle("Solo fotos")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $result) { MeshResultView(result: $0) }
+        .fullScreenCover(isPresented: $capturing) {
+            PhotoCaptureView { folder, count in
+                capturing = false
+                if let folder { begin { try await build(folder, arkit: true, ordered: true, photos: count) } }
             }
         }
-        .navigationTitle("Fotos / Vídeo")
-        .onChange(of: item) { _, new in if let new { Task { await process(new) } } }
+        .onChange(of: items) { _, new in
+            guard !new.isEmpty else { return }
+            items = []
+            begin { try await bring(new) }
+        }
+        .onDisappear { if result == nil { job?.cancel() } }
     }
 
-    private func process(_ item: PhotosPickerItem) async {
-        let folder = ScanStorage.newScanFolder(prefix: "fotos")
-        let images = folder.appending(path: "images", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
-        progress = 0
-        defer { progress = nil }
-        do {
-            guard let movie = try await item.loadTransferable(type: MovieFile.self) else {
-                status = "Selecciona un vídeo (para fotos sueltas usa la app Archivos → carpeta images)."
-                return
-            }
-            status = "Seleccionando fotogramas nítidos (Metal)…"
-            let n = try await VideoFrameExtractor.extract(video: movie.url, to: images) { p in
-                Task { @MainActor in progress = p * 0.2 }
-            }
-            status = "Reconstruyendo con \(n) fotos en el dispositivo…"
-            modelURL = try await PhotogrammetryReconstructor.reconstruct(images: images, output: folder) { p in
-                Task { @MainActor in progress = 0.2 + p * 0.8 }
-            }
-            status = "Listo: modelo generado con \(n) fotos."
-        } catch {
-            status = "Error: \(error.localizedDescription)"
+    private func begin(_ work: @escaping () async throws -> Void) {
+        (failure, progress, status) = (nil, 0, "Preparando…")
+        UIApplication.shared.isIdleTimerDisabled = true
+        job = Task {
+            do { try await work() } catch is CancellationError {} catch { failure = error.localizedDescription }
+            progress = nil
+            UIApplication.shared.isIdleTimerDisabled = false
         }
+    }
+
+    private func bring(_ picked: [PhotosPickerItem]) async throws {
+        let folder = ScanStorage.newScanFolder(prefix: "fotos")
+        let images = folder.appending(path: "dataset/images", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        status = "Copiando…"
+        var n = 0, video = false
+        for (i, item) in picked.enumerated() {
+            try Task.checkCancellation()
+            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                guard !video, let movie = try await item.loadTransferable(type: MovieFile.self) else { continue }
+                defer { try? FileManager.default.removeItem(at: movie.url) }
+                status = "Eligiendo los fotogramas más nítidos…"
+                n = try await VideoFrameExtractor.extract(video: movie.url, to: images) { p in Task { @MainActor in progress = p * 0.15 } }
+                video = true
+            } else if !video, let data = try await item.loadTransferable(type: Data.self) {
+                let url = images.appending(path: String(format: "%05d.jpg", n))
+                if await Task.detached(operation: { Self.upright(data, to: url) }).value { n += 1 }
+            }
+            progress = 0.15 * Double(i + 1) / Double(picked.count)
+        }
+        guard n >= 12 else { throw PhotogrammetryReconstructor.Failure.failed("Solo hay \(n) fotos. Hacen falta al menos 12, y mejor más de 30.") }
+        try await build(folder, arkit: false, ordered: video, photos: n)
+    }
+
+    /// JPEG ya girado: nuestras herramientas y las poses de Apple hablan de los mismos píxeles.
+    private nonisolated static func upright(_ data: Data, to url: URL) -> Bool {
+        guard let image = CIImage(data: data, options: [.applyOrientationProperty: true]), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
+        let zero = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+        return (try? CIContext().writeJPEGRepresentation(of: zero.settingProperties([:]), to: url, colorSpace: space,
+                                                         options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.95])) != nil
+    }
+
+    private func build(_ folder: URL, arkit: Bool, ordered: Bool, photos: Int) async throws {
+        let object = ScanSettings.shared.objectMode, start = Date()
+        if object { try? Data("Modo objeto\n".utf8).write(to: folder.appending(path: "objeto.txt")) }
+        var report = ScanReport(mode: arkit ? "solo fotos" : "fotos traídas", object: object, photos: photos)
+        do {
+            status = "Reconstruyendo con \(photos) fotos…"
+            let out = try await PhotogrammetryReconstructor.run(images: folder.appending(path: "dataset/images"), output: folder, ordered: ordered, object: object) { p in
+                Task { @MainActor in if progress != nil { progress = 0.15 + p * 0.8 } }
+            }
+            status = "Preparando el modelo…"
+            let (mesh, note) = try await Task.detached { try PhotogrammetryReconstructor.adopt(out, folder: folder, arkit: arkit) }.value
+            report.events.append("\(out.poses.count) de \(photos) fotos colocadas. \(note)")
+            (report.triangles, report.seconds) = (mesh.triangleCount, Date().timeIntervalSince(start))
+            report.save(folder)
+            result = ScanResult(mesh: mesh, folder: folder)
+        } catch {
+            // Las fotos se quedan: se puede volver a intentar o hacer una escena con ellas.
+            report.events.append("Ha fallado: \(error.localizedDescription)")
+            report.save(folder)
+            throw error
+        }
+    }
+}
+
+/// Cámara con disparo automático.
+private struct PhotoCaptureView: View {
+    /// Carpeta y número de fotos; nil = cancelado.
+    let done: (URL?, Int) -> Void
+    @State private var session: PhotoScanSession?
+    @State private var closing = false
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if let session { ARPreview(session: session.arSession).ignoresSafeArea() } else { Color.black.ignoresSafeArea() }
+            VStack(spacing: 14) {
+                HStack {
+                    Button("Cancelar") {
+                        session?.stop()
+                        if let session { try? FileManager.default.removeItem(at: session.folder) }
+                        done(nil, 0)
+                    }
+                    .buttonStyle(.bordered).tint(.white)
+                    Spacer()
+                }
+                Spacer()
+                if let session {
+                    let text = session.failure ?? (session.advice.isEmpty && session.count == 0 && !session.running ? "Pon el objeto en el centro y pulsa el botón" : session.advice)
+                    if !text.isEmpty { Text(text).multilineTextAlignment(.center).padding(10).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12)) }
+                    HStack {
+                        CoverageRing(seen: session.seen).frame(width: 72, height: 72)
+                        Spacer()
+                        Button { session.shoot(!session.running) } label: {
+                            ZStack {
+                                Circle().stroke(.white, lineWidth: 4).frame(width: 78, height: 78)
+                                if session.running { RoundedRectangle(cornerRadius: 8).fill(.red).frame(width: 34, height: 34) } else { Circle().fill(.red).frame(width: 64, height: 64) }
+                            }
+                        }
+                        .accessibilityLabel(session.running ? "Pausar" : "Empezar a hacer fotos")
+                        Spacer()
+                        VStack(spacing: 2) {
+                            Text("\(session.count)").font(.title.monospacedDigit().bold())
+                            Text("fotos").font(.caption)
+                        }
+                        .foregroundStyle(.white).frame(width: 72)
+                    }
+                    Button {
+                        closing = true
+                        Task { await session.finish(); done(session.folder, session.count) }
+                    } label: { if closing { ProgressView() } else { Text(session.count < 20 ? "Faltan \(20 - session.count) fotos" : "Crear el modelo").frame(maxWidth: .infinity) } }
+                        .buttonStyle(.borderedProminent).controlSize(.large).disabled(session.count < 20 || closing)
+                }
+            }
+            .padding(24)
+        }
+        .task {
+            guard session == nil else { return }
+            await Task.yield()
+            let s = PhotoScanSession()
+            session = s
+            s.start()
+        }
+        .onDisappear { session?.stop() }
     }
 }
 

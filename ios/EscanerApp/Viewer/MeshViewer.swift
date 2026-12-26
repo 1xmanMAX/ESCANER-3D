@@ -287,6 +287,8 @@ struct ScanFolder {
     var hasDataset: Bool { exists("dataset/sparse/0/images.txt") }
     var splat: URL? { exists("splat.ply") ? url.appending(path: "splat.ply") : nil }
     var hasVolume: Bool { exists("tsdf.bin") }
+    /// Se puede abrir como malla: escaneo con LiDAR o modelo hecho solo con fotos.
+    var hasMesh: Bool { hasVolume || exists("malla.ply") }
     /// Escaneado en modo objeto.
     var isObject: Bool { exists("objeto.txt") }
     /// La malla ya se ha corregido objeto a objeto.
