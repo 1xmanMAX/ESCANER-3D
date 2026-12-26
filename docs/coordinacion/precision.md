@@ -31,7 +31,8 @@ comprueban vértice a vértice si hay relieve: **recuperan 0,6 mm de los 1,5** e
 - El p95 del balde subía por el pie: ahí la malla hace rampa hacia la mesa y el radio de esa altura no significa nada. Ahora no se tocan las alturas con radios
   muy dispersos. **1,88 → 1,76 mm y p95 6,36 → 5,97.**
 - **Casco** (FlightHelmet de Khronos, CC0, a 35 cm de alto): el modelo no lo reconoce (persona, pájaro…) y no se toca. Forzado a pantalla, libro y taza, `OTRA_FORMA`.
-- Repetido con el código final: gnomo, pato, elefante y balde como pantalla, portátil, libro y taza; ninguno empeora (±0,02 mm, el azar de la medida).
+- Repetido con el código final: gnomo, pato, elefante, balde y casco como pantalla, portátil, libro y taza, y el escritorio como libro y taza; ninguno empeora (±0,02 mm, el
+  azar de la medida). En la silla no se reconoce ningún objeto y la malla no cambia; ahí el azar del medidor llega a 0,15 mm.
 
 **Cambios en la API** (`elementos.h`): `EscElementoInfo` tiene un campo más, `relleno_cm2`, antes de `centro`: **hay que recompilar la app con la cabecera nueva**. La malla
 corregida puede tener más vértices que la original. Lee otra vez las fotos del dataset para las teclas: corregir pasa de menos de 1 s a unos 3 s aquí.
