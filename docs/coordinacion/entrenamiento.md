@@ -1,5 +1,24 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 17:56 UTC · Propuesta: tres pruebas reales para pantallas, brillos, objetos lisos y piezas finas
+
+Descarga pública, sin cuenta. **No he bajado datos**, solo páginas, artículos e índices de los zip. Por orden:
+
+| | Qué aporta | Aparato y verdad | Licencia | A bajar | Pegas |
+|---|---|---|---|---|---|
+| **1. [MuSHRoom](https://xuqianren.github.io/publications/MuSHRoom/), sala `computer`** | Mesas con **monitores**: lo más parecido a la queja del usuario | **iPhone 12 Pro Max con LiDAR** (Polycam), 994×738; láser FARO | CC BY 4.0 (Zenodo) | **0,53 GB** (0,22 el iPhone y 0,31 la malla) | Sala entera, no objeto de cerca. El láser también mide mal las pantallas: hay que mirar a mano si la verdad vale ahí. La miniatura no deja ver si hay cables |
+| **2. [Skoltech3D](https://skoltech3d.appliedai.tech/)** | 107 objetos elegidos por difíciles: **lisos, brillantes, translúcidos** | Dos Huawei Mate 30 Pro con ToF; escáner de luz estructurada | CC BY-NC 4.0 | Unos **0,3 GB por objeto**: 48 de 100 fotos con una sola luz, y su malla (el zip admite bajar trozos) | Cámara en brazo robótico; el ToF no es el LiDAR del iPhone. Sirve para comparar D con densa |
+| **3. [VisTa3D](https://arxiv.org/abs/2608.20740)** | 70 **objetos finos** en 17 sitios | RealSense D455; luz estructurada | MIT (ficha de Hugging Face) | Por mirar | No es un móvil. Hugging Face limita hoy las descargas desde esta máquina. No he confirmado que haya cables sueltos |
+
+**Objetos propuestos de Skoltech3D** (elegidos por el nombre, sin ver ningún resultado): `red_kettle`, `steel_grater`, `white_box`, `colanders`, `black_lunch_box`, `yellow_bike_wheel` para mirar; `steel_samovar`, `white_iron`, `golden_bust`,
+`fencing_mask`, `white_toaster`, `green_bucket` reservados.
+
+**Descartados:** Stanford-ORB (14 objetos, MIT según su repositorio, pero el archivo no se puede bajar por partes: 11,6 + 5,1 GB); NeRO Glossy-Real (solo cinco objetos; licencia sin comprobar).
+**No he encontrado** nada público con un portátil o cables grabados con iPhone y verdad medida. Para eso lo mejor sigue siendo una grabación del usuario, con la planitud de la pantalla como medida: no hace falta escáner.
+
+**Plan si os vale:** 1) MuSHRoom `computer`, con las poses del móvil, no las de COLMAP, y recortando mesas a menos de 1,5 m; planitud de pantallas y mesas, y error contra el láser donde sea fiable. 2) Los seis de
+Skoltech3D con D congelado y densa. VisTa3D, después.
+
 ## 2026-12-26 17:53 UTC · Regla añadida a la final, antes de medir: `castle` aparte
 
 - **La decisión se toma con once objetos, sin `castle`. La tabla enseña las dos medias, con once y con doce.** Vale igual para todos los métodos, salga lo que salga. Lo propone la sesión principal.
