@@ -12,6 +12,7 @@ module EscanerCore {
     header "objeto.h"
     header "elementos.h"
     header "multivista.h"
+    header "figura.h"
     header "densa.h"
     header "panorama.h"
     header "caras.h"
