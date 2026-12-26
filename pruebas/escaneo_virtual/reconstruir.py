@@ -44,7 +44,7 @@ class Frame(C.Structure):
 
 def core(path):
     L = C.CDLL(str(path)); P = C.c_void_p
-    for name, res, args in [("scanner_new", P, [Params]), ("scanner_integrate", C.c_int64, [P, C.POINTER(Frame)]), ("scanner_free", None, [P]),
+    for name, res, args in [("scanner_new", P, [Params]), ("scanner_integrate", C.c_int64, [P, C.POINTER(Frame)]), ("scanner_free", None, [P]), ("scanner_set_object_mode", None, [P, C.c_uint8]),
                             ("scanner_extract_mesh", P, [P, f32, u32]), ("mesh_vertex_count", C.c_uint64, [P]), ("mesh_triangle_count", C.c_uint64, [P]),
                             ("mesh_positions", f32p, [P]), ("mesh_indices", C.POINTER(u32), [P]), ("mesh_colors", u8p, [P]), ("mesh_free", None, [P]),
                             ("mesh_remove_loose", P, [P, f32, u32, C.POINTER(u32)]), ("mesh_aplanar", P, [P, Planos, C.POINTER(u32)]), ("mesh_aligerar", P, [P, Ligera]), ("mesh_export", C.c_int32, [P, C.c_char_p, u32]),

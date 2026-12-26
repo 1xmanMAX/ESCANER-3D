@@ -1,5 +1,47 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-26 04:40 UTC · PromptDA con la malla como entrada: vale con los pesos actuales; no afino
+
+Encargo: las fotos guardadas no llevan LiDAR, así que el «prompt» de 256×192 se dibuja desde la malla ya fusionada (LiDAR, 5 mm, modo objeto, poses con 3 mm
+de deriva). Guion nuevo: `pruebas/escaneo_virtual/prompt_malla.py`. 48 fotos por objeto, pesos «transparent» en PyTorch, una ejecución por caso.
+
+**Malla final** (3 mm; forma: error medio en mm · cubierto a 5 mm):
+
+| Entrada de la red | Pieza | Cámara con trípode | Gnomo | Silla en habitación |
+|---|---|---|---|---|
+| LiDAR de cada foto | **0,97 · 97 %** | 2,00 · 79 % | 3,58 · 76 % | 8,24 · 32 % |
+| **Malla** | 1,19 · 94 % | 1,74 · 78 % | 3,04 · 73 % | 7,23 · 29 % |
+| Malla, sin los píxeles de los cantos | 1,22 · 93 % | 1,85 · 76 % | **2,91** · 74 % | **6,60 · 33 %** |
+| Malla de 3 mm en vez de 5 | 1,10 · 94 % | 1,81 · 74 % | 3,14 · 71 % | 7,32 · 28 % |
+| **Malla, dos vueltas** (la malla que sale vuelve a ser la entrada) | 0,98 · 97 % | **1,57 · 79 %** | 3,07 · 75 % | 8,05 · 25 % |
+| Profundidad exacta (tope) | 0,57 · 100 % | 1,13 · 91 % | 1,43 · 96 % | 2,92 · 70 % |
+
+**Profundidad de cada foto**, ya filtrada y a escala como en la app (error medio / mediano, mm):
+
+| | Pieza | Cámara | Gnomo | Silla |
+|---|---|---|---|---|
+| Objeto, LiDAR → malla | 4,3 / 3,1 → 3,5 / 2,5 | 10,3 / 8,2 → 8,2 / 5,3 | 9,6 / 6,6 → 7,9 / 4,8 | 16,4 / 9,0 → **29,1** / 8,9 |
+| Bordes, LiDAR → malla | 12,7 / 5,9 → 16,7 / 6,3 | 18,0 / 9,9 → 22,8 / 9,4 | 35,5 / 15,9 → 42,1 / 11,3 | 84,3 / 29,3 → **135,0** / 30,8 |
+
+- **En la malla final no se pierde de media:** −13, −15 y −12 % de error en tres objetos y +23 % en la pieza. Se cubre entre 1 y 4 puntos menos.
+- **En los bordes sí se pierde más del 10 %** en error medio (19–60 %), aunque la mediana apenas cambia o mejora: son pocos píxeles con fallos grandes.
+  Encaja con patas y cantos que faltan en la malla: ahí la entrada enseña el fondo y la red le hace caso.
+- **No he afinado, aunque el borde pasa de tu límite.** Con una entrada exacta y lisa, estos mismos pesos bajan a 1,1 mm (pieza) y 3,1 (gnomo): entienden este
+  tipo de entrada, y lo que falta es la geometría. Afinar tendría que enseñarle a desconfiar de la entrada, y los cuatro intentos sin GPU no dieron mejora.
+
+**Propuesta para `relieve`:**
+1. Usar la malla como entrada, con los pesos actuales.
+2. Una segunda vuelta en objetos macizos: quita la pérdida de la pieza y baja otro 10 % la cámara; el gnomo queda igual. **No en piezas finas:** la silla
+   empeora un 11 %, porque lo que falta en la malla se pierde más. Cuesta otra pasada de la red por foto.
+3. Quitar los cantos solo ayuda en la silla (−9 %) y algo en el gnomo (−4 %); en las otras dos empeora un poco. No la pondría por defecto.
+4. A partir de ahora, **guardar también el LiDAR de cada foto** (unos 150 KB sin comprimir, con confianza): en patas y bordes es mejor entrada que la malla. Combinar
+   las dos queda sin medir.
+
+**Límites:** LiDAR y deriva simulados; los pesos «transparent» se afinaron con un LiDAR simulado parecido; no he medido los normales, ni Core ML, ni con `relieve.rs` (consenso
+entre fotos), que puede cambiar cuánto importa cada fallo. Diferencias de 0,05 mm entre filas pueden ser ruido.
+
+De paso: `reconstruir.py` no declaraba los tipos de `esc_scanner_set_object_mode` y a veces fallaba con un error de segmentación. Corregido; no afecta a la app.
+
 ## 2026-12-26 01:24 UTC · EViL: crecer según el error en 3D pierde (fuera); señalar las zonas malas sí acierta
 
 Idea de [EViL](https://arxiv.org/abs/2612.39566); no hay código suyo. Banco `evolucion`, barrido de 100°, 30 fotos, 480×360, LiDAR realista, semilla
