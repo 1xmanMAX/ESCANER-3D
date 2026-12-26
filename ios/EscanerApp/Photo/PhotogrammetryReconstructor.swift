@@ -64,7 +64,7 @@ enum PhotogrammetryReconstructor {
     // MARK: - A nuestro formato
 
     /// Convierte el modelo en un escaneo nuestro: `malla.ply`, en el marco de ARKit si se puede. Devuelve la malla y una nota sobre las medidas.
-    `arkit`: las fotos se hicieron con ARKit y `dataset/sparse` ya tiene sus poses en metros. Bloqueante.
+    /// `arkit`: las fotos se hicieron con la app, y `dataset/sparse` ya tiene sus poses en metros. Bloqueante.
     static func adopt(_ out: Output, folder: URL, arkit: Bool) throws -> (ScanMesh, String) {
         guard var geometry = read(out.model), !geometry.indices.isEmpty else { throw Failure.noMesh }
         let dataset = folder.appending(path: "dataset", directoryHint: .isDirectory)
