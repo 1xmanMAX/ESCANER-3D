@@ -87,7 +87,7 @@ for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos
         n, op = var.split(":"); op = [o for o in op.split(",") if o] ; W = S / n.replace(" ", "_"); shutil.rmtree(W, ignore_errors=True); shutil.copytree(base, W / "app"); x = []
         if "alinea" in op: e = C.create_string_buffer(512); r = L.esc_fotos_alinear(str(W / "app").encode(), str(S / "lidar5.ply").encode(), None, None, None, e, 512); r and print(f"  {ob}, {n}: no se han podido alinear las fotos con el LiDAR ({e.value.decode()}); sigue con las poses de partida", flush=True)
         if "red" in op:
-            q = Path(a.red) / f"mb_{ob}_deriva_profundidad"; assert len(list(q.glob("*.bin"))) == todas, f"tiene que haber {todas} guías en {q}, una por foto del objeto"; (W / "app/profundidad").mkdir(); op.append("ia=1")
+            q = Path(a.red) / f"mb_{ob}_deriva_profundidad"; falta = [j for j in cuales if not (q / f"{j:05}.bin").exists()]; assert not falta, f"en {q} faltan las guías de las fotos {falta}"; (W / "app/profundidad").mkdir(); op.append("ia=1")
             for i, j in enumerate(cuales): shutil.copy(q / f"{j:05}.bin", W / f"app/profundidad/{i:05}.bin")
         t0 = time.time(); r = subprocess.run([a.densa, W / "app", W, caja, *a.extra.split(","), *([f"guia={S / 'lidar5.ply'}"] if "guia" in op else []), *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
         m = trimesh.load(W / "malla.ply", process=False); fila(f"densa, {n}", np.asarray(m.vertices, float), np.asarray(m.faces, int), f"{time.time() - t0:.0f} s"); comun(n, np.asarray(m.vertices, float), np.asarray(m.faces, int))
