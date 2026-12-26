@@ -664,6 +664,11 @@ fn escribe_poses(dir: &Path, nombres: &[String], fotos: &[Vista]) -> Result<(), 
 /// Fotos como mucho.
 const MAX_FOTOS: usize = 60;
 
+/// Una pieza que se rodea, a 1 mm; una mesa entera a 1 mm pasa de 1 GB y no cabe en un teléfono: de 60 cm a 1,2 m de diagonal sube hasta 2 mm.
+fn voxel_para(caja: Option<(Vec3, Vec3)>) -> f32 {
+    caja.map_or(0.002, |(a, b)| (a.distance(b) / 600.0).clamp(0.001, 0.002))
+}
+
 /// # Safety
 /// Punteros como dice `densa.h`.
 #[unsafe(no_mangle)]
@@ -685,11 +690,11 @@ pub unsafe extern "C" fn esc_densa(
     let Ok(dir) = unsafe { std::ffi::CStr::from_ptr(dataset) }.to_str() else { return falla("ruta no válida") };
     let mut a = Ajustes::default();
     if lado > 0 { a.lado = lado as usize }
-    if voxel > 0.0 { a.voxel = voxel }
     if !caja.is_null() {
         let c = unsafe { std::slice::from_raw_parts(caja, 6) };
         a.caja = Some((Vec3::from_slice(c), Vec3::from_slice(&c[3..])));
     }
+    a.voxel = if voxel > 0.0 { voxel } else { voxel_para(a.caja) };
     let guia = if guia.is_null() { None } else { unsafe { crate::planos::leer(guia) } };
     let mut fotos = match lee_fotos(Path::new(dir), a.lado) { Ok(f) => f, Err(e) => return falla(&e) };
     let mut nombres: Vec<String> = match crate::colmap::read_photos(Path::new(dir)) { Ok(p) => p.into_iter().map(|p| p.name).collect(), Err(e) => return falla(&e) };

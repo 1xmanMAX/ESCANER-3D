@@ -19,7 +19,7 @@ extern "C" {
 //   guia     malla del LiDAR por donde empezar, y que tapa lo que las fotos no miden. NULL = solo fotos (quedan huecos).
 //   caja     6 números: mínimo y máximo (m, en el mundo) de lo que interesa. Mucho más rápido. NULL = todo.
 //   lado     lado mayor al que se miden las fotos; 0 = 2016.
-//   voxel    detalle de la malla en metros; 0 = 1 mm.
+//   voxel    detalle de la malla en metros; 0 = según la caja: 1 mm hasta 60 cm de diagonal, 2 mm desde 1,2 m o sin caja.
 //   salida   malla nueva, en gris (esc_mesh_free). El color, después, con textura.h.
 // 0 = bien, 1 = cancelado, -1 = no se ha podido (`error` dice por qué; puede ser NULL).
 int32_t esc_densa(const char *dataset, const EscMesh *guia, const float *caja, uint32_t lado, float voxel, EscTexturaProgreso progreso, void *usuario,
