@@ -71,6 +71,7 @@ struct MeshResultView: View {
     @State private var folderSize = "…"
     @State private var sharing = false
     @State private var refiner = ShapeRefiner()
+    @State private var elements = ElementCorrector()
     /// La malla de antes de afinar, para volver atrás.
     @State private var beforeRefining: ScanMesh?
 
@@ -161,7 +162,7 @@ struct MeshResultView: View {
             folderSize = await Task.detached { [folder = result.folder] in ScanStorage.sizeText(folder) }.value
             if ScanSettings.shared.lightModels { let (m, object) = (mesh, ScanFolder(url: result.folder).isObject); light = await Task.detached { m.lightened(textured: false, object: object) }.value }
         }
-        .onDisappear { texture.cancel(); refiner.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
+        .onDisappear { texture.cancel(); refiner.cancel(); elements.cancel() } // al entrenar o medir, que no compitan por la memoria; se reanuda al volver
         .onChange(of: texture.state) {
             switch texture.state {
             case .ready:
@@ -183,17 +184,29 @@ struct MeshResultView: View {
     }
 
     @ViewBuilder private var refineRow: some View {
-        if let p = refiner.progress {
+        if let p = elements.progress {
+            VStack(alignment: .leading) {
+                HStack { Text("Reconociendo los objetos…").font(.callout); Spacer(); Button("Cancelar") { elements.cancel() } }
+                ProgressView(value: p)
+            }
+        } else if let p = refiner.progress {
             VStack(alignment: .leading) {
                 HStack { Text(refiner.stage).font(.callout); Spacer(); Button("Cancelar") { refiner.cancel() } }
                 ProgressView(value: p)
             }
-        } else if let old = beforeRefining {
-            Button { replace(old); beforeRefining = nil } label: { Label("Volver a la forma del LiDAR", systemImage: "arrow.uturn.backward") }
         } else {
+            if let old = beforeRefining {
+                Button { replace(old); beforeRefining = nil } label: { Label("Volver a la forma del LiDAR", systemImage: "arrow.uturn.backward") }
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Button { refine(ai: false) } label: { Label("Afinar la forma con las fotos", systemImage: "wand.and.rays") }
                 Text("Recomendado para objetos. Se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+            }
+            if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button { fixElements() } label: { HStack { Label("Reconocer objetos y corregirlos", systemImage: "rectangle.3.group"); Badge("Experimental") } }
+                    Text("Endereza pantallas, libros o tabletas. Si las medidas dicen que algo es curvo, no lo toca.").font(.caption).foregroundStyle(.secondary)
+                }
             }
             if ScanSettings.shared.improveWithAI, ScanFolder(url: result.folder).isObject, DepthEnhancer.kind(voxelSize: 0.005) != nil {
                 VStack(alignment: .leading, spacing: 4) {
@@ -202,7 +215,27 @@ struct MeshResultView: View {
                 }
             }
         }
+        if !elements.note.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(elements.note)
+                ForEach(elements.found) { Text("\($0.name): \($0.text)") }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
         if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
+    }
+
+    private func fixElements() {
+        texture.cancel()
+        let before = mesh
+        Task {
+            let better = await elements.correct(before, folder: result.folder)
+            let list = elements.found.map { "\($0.name): \($0.text)" }.joined(separator: "; ")
+            ScanReport.note(result.folder, "Reconocer objetos: \(elements.note.isEmpty ? "cancelado" : elements.note) \(list)")
+            guard let better else { texture.start(mesh: before, folder: result.folder); return }
+            beforeRefining = beforeRefining ?? before
+            replace(better)
+        }
     }
 
     private func refine(ai: Bool) {
@@ -212,7 +245,7 @@ struct MeshResultView: View {
             let better = await refiner.refine(before, folder: result.folder, ai: ai)
             ScanReport.note(result.folder, "\(ai ? "Medir con IA y fotos" : "Afinar"): \(refiner.note.isEmpty ? "cancelado" : refiner.note)")
             guard let better else { texture.start(mesh: before, folder: result.folder); return }
-            beforeRefining = before
+            beforeRefining = beforeRefining ?? before
             replace(better)
         }
     }
