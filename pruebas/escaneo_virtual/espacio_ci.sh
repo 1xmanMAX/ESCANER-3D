@@ -3,6 +3,7 @@
 #   "0:60"                     tramo de la sala «computer» de MuSHRoom (CC BY 4.0; baja 0,53 GB de Zenodo): primera:última:paso
 #   "45663165@0:60"            tramo del vídeo de ARKitScenes a 5 por segundo (baja unos 0,5 GB)
 set -euo pipefail
+export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 Q="$(cd "$(dirname "$0")" && pwd)"; T="$1"; mkdir -p "$T"
 F="cmax=0.8,pesos=0.5/0.75/1,pmin=0.5"; V=";$F;$F,margen=0.01;$F,margen=0.01,desvio=3"  # la fusión de claude/densa-paredes, y más holgura
 (cd "$Q/../../core" && cargo build --release --features densa --example densa --example coloca 2>&1 | tail -1)

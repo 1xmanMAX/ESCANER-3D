@@ -8,7 +8,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve(); _s = AQUI.with_name("espacios.py").read_text().split("\nap = argparse")[0]; exec(compile(_s, str(AQUI.with_name("espacios.py")), "exec")); AQUI = Path(__file__).resolve()
 from scipy.ndimage import uniform_filter
 
-ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("sala"); ap.add_argument("trabajo"); ap.add_argument("--coloca", required=True); ap.add_argument("--escena", required=True); ap.add_argument("--tramos", default="0:120"); ap.add_argument("--niveles", default="0,1"); ap.add_argument("--pasos", default="0"); ap.add_argument("--muestra", help="carpeta para una imagen con foto y escena juntas")
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("sala"); ap.add_argument("trabajo"); ap.add_argument("--coloca", required=True); ap.add_argument("--escena", required=True); ap.add_argument("--tramos", default="0:120"); ap.add_argument("--niveles", default="0,1"); ap.add_argument("--pasos", default="0"); ap.add_argument("--lado", default="0", help="resolución de entrenamiento; 0 = la del preajuste"); ap.add_argument("--poses", default="colocar,Polycam"); ap.add_argument("--muestra", help="carpeta para una imagen con foto y escena juntas")
 a = ap.parse_args(); D = Path(a.sala) / "iphone/long_capture"; todo, _ = mushroom(D); fr = sorted(json.loads((D / "transformations.json").read_text())["frames"], key=lambda f: f["file_path"]); S = Path(a.trabajo).resolve()
 try:
     import hashlib, torch, lpips, torchvision
@@ -48,10 +48,11 @@ for tr in a.tramos.split(","):
         c = (P - T[i][:3, 3]) @ T[i][:3, :3]; z = np.where(c[:, 2] > .1, c[:, 2], 1); u = np.stack([k * c[:, 0] / z + w / 2, k * c[:, 1] / z + h / 2], 1); lejos = np.hypot(u[:, 0] - w / 2, u[:, 1] - h / 2); e = (c[:, 2] > .1) & (u >= 0).all(1) & (u[:, 0] < w) & (u[:, 1] < h) & (lejos < mejor); im = np.asarray(Image.open(B / "todas/images" / nombres[i]).convert("RGB")); col[e] = im[u[e, 1].astype(int), u[e, 0].astype(int)]; mejor[e] = lejos[e]
     pts = "".join(f"{i + 1} {p[0]} {p[1]} {p[2]} {c[0]} {c[1]} {c[2]} 1\n" for i, (p, c) in enumerate(zip(P, col))); van = np.flatnonzero(ok); prueba = van[4::8]; entrena = np.setdiff1d(van, prueba); print(f"  {len(entrena)} fotos para entrenar, {len(prueba)} apartadas, {len(P)} puntos", flush=True)
     for n, X, ks in (("colocar", T, [[k, k, w / 2, h / 2]] * len(v)), ("Polycam", G, [[fr[i][q] for q in ("fl_x", "fl_y", "cx", "cy")] for i in sel])):
+        if n not in a.poses.split(","): continue
         for c, q in (("entrena", entrena), ("prueba", prueba)): (B / n / c / "images").mkdir(parents=True); [shutil.copy(B / "todas/images" / nombres[i], B / n / c / "images") for i in q]; escribe(B / n / c, nombres, X, ks, q, (w, h), pts)
         for nivel in a.niveles.split(","):
-            E = B / n / f"n{nivel}"; r = subprocess.run([a.escena, str(B / n / "entrena"), str(B / n / "prueba"), str(E), f"nivel={nivel}", f"pasos={a.pasos}"], capture_output=True, text=True)
-            if r.returncode: print(f"  {n}, nivel {nivel}: FALLA {r.stderr[-400:]}", flush=True); continue
+            E = B / n / f"n{nivel}"; r = subprocess.run([a.escena, str(B / n / "entrena"), str(B / n / "prueba"), str(E), f"nivel={nivel}", f"pasos={a.pasos}", f"lado={a.lado}"], capture_output=True, text=True)
+            if r.returncode: print(f"  {n}, nivel {nivel}: FALLA {r.returncode} {[l for l in r.stderr.splitlines() if l.strip()][:6]}", flush=True); continue
             m = []; tira = []
             for i in prueba: y = Image.open(E / "pinta" / nombres[i].replace(".jpg", ".png")); x = Image.open(B / "todas/images" / nombres[i]).convert("RGB").resize(y.size, Image.LANCZOS); m.append(nota(x, y)); tira.append((x, y))
             m = np.array(m); o = np.argsort(m[:, 0])[: max(1, len(m) // 4)]; print(f"  {n:8s} nivel {nivel}: PSNR {m[:, 0].mean():.2f} (peor {m[o, 0].mean():.2f}), SSIM {m[:, 1].mean():.3f}, LPIPS {m[:, 2].mean():.3f}   {r.stdout.strip()}", flush=True)
