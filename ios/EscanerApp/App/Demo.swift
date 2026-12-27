@@ -206,6 +206,7 @@ struct DemoView: View {
             case "velocidad": SpeedTestView()
             case "miniatura": MiniatureDemo()
             case "foto": PhotoScanView()
+            case "motores": PhotoEngineTestView()
             case "ia": AIGenerateView()
             case "entrenar": SplatTrainView(scanFolder: folder)
             default:

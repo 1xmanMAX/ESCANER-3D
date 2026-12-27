@@ -1,5 +1,5 @@
 import ARKit
-import CoreImage
+
 import EscanerCore
 import PhotosUI
 import SwiftUI
@@ -42,6 +42,11 @@ struct PhotoScanView: View {
                     PhotosPicker(selection: $items, maxSelectionCount: 200, matching: .any(of: [.videos, .images])) { Label("Traer fotos o un vídeo", systemImage: "photo.on.rectangle") }
                 } footer: { Text("Al menos 20 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. Sin medidas reales.") }
             }
+            if progress == nil {
+                Section {
+                    NavigationLink { Lazy { PhotoEngineTestView() } } label: { Label("Probar otros motores", systemImage: "testtube.2") }
+                } footer: { Text("Las mismas fotos con cada motor, para comparar tiempo, memoria y resultado.") }
+            }
             if let failure { Section { Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) } }
             Section("Para que salga bien") {
                 Label("Luz repartida y sin sombras duras", systemImage: "sun.max")
@@ -80,36 +85,12 @@ struct PhotoScanView: View {
 
     private func bring(_ picked: [PhotosPickerItem]) async throws {
         let folder = ScanStorage.newScanFolder(prefix: "fotos")
-        let images = folder.appending(path: "dataset/images", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
-        status = "Copiando…"
-        var n = 0, video = false
-        for (i, item) in picked.enumerated() {
-            try Task.checkCancellation()
-            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-                guard !video, let movie = try await item.loadTransferable(type: MovieFile.self) else { continue }
-                defer { try? FileManager.default.removeItem(at: movie.url) }
-                status = "Eligiendo los fotogramas más nítidos…"
-                n = try await VideoFrameExtractor.extract(video: movie.url, to: images) { p in Task { @MainActor in progress = p * 0.15 } }
-                video = true
-            } else if !video, let data = try await item.loadTransferable(type: Data.self) {
-                let url = images.appending(path: String(format: "%05d.jpg", n))
-                if await Task.detached(operation: { Self.upright(data, to: url) }).value { n += 1 }
-            }
-            progress = 0.15 * Double(i + 1) / Double(picked.count)
+        let (n, video) = try await PhotoImport.bring(picked, to: folder.appending(path: "dataset/images", directoryHint: .isDirectory)) { text, p in
+            if let text { status = text }
+            if progress != nil { progress = p * 0.15 }
         }
         guard n >= 12 else { throw PhotogrammetryReconstructor.Failure.failed("Solo hay \(n) fotos. Hacen falta al menos 12, y mejor más de 30.") }
         try await build(folder, arkit: false, ordered: video, photos: n)
-    }
-
-    /// JPEG ya girado: nuestras herramientas y las poses de Apple hablan de los mismos píxeles.
-    private nonisolated static func upright(_ data: Data, to url: URL) -> Bool {
-        guard let image = CIImage(data: data, options: [.applyOrientationProperty: true]), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
-        let zero = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
-        // La focal le sirve a la fotogrametría; el giro ya está aplicado.
-        let exif = image.properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
-        return (try? CIContext().writeJPEGRepresentation(of: zero.settingProperties(exif.map { [kCGImagePropertyExifDictionary as String: $0] } ?? [:]), to: url, colorSpace: space,
-                                                         options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.95])) != nil
     }
 
     private nonisolated static func keep(_ mesh: ScanMesh, _ folder: URL, _ dataset: URL) throws -> ScanMesh {

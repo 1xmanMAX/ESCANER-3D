@@ -9,6 +9,8 @@
 - **El núcleo se compila para el A14 o posterior** (antes, para un procesador genérico de 2013), y el informe de cada escaneo apunta cuánto tarda, cuánta memoria usa y cuánto
   calienta cada paso en tu iPhone.
 - **Al terminar se borra lo pesado** de los escaneos nuevos (Ajustes › Espacio): al volver a la biblioteca queda la versión final, comprobada antes.
+- **Probar otros motores** (Crear › Solo fotos): las mismas fotos con nuestro motor nuevo, que las coloca sin ARKit ni LiDAR, con el de Apple o con los dos, y se compara tiempo,
+  memoria y resultado. El modo normal no cambia.
 - **Solo fotos, también con las del carrete:** se aprovecha la posición que calcula Apple para pasar nuestra fotogrametría y poner el color a resolución completa.
 - **Compartir como página web:** un solo archivo `.html` con el modelo, la Foto 3D o el recorrido 360 dentro. Se abre en cualquier navegador reciente, sin conexión y sin
   instalar nada: se gira, se acerca y, en un recorrido, se avanza con flechas. Usa WebGL 2, propio y sin bibliotecas; WebGPU no funciona al abrir un archivo del disco.

@@ -20,7 +20,7 @@ if ! xcrun simctl launch "$DEV" "$ID" -demo inicio; then
   cp ~/Library/Logs/DiagnosticReports/Escaner3D*.ips "$OUT"/ 2>/dev/null
   exit 1
 fi
-for s in inicio metodos ajustes laboratorio informe experimento resultado distancia area volumen recortar editar georef proyectos proyecto conjunto splat entrenar escaneos ajustes_ia comprobar foto ia lidar hibrido velocidad rapido textura miniatura objeto recorrido foto3d capturar_recorrido capturar_foto3d dos_camaras; do
+for s in inicio metodos ajustes laboratorio informe experimento resultado distancia area volumen recortar editar georef proyectos proyecto conjunto splat entrenar escaneos ajustes_ia comprobar foto motores ia lidar hibrido velocidad rapido textura miniatura objeto recorrido foto3d capturar_recorrido capturar_foto3d dos_camaras; do
   # Cerrar antes y esperar: relanzarla al instante hizo fallar una vez el arranque sin que la app tuviera la culpa.
   xcrun simctl terminate "$DEV" "$ID" >/dev/null 2>&1; sleep 2
   xcrun simctl launch --terminate-running-process --stdout="$OUT/$s.log" --stderr="$OUT/$s.err" "$DEV" "$ID" -demo "$s" >/dev/null || echo "no arranca: $s"
