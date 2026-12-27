@@ -1,5 +1,34 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-27 10:24 UTC · Mejores cámaras no dan mejor modelo: empate en la densa. Y el tamaño: el LiDAR acierta más que las poses, pero va atado a la focal
+
+**`esc_rehace` se queda como está.** Cabin, densa a 960 px y vóxel de 1 mm, contra la pieza:
+
+| | Forma (mm) | A 2 mm | A 5 mm | Tamaño |
+|---|---|---|---|---|
+| Densa sola, como en la app | 1,07 | 80 % | 91 % | +0,02 % |
+| Densa corrigiendo su focal (`focal=1`) | 1,15 | 78 | 91 | −0,68 |
+| Cámaras del ajuste conjunto, focal de ARKit | 1,07 | 81 | 91 | −0,87 |
+| Cámaras del ajuste conjunto, focal × 1,013 | 1,17 | 77 | 91 | −1,64 |
+| La anterior, a la escala del LiDAR (malla ya hecha, × 1,015) | **0,95** | 81 | 91 | −0,15 |
+
+- **Es un empate.** Lo mejor gana 1 punto y 0,12 mm, en un solo objeto y reescalando una malla. Entrenamiento llega a lo mismo con su afinado: densa ya corrige las cámaras por su cuenta. **Nitidez de textura, sin medir.**
+- **Quién acierta el tamaño.** Puntos del ajuste contra la pieza, con escala libre y la lente del ajuste:
+
+| | Metro de las poses | Metro del LiDAR |
+|---|---|---|
+| bridge | −2,6 % | **+0,3 %** |
+| cabin | −1,8 | **−0,3** |
+| jeep | +0,9 | **+0,2** |
+| audi | +0,6 | **0,0** |
+
+  camera no se puede medir así: pocos puntos en la pieza y el encaje se va. «Las poses» son las de los autores con deriva puesta; no puedo asegurar que su tamaño sea el que da ARKit.
+- **Corrige lo dicho abajo y días atrás:** el «LiDAR largo» de bridge (+10 mm) y cabin (+6) estaba medido contra mapas hechos con esas poses. Lo que fallaba era sobre todo el tamaño de las poses, no el LiDAR.
+- **Focal y tamaño se compensan:** con la focal de ARKit (corta) y el metro de las poses (corto en cabin), la densa sale bien. Cambiar solo uno no mejora. Harían falta los dos, y que densa y textura leyeran la focal nueva.
+- **En habitaciones no se generaliza:** en ARKitScenes (iPad), la sesión de densa ve el LiDAR 11–20 mm corto frente al láser y bien al llevarlo al metro de ARKit.
+- **La malla del LiDAR** con ese metro tampoco gana: cabin 40 → 38 % a 2 mm, jeep 52 → 51, audi 46 → 46.
+- Queda en el núcleo `Escaneo::metro_lidar`, **apagado**, y `Escaneo::factor`. La función de C no cambia.
+
 ## 2026-12-27 08:42 UTC · Ajuste conjunto al terminar: gana en objetos, no en habitaciones. Y el sesgo del LiDAR es un factor y nada más
 
 ### Ajuste conjunto (`Escaneo::une_pistas`, dentro de `esc_rehace`; la función de C no cambia)
@@ -23,7 +52,7 @@ Error de las cámaras frente a la verdad de MobileBrick, los cinco objetos de aj
 - **Habitaciones: ninguna ganancia.** MuSHRoom «computer», contra COLMAP: ARKit 1,18 cm, con pistas 1,30; doble capa 0,5 % sin pistas y 0,7 con ellas. Con `objeto = 0` no se usan y todo queda como estaba.
 - **La malla del LiDAR no mejora por esto.** A 2 mm, sin rehacer → rehecha: audi 50 → 46, jeep 56 → 52, camera 56 → 50, cabin 32 → **40**. Sigue la regla de no tocar un objeto que ya casa bien: esos tres se quedan como estaban.
 - **La densa de cabin con estas cámaras empata: 81 % a 2 mm frente a 80** (forma 1,07 mm las dos; 960 px, vóxel de 1 mm). Sale un 0,9 % pequeña, y hay una causa probable: `esc_rehace` escribe las poses corregidas, pero **no la lente** con la que
-  se calcularon, y la densa usa la focal de ARKit. Se está repitiendo con la focal corregida. Hasta entonces, no cuentes con ganancia en la malla final. La nitidez de la textura no está medida.
+  se calcularon, y la densa usa la focal de ARKit. Repetido con la focal corregida, no gana: ver arriba. La nitidez de la textura no está medida.
 
 - **La focal sale un 1,0–1,3 % más larga que la de ARKit** (audi 1,0; cabin 1,1; camera 1,3), partiendo de ella y con LiDAR. A `colocar`, solo con fotos, le sale un 1,4–1,8.
 - **08:55 UTC:** unido con la lectura en paralelo de malla ligera; los puntos se sacan en esa misma lectura. Mismas cámaras (camera 0,41, cabin 0,77). Vale con los descriptores SIFT de 16 bits y con los nuevos de 8 de entrenamiento.

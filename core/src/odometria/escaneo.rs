@@ -120,6 +120,11 @@ pub struct Escaneo {
     /// Por cuánto hay que multiplicar la profundidad: el LiDAR del iPhone mide de más, de 0 a unos 5 % según la escena (con verdad exacta, 3,4 % en un puente
     /// de LEGO y 0 en un coche), y ese error por sí solo separa la misma pared vista de cerca y de lejos.
     pub escala: f32,
+    /// Tamaño según ARKit entre tamaño según el LiDAR.
+    pub factor: f32,
+    /// El tamaño, el del LiDAR. En los cuatro objetos de MobileBrick donde se ha podido medir contra la pieza falla un 0,0–0,3 %, y el de las poses un 0,6–2,6; pero solo con la
+    /// lente del ajuste. Quien siga usando la focal de ARKit no gana nada, y por eso `esc_rehace` no lo pone.
+    pub metro_lidar: bool,
     pub nombres: Vec<String>,
 }
 
@@ -133,7 +138,7 @@ impl Escaneo {
     ///
     /// La carpeta de un escaneo: con la grabación del sensor (`datos-*.escrec`), todo; si no, las fotos clave de dataset/ con su `.lidar`.
     pub fn lee(carpeta: &Path, a: Ajustes, pistas: bool) -> Result<Self, String> {
-        let mut e = Self { odo: Odometria::nueva(None, a), prof: vec![], resto: vec![], sift: vec![], pistas, s_pista: 0.5, s_lente: [0.002, 0.01, 0.01], color: vec![], comunes: 0, contrasta: true, escala: 1.0, nombres: vec![] };
+        let mut e = Self { odo: Odometria::nueva(None, a), prof: vec![], resto: vec![], sift: vec![], pistas, s_pista: 0.5, s_lente: [0.002, 0.01, 0.01], color: vec![], comunes: 0, contrasta: true, escala: 1.0, factor: 1.0, metro_lidar: false, nombres: vec![] };
         let partes: Vec<_> = (1..100).map(|i| carpeta.join(format!("datos-{i}.escrec"))).take_while(|p| p.exists()).collect();
         if partes.is_empty() { e.de_fotos(&carpeta.join("dataset"))? } else { e.de_grabacion(&partes)? }
         if e.prof.len() < 4 { return Err("hacen falta al menos 4 fotos con su profundidad".into()) }
@@ -236,7 +241,8 @@ impl Escaneo {
                 dicho += &format!(" | pistas: {m} miradas de {} puntos | {}", self.odo.puntos.len(), self.odo.afina_todo(1));
             }
         }
-        // El ajuste deja las poses del tamaño de la profundidad. El metro es el de ARKit, que mide con el acelerómetro: se le devuelve, y se encoge la profundidad.
+        // El ajuste deja las poses del tamaño de la profundidad. El metro es el de ARKit, que mide con el acelerómetro: se le devuelve, y se encoge la
+        // profundidad. Con `metro_lidar`, se dejan del tamaño del LiDAR.
         let c = |p: &[Vec3]| p.iter().sum::<Vec3>() / p.len() as f32;
         let (a, b): (Vec<Vec3>, Vec<Vec3>) = self.odo.claves.iter().zip(&self.prof).map(|(c, t)| (c.p, t.m.w_axis.truncate())).unzip();
         let (ca, cb) = (c(&a), c(&b));
@@ -244,9 +250,10 @@ impl Escaneo {
         let (sab, saa) = a.iter().zip(&b).fold((0.0, 0.0), |(x, y), (a, b)| (x + (gira * (*a - ca)).dot(*b - cb), y + (*a - ca).length_squared()));
         // Con la cámara casi quieta, o con pocas fotos o pocos puntos comunes, no se sabe: se queda en 1, y el tamaño, en el del LiDAR.
         self.comunes = n.max(self.odo.claves.iter().map(|c| c.obs.len()).sum());
-        if saa / a.len() as f32 > 0.05 * 0.05 && a.len() >= 8 && self.comunes >= 60 * a.len() { self.escala = (sab / saa).clamp(0.92, 1.03) }
+        if saa / a.len() as f32 > 0.05 * 0.05 && a.len() >= 8 && self.comunes >= 60 * a.len() { self.factor = (sab / saa).clamp(0.92, 1.03) }
+        if !self.metro_lidar { self.escala = self.factor }
         self.encoge(self.escala);
-        format!("{n} puntos comunes | {dicho} | profundidad × {:.3}", self.escala)
+        format!("{n} puntos comunes | {dicho} | profundidad × {:.3} (ARKit / LiDAR {:.3})", self.escala, self.factor)
     }
 
     /// Las corregidas, en el marco del escaneo: en conjunto no se mueve ni gira, solo unas fotos respecto a otras.
@@ -256,6 +263,14 @@ impl Escaneo {
         let gira = self.gira();
         let (a, b) = p.iter().zip(&self.prof).fold((Vec3::ZERO, Vec3::ZERO), |(a, b), ((_, p), t)| (a + *p / n, b + t.m.w_axis.truncate() / n));
         p.iter().map(|(r, p)| Mat4::from_rotation_translation((gira * *r).normalize(), gira * (*p - a) * self.escala + b)).collect()
+    }
+
+    /// Los puntos comunes del ajuste, en el mismo marco que `poses`.
+    pub fn puntos(&self) -> Vec<Vec3> {
+        let n = self.prof.len() as f32;
+        let gira = self.gira();
+        let (a, b) = self.odo.claves.iter().zip(&self.prof).fold((Vec3::ZERO, Vec3::ZERO), |(a, b), (c, t)| (a + c.p / n, b + t.m.w_axis.truncate() / n));
+        self.odo.puntos.iter().map(|p| gira * (p.p - a) * self.escala + b).collect()
     }
 
     /// Giro medio de las corregidas a las de ARKit.
@@ -623,7 +638,7 @@ pub unsafe extern "C" fn esc_rehace(
             }
         }
     }
-    if m.indices.is_empty() || !mejora((a.0.0, a.1), (d.0.0, d.1), e.escala) { return 2 }
+    if m.indices.is_empty() || !mejora((a.0.0, a.1), (d.0.0, d.1), e.factor) { return 2 }
     if !sigue(0.95) { return 1 }
     if let Err(t) = corrige_fotos(&dir.join("dataset"), &e, &poses) { return falla(&t) }
     // Para seguir añadiendo datos desde aquí. Si no se puede, la malla vale igual.
