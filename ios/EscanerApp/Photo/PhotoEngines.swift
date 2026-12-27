@@ -1,11 +1,14 @@
+#if canImport(EscanerColmap)
+import EscanerColmap
+#endif
 import EscanerCore
 import PhotosUI
 import SwiftUI
 import simd
 
-/// Formas de pasar de unas fotos sin más datos a un modelo. Las tres parten de lo mismo y dan lo mismo, para poder compararlas.
+/// Formas de pasar de unas fotos sin más datos a un modelo. Todas parten de lo mismo y dan lo mismo, para poder compararlas.
 enum PhotoEngine: String, CaseIterable, Identifiable {
-    case own, apple, mixed
+    case own, apple, mixed, colmap
     var id: String { rawValue }
 
     var title: String {
@@ -13,6 +16,7 @@ enum PhotoEngine: String, CaseIterable, Identifiable {
         case .own: "Motor propio"
         case .apple: "Apple Object Capture"
         case .mixed: "Apple + motor propio"
+        case .colmap: "COLMAP"
         }
     }
 
@@ -21,10 +25,27 @@ enum PhotoEngine: String, CaseIterable, Identifiable {
         case .own: "Coloca las fotos como COLMAP (puntos SIFT y ajuste de haces) y mide la forma con nuestra fotogrametría en la GPU. Todo código nuestro."
         case .apple: "El motor cerrado de Apple. En el iPhone solo da el detalle «reducido»."
         case .mixed: "Apple coloca las fotos y da una primera forma; nuestra fotogrametría la afina."
+        case .colmap: "El programa abierto de referencia coloca las fotos y nuestra fotogrametría mide la forma: así se ve quién las coloca mejor."
         }
     }
 
-    var symbol: String { self == .own ? "cpu" : self == .apple ? "apple.logo" : "plus.square.on.square" }
+    var symbol: String {
+        switch self {
+        case .own: "cpu"
+        case .apple: "apple.logo"
+        case .mixed: "plus.square.on.square"
+        case .colmap: "globe"
+        }
+    }
+
+    /// COLMAP se compila aparte (scripts/build-colmap-ios.sh) y no va en todas las versiones.
+    static var available: [PhotoEngine] {
+        #if canImport(EscanerColmap)
+        allCases
+        #else
+        allCases.filter { $0 != .colmap }
+        #endif
+    }
 
     struct Made { let mesh: ScanMesh; let note: String }
 
@@ -32,15 +53,13 @@ enum PhotoEngine: String, CaseIterable, Identifiable {
     func run(_ folder: URL, object: Bool, ordered: Bool, progress: @escaping @Sendable (String, Double) -> Void) async throws -> Made {
         let dataset = folder.appending(path: "dataset", directoryHint: .isDirectory)
         switch self {
-        case .own:
+        case .own, .colmap:
             let step = PhotoTexture.Progress()
             step.onChange = { v in progress("Buscando desde dónde se hizo cada foto…", v * 0.4) }
             return try await withTaskCancellationHandler {
                 try await Task.detached(priority: .userInitiated) {
                     var info = EscColocaInforme(), error = [CChar](repeating: 0, count: 512)
-                    let code = withExtendedLifetime(step) {
-                        dataset.path.withCString { esc_coloca_fotos($0, 0, nil, 0, Self.report, Unmanaged.passUnretained(step).toOpaque(), &info, &error, error.count) }
-                    }
+                    let code = withExtendedLifetime(step) { self.place(dataset, step, &info, &error) }
                     if code == 1 || step.cancelled { throw CancellationError() }
                     guard code == 0 else { throw PhotogrammetryReconstructor.Failure.failed(String(cString: error)) }
                     guard info.puestas >= 6 else {
@@ -70,6 +89,20 @@ enum PhotoEngine: String, CaseIterable, Identifiable {
                 }.value
             } onCancel: { step.cancelled = true }
         }
+    }
+
+    /// Desde dónde se hizo cada foto.
+    private func place(_ dataset: URL, _ step: PhotoTexture.Progress, _ info: inout EscColocaInforme, _ error: inout [CChar]) -> Int32 {
+        let user = Unmanaged.passUnretained(step).toOpaque(), room = error.count
+        #if canImport(EscanerColmap)
+        if self == .colmap {
+            var made = EscColmapInforme()
+            let code = dataset.path.withCString { esc_colmap_coloca($0, Int32(ESC_COLMAP_INCREMENTAL), 0, 0, 0, Self.report, user, &made, &error, room) }
+            (info.fotos, info.puestas, info.puntos, info.error, info.focal, info.focal_supuesta) = (made.fotos, made.puestas, made.puntos, made.error, made.focal, made.focal_supuesta)
+            return code
+        }
+        #endif
+        return dataset.path.withCString { esc_coloca_fotos($0, 0, nil, 0, Self.report, user, &info, &error, room) }
     }
 
     private static let report: EscTexturaProgreso = { v, user in Unmanaged<PhotoTexture.Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v)) ? 1 : 0 }
@@ -135,7 +168,7 @@ struct PhotoEngineTestView: View {
             } header: { Text("1. Las fotos") } footer: { Text("Valen las de cualquier escaneo que aún las conserve: aquí se usan sin su posición ni el LiDAR. Mejor de 30 a 60.") }
             .disabled(busy)
             Section {
-                ForEach(PhotoEngine.allCases) { e in
+                ForEach(PhotoEngine.available) { e in
                     Button { start(e) } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -146,13 +179,13 @@ struct PhotoEngineTestView: View {
                     }
                     .disabled(busy || source == nil)
                 }
-                Label {
+                if !PhotoEngine.available.contains(.colmap) { Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("COLMAP").font(.headline)
                         Text("El programa abierto de referencia. Se está preparando para el iPhone.").font(.caption)
                     }
                 } icon: { Image(systemName: "hourglass") }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.secondary) }
             } header: { Text("2. El motor") }
             if busy {
                 Section {

@@ -20,6 +20,7 @@ jobs:
     runs-on: macos-15
     permissions:
       contents: write # solo para publicar la versión
+      actions: read # para traer COLMAP ya compilado
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +42,15 @@ jobs:
         env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16", DEVICE_ONLY: "1" }
         run: ./scripts/build-ios.sh
       - run: brew install xcodegen
+      - name: COLMAP ya compilado (colmap.yml), para «Probar otros motores»
+        # Si no hay ninguno, la app sale sin él.
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          ID=$(gh run list -w colmap.yml -s success -L 1 --json databaseId -q '.[0].databaseId')
+          if [ -n "$ID" ] && gh run download "$ID" -n EscanerColmap-xcframework -D ios/Frameworks/EscanerColmap.xcframework; then
+            perl -0pi -e 's{(      - framework: Frameworks/EscanerCore.xcframework\n        embed: false\n)}{$1      - framework: Frameworks/EscanerColmap.xcframework\n        embed: false\n      - sdk: libsqlite3.tbd\n      - sdk: libc++.tbd\n}' ios/project.yml
+            grep -A3 EscanerColmap ios/project.yml
+          else rm -rf ios/Frameworks/EscanerColmap.xcframework; fi
       - name: Compilar y empaquetar
         working-directory: ios
         env: { VERSION: "${{ inputs.version }}" }
