@@ -1,5 +1,38 @@
 # Cierre en directo: que al volver no salga una segunda capa
 
+## 2026-12-27 · La escala: no aplicarla por debajo del 2 %
+
+**Aplicarla desde 0,5 %, como en 8faaaa4 y cc2a153, empeora las habitaciones.** Entrenamiento tenía razón. Con 2 % no se aplica en ninguna de las nuestras, y por encima corrige de verdad.
+
+`pruebas/cierre_escala.py`: malla y poses del cierre contra las fotos del láser de ARKitScenes, superficie a menos de 1 / 2 cm. Los seis primeros vídeos con láser de los que ya tenía (en 42897599 sale 1,008 y no se ha juzgado).
+«Puesto»: el láser corrido como en `pose_o_sensor.py`. **Ese juez favorece la escala 1**, porque la colocación sale de comparar con el LiDAR sin escalar. «Libre»: cada foto del láser se encaja sola con cada malla; no favorece a ninguna, pero apenas distingue.
+
+| Vídeo | Escala deducida | Puesto, sin escala | Puesto, con ella | Libre, sin escala | Libre, con ella |
+|---|---|---|---|---|---|
+| 45663149 | 0,995 | **69,5** / 93,0 % | 57,3 / 90,1 | **81,2** / 95,4 | 79,8 / 94,6 |
+| 47332911 | 1,007 | **84,3** / 95,8 | 69,4 / 95,5 | 92,7 / 98,2 | **93,4** / 98,3 |
+| 41069021 | 0,996 | 57,5 / 86,6 | **60,8** / 87,8 | **86,9** / 95,5 | 86,5 / 95,3 |
+| 47895364 | 0,997 | **91,4** / 98,9 | 88,2 / 98,7 | **95,5** / 99,2 | 95,0 / 99,1 |
+| 45261133 | 0,994 | **83,7** / 97,8 | 61,1 / 92,8 | **90,1** / 98,3 | 85,9 / 97,2 |
+| 47895350 | 0,997 | 71,8 / 90,8 | **72,8** / 90,8 | **89,7** / 97,1 | 89,1 / 97,0 |
+| **Media** | | **76,4** / 93,8 | 68,3 / 92,6 | **89,4** / 97,3 | 88,3 / 96,9 |
+| Media, solo si pasa del 2 % | | | **76,4** / 93,8 | | **89,4** / 97,3 |
+
+**¿Y por encima del 2 %?** En estas habitaciones no hay ningún caso real: el LiDAR de ese iPad mide bien. Alargándolo un 3 % a propósito en tres (45663149, 47332911, 41069021), aplicarla sube de 11,9 / 26,9 a **63,8 / 91,9 %** («puesto») y de 83,4 / 94,3 a
+**87,4 / 96,1 %** («libre»).
+
+**LiDAR real de iPhone con forma exacta**, los objetos de ajuste de MobileBrick (poses de sus autores con deriva añadida, de 3 y de 25 mm):
+
+| | bridge | cabin | jeep | camera | audi | motorcycle |
+|---|---|---|---|---|---|---|
+| Exacta (mediana, confianza alta) | 0,963 | 0,979 | 0,993 | 1,000 | 1,003 | 0,971 |
+| Deducida, 3 mm | 0,973 | 0,986 | 0,996 | 0,998 | 1,006 | 0,992 |
+| Deducida, 25 mm | – | 0,981 | 1,000 | 1,009 | 1,010 | 0,982 |
+
+- Se equivoca en un 1 % o menos, salvo en motorcycle: se queda corta un 1–2 % y no llegaría al umbral. En ninguno pasa del 2 % sin que el LiDAR mida de más de verdad. Por eso el umbral del 2 %: deja escapar algún
+  caso, pero no estropea ninguno de los medidos. Son seis objetos, no habitaciones, y a este modo el cierre no se aplica en la app.
+- **No probado:** una habitación real con un iPhone cuyo LiDAR mida de más. Ahí se decide de verdad.
+
 ## 2026-12-27 · `esc_cierre_*` (`core/src/cierre.rs`, `core/include/cierre.h`)
 
 **Para qué.** Con ARKit, al moverse mucho y volver a una zona, la posición ha derivado unos centímetros y lo nuevo se funde al lado de lo viejo. `esc_rehace` lo arregla al terminar; esto, mientras se escanea.
@@ -43,7 +76,7 @@ Pruebas forzadas, en dos salas:
 3. **Ajuste de todo**, aparte: el de la odometría (puntos de la foto + LiDAR), añadiendo claves de una en una y con el paso de ARKit siempre como referencia. Solo se aplica si las superficies no casan peor (margen del 10 %, el ruido de esa medida).
 4. **Rehacer** solo los bloques de lo que se haya movido más de 1 cm, con los mapas guardados (unos 35 kB cada uno, cinco por segundo).
 5. **No creer** lo que las tomas del último segundo contradicen, ni lo tomado a más de 1 m/s o 1,5 rad/s.
-6. **Escala.** Al terminar compara lo que avanza la cámara según ARKit y según el LiDAR. Alargando a propósito la profundidad un 3 % en tres salas, corrige × 0,972, 0,975 y 0,972 (exacto, 0,971). Se aplica al volumen, a las poses y a lo que se añada después.
+6. **Escala.** Al terminar compara lo que avanza la cámara según ARKit y según el LiDAR. Alargando a propósito la profundidad un 3 % en tres salas, corrige × 0,972, 0,975 y 0,972 (exacto, 0,971). Se aplica al volumen, a las poses y a lo que se añada después; **solo debe aplicarse desde un 2 %** (arriba).
 
 ### Lo que más ha contado, y lo que no
 - **Las fotos.** Solo con la forma, el ajuste no pasaba de 8 % en 45663149; con puntos de la foto, 2–3 %.
