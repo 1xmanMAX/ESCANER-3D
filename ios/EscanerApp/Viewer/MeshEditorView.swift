@@ -27,9 +27,13 @@ struct MeshEditorView: View {
     @State private var leaving = false
     @Environment(\.dismiss) private var dismiss
 
-    init(mesh: ScanMesh, focus: SIMD3<Float>?, done: @escaping (ScanMesh) -> Void) {
+    /// Solo para las capturas: un toque ya hecho al abrir.
+    private let startTouch: SIMD3<Float>?
+
+    init(mesh: ScanMesh, focus: SIMD3<Float>?, startTouch: SIMD3<Float>? = nil, done: @escaping (ScanMesh) -> Void) {
         self.done = done
         self.focus = focus
+        self.startTouch = startTouch
         _mesh = State(initialValue: mesh)
         _marks = State(initialValue: [UInt8](repeating: 0, count: mesh.triangleCount))
     }
@@ -57,6 +61,12 @@ struct MeshEditorView: View {
         }
         .confirmationDialog("¿Descartar los cambios?", isPresented: $leaving, titleVisibility: .visible) { Button("Descartar", role: .destructive) { dismiss() } }
         .onChange(of: tool) { touched = nil }
+        .task {
+            guard let startTouch, touched == nil, history.isEmpty else { return }
+            tool = .touch
+            try? await Task.sleep(for: .seconds(1))
+            touch(startTouch)
+        }
         .onChange(of: size) { if let touched { mark(at: touched) } }
     }
 

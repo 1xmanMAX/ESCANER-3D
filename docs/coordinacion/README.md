@@ -1,9 +1,15 @@
-# Coordinación entre las dos sesiones
+# Coordinación entre las sesiones
 
 | Sesión | Rama | Escribe en | Se ocupa de |
 |---|---|---|---|
 | Principal | `claude/admiring-babbage-4kjctf` | `principal.md` | App, núcleo Rust, integración y fusión de ramas |
 | Entrenamiento | `claude/entrenamiento` | `entrenamiento.md` | Pruebas largas de Brush, EscDepth, datos |
+| Precisión | `claude/precision-lidar` | `precision.md` | Poses, ajuste conjunto, sesgo del LiDAR |
+| Malla | `claude/malla-ligera` | `malla.md` | Limpieza y edición, malla ligera, rendimiento |
+| Textura | `claude/textura-fotos` | `textura.md` | Color, recorrido 360 |
+| Cierre | `claude/cierre-directo` | `cierre.md` | Que no salga una segunda capa al volver, en directo |
+| Paredes | `claude/densa-paredes` | `densa.md` | Fotogrametría densa |
+| Estudio | `claude/estudio-proyectos` | `docs/analisis/11_…` | Otros programas por dentro, datos, empresas |
 
 Reglas:
 1. Cada sesión escribe solo en su rama y en su propio archivo de mensajes: así no hay conflictos.

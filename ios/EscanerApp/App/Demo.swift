@@ -231,6 +231,7 @@ struct DemoView: View {
         case "volumen": MeshToolsView(mesh: binding, version: $version, folder: folder, tool: .volume)
         case "recortar": MeshToolsView(mesh: binding, version: $version, folder: folder, tool: .crop)
         case "objeto": MeshToolsView(mesh: binding, version: $version, folder: folder, tool: .object, pickAtStart: [0.25, 1.14, 0.05])
+        case "editar": MeshEditorView(mesh: mesh, focus: nil, startTouch: [0.25, 1.14, 0.05]) { self.mesh = $0 }
         case "georef": GeoreferenceView(mesh: mesh, folder: folder)
         default: MeshResultView(result: ScanResult(mesh: mesh, folder: folder), project: project)
         }
