@@ -79,3 +79,4 @@ pub mod textura_ffi;
 pub mod tsdf;
 pub mod tsdf_compacto;
 pub mod unmeasured;
+pub mod version_final;
