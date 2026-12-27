@@ -583,13 +583,17 @@ fn curva_clara(vistas: &[Vista]) -> Option<[u8; 256]> {
         return None;
     }
     let m = medianas.len() / 2;
-    let normal = 95.0f32;
-    let foto = medianas.select_nth_unstable_by(m, f32::total_cmp).1.max(4.0);
-    if foto >= normal {
-        return None;
-    }
-    let g = ((normal / 255.0).ln() / (foto / 255.0).ln()).max(0.6);
-    Some(std::array::from_fn(|i| ((i as f32 / 255.0).powf(g) * 255.0).round() as u8))
+    let foto = *medianas.select_nth_unstable_by(m, f32::total_cmp).1;
+    let g = exponente(foto);
+    (g < 1.0).then(|| std::array::from_fn(|i| ((i as f32 / 255.0).powf(g) * 255.0).round() as u8))
+}
+
+/// Cuánto se aclara una captura según la mediana de sus fotos: del todo hasta 25 (casi negras), nada desde 45 (una sala oscura es oscura: el modelo ha
+/// de parecerse a las fotos), y en medio poco a poco.
+fn exponente(foto: f32) -> f32 {
+    let t = ((45.0 - foto) / 20.0).clamp(0.0, 1.0);
+    let entero = ((95.0f32 / 255.0).ln() / (foto.max(4.0) / 255.0).ln()).max(0.6);
+    1.0 + t * t * (3.0 - 2.0 * t) * (entero - 1.0)
 }
 
 /// Mejores fotos de cada cara: (foto, calidad), de mejor a peor.
@@ -1448,6 +1452,13 @@ mod tests {
     use glam::Mat4;
 
     /// Una tapa de una sola hoja, naranja por delante y azul por detrás, como la de un portátil: cada lado, con su color.
+    #[test]
+    fn aclara_solo_lo_casi_negro_y_sin_saltos() {
+        assert_eq!((exponente(60.0), exponente(45.0), exponente(20.0), exponente(25.0)), (1.0, 1.0, 0.6, 0.6));
+        // De una captura a otra parecida, casi lo mismo.
+        assert!((4..80).all(|m| (exponente(m as f32) - exponente(m as f32 + 1.0)).abs() < 0.04));
+    }
+
     #[test]
     fn cada_lado_con_su_color() {
         let mut m = Mesh::default();
