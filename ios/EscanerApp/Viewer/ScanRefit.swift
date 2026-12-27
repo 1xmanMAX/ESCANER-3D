@@ -43,10 +43,13 @@ enum ScanRefit {
         try? Data("Posición revisada\n".utf8).write(to: mark(folder))
         if code == 2 { return (nil, "La posición del iPhone ya era buena: no hacía falta corregirla.") }
         guard code == 0, let out else { return (nil, "No se ha podido corregir la posición: \(String(cString: error))") }
-        let raw = ScanMesh(handle: out)
+        let made = ScanMesh(handle: out)
+        // Al añadir datos se sigue desde el volumen de ARKit, y al terminar se vuelve a corregir todo.
+        try? fm.removeItem(at: folder.appending(path: "tsdf_rehecho.bin"))
         var covered: Float = 0
         // Si la grabación se cortó, a la malla nueva le falta lo último: entonces no.
-        guard let made = esc_mesh_releva(mesh.handle, raw.handle, &covered).map({ ScanMesh(handle: $0) }), covered > 0.9 else {
+        esc_mesh_free(esc_mesh_releva(mesh.handle, made.handle, &covered)) // solo interesa cuánto cubre: la nueva ya trae el color de las fotos
+        guard covered > 0.9 else {
             SplatTrainer.restorePoses(folder)
             return (nil, String(format: "Los datos guardados solo cubren el %.0f %% del escaneo: se queda como estaba.", covered * 100))
         }
