@@ -70,11 +70,11 @@ ap.add_argument("--deriva", type=float, default=3); ap.add_argument("--giro", ty
 ap.add_argument("--variantes", default="app:guia,alinea;solo fotos:"); ap.add_argument("--extra", default="lado=1920"); a = ap.parse_args(); a.objeto = True; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo)
 L.esc_fotos_alinear.argtypes = [C.c_char_p] * 2 + [C.c_void_p] * 3 + [C.c_char_p, C.c_size_t]; L.esc_fotos_alinear.restype = C.c_int32
 Z, mm, gr, todo = None, a.deriva, a.giro, {}
-for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos.split(","):
-    D, S = Path(a.carpeta) / "original/test" / ob, Path(a.carpeta) / "densa" / f"{ob}_{mm:g}_{gr:g}"
+for ob in {"mirar": MIRAR, "reservados": RESERVADOS, "nuevos": NUEVOS}.get(a.objetos) or a.objetos.split(","):
+    D, S = Path(a.carpeta) / f"original/{RAIZ(ob)}" / ob, Path(a.carpeta) / "densa" / f"{ob}_{mm:g}_{gr:g}"
     if not (D / "mesh/gt_mesh.ply").exists():
         Z = Z or abre()
-        for i in sorted((i for i in Z.infolist() if i.filename.startswith(f"test/{ob}/")), key=lambda i: i.header_offset): assert ".." not in i.filename; Z.extract(i, Path(a.carpeta) / "original")
+        for i in sorted((i for i in Z.infolist() if i.filename.startswith(f"{RAIZ(ob)}/{ob}/")), key=lambda i: i.header_offset): assert ".." not in i.filename; Z.extract(i, Path(a.carpeta) / "original")
     S.mkdir(parents=True, exist_ok=True); G = trimesh.load(D / "mesh/gt_mesh.ply", process=False); G = np.asarray(G.vertices)[np.asarray(G.faces)].astype(float)
     ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]; todos = ns; todas = len(ns); cuales = np.unique(np.linspace(0, len(ns) - 1, a.fotos).round().astype(int)); ns = [ns[i] for i in cuales]
     T = np.stack([np.loadtxt(D / f"pose/{n}.txt") for n in todos]); ks = [np.loadtxt(D / f"intrinsic/{n}.txt") for n in ns]; ks = [np.array([k[0, 0], k[1, 1], k[0, 2], k[1, 2]]) for k in ks]; w, h = Image.open(D / f"image/{ns[0]}.jpg").size

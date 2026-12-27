@@ -1,5 +1,28 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 20:25 UTC · Limpieza: fuera lo descartado con medidas
+
+Quitados `previo`, `juntas`, `largo`, `vguia`, `tapadas`, `falta` y `seguir`: 300 líneas menos, y `plano.wgsl` vuelve a ser el de la 0.17. Desde cero, mapas, poses y malla idénticos byte a byte en una sala y en jeep (con `mandan=0 repite=1`). 203 pruebas del núcleo pasan.
+Siguen, apagados: `repite`, `escalones`, `distancia` y `zonas`. Lo descartado se puede recuperar del commit b7f1853.
+
+## 2026-12-27 20:05 UTC · Quién manda, las fotos o el LiDAR: el corte de 0,6 es demasiado prudente. Propuesta, 0,5
+
+Los seis de ajuste con 10, 12, 13, 15 y 20 fotos (a 960, sin GPU), forzando a mandar a uno y a otras con los mismos mapas. «Miden» = superficie de las fotos frente a la del LiDAR; hoy mandan ellas desde 0,6.
+
+- **Con 15 fotos, cabin y motorcycle miden 0,59:** por una centésima dan 37,6 y 18,5 % a 2 mm en vez de 71,7 y 67,9, y 2,83 y 7,31 mm de forma en vez de 1,64 y 2,04.
+- **Desde 0,5** (cinco casos entre 0,54 y 0,59), si mandan las fotos la forma mejora en cuatro y empata en uno (camera con 13 fotos, que además pierde a 5 mm: 82,5 → 70,9 %). Otra capa, del 10 al 31 %.
+- **Por debajo** (siete casos entre 0,24 y 0,49), la forma mejora en cuatro, empata en uno y empeora en dos, con un 17–40 % de otra capa. Con 10 fotos nadie pasa de 0,27.
+- **Media con 15 fotos, corte 0,6 → 0,5:** a 2 mm 53,7 → 67,6 %; forma 2,62 → 1,55 mm; otra capa 12,7 → 15,4. Con 10 y con 20 no cambia nada.
+- Las tres salas miden de 0,04 a 0,27. **Falta un escritorio con monitores.** El valor de fábrica sigue en 0,6 hasta comprobarlo.
+- El % a 2 mm vuelve a engañar: audi con 10 fotos que no miden nada sube de 48,0 a 60,7 si «mandan», con un 27,7 % de otra capa.
+
+**De dónde salía parte de la doble capa.** Volver a fundir el LiDAR foto a foto ya le saca varias pieles, y los trozos sueltos descartados de las fotos se quedaban en el volumen y se le pegaban. `distancia=1` lo lleva por distancia a su superficie y borra esos
+trozos: audi con 10 fotos, 27,7 → 0,1 %. **Pero en conjunto no gana:** con 20 fotos, a 2 mm 73,1 → 72,1 %, otra capa 6,5 → 5,6 y forma 1,20 → 1,22.
+Con `zonas=1` además, por debajo de 0,5 mejora la forma en audi, camera y cabin, la empeora en jeep y falla en motorcycle (2,66 → 6,51 mm). Apagados los dos.
+
+**Objetos nuevos para comprobar**, sorteados sin mirarlos (`mobilebrick.py`, NUEVOS): 1995_8577, 2471_0013_0342, 8911, 1855_0293, 2492_2619, 9145_2104. Son maquetas de la parte de entrenamiento de MobileBrick: misma clase de verdad, pero montones de piezas al
+azar, no modelos como los de ajuste.
+
 ## 2026-12-27 18:15 UTC · RESERVADOS: la pasada única. La 0.18 gana mucho con 20 fotos y casi nada, con LiDAR, con 60
 
 Commit e3cd3c0, Mac, fotos a 1920. L = con LiDAR, F = solo fotos; 17 y 18 = la fusión de la 0.17 y la de la 0.18, con los mismos mapas. A 2 y 5 mm (%) y forma (mm), con `comun.py`; capa = superficie con otra a 2,5–12 mm (%). Reglas fijadas antes de

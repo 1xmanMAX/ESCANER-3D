@@ -361,23 +361,6 @@ fn nunca_dos_paredes_donde_hay_una() {
     assert!(doble < 0.02 && hay > 0.97 && z > 0.027, "casi todo a 3 cm: doble {doble}, hay {hay}, en {z}");
 }
 
-/// En una habitación las cámaras no miran a un punto común. Una foto que aún no ha medido nada tiene que encontrar vecinas con la guía.
-#[test]
-fn en_una_pared_hay_vecinas_aunque_no_se_haya_medido() {
-    let k = Intrinsics { fx: 260.0, fy: 260.0, cx: 160.0, cy: 120.0 };
-    // Cámaras en fila mirando de frente a una pared a 3 m.
-    let fotos: Vec<Vista> = (0..6).map(|i| Vista { w: W, h: H, gris: vec![128; W * H], k, cam_a_mundo: Mat4::from_translation(Vec3::new(0.15 * i as f32, 0.0, 0.0)) }).collect();
-    let pared = Mesh { positions: vec![[-9.0, -9.0, 3.0], [9.0, -9.0, 3.0], [9.0, 9.0, 3.0], [-9.0, 9.0, 3.0]], indices: vec![0, 1, 2, 0, 2, 3], ..Default::default() };
-    let cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
-    let a = ajustes();
-    let e = &escalas(&fotos, a.menor)[0];
-    let nada: Vec<Mapa> = fotos.iter().map(|_| Mapa::vacio(e.w, e.h, &a)).collect();
-    assert!(vecinas(&cams, e, Some(&nada), None, &a).iter().all(|v| v.is_empty()));
-    for z in [None, Some(&nada[..])] {
-        assert!(vecinas(&cams, e, z, Some(&pared), &a).iter().all(|v| v.len() >= 2));
-    }
-}
-
 /// Donde las fotos ya han medido, la guía no pone otra piel unos milímetros detrás; a un lado, sí rellena.
 #[test]
 fn la_guia_repetida_no_cuenta_y_la_de_al_lado_si() {
