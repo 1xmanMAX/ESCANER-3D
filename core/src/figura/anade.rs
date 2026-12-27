@@ -50,7 +50,7 @@ fn orilla(m: &Mesh) -> FxHashSet<(u32, u32)> {
 }
 
 /// Punto del triángulo más cercano a `p`, en baricéntricas (Ericson, Real-Time Collision Detection, 5.1.5).
-fn baricentro(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> [f32; 3] {
+pub(crate) fn baricentro(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> [f32; 3] {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 { return [1.0, 0.0, 0.0] }
