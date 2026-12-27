@@ -1,5 +1,24 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 15:10 UTC · Balance de la 0.18 con 20 fotos, los seis; y volver a medir, solo fotos
+
+**La 0.18 (e3cd3c0) frente a la 0.17.** Mac, 20 fotos a 1920, con LiDAR (52111310507 y 52114170655). A 2 mm y forma, `comun.py`; otra capa, con la maqueta entre paréntesis:
+
+| | audi | bridge | cabin | camera | jeep | motorcycle | **media** |
+|---|---|---|---|---|---|---|---|
+| A 2 mm, % | 81,6 → 81,1 | 75,0 → 89,9 | 55,1 → 77,0 | 57,8 → 57,8 | 77,2 → 79,2 | 29,7 → 75,1 | **62,7 → 76,7** |
+| Otra capa, % | 14,5 → 6,9 (15,5) | 7,7 → 3,2 (8,4) | 17,4 → 4,2 (3,9) | 11,1 → 6,9 (4,3) | 11,9 → 7,0 (6,4) | 16,9 → 12,8 (14,2) | **13,2 → 6,8 (8,8)** |
+| Piezas finas a 2 mm, % | 60,5 → 56,3 | 65,6 → 88,3 | 41,6 → 54,3 | 68,2 → 61,6 | 63,5 → 65,0 | 40,2 → 75,5 | **56,6 → 66,8** |
+| Forma, mm | 1,13 → 0,83 | 0,94 → 0,94 | 3,02 → 1,04 | 2,12 → 1,72 | 1,20 → 0,99 | 4,04 → 1,38 | **2,08 → 1,15** |
+
+**En contra:** audi pierde 0,5 puntos a 2 mm y camera empata; los dos pierden piezas finas. El criterio era ganar a 2 mm en todos, y no se cumple del todo. En audi la otra capa queda muy por debajo de la maqueta, que tiene escalones de verdad: puede que
+ahí la piel única quite también relleno bueno. Sin comprobar.
+
+**Volver a medir con las poses corregidas, solo fotos** (52114180454, 20 fotos, `comun.py`, a 2 mm; faltan audi y bridge). Una pasada → repetir las escalas pequeñas (`repite=1`) → repetir también la última (`repite=2`):
+motorcycle 61,6 → 70,7 → 72,7; camera 48,9 → 55,2 → 57,0; jeep 69,2 → 75,9 → 76,8; cabin 69,8 → 74,7 → 75,9. Media 62,4 → 69,1 → 70,6; forma, 0,78 → 0,79 → 0,83 mm. Apagado; candidato para la 0.19.
+
+**Premio a seguir a los vecinos:** se queda apagado. Con LiDAR pierde en camera, y a la sesión de estudio le aportaba 1 punto en un objeto.
+
 ## 2026-12-27 14:30 UTC · ENCENDIDA una sola piel: el LiDAR no rellena delante ni detrás de lo ya medido
 
 `Ajustes.una_piel = 0,012` m, solo cuando mandan las fotos. 187 pruebas del núcleo pasan. Decisión de la principal. Para volver a la fusión de antes de hoy en el ejemplo: `nuevo=0 piel=0`.
