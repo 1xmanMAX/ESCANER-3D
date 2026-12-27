@@ -1,5 +1,22 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 01:33 UTC · Distancia con todas las fotos a la vez: ayuda a la silla, pero no compensa. Entra algo más barato
+
+A propuesta de la sesión principal (idea de Neural Light Spheres: usar todas las fotos que ven cada punto). No he tomado código ni he leído el artículo; lo probado es un estéreo clásico de varias vistas, propio.
+
+**Probado, no entra: estéreo por foto.** 80 distancias, hasta 6 vecinas, comparación de dibujo local, suavizado por caminos en ocho direcciones (idea de Hirschmüller, 2008) y el LiDAR como partida. En «caso»:
+- Mejor: la silla de delante sale más completa, el vaso derecho y el monitor más recto.
+- Peor: algún monitor del fondo se emborrona. La silla sigue sin estar bien.
+- Coste: 14–16 s más con 21 fotos (de 11 a 25–29 s). Con 80 fotos calculo cerca de un minuto más.
+
+**Entra: penalizar la goma.** Donde el relieve pliega o estira una foto, esa foto pierde puntos y pinta otra. En «caso» el monitor recupera la forma, el vaso sale entero y el remolino de su derecha mengua, sin
+desaparecer. Los otros cinco sitios quedan iguales a la vista. Tiempo, el mismo. Es una mejora pequeña.
+
+**Sigue mal en «caso»:** la silla de delante y la franja junto al monitor. Sus fotos están hasta a 0,72 m del centro y van de dos en dos. Con las 35 fotos de alrededor de casi el mismo sitio («computer, giro»), esa silla
+y ese monitor salen bien: ahí pesan más las fotos que el motor.
+
+**Sin probar:** ajustar a la vez poses, distancia y color; UDIS2; gaussianas en la esfera; la distancia de LingBot-Depth.
+
 ## 2026-12-27 01:19 UTC · `esfera.rs`: el monitor mordido era la distancia. Rectifico la entrada anterior
 
 **Rectificación.** La versión d652942 (entrada siguiente) salía peor en el giro de la sesión principal: monitor partido en tres y persianas onduladas. Arreglé las costuras, y el fallo era la distancia, como dijo ella.

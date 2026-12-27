@@ -497,6 +497,8 @@ struct Capa {
     /// Distancia al centro (m), completada donde no llega.
     d: Vec<f32>,
     vale: Vec<bool>,
+    /// Cuánto se deforma ahí la foto (0 a 255).
+    goma: Vec<u8>,
     color: Vec<[u8; 3]>,
     /// Cuánto se corre cada celda para casar con la foto de al lado (celdas a lo ancho y a lo alto). Vacío = nada.
     corre: Vec<[f32; 1]>,
@@ -561,7 +563,19 @@ fn capa(v: &Vista, f: &Photo, img: &Imagen, p: &Punto, w: &Pesos) -> Capa {
     q.iter_mut().zip(&n).for_each(|(q, n)| q[0] /= n[0].max(1e-6));
     let color = pinta(&q);
     let d: Vec<f32> = q.iter().map(|q| 1.0 / q[0].max(0.01)).collect();
-    Capa { d, vale, color, corre: Vec::new(), corre_y: Vec::new() }
+    // Dónde el relieve pliega o estira la foto: lo que ocupa cada celda en ella, frente a lo que ocuparía si estuviera toda a la misma distancia.
+    let en = |j: usize, d: f32| k.project(a.transform_point3(p.centro + dir((j % W) as f32 + 0.5, (j / W) as f32 + 0.5, W as f32, H as f32) * d));
+    let goma = (0..W * H).map(|i| {
+        let (x, y) = (i % W, i / W);
+        if !vale[i] || y + 1 >= H { return 0 }
+        let (e, b) = (y * W + (x + 1) % W, i + W);
+        let area = |de: f32, db: f32| -> Option<f32> { let (o, u, v) = (en(i, d[i])?, en(e, de)?, en(b, db)?); Some((u.0 - o.0) * (v.1 - o.1) - (u.1 - o.1) * (v.0 - o.0)) };
+        let (Some(real), Some(lisa)) = (area(d[e], d[b]), area(d[i], d[i])) else { return 0 };
+        let r = if lisa.abs() < 1e-6 { 1.0 } else { real / lisa };
+        // De 0 (nada) a 255 (plegada, o a menos de un quinto o más de cinco veces su tamaño).
+        if r <= 0.2 { 255 } else { ((r.ln().abs() / 1.6 - 0.35) / 0.65 * 255.0).clamp(0.0, 255.0) as u8 }
+    }).collect();
+    Capa { d, vale, goma, color, corre: Vec::new(), corre_y: Vec::new() }
 }
 
 /// Ganancia de cada foto y canal para que los solapes se vean igual. Mínimos cuadrados sobre logaritmos, con la media en 1.
@@ -609,6 +623,8 @@ pub struct Pesos {
     /// Por cada vez que la foto es la mitad de nítida de lo que pide la esfera.
     pub nitidez: f32,
     pub borde: f32,
+    /// Por estar plegada o estirada como goma.
+    pub goma: f32,
     /// De cada paso de costura: fijo y por diferencia de color (de 0 a 1).
     pub fijo: f32,
     pub color: f32,
@@ -619,7 +635,7 @@ pub struct Pesos {
     /// Correr un poco las fotos junto a las costuras.
     pub casar: bool,
 }
-impl Default for Pesos { fn default() -> Self { Self { casar: true, suave: 5.0, tapa: true, giro: 2.0, nitidez: 0.25, borde: 0.3, fijo: 0.1, color: 12.0 } } }
+impl Default for Pesos { fn default() -> Self { Self { casar: true, suave: 5.0, tapa: true, giro: 2.0, nitidez: 0.25, borde: 0.3, goma: 10.0, fijo: 0.1, color: 12.0 } } }
 
 /// Foto de cada celda. Propagación de creencias (mínima suma) sobre las mejores candidatas.
 fn reparte_capas(p: &Punto, fotos: &[Photo], c: &[Capa], ganancia: &[[f32; 3]], ancho: usize, w: &Pesos) -> Vec<u16> {
@@ -639,7 +655,7 @@ fn reparte_capas(p: &Punto, fotos: &[Photo], c: &[Capa], ganancia: &[[f32; 3]], 
             let o = q - foto.cam_to_world.w_axis.truncate();
             let giro = (d - o.normalize_or_zero()).length();
             let nitida = foto.intrinsics.fx * c.d[i] / o.length().max(0.05) / por_rad;
-            v.push((w.giro * giro + w.nitidez * (-nitida.log2()).max(0.0) + w.borde * (1.0 - b).max(0.0), f as u16, c.d[i]));
+            v.push((w.giro * giro + w.nitidez * (-nitida.log2()).max(0.0) + w.borde * (1.0 - b).max(0.0) + w.goma * c.goma[i] as f32 / 255.0, f as u16, c.d[i]));
         }
         // Lo que bastantes ven cerca tapa lo de detrás.
         if v.len() > 2 {
@@ -883,7 +899,7 @@ pub fn parada(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + 
     quien.iter().filter(|q| **q != SIN).for_each(|q| usada[*q as usize] = true);
     for (i, u) in usada.iter().enumerate() {
         capas[i].color = Vec::new();
-        if !u { capas[i] = Capa { d: Vec::new(), vale: Vec::new(), color: Vec::new(), corre: Vec::new(), corre_y: Vec::new() }; imgs[i].rgb = Vec::new() }
+        if !u { capas[i] = Capa { d: Vec::new(), vale: Vec::new(), goma: Vec::new(), color: Vec::new(), corre: Vec::new(), corre_y: Vec::new() }; imgs[i].rgb = Vec::new() }
     }
     let mira = |c: &[Capa], paso: f32| juntas(&punto, &fotos, &imgs, c, &quien, paso);
     if pesos.casar { for (paso, s) in [(8.0, 16.0), (5.0, 14.0), (3.0, 8.0), (2.0, 5.0), (1.0, 4.0)] { let j = mira(&capas, paso * PX); casa_costuras(&mut capas, &j, s) } }
