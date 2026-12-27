@@ -16,6 +16,7 @@ fn punto(m: &Mesh, i: u32) -> Vec3 {
     m.positions[i as usize].into()
 }
 
+#[cfg(test)]
 fn centro(m: &Mesh, t: &[u32]) -> Vec3 {
     (punto(m, t[0]) + punto(m, t[1]) + punto(m, t[2])) / 3.0
 }

@@ -16,6 +16,23 @@ const LADO: usize = 960;
 /// Fotos clave que entran en el ajuste.
 const FOTOS: usize = 240;
 
+/// Fotos que se abren a la vez. Cada una ocupa entera hasta 36 MB (12 Mpx) mientras se reduce.
+const LOTE: usize = 4;
+
+/// Lo que se guarda de una foto, ya reducida.
+struct Leida {
+    v: crate::acabado::Vista,
+    pir: Piramide,
+    color: crate::textura::Imagen,
+}
+
+impl Leida {
+    fn nueva(j: &crate::textura::Imagen, k: Intrinsics, (w, h): (u32, u32), m: Mat4) -> Self {
+        let v = crate::acabado::vista_de(j, k.scaled(j.w as f32 / w.max(1) as f32, j.h as f32 / h.max(1) as f32), m, LADO);
+        Self { pir: Piramide::nueva(&v.gris, v.w, v.h, v.w, v.k), v, color: menuda(j) }
+    }
+}
+
 /// La foto a 360 px como mucho: para el color de los vértices sobra.
 fn menuda(j: &crate::textura::Imagen) -> crate::textura::Imagen {
     let p = j.w.max(j.h).div_ceil(360).max(1);
@@ -102,16 +119,21 @@ impl Escaneo {
     /// images/, sparse/0/ y lidar/<foto>.lidar (f32 en metros y un byte de confianza por píxel, 256×192 o 192×256).
     fn de_fotos(&mut self, dataset: &Path) -> Result<(), String> {
         let fotos = crate::colmap::read_photos(dataset)?;
-        for (i, f) in fotos.iter().enumerate() {
-            let Ok(b) = std::fs::read(dataset.join("lidar").join(format!("{}.lidar", f.name))) else { continue };
-            if b.len() != 256 * 192 * 5 { continue }
-            let j = crate::textura::lee_jpeg(&dataset.join("images").join(&f.name))?;
-            let v = crate::acabado::vista_de(&j, f.intrinsics.scaled(j.w as f32 / f.width as f32, j.h as f32 / f.height as f32), f.cam_to_world, LADO);
-            let (w, h) = if f.width >= f.height { (256, 192) } else { (192, 256) };
-            let z: Vec<f32> = b[..256 * 192 * 4].chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
-            let k = f.intrinsics.scaled(w as f32 / f.width as f32, h as f32 / f.height as f32);
-            self.pon(Toma::nueva(i as f64, f.cam_to_world, &z, b[256 * 192 * 4..].to_vec(), (w, h), k), v, 0.0);
-            self.color.push(menuda(&j));
+        // Se abren por lotes, a la vez; se dan de alta una a una y en su orden, que es lo que cuenta para el resultado.
+        for (n, lote) in fotos.chunks(LOTE).enumerate() {
+            let leidas: Vec<Result<Option<(Vec<u8>, Leida)>, String>> = lote.par_iter().map(|f| {
+                let Ok(b) = std::fs::read(dataset.join("lidar").join(format!("{}.lidar", f.name))) else { return Ok(None) };
+                if b.len() != 256 * 192 * 5 { return Ok(None) }
+                let j = crate::textura::lee_jpeg(&dataset.join("images").join(&f.name))?;
+                Ok(Some((b, Leida::nueva(&j, f.intrinsics, (f.width, f.height), f.cam_to_world))))
+            }).collect();
+            for (i, (f, l)) in lote.iter().zip(leidas).enumerate() {
+                let Some((b, l)) = l? else { continue };
+                let (w, h) = if f.width >= f.height { (256, 192) } else { (192, 256) };
+                let z: Vec<f32> = b[..256 * 192 * 4].chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
+                let k = f.intrinsics.scaled(w as f32 / f.width as f32, h as f32 / f.height as f32);
+                self.pon(Toma::nueva((n * LOTE + i) as f64, f.cam_to_world, &z, b[256 * 192 * 4..].to_vec(), (w, h), k), l, 0.0);
+            }
         }
         Ok(())
     }
@@ -123,23 +145,26 @@ impl Escaneo {
         let mut tomas: Vec<Option<Toma>> = g.lidar.into_iter().map(|l| (l.fundido || !alguno).then(|| Toma::nueva(l.t, l.cam_to_world, &l.depth, l.conf, (l.w, l.h), l.k))).collect();
         // Con más, ni la memoria de un teléfono ni el tiempo: repartidas. La profundidad de las que se saltan se funde igual.
         let n = g.fotos.len();
-        for (_, f) in g.fotos.iter().enumerate().filter(|(i, _)| n <= FOTOS || i * FOTOS / n != (i + 1) * FOTOS / n) {
-            // La profundidad más cercana en el tiempo que no sea ya de otra foto.
-            let Some((i, d)) = tomas.iter().enumerate().filter_map(|(i, t)| Some((i, (t.as_ref()?.t - f.t).abs()))).min_by(|a, b| a.1.total_cmp(&b.1)) else { break };
-            if d > 0.25 { continue }
-            let Ok(j) = crate::textura::lee_jpeg_bytes(f.jpeg.clone()) else { continue };
-            let v = crate::acabado::vista_de(&j, f.k.scaled(j.w as f32 / f.w.max(1) as f32, j.h as f32 / f.h.max(1) as f32), f.cam_to_world, LADO);
-            let t = tomas[i].take().unwrap();
-            let dt = f.t - t.t;
-            self.pon(t, v, dt);
-            self.color.push(menuda(&j));
+        let fotos: Vec<_> = g.fotos.iter().enumerate().filter(|(i, _)| n <= FOTOS || i * FOTOS / n != (i + 1) * FOTOS / n).map(|f| f.1).collect();
+        for lote in fotos.chunks(LOTE) {
+            // Por lotes, como en `de_fotos`.
+            let leidas: Vec<Option<Leida>> = lote.par_iter().map(|f| Some(Leida::nueva(&crate::textura::lee_jpeg_bytes(f.jpeg.clone()).ok()?, f.k, (f.w as u32, f.h as u32), f.cam_to_world))).collect();
+            for (f, l) in lote.iter().zip(leidas) {
+                // La profundidad más cercana en el tiempo que no sea ya de otra foto. Sin foto que se pueda abrir, no se gasta.
+                let Some((i, d)) = tomas.iter().enumerate().filter_map(|(i, t)| Some((i, (t.as_ref()?.t - f.t).abs()))).min_by(|a, b| a.1.total_cmp(&b.1)) else { break };
+                let Some(l) = l.filter(|_| d <= 0.25) else { continue };
+                let t = tomas[i].take().unwrap();
+                let dt = f.t - t.t;
+                self.pon(t, l, dt);
+            }
         }
         self.resto = tomas.into_iter().flatten().collect();
         Ok(())
     }
 
     /// Da de alta una foto (con su propia pose de ARKit, `dt` segundos después de su profundidad).
-    fn pon(&mut self, toma: Toma, v: crate::acabado::Vista, dt: f64) {
+    fn pon(&mut self, toma: Toma, l: Leida, dt: f64) {
+        let Leida { v, pir, color } = l;
         let o = &mut self.odo;
         let (r, p) = (Quat::from_mat4(&toma.m).normalize(), toma.m.w_axis.truncate());
         // Para medir, solo lo que el LiDAR da por bueno.
@@ -149,7 +174,7 @@ impl Escaneo {
         let dt = if dt.abs() < 1e-3 { 0.0 } else { dt as f32 };
         let giro = r.inverse() * Quat::from_mat4(&v.cam_a_mundo).normalize();
         let vel = if dt == 0.0 { Vec3::ZERO } else { (v.cam_a_mundo.w_axis.truncate() - p) / dt };
-        let vista = Vista { pir: Arc::new(Piramide::nueva(&v.gris, v.w, v.h, v.w, v.k)), cam: 0, giro, dt, w: Vec3::ZERO, fila: 0.0, alto: v.h as f32 };
+        let vista = Vista { pir: Arc::new(pir), cam: 0, giro, dt, w: Vec3::ZERO, fila: 0.0, alto: v.h as f32 };
         (o.r, o.p, o.v) = (r, p, vel);
         let n = o.claves.len();
         o.alta(std::slice::from_ref(&vista), &f, n);
@@ -158,6 +183,7 @@ impl Escaneo {
         let s_giro = o.a.s_giro.0 + o.a.s_giro.1 * giro.angle_between(Quat::IDENTITY);
         o.claves.push(Clave { i: n, r, p, v: vel, g: r.inverse() * Vec3::NEG_Y, giro, s_giro, vistas: vec![vista], z: t.z.into_owned(), zw: t.w, k: t.k, obs: vec![], nube: nube(&f) });
         self.prof.push(toma);
+        self.color.push(color);
     }
 
     /// Las de ARKit, en las fotos clave.

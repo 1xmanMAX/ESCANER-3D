@@ -1,5 +1,16 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 08:42 UTC · `esc_rehace`: las fotos se leen por lotes de 4 a la vez
+
+`odometria/escaneo.rs`: `de_fotos`, `de_grabacion` y el principio de `pon`. Se abre, se reduce y se hace la pirámide en paralelo; el alta sigue en orden. Las mallas de antes y de después salen **idénticas byte a byte** por los dos caminos.
+
+| 4 núcleos | Leer, antes | Leer, ahora | Memoria |
+|---|---|---|---|
+| Carpeta, 100 fotos de 7 Mpx | 8,7 s | 3,4 s | 293 → 382 MB |
+| Grabación, 240 fotos de 0,7 Mpx | 5,3 s | 2,8 s | 555 → 545 MB |
+
+Con 12 Mpx, unos 110 MB más en el peor momento (cuenta, no medida). En iPhone, sin medir.
+
 ## 2026-12-27 08:23 UTC · Editar y limpiar sin fotos (`core/src/limpieza.rs`, `core/include/limpieza.h`)
 
 Todo son marcas, un byte por triángulo. Funciona con la malla y el `.esc3d`.
