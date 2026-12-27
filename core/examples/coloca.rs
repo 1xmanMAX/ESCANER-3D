@@ -1,4 +1,5 @@
 //! Coloca fotos sin poses:  coloca CARPETA_DE_FOTOS focal_en_píxeles SALIDA.txt [poses_iniciales.txt] [maximo=5000] [k=1] [vecinas=0]
+//! Como la app, escribiendo sparse/0 dentro de la carpeta que tiene images/:  coloca carpeta=1 DATASET focal_o_0
 //! SALIDA: «focal k error_px»; y por foto, «nombre r00 … r22 tx ty tz» (mundo a cámara) o «nombre -». Las iniciales, en ese mismo formato y sin la primera línea.
 use escaner_core::colocar::{coloca, empareja, haces::Lente, sift, vistas::Pose};
 use glam::{DMat3, DVec3};
@@ -7,6 +8,11 @@ use std::{fmt::Write, time::Instant};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect(); let op = |k: &str, d: usize| a.iter().find_map(|x| x.strip_prefix(&format!("{k}="))).map_or(d, |v| v.parse().unwrap()); let sueltos: Vec<&String> = a.iter().filter(|x| !x.contains('=')).collect();
+    if op("carpeta", 0) == 1 {
+        let t = Instant::now(); let r = escaner_core::colocar::ffi::coloca_carpeta(std::path::Path::new(sueltos[0]), sueltos[1].parse().unwrap(), None, &|_| true);
+        match r { Ok(Some(i)) => println!("{i:?} en {:.1} s", t.elapsed().as_secs_f32()), Ok(None) => unreachable!(), Err(e) => { println!("ERROR {e}"); std::process::exit(2) } }
+        return;
+    }
     let mut fs: Vec<_> = std::fs::read_dir(sueltos[0]).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "jpg")).collect(); fs.sort(); let t = Instant::now();
     let fotos: Vec<(sift::Puntos, usize, usize)> = fs.par_iter().map(|f| {
         let b = std::fs::read(f).unwrap(); let mut d = zune_jpeg::JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(&b)); let v = d.decode().unwrap(); let (w, h) = d.dimensions().unwrap(); let n = v.len() / (w * h);

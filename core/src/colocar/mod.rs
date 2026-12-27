@@ -12,7 +12,7 @@ pub mod sift;
 pub mod vistas;
 
 use glam::{DMat3, DVec2, DVec3};
-use haces::{Lente, Opciones, Pista, ajusta, solo_pose};
+use haces::{Ancla, Lente, Opciones, Pista, ajusta, solo_pose};
 use rayon::prelude::*;
 use sift::Puntos;
 use vistas::{Azar, Pose, cruza, descompone, esencial5, pose3, sampson};
@@ -29,7 +29,7 @@ impl Resultado {
 const MINIMO: usize = 15;
 
 struct Obra<'a> { puntos: &'a [Puntos], pares: &'a [Par], lente: Lente, focal0: f64, /// Un píxel de los de 1.600 de lado, que es para lo que están puestos los umbrales.
-    u: f64, distorsion: bool }
+    u: f64, distorsion: bool, ancla: Option<Ancla> }
 
 fn px(p: &Puntos, i: u32) -> DVec2 { let q = p.p[i as usize]; DVec2::new(q.x as f64, q.y as f64) }
 
@@ -61,7 +61,7 @@ pub fn empareja(l: &Lente, puntos: &[Puntos], cuales: &[(usize, usize)], sigue: 
 }
 
 impl Obra<'_> {
-    fn opciones(&self, vueltas: usize) -> Opciones { Opciones { focal: true, distorsion: self.distorsion, vueltas, robusto: self.u, focal0: self.focal0 } }
+    fn opciones(&self, vueltas: usize) -> Opciones { Opciones { focal: true, distorsion: self.distorsion, vueltas, robusto: self.u, focal0: self.focal0, ancla: self.ancla.clone() } }
 
     /// Une las parejas en pistas: un punto del espacio, un solo punto por foto. Primero las parejas de fotos con más en común.
     fn pistas(&self, vale: &dyn Fn(&Par, (u32, u32)) -> bool) -> Vec<Pista> {
@@ -119,7 +119,7 @@ impl Obra<'_> {
                 else { let (yo, po) = (&*self, &*poses); yo.pistas(&|p, m| { let o = [(p.a as u32, m.0, px(&yo.puntos[p.a], m.0)), (p.b as u32, m.1, px(&yo.puntos[p.b], m.1))]; yo.triangula(po, &o, tope, 0.0).is_some_and(|t| t.1.len() == 2) }) };
             ps = self.situa(poses, &todas, tope);
             for _ in 0..3 { let o = self.opciones(20); ajusta(&mut self.lente, poses, &mut ps, &o); let n: usize = ps.iter().map(|p| p.obs.len()).sum(); self.filtra(poses, &mut ps, tope); let q: usize = ps.iter().map(|p| p.obs.len()).sum(); if (n - q) as f64 <= 0.001 * n as f64 { break; } }
-            self.descarta(poses, &mut ps);
+            if self.ancla.is_none() { self.descarta(poses, &mut ps); }
         }
         ps
     }
@@ -179,9 +179,13 @@ impl Obra<'_> {
 
 /// `inicio`: poses aproximadas (de una red), una por foto; con ellas no hace falta arrancar de dos fotos.
 pub fn coloca(puntos: &[Puntos], pares: &[Par], lente: Lente, inicio: Option<&[Pose]>, distorsion: bool, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Option<Resultado> {
-    let nueva = || Obra { puntos, pares, lente, focal0: lente.f, u: 2.0 * lente.cx.max(lente.cy) / 1600.0, distorsion };
+    let nueva = || Obra { puntos, pares, lente, focal0: lente.f, u: 2.0 * lente.cx.max(lente.cy) / 1600.0, distorsion, ancla: None };
     if let Some(p) = inicio {
-        let mut o = nueva(); let mut poses: Vec<Option<Pose>> = p.iter().map(|p| Some(*p)).collect(); let ps = o.rondas(&mut poses, &[16.0, 8.0, 4.0, 4.0], true); let error = o.error(&poses, &ps);
+        let mut o = nueva(); let mut poses: Vec<Option<Pose>> = p.iter().map(|p| Some(*p)).collect();
+        // Con la focal dada, la red falla menos de un grado y un 0,5 % de la distancia a lo que se mira: la mediana de lo que se cruzan sus rayos.
+        let mut z: Vec<f64> = pares.iter().flat_map(|q| q.m.iter().step_by(1 + q.m.len() / 50).filter_map(|&(i, j)| { let r = |f: usize, i: u32| (p[f].centro(), p[f].rayo(lente.normal(px(&puntos[f], i)))); let x = cruza([r(q.a, i), r(q.b, j)].into_iter())?; let d = p[q.a].lleva(x).z; (d > 0.0 && d.is_finite()).then_some(d) }).collect::<Vec<_>>()).collect(); if z.is_empty() { return None; }
+        z.sort_by(f64::total_cmp); o.ancla = Some(Ancla { poses: p.to_vec(), giro: 0.7f64.to_radians(), centro: 0.005 * z[z.len() / 2] });
+ let ps = o.rondas(&mut poses, &[16.0, 8.0, 4.0, 4.0], true); let error = o.error(&poses, &ps);
         return (poses.iter().flatten().count() >= 2).then_some(Resultado { lente: o.lente, poses, pistas: ps, error });
     }
     let o = nueva(); let todas = o.pistas(&|_, _| true); let mut c: Vec<(f64, &Par, Pose)> = pares.par_iter().filter_map(|p| { let (c, g, n) = o.arranque(p)?; (g > 2.0 && n >= 2 * MINIMO).then(|| (n as f64 * g.min(10.0) / 10.0, p, c)) }).collect(); c.sort_by(|a, b| b.0.total_cmp(&a.0));

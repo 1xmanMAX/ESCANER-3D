@@ -27,7 +27,18 @@ impl Lente {
 pub struct Pista { pub x: Option<DVec3>, pub obs: Vec<(u32, u32, DVec2)> }
 
 pub struct Opciones { pub focal: bool, pub distorsion: bool, pub vueltas: usize, /// Píxeles a partir de los que el error pesa menos.
-    pub robusto: f64, pub focal0: f64 }
+    pub robusto: f64, pub focal0: f64, /// Poses aproximadas de una red: tiran un poco de las suyas, y mandan donde faltan puntos.
+    pub ancla: Option<Ancla> }
+
+#[derive(Clone)]
+pub struct Ancla { pub poses: Vec<Pose>, /// Error esperable del giro (radianes) y del centro.
+    pub giro: f64, pub centro: f64 }
+
+impl Ancla {
+    /// Lo que se aparta una pose, en errores esperables.
+    fn aparta(&self, i: usize, c: &Pose) -> (DVec3, DVec3) { let q = DQuat::from_mat3(&(c.r * self.poses[i].r.transpose())); (q.to_scaled_axis() / self.giro, (c.centro() - self.poses[i].centro()) / self.centro) }
+    fn coste(&self, poses: &[Option<Pose>]) -> f64 { poses.iter().enumerate().filter_map(|(i, c)| c.map(|c| { let (a, b) = self.aparta(i, &c); a.length_squared() + b.length_squared() })).sum() }
+}
 
 fn cruz(v: DVec3) -> DMat3 { DMat3::from_cols(DVec3::new(0.0, v.z, -v.y), DVec3::new(-v.z, 0.0, v.x), DVec3::new(v.y, -v.x, 0.0)) }
 
@@ -42,7 +53,7 @@ fn previo(l: &Lente, o: &Opciones) -> f64 { PRIOR * (((l.f / o.focal0 - 1.0) / 0
 /// Mueve las fotos con pose (menos la primera, que fija el marco) y los puntos con sitio. Todas las observaciones deben ser de fotos con pose.
 pub fn ajusta(l: &mut Lente, poses: &mut [Option<Pose>], ps: &mut [Pista], o: &Opciones) -> f64 {
     let cual: Vec<usize> = (0..poses.len()).filter(|&i| poses[i].is_some()).collect(); let mut sitio = vec![usize::MAX; poses.len()]; for (k, &i) in cual.iter().enumerate() { sitio[i] = k; }
-    let (nc, q) = (cual.len(), 2); let n = 6 * nc + q; let s2 = o.robusto * o.robusto; let mut lam = 1e-4; let mut c0 = coste(l, poses, ps, o.robusto) + previo(l, o);
+    let (nc, q) = (cual.len(), 2); let n = 6 * nc + q; let s2 = o.robusto * o.robusto; let mut lam = 1e-4; let ancla = |p: &[Option<Pose>]| o.ancla.as_ref().map_or(0.0, |a| a.coste(p)); let mut c0 = coste(l, poses, ps, o.robusto) + previo(l, o) + ancla(poses);
     for _ in 0..o.vueltas {
         // Por punto: inversa de su bloque, su gradiente y su unión con cada cámara.
         struct Trozo { h: Vec<f64>, b: Vec<f64> }
@@ -82,7 +93,15 @@ pub fn ajusta(l: &mut Lente, poses: &mut [Option<Pose>], ps: &mut [Pista], o: &O
         let (mut h, mut b) = (hecho.h, hecho.b); let (a, d) = (6 * nc, 6 * nc + 1); let (u, v) = (PRIOR / (0.02 * o.focal0).powi(2), PRIOR / (0.05f64 * 0.05));
         h[a * n + a] += u; b[a] -= u * (l.f - o.focal0); h[d * n + d] += v; b[d] -= v * l.k;
         let fija = |h: &mut [f64], b: &mut [f64], i: usize| { for j in 0..n { h[i * n + j] = 0.0; h[j * n + i] = 0.0; } h[i * n + i] = 1.0; b[i] = 0.0; };
-        for i in 0..6 { fija(&mut h, &mut b, i); }
+        if let Some(an) = &o.ancla {
+            for (k, &i) in cual.iter().enumerate() {
+                let c = poses[i].unwrap(); let (g, d) = an.aparta(i, &c); let rt = c.r.transpose(); let k = 6 * k; let (jw, jt) = (rt * cruz(c.t) * -1.0 * (1.0 / an.centro), rt * (-1.0 / an.centro));
+                for f in 0..3 {
+                    let j = [jw.row(f).x, jw.row(f).y, jw.row(f).z, jt.row(f).x, jt.row(f).y, jt.row(f).z]; h[(k + f) * n + k + f] += 1.0 / (an.giro * an.giro); b[k + f] -= g[f] / an.giro;
+                    for a in 0..6 { b[k + a] -= j[a] * d[f]; for q in 0..6 { h[(k + a) * n + k + q] += j[a] * j[q]; } }
+                }
+            }
+        } else { for i in 0..6 { fija(&mut h, &mut b, i); } }
         if !o.focal { fija(&mut h, &mut b, a); } if !o.distorsion { fija(&mut h, &mut b, d); }
         let mut mejora = None;
         while lam < 1e8 {
@@ -105,7 +124,7 @@ pub fn ajusta(l: &mut Lente, poses: &mut [Option<Pose>], ps: &mut [Pista], o: &O
                     let m = v + DMat3::from_diagonal(DVec3::new(v.x_axis.x, v.y_axis.y, v.z_axis.z) * 1e-4 + DVec3::splat(1e-12)); Some(if m.determinant() > 0.0 { x - m.inverse() * gx } else { x })
                 }).collect();
                 let viejo: Vec<Option<DVec3>> = ps.iter().map(|p| p.x).collect(); ps.iter_mut().zip(xs).for_each(|(p, x)| p.x = x);
-                let c1 = if l2.f > 0.3 * o.focal0 { coste(&l2, &p2, ps, o.robusto) + previo(&l2, o) } else { f64::INFINITY };
+                let c1 = if l2.f > 0.3 * o.focal0 { coste(&l2, &p2, ps, o.robusto) + previo(&l2, o) + ancla(&p2) } else { f64::INFINITY };
                 if c1 < c0 { *l = l2; poses.copy_from_slice(&p2); lam = (lam / 10.0f64).max(1e-10); mejora = Some((c0 - c1) / c0); c0 = c1; break; }
                 ps.iter_mut().zip(viejo).for_each(|(p, x)| p.x = x);
             }
