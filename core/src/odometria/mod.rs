@@ -103,6 +103,8 @@ pub struct Ajustes {
     pub clave: (f32, f32),
     /// En el ajuste final: error (m) de una superficie del LiDAR frente a la de otra foto, y a cuántas medidas independientes equivale cada pareja. 0 = no se usan.
     pub caras: (f32, f32),
+    /// En el ajuste final, volver a buscar parches entre rondas.
+    pub parches: bool,
     /// En el ajuste final, lo que puede fallar el avance ya dado entre dos claves: fijo (m) y por metro.
     pub s_paso: (f32, f32),
     /// Lo que puede apartarse la lente de los intrínsecos: focal, k1 y k2.
@@ -145,7 +147,7 @@ struct Cuerpo {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { voxel: 0.02, puntos: 120, lidar: 1500, lidar_vale: 60.0, s_px: 1.2, s_lidar: 0.01, s_avance: 0.004, s_gravedad: 0.05, s_giro: (0.0003, 0.003), lectura: 0.0, retraso: 0.0, afina: true, clave: (0.15, 0.15), caras: (0.015, 20.0), s_paso: (0.02, 0.1), s_lente: [0.01, 0.05, 0.03], aparte: 40, espera: false }
+        Self { voxel: 0.02, puntos: 120, lidar: 1500, lidar_vale: 60.0, s_px: 1.2, s_lidar: 0.01, s_avance: 0.004, s_gravedad: 0.05, s_giro: (0.0003, 0.003), lectura: 0.0, retraso: 0.0, afina: true, clave: (0.15, 0.15), caras: (0.015, 20.0), parches: true, s_paso: (0.02, 0.1), s_lente: [0.01, 0.05, 0.03], aparte: 40, espera: false }
     }
 }
 

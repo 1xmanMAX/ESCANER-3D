@@ -1,5 +1,36 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-27 08:42 UTC · Ajuste conjunto al terminar: gana en objetos, no en habitaciones. Y el sesgo del LiDAR es un factor y nada más
+
+### Ajuste conjunto (`Escaneo::une_pistas`, dentro de `esc_rehace`; la función de C no cambia)
+Con `objeto = 1`, después del ajuste de siempre se buscan puntos SIFT de `colocar/` (a 1.000 px) comunes a **todas** las fotos que miran lo mismo. La pose y el LiDAR dicen dónde ha de caer cada uno, así que solo se compara con los que
+hay cerca: las 1.128 parejas de 48 fotos, en 2 s. Cada pista es un solo punto en el ajuste, con la distancia del LiDAR, la pose de ARKit y la lente.
+
+Error de las cámaras frente a la verdad de MobileBrick, los cinco objetos de ajuste, con deriva puesta de 3 mm y 0,18°. Mediana en mm, quitado el tamaño (el ajuste pasa de 1 s a entre 7 y 16, más buscar los puntos, en 4 núcleos):
+
+| | De partida | `esc_rehace` de antes | **Con pistas** | Densa por su cuenta |
+|---|---|---|---|---|
+| audi | 1,03 | 1,12 | **1,05** | 1,84 |
+| camera | 1,62 | 0,58 | **0,40** | 0,99 |
+| bridge | 1,75 | 0,94 | **0,55** | 0,82–0,99 |
+| cabin | 1,96 | 1,05 | **0,79** | sin medir |
+| jeep | 1,88 | 0,66 | **0,52** | sin medir |
+
+- **El giro no mejora en todos** (0,13–0,27°). Casi todo es un giro fijo entre cámara y marco (hasta 0,24°), igual en todas las fotos, que no estropea la forma; sin él quedan 0,06–0,14°, y 0,21 en audi.
+- **audi no gana.** `colocar` a solas y densa caen cerca una de otra y las dos lejos de la verdad (1,7–1,8 mm): o las fotos engañan o la verdad de ese objeto no es tan fina.
+- **Buscar los puntos a 2.000 px no mejora** (0,41 · 0,56 · 0,80) y tarda más.
+- **Soltar más la lente tampoco** (0,78–0,81 en cabin, 1,05 en audi). Es una lente común sobre los intrínsecos de cada foto que da ARKit; **no he probado una focal libre por foto**.
+- **Habitaciones: ninguna ganancia.** MuSHRoom «computer», contra COLMAP: ARKit 1,18 cm, con pistas 1,30; doble capa 0,5 % sin pistas y 0,7 con ellas. Con `objeto = 0` no se usan y todo queda como estaba.
+- **La malla del LiDAR no mejora por esto.** A 2 mm, sin rehacer → rehecha: audi 50 → 46, jeep 56 → 52, camera 56 → 50, cabin 32 → **40**. Sigue la regla de no tocar un objeto que ya casa bien: esos tres se quedan como estaban.
+- **Lo que decide es la densa con estas cámaras, y aún no está:** la de cabin está corriendo. Hasta entonces, no cuentes con ganancia en la malla final. La nitidez de la textura no está medida.
+
+### Sesgo del LiDAR: ni rejilla por píxel ni desfase
+Con la verdad de MobileBrick (iPhone), error mediano: audi −1 mm, camera −1, jeep +1, cabin +6, bridge +10.
+- **El patrón por zonas de la foto no se repite**: entre objetos, correlaciones de −0,38 a +0,27. Dentro de uno, de 0,12 a 0,26 entre mitades de sus fotos, salvo cabin (0,76).
+- Sin tendencia clara con la distancia (0,2–0,6 m), el ángulo ni el brillo; solo lo muy oscuro se aleja, y en tres de cinco es poco.
+- **El desfase no aporta**: buscando factor y desfase a la vez para que casen las fotos, gana desfase 0 en bridge y cabin; en la sala, +1 cm cambia 1,65 por 1,64. Factores: 0,97–0,98, 0,99 y 0,97. Es lo que ya hace `esc_rehace`. **Descartado.**
+- Hecho con MobileBrick y MuSHRoom, no contra el láser de ARKitScenes como proponía la investigación.
+
 ## 2026-12-27 03:55 UTC · Escanear con las dos cámaras, sin ARKit; y la comparación final
 
 ### Escanear sin ARKit (`core/src/odometria/captura.rs`, `odometria.h`)

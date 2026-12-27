@@ -16,6 +16,18 @@ const LADO: usize = 960;
 /// Fotos clave que entran en el ajuste.
 const FOTOS: usize = 240;
 
+/// Lado mayor al que se buscan los puntos comunes. Al doble, las cámaras no salen mejor.
+const LADO_SIFT: usize = 1000;
+
+/// Puntos SIFT de la foto, en píxeles de una vista de `w` de ancho.
+fn busca_sift(j: &crate::textura::Imagen, w: usize) -> crate::colocar::sift::Puntos {
+    let v = crate::acabado::vista_de(j, Intrinsics { fx: 1.0, fy: 1.0, cx: 0.0, cy: 0.0 }, Mat4::IDENTITY, LADO_SIFT);
+    let mut p = crate::colocar::sift::puntos(&v.gris, v.w, v.h, 5000);
+    let e = w as f32 / v.w as f32;
+    p.p.iter_mut().for_each(|q| (q.x, q.y, q.escala) = (q.x * e, q.y * e, q.escala * e));
+    p
+}
+
 /// La foto a 360 px como mucho: para el color de los vértices sobra.
 fn menuda(j: &crate::textura::Imagen) -> crate::textura::Imagen {
     let p = j.w.max(j.h).div_ceil(360).max(1);
@@ -75,6 +87,14 @@ pub struct Escaneo {
     resto: Vec<Toma>,
     /// Color de cada foto clave, reducido: lado, alto y RGB. Se mira con la cámara de su vista.
     color: Vec<crate::textura::Imagen>,
+    /// Puntos SIFT de cada foto clave, en píxeles de su vista.
+    sift: Vec<crate::colocar::sift::Puntos>,
+    /// Afinar con puntos SIFT comunes entre todas las fotos. En un objeto rodeado, el error de las cámaras baja de 0,5–1,1 a 0,4–1,0 mm; en una habitación no gana nada.
+    pub pistas: bool,
+    /// Error de un punto SIFT (px de la vista).
+    pub s_pista: f32,
+    /// Con las pistas hay medidas de sobra para calibrar la lente: focal, k1 y k2.
+    pub s_lente: [f32; 3],
     /// Quitar lo que otras tomas del mismo momento no ven.
     pub contrasta: bool,
     /// Puntos comunes en el último ajuste.
@@ -82,6 +102,7 @@ pub struct Escaneo {
     /// Por cuánto hay que multiplicar la profundidad: el LiDAR del iPhone mide de más, de 0 a unos 5 % según la escena (con verdad exacta, 3,4 % en un puente
     /// de LEGO y 0 en un coche), y ese error por sí solo separa la misma pared vista de cerca y de lejos.
     pub escala: f32,
+    pub nombres: Vec<String>,
 }
 
 impl Escaneo {
@@ -90,9 +111,11 @@ impl Escaneo {
         Ajustes { aparte: 0, puntos: 200, s_giro: (0.002, 0.01), s_lente: [0.002, 0.01, 0.01], caras: (0.005, 60.0), s_paso: (0.003, 0.01), ..Default::default() }
     }
 
+    /// `pistas`: buscar los puntos comunes entre todas las fotos (`Self::pistas`).
+    ///
     /// La carpeta de un escaneo: con la grabación del sensor (`datos-*.escrec`), todo; si no, las fotos clave de dataset/ con su `.lidar`.
-    pub fn lee(carpeta: &Path, a: Ajustes) -> Result<Self, String> {
-        let mut e = Self { odo: Odometria::nueva(None, a), prof: vec![], resto: vec![], color: vec![], comunes: 0, contrasta: true, escala: 1.0 };
+    pub fn lee(carpeta: &Path, a: Ajustes, pistas: bool) -> Result<Self, String> {
+        let mut e = Self { odo: Odometria::nueva(None, a), prof: vec![], resto: vec![], sift: vec![], pistas, s_pista: 0.5, s_lente: [0.002, 0.01, 0.01], color: vec![], comunes: 0, contrasta: true, escala: 1.0, nombres: vec![] };
         let partes: Vec<_> = (1..100).map(|i| carpeta.join(format!("datos-{i}.escrec"))).take_while(|p| p.exists()).collect();
         if partes.is_empty() { e.de_fotos(&carpeta.join("dataset"))? } else { e.de_grabacion(&partes)? }
         if e.prof.len() < 4 { return Err("hacen falta al menos 4 fotos con su profundidad".into()) }
@@ -102,6 +125,7 @@ impl Escaneo {
     /// images/, sparse/0/ y lidar/<foto>.lidar (f32 en metros y un byte de confianza por píxel, 256×192 o 192×256).
     fn de_fotos(&mut self, dataset: &Path) -> Result<(), String> {
         let fotos = crate::colmap::read_photos(dataset)?;
+        let mut cuales = vec![];
         for (i, f) in fotos.iter().enumerate() {
             let Ok(b) = std::fs::read(dataset.join("lidar").join(format!("{}.lidar", f.name))) else { continue };
             if b.len() != 256 * 192 * 5 { continue }
@@ -111,8 +135,11 @@ impl Escaneo {
             let z: Vec<f32> = b[..256 * 192 * 4].chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
             let k = f.intrinsics.scaled(w as f32 / f.width as f32, h as f32 / f.height as f32);
             self.pon(Toma::nueva(i as f64, f.cam_to_world, &z, b[256 * 192 * 4..].to_vec(), (w, h), k), v, 0.0);
+            self.nombres.push(f.name.clone());
             self.color.push(menuda(&j));
+            cuales.push(i);
         }
+        self.busca_puntos(&|i| crate::textura::lee_jpeg(&dataset.join("images").join(&fotos[cuales[i]].name)));
         Ok(())
     }
 
@@ -123,6 +150,7 @@ impl Escaneo {
         let mut tomas: Vec<Option<Toma>> = g.lidar.into_iter().map(|l| (l.fundido || !alguno).then(|| Toma::nueva(l.t, l.cam_to_world, &l.depth, l.conf, (l.w, l.h), l.k))).collect();
         // Con más, ni la memoria de un teléfono ni el tiempo: repartidas. La profundidad de las que se saltan se funde igual.
         let n = g.fotos.len();
+        let mut cuales = vec![];
         for (_, f) in g.fotos.iter().enumerate().filter(|(i, _)| n <= FOTOS || i * FOTOS / n != (i + 1) * FOTOS / n) {
             // La profundidad más cercana en el tiempo que no sea ya de otra foto.
             let Some((i, d)) = tomas.iter().enumerate().filter_map(|(i, t)| Some((i, (t.as_ref()?.t - f.t).abs()))).min_by(|a, b| a.1.total_cmp(&b.1)) else { break };
@@ -133,7 +161,9 @@ impl Escaneo {
             let dt = f.t - t.t;
             self.pon(t, v, dt);
             self.color.push(menuda(&j));
+            cuales.push(f);
         }
+        self.busca_puntos(&|i| crate::textura::lee_jpeg_bytes(cuales[i].jpeg.clone()));
         self.resto = tomas.into_iter().flatten().collect();
         Ok(())
     }
@@ -160,6 +190,13 @@ impl Escaneo {
         self.prof.push(toma);
     }
 
+    /// Los puntos SIFT de cada foto clave, varias fotos a la vez. Se vuelven a leer: enteras y todas juntas no caben.
+    fn busca_puntos(&mut self, lee: &(dyn Fn(usize) -> Result<crate::textura::Imagen, String> + Sync)) {
+        if !self.pistas { return }
+        let ancho: Vec<usize> = self.odo.claves.iter().map(|c| c.vistas[0].pir.n[0].w).collect();
+        self.sift = (0..ancho.len()).into_par_iter().with_max_len(1).map(|i| lee(i).map_or_else(|_| Default::default(), |j| busca_sift(&j, ancho[i]))).collect();
+    }
+
     /// Las de ARKit, en las fotos clave.
     pub fn antes(&self) -> Vec<Mat4> {
         self.prof.iter().map(|t| t.m).collect()
@@ -168,8 +205,20 @@ impl Escaneo {
     /// Texto con lo hecho.
     pub fn corrige(&mut self) -> String {
         self.odo.recoloca();
-        let n = self.odo.reencuentra(1);
-        let dicho = self.odo.afina_todo(3);
+        // Primero, con parches: rápido y a unos milímetros. Después, ya bien apuntadas, puntos comunes a todas las fotos.
+        let mut n = self.odo.reencuentra(1);
+        let mut dicho = self.odo.afina_todo(if self.pistas { 2 } else { 3 });
+        if self.pistas {
+            for radio in [12.0, 5.0] {
+                let m = self.une_pistas(radio);
+                if m < 30 * self.prof.len() { break }
+                n = m;
+                self.odo.a.parches = false;
+                self.odo.a.s_px = self.s_pista;
+                self.odo.a.s_lente = self.s_lente;
+                dicho += &format!(" | pistas: {m} miradas de {} puntos | {}", self.odo.puntos.len(), self.odo.afina_todo(1));
+            }
+        }
         // El ajuste deja las poses del tamaño de la profundidad. El metro es el de ARKit, que mide con el acelerómetro: se le devuelve, y se encoge la profundidad.
         let c = |p: &[Vec3]| p.iter().sum::<Vec3>() / p.len() as f32;
         let (a, b): (Vec<Vec3>, Vec<Vec3>) = self.odo.claves.iter().zip(&self.prof).map(|(c, t)| (c.p, t.m.w_axis.truncate())).unzip();
@@ -177,7 +226,7 @@ impl Escaneo {
         let gira = self.gira();
         let (sab, saa) = a.iter().zip(&b).fold((0.0, 0.0), |(x, y), (a, b)| (x + (gira * (*a - ca)).dot(*b - cb), y + (*a - ca).length_squared()));
         // Con la cámara casi quieta, o con pocas fotos o pocos puntos comunes, no se sabe: se queda en 1, y el tamaño, en el del LiDAR.
-        self.comunes = self.odo.claves.iter().map(|c| c.obs.len()).sum();
+        self.comunes = n.max(self.odo.claves.iter().map(|c| c.obs.len()).sum());
         if saa / a.len() as f32 > 0.05 * 0.05 && a.len() >= 8 && self.comunes >= 60 * a.len() { self.escala = (sab / saa).clamp(0.92, 1.03) }
         self.encoge(self.escala);
         format!("{n} puntos comunes | {dicho} | profundidad × {:.3}", self.escala)
@@ -196,6 +245,140 @@ impl Escaneo {
     fn gira(&self) -> Quat {
         let q = self.odo.claves.iter().zip(&self.prof).map(|(c, t)| Quat::from_mat4(&t.m) * c.r.inverse()).fold(glam::Vec4::ZERO, |s, q| s + if q.w < 0.0 { -glam::Vec4::from(q) } else { q.into() });
         Quat::from_vec4(q.normalize())
+    }
+
+    /// Puntos SIFT de la clave `a` y sus parejas en la `b`: con las poses y la distancia del LiDAR se sabe dónde ha de caer cada uno, y solo se compara con los que hay a menos
+    /// de `radio` píxeles. Los dos tienen que elegirse.
+    fn parejas(&self, a: usize, b: usize, radio: f32) -> Vec<(u32, u32)> {
+        let (sa, sb) = (&self.sift[a], &self.sift[b]);
+        if sa.p.len() < 8 || sb.p.len() < 8 { return vec![] }
+        let largo = sa.d.len() / sa.p.len();
+        let ve = |i: usize| {
+            let c = &self.odo.claves[i];
+            (self.odo.camara_de(super::Cuerpo { r: c.r, p: c.p, v: c.v }, 0, c.vistas[0].giro, c.vistas[0].dt), c.vistas[0].pir.k, Tapa { z: std::borrow::Cow::Borrowed(&c.z), w: c.zw, k: c.k })
+        };
+        let va_a = |x: usize, y: usize| -> Vec<Option<u32>> {
+            let (px, py) = (&self.sift[x], &self.sift[y]);
+            let ((mx, kx, tx), (my, ky, _)) = (ve(x), ve(y));
+            let m = my * mx.inverse();
+            let celda = radio.max(8.0);
+            let mut rej = rustc_hash::FxHashMap::<(i32, i32), Vec<u32>>::default();
+            for (j, q) in py.p.iter().enumerate() { rej.entry(((q.x / celda) as i32, (q.y / celda) as i32)).or_default().push(j as u32) }
+            px.p.iter().enumerate().map(|(i, q)| {
+                let rayo = self.odo.lente[0].rayo(&kx, q.x, q.y);
+                let z = tx.en(rayo).filter(|z| *z > 0.1)?;
+                let c = m.transform_point3(rayo * z);
+                let (u, v) = self.odo.lente[0].ve(&ky, c)?;
+                let escala = q.escala * z / c.z.max(0.05);
+                let d = &px.d[i * largo..][..largo];
+                let (mut uno, mut dos) = ((0i32, 0u32), 0i32);
+                for cy in ((v - radio) / celda).floor() as i32..=((v + radio) / celda).floor() as i32 {
+                    for cx in ((u - radio) / celda).floor() as i32..=((u + radio) / celda).floor() as i32 {
+                        for &j in rej.get(&(cx, cy)).map_or(&[][..], |v| v) {
+                            let w = py.p[j as usize];
+                            if (w.x - u).hypot(w.y - v) > radio || !(0.5..2.0).contains(&(w.escala / escala)) { continue }
+                            let s: i32 = d.iter().zip(&py.d[j as usize * largo..][..largo]).map(|(a, b)| *a as i32 * *b as i32).sum();
+                            if s > uno.0 { (dos, uno) = (uno.0, (s, j)) } else if s > dos { dos = s }
+                        }
+                    }
+                }
+                let ang = |s: i32| (s as f32 / (512.0 * 512.0)).min(1.0).acos();
+                (ang(uno.0) < 0.7 && ang(uno.0) < 0.85 * ang(dos)).then_some(uno.1)
+            }).collect()
+        };
+        let (ab, ba) = (va_a(a, b), va_a(b, a));
+        // Donde una de las dos no tiene distancia, basta con la otra.
+        let mut o: Vec<(u32, u32)> = ab.iter().enumerate().filter_map(|(i, j)| j.filter(|j| ba[*j as usize].is_none_or(|k| k == i as u32)).map(|j| (i as u32, j))).collect();
+        o.extend(ba.iter().enumerate().filter_map(|(j, i)| i.filter(|i| ab[*i as usize].is_none()).map(|i| (i, j as u32))));
+        o
+    }
+
+    /// Puntos comunes entre todas las fotos que miran lo mismo; cada uno, una sola incógnita vista desde muchas. Sustituye a los que hubiera. Cuántas miradas ha añadido.
+    fn une_pistas(&mut self, radio: f32) -> usize {
+        let n = self.prof.len();
+        if self.sift.len() != n { return 0 }
+        self.odo.puntos.clear();
+        self.odo.claves.iter_mut().for_each(|c| c.obs.clear());
+        // Qué parte de lo que ve una cae dentro de la otra.
+        let mira = |a: usize, b: usize| {
+            let (ca, cb) = (&self.odo.claves[a], &self.odo.claves[b]);
+            let m = Mat4::from_rotation_translation(cb.r, cb.p).inverse() * Mat4::from_rotation_translation(ca.r, ca.p);
+            let (k, w, h) = (cb.vistas[0].pir.k, cb.vistas[0].pir.n[0].w as f32, cb.vistas[0].pir.n[0].h as f32);
+            ca.nube.iter().filter(|(p, _)| k.project(m.transform_point3(*p)).is_some_and(|(u, v)| u > 0.0 && v > 0.0 && u < w && v < h)).count() as f32 / ca.nube.len().max(1) as f32
+        };
+        let cuales: Vec<(usize, usize)> = (0..n).into_par_iter().flat_map_iter(|a| (a + 1..n).filter(move |b| mira(a, *b).max(mira(*b, a)) > 0.2).map(move |b| (a, b))).collect();
+        let ks: Vec<Intrinsics> = self.odo.claves.iter().map(|c| c.vistas[0].pir.k).collect();
+        let k = |i: usize| ks[i];
+        struct Par { a: usize, b: usize, m: Vec<(u32, u32)> }
+        let pares: Vec<Par> = cuales.par_iter().map(|&(a, b)| Par { a, b, m: self.parejas(a, b, radio) }).filter(|p| p.m.len() >= 8).collect();
+        // Cadenas de parejas: un punto del espacio, una sola vez por foto.
+        let mut ini = vec![0usize];
+        for p in &self.sift { ini.push(ini.last().unwrap() + p.p.len()) }
+        let mut padre: Vec<u32> = (0..*ini.last().unwrap() as u32).collect();
+        fn raiz(p: &mut [u32], mut i: u32) -> u32 {
+            while p[i as usize] != i {
+                p[i as usize] = p[p[i as usize] as usize];
+                i = p[i as usize];
+            }
+            i
+        }
+        let mut grupo: Vec<Vec<(u32, u32)>> = (0..n).flat_map(|f| (0..self.sift[f].p.len()).map(move |i| vec![(f as u32, i as u32)])).collect();
+        let mut orden: Vec<&Par> = pares.iter().collect();
+        orden.sort_by_key(|p| std::cmp::Reverse(p.m.len()));
+        for p in orden {
+            for &(i, j) in &p.m {
+                let (a, b) = (raiz(&mut padre, (ini[p.a] + i as usize) as u32), raiz(&mut padre, (ini[p.b] + j as usize) as u32));
+                if a == b || grupo[a as usize].iter().any(|x| grupo[b as usize].iter().any(|y| x.0 == y.0)) { continue }
+                let (g, c) = if grupo[a as usize].len() >= grupo[b as usize].len() { (a, b) } else { (b, a) };
+                let q = std::mem::take(&mut grupo[c as usize]);
+                grupo[g as usize].extend(q);
+                padre[c as usize] = g;
+            }
+        }
+        let mut miradas = 0;
+        for g in grupo.into_iter().filter(|g| g.len() > 1) {
+            let px = |(f, i): (u32, u32)| { let q = self.sift[f as usize].p[i as usize]; glam::Vec2::new(q.x, q.y) };
+            // Rayos de todas las fotos; el alta, en la que lo ve más de cerca.
+            let r: Vec<(Vec3, Vec3)> = g.iter().map(|o| {
+                let (c, u) = (&self.odo.claves[o.0 as usize], px(*o));
+                let m = self.odo.camara_de(super::Cuerpo { r: c.r, p: c.p, v: c.v }, 0, c.vistas[0].giro, c.vistas[0].dt).inverse();
+                (m.w_axis.truncate(), m.transform_vector3(self.odo.lente[0].rayo(&k(o.0 as usize), u.x, u.y)).normalize())
+            }).collect();
+            let (mut a, mut b) = (glam::DMat3::ZERO, glam::DVec3::ZERO);
+            for (o, d) in &r {
+                let d = d.as_dvec3();
+                let p = glam::DMat3::IDENTITY - glam::DMat3::from_cols(d * d.x, d * d.y, d * d.z);
+                a += p;
+                b += p * o.as_dvec3();
+            }
+            let abre = r.iter().flat_map(|x| r.iter().map(move |y| x.1.dot(y.1))).fold(1.0f32, f32::min);
+            if a.determinant() < 1e-12 { continue }
+            let x = (a.inverse() * b).as_vec3();
+            let Some((j, z)) = r.iter().enumerate().map(|(j, (o, d))| (j, (x - *o).dot(*d))).min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+            let (o, u) = (g[j], px(g[j]));
+            let f = o.0 as usize;
+            let c = &self.odo.claves[f];
+            // La distancia del LiDAR en ese píxel, si es de fiar: a lo largo del rayo.
+            let t = Tapa { z: std::borrow::Cow::Borrowed(&c.z), w: c.zw, k: c.k };
+            let q = self.odo.lente[0].rayo(&k(f), u.x, u.y);
+            let lidar = t.en(q).filter(|z| *z > 0.1).map(|z| z * q.length());
+            let (z0, s) = match lidar { Some(l) => (l, 0.02 + 0.01 * l * l), None if abre < 0.9994 && z > 0.1 && z < 8.0 => (z, 0.5 * z), None => continue };
+            if lidar.is_none() && !(0.1..8.0).contains(&z) { continue }
+            let m = self.odo.camara_de(super::Cuerpo { r: c.r, p: c.p, v: c.v }, 0, c.vistas[0].giro, c.vistas[0].dt).inverse();
+            let i = self.odo.puntos.len();
+            self.odo.puntos.push(super::Punto {
+                p: m.w_axis.truncate() + r[j].1 * z0, n: -r[j].1, cam: 0, clave: f, foto: c.vistas[0].pir.clone(), q: u, ojo: m.w_axis.truncate(), ejes: glam::Mat3::from_mat4(m), z: z0, s_z: s, z0, s_z0: s,
+                // Sin parche: solo cuentan sus miradas de aquí.
+                bien: 0, mal: 0, viva: false,
+            });
+            for o in g.iter().filter(|x| **x != o) {
+                let (uv, v) = (px(*o), &self.odo.claves[o.0 as usize].vistas[0]);
+                let (giro, dt) = (v.giro, v.dt);
+                self.odo.claves[o.0 as usize].obs.push(super::Obs { i, v: 0, uv, s: 1.0, giro, dt });
+                miradas += 1;
+            }
+        }
+        miradas
     }
 
     /// Una pose cualquiera del escaneo, a la hora `t`, con la corrección de las dos claves entre las que cae.
@@ -395,7 +578,7 @@ pub unsafe extern "C" fn esc_rehace(
     let Ok(dir) = unsafe { std::ffi::CStr::from_ptr(carpeta) }.to_str().map(Path::new) else { return falla("ruta no válida") };
     let sigue = |x: f32| progreso.is_none_or(|f| unsafe { f(x, usuario) } != 0);
     if !sigue(0.0) { return 1 }
-    let mut e = match Escaneo::lee(dir, Escaneo::ajustes()) { Ok(e) => e, Err(t) => return falla(&t) };
+    let mut e = match Escaneo::lee(dir, Escaneo::ajustes(), objeto != 0) { Ok(e) => e, Err(t) => return falla(&t) };
     if !sigue(0.3) { return 1 }
     let voxel = if voxel > 0.0 { voxel.clamp(0.002, 0.05) } else { 0.005 };
     let antes = e.antes();

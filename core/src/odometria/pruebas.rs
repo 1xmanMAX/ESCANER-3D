@@ -190,9 +190,9 @@ fn guarda_escaneo(dir: &std::path::Path, deriva: f32, escala: f32) {
 fn un_escaneo_con_deriva_y_lidar_largo_se_corrige() {
     let dir = std::env::temp_dir().join(format!("esc_escaneo_{}", std::process::id()));
     let ruta = std::ffi::CString::new(dir.to_str().unwrap()).unwrap();
-    let corre = || unsafe {
+    let corre = |objeto: u8| unsafe {
         let (mut m, mut i) = (std::ptr::null_mut(), escaneo::EscRehaceInforme::default());
-        let r = escaneo::esc_rehace(ruta.as_ptr(), 0.01, 0, None, std::ptr::null_mut(), &mut m, &mut i, std::ptr::null_mut(), 0);
+        let r = escaneo::esc_rehace(ruta.as_ptr(), 0.01, objeto, None, std::ptr::null_mut(), &mut m, &mut i, std::ptr::null_mut(), 0);
         let hay = !m.is_null();
         // Con color de las fotos: gris con dibujo, no el gris liso de relleno.
         let pintada = hay && { let m = crate::planos::leer(m).unwrap(); m.colors.iter().filter(|c| **c != [180; 3]).count() * 10 > 9 * m.colors.len() && m.colors.iter().any(|c| c[0] < 90) };
@@ -203,7 +203,7 @@ fn un_escaneo_con_deriva_y_lidar_largo_se_corrige() {
     let lista = || std::fs::read_to_string(dir.join("dataset/sparse/0/images.txt")).unwrap();
     guarda_escaneo(&dir.join("dataset"), 0.08, 1.03);
     let arkit = lista();
-    let (r, i, hay) = corre();
+    let (r, i, hay) = corre(0);
     assert!(r == 0 && hay, "devuelve {r}: casa {} → {}, dobles {} → {}", i.casa_antes, i.casa_despues, i.dobles_antes, i.dobles_despues);
     assert!((i.escala - 1.0 / 1.03).abs() < 0.012, "escala {}", i.escala);
     assert!(i.casa_despues < 0.006 && i.casa_despues < 0.3 * i.casa_antes, "casa {} → {}", i.casa_antes, i.casa_despues);
@@ -212,9 +212,21 @@ fn un_escaneo_con_deriva_y_lidar_largo_se_corrige() {
     let v = crate::tsdf::TsdfVolume::load(&dir.join(escaneo::VOLUMEN)).unwrap();
     assert!(v.params.voxel_size == 0.01 && v.blocks.len() > 100);
     std::fs::remove_dir_all(&dir).unwrap();
+    // Como objeto: puntos comunes a todas las fotos. Las distancias entre cámaras, a menos de 6 mm de las de verdad (la deriva puesta pasa de 80).
+    guarda_escaneo(&dir.join("dataset"), 0.08, 1.03);
+    let (r, i, _) = corre(1);
+    assert!(r == 0 && i.casa_despues < 0.006, "devuelve {r}: casa {} → {}", i.casa_antes, i.casa_despues);
+    let c: Vec<Vec3> = crate::colmap::read_photos(&dir.join("dataset")).unwrap().iter().map(|f| f.cam_to_world.w_axis.truncate()).collect();
+    let v: Vec<Vec3> = (0..20).map(|i| (i as f32 * 0.38, i)).map(|(a, i)| Vec3::new(0.7 * a.sin(), 0.05 * (i % 3) as f32, 0.7 * a.cos())).collect();
+    // El tamaño lo pone ARKit, que aquí también se desvía: se compara sin él.
+    let suma = |p: &[Vec3]| (0..20).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| p[i].distance(p[j])).sum::<f32>();
+    let e = suma(&v) / suma(&c);
+    let peor = (0..20).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| (c[i].distance(c[j]) * e - v[i].distance(v[j])).abs()).fold(0.0, f32::max);
+    assert!(peor < 0.006 && (e - 1.0).abs() < 0.04, "peor distancia entre cámaras: {peor} m, tamaño {e}");
+    std::fs::remove_dir_all(&dir).unwrap();
     // Uno que ya está bien no se toca.
     guarda_escaneo(&dir.join("dataset"), 0.0, 1.0);
-    let (r, i, hay) = corre();
+    let (r, i, hay) = corre(0);
     assert!(r == 2 && !hay && !dir.join("dataset").join(escaneo::DE_ARKIT).exists(), "devuelve {r}: casa {} → {}, dobles {} → {}", i.casa_antes, i.casa_despues, i.dobles_antes, i.dobles_despues);
     std::fs::remove_dir_all(&dir).unwrap();
 }
