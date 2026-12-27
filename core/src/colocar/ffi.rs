@@ -72,6 +72,8 @@ pub fn coloca_carpeta(d: &Path, focal: f64, iniciales: Option<&[Pose]>, sigue: &
     for (i, (f, p)) in fs.iter().zip(&r.poses).enumerate() { let Some(p) = p else { continue }; let q = DQuat::from_mat3(&(p.r * g.transpose())).normalize(); let v = (p.r * c + p.t) * s; t += &format!("{} {} {} {} {} {} {} {} 1 {}\n\n", i + 1, q.w, q.x, q.y, q.z, v.x, v.y, v.z, f.file_name().unwrap().to_string_lossy()); }
     esc("cameras.txt", format!("1 PINHOLE {w} {h} {0} {0} {1} {2}\n", r.lente.f, r.lente.cx, r.lente.cy))?;
     let mut q = String::new(); for (i, p) in r.pistas.iter().enumerate() { let x = g * (p.x.unwrap() - c) * s; q += &format!("{} {} {} {} 128 128 128 1\n", i + 1, x.x, x.y, x.z); }
+    // Qué fotos ven cada punto. Solo para pruebas: apartar fotos sin que sus puntos se cuelen en la semilla.
+    if std::env::var_os("ESC_PISTAS").is_some() { esc("pistas.txt", r.pistas.iter().map(|p| p.obs.iter().map(|o| o.0.to_string()).collect::<Vec<_>>().join(" ") + "\n").collect())?; }
     esc("points3D.txt", q)?; esc("images.txt", t)?;
     Ok(Some(EscColocaInforme { fotos: n as u32, puestas: r.puestas() as u32, puntos: r.pistas.len() as u32, error: r.error as f32, focal: r.lente.f as f32, focal_supuesta: supuesta as u32, con_iniciales: usa_con as u32 }))
 }
