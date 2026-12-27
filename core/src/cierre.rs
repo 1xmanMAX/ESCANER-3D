@@ -150,7 +150,7 @@ impl Clave {
     fn pixel(&self, x: Vec3) -> Option<usize> {
         let (u, v) = self.k.project(x)?;
         let (u, v) = ((u * 0.5) as i32, (v * 0.5) as i32);
-        (x.z > 0.1 && u >= 2 && v >= 2 && u + 2 < self.w as i32 && v + 2 < self.h as i32).then_some(v as usize * self.w + u as usize)
+        (x.z > 0.1 && u >= 2 && v >= 2 && u < self.w as i32 - 2 && v < self.h as i32 - 2).then(|| v as usize * self.w + u as usize)
     }
 
     /// Parte de unos puntos (ejes de `m`⁻¹) que esta clave también ve, a menos de 30 cm.
