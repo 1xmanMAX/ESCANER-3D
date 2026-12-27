@@ -30,10 +30,14 @@ jobs:
           python3 -m venv venv && ./venv/bin/pip install -q numpy==2.2.6 pillow==11.3.0
           AQUI=1 ./scripts/build-colmap-ios.sh
           ./venv/bin/python motores/colmap/escena.py escena
-          for m in 0 1; do
+          mal=0
+          prueba() { # método
             rm -rf escena/sparse
-            /usr/bin/time -l "$TRABAJO/aqui/colmap/probar_colmap" escena "$m" 2> t.txt; grep -E "real|maximum resident" t.txt
-            ./venv/bin/python motores/colmap/escena.py escena --comprueba
-          done
+            /usr/bin/time -l "$TRABAJO/aqui/colmap/probar_colmap" escena "$1" 2> t.txt || mal=1; grep -E "real|maximum resident" t.txt
+            ./venv/bin/python motores/colmap/escena.py escena --comprueba || mal=1
+          }
+          prueba 0; prueba 1
+          echo "Sin Accelerate:"; ESC_SIN_ACCELERATE=1 prueba 0
+          exit $mal
       - uses: actions/upload-artifact@v4
         with: { name: EscanerColmap-xcframework, path: ios/Frameworks/EscanerColmap.xcframework, retention-days: 30 }
