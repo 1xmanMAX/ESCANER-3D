@@ -25,7 +25,7 @@ corrección entre todos los mapas grabados en `datos-*.escrec` y vuelve a fundir
 |---|---|---|---|---|---|---|
 | Fotos entre sí, cm | 5,62 → 0,38 | 1,19 → 0,61 | 3,60 → 1,31 | 1,19 → 1,23 | 0,65 → 0,61 | 2,39 → 1,49 |
 | Superficie doble, % | 12,1 → 2,2 | 17,6 → 0,9 | 1,7 → 0,7 | 4,5 → 1,2 | 2,8 → 1,1 | 3,3 → 1,3 |
-| Decide | cambia | cambia | cambia | se queda | se queda | se queda |
+| `esc_rehace` decide | cambia | cambia | cambia | se queda | se queda | cambia |
 
 - **En contra:** en la sala, las poses de COLMAP dan la razón a ARKit por poco (1,18 cm frente a 1,31 tras corregir; 0,41° frente a 0,54°). Lo que mejora sin duda es que las superficies casen, no cada cámara.
 - **Límite:** sin probar con un escaneo hecho por la app ni en un iPhone. Sin grabación, la malla sale solo de las fotos clave: menos cobertura que la original.
