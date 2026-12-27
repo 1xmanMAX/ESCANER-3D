@@ -15,7 +15,7 @@
 - Vale para ese iPad y esos datos. No dice nada del iPhone 18 Pro Max: **medir la pared sigue haciendo falta**.
 - **Cambia el juez.** El error constante de cada foto no se le puede cargar a la malla.
 
-**CORREGIDO a las 17:35, por un reparo de precisión que es cierto.** Publiqué que la escala de las fotos hundía las cuatro habitaciones (30/47/53/62 → 9/13/40/27 % a 1 cm). Ese juez adelantaba el láser un 1,46 % fijo, un número que sale de comparar con el LiDAR **sin tocar**: cualquier otra escala perdía de antemano. No vale, ni tampoco 30/47/53/62 % como exactitud del LiDAR. Repetido quitando a cada foto y a cada malla su propio desfase. Eso juzga la **forma**; el tamaño, casi nada:
+**CORREGIDO a las 17:27, por un reparo de precisión que es cierto.** Publiqué que la escala de las fotos hundía las cuatro habitaciones (30/47/53/62 → 9/13/40/27 % a 1 cm). Ese juez adelantaba el láser un 1,46 % fijo, un número que sale de comparar con el LiDAR **sin tocar**: cualquier otra escala perdía de antemano. No vale, ni tampoco 30/47/53/62 % como exactitud del LiDAR. Repetido quitando a cada foto y a cada malla su propio desfase. Eso juzga la **forma**; el tamaño, casi nada:
 
 | A 1 cm, sin desfase | 45663165 | 45260900 | 42898818 | 42897549 |
 |---|---|---|---|---|
