@@ -73,9 +73,12 @@ fn main() {
     let mut a_mal = Mat4::IDENTITY;
     // Un salto de ARKit a mitad: 12 cm y 2°. Y un corte: guardar, cargar y seguir desde allí, como «Añadir más datos».
     let (salta, corta, mut hecho) = (num("salta", 1e9) as f64, num("corta", 1e9) as f64, false);
+    // Al ritmo del vídeo, con lento=0: lo que cuesta de verdad.
+    let (real, reloj) = (num("real", 0.0) > 0.0, std::time::Instant::now());
     let mut t0 = None;
     while let Some(mut f) = l.sigue() {
         let t0 = *t0.get_or_insert(f.t);
+        if real { std::thread::sleep(std::time::Duration::from_secs_f64((f.t - t0 - reloj.elapsed().as_secs_f64()).max(0.0))) }
         if f.t - t0 > salta { f.m = Mat4::from_rotation_translation(Quat::from_rotation_y(0.035), Vec3::new(0.12, 0.01, 0.0)) * f.m }
         if f.t - t0 > corta && f.t - t0 < corta + 10.0 { continue }
         if f.t - t0 > corta && !hecho {
@@ -118,7 +121,7 @@ fn main() {
         d.cam_to_world = pose;
         if modo != "cierre" { _ = vol.integrate(&d); }
         ms.push(t0.elapsed().as_secs_f32() * 1e3);
-        if f.t >= mira {
+        if f.t >= mira && !real {
             mira = f.t + 5.0;
             // ¿Es una vuelta? La mitad de lo que se ve ya se había visto hace más de 20 s, y nada de los 15 últimos.
             let nube: Vec<Vec3> = (0..192 * 256).step_by(797).filter(|i| f.z[*i] > 0.2).map(|i| f.m.transform_point3(f.k.unproject((i % 256) as f32, (i / 256) as f32, f.z[i]))).collect();
@@ -135,7 +138,7 @@ fn main() {
             }
             if c.area > 0.3 { filas.push((f.t, c.dobles, hace, poco)); miradas.push((pose, f.clone())) }
         }
-        if vistas.last().is_none_or(|v| f.t - v.0 > 1.0) { vistas.push((f.t, f.m.inverse(), f.z.clone(), f.k)) }
+        if !real && vistas.last().is_none_or(|v| f.t - v.0 > 1.0) { vistas.push((f.t, f.m.inverse(), f.z.clone(), f.k)) }
     }
     if modo == "cierre" {
         let t0 = std::time::Instant::now();
@@ -168,13 +171,15 @@ fn main() {
         std::fs::write(format!("{d}.jpg"), &f.j).unwrap();
     }
     if da("filas").is_some() { println!("  suelo {}", suelo.iter().zip(&filas).map(|(s, f)| format!("{:.0}:{:.0}/{:.0}", f.0 % 1e4, f.1 * 100.0, s * 100.0)).collect::<Vec<_>>().join(" ")) }
-    let m = extract_mesh(&vol, 1.0);
+    let m = extract_mesh(&vol, num("peso", 1.0));
     let m = escaner_core::edit::remove_loose_parts(&m, 0.0, 200).0;
     let c = capas::mide(&m);
     if let Some(s) = da("malla") { m.write_ply(std::path::Path::new(&s)).unwrap() }
     let media = |v: Vec<f32>| v.iter().sum::<f32>() / v.len().max(1) as f32 * 100.0;
     let vuelve: Vec<f32> = filas.iter().filter(|f| f.2 > 0.5).map(|f| f.1).collect();
     if da("filas").is_some() { filas.iter().for_each(|f| println!("  {:.0} {:.1} % visto hace {:.2} poco {:.2}", f.0, f.1 * 100.0, f.2, f.3)) }
+    let pico = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().split(' ').next()?.parse::<f32>().ok())).unwrap_or(0.0) / 1024.0;
+    if real { println!("  pico {pico:.0} MB; volumen {} MB; el fotograma más lento, {:.0} ms", vol.memory_bytes() >> 20, ms.iter().copied().fold(0.0, f32::max)) }
     ms.sort_by(f32::total_cmp);
     println!("{} {modo}: final {:.1} % de {:.0} m², rugosidad {:.1} mm | a la vista {:.1} % (terminado, {:.1}), al volver {:.1} % ({}), la peor {:.0} % | {n} fotogramas, {:.1} ms ({:.0} el 5 % peor)",
         std::path::Path::new(&a[1]).file_stem().unwrap().to_string_lossy(), c.dobles * 100.0, c.area, c.rugosidad * 1000.0, media(filas.iter().map(|f| f.1).collect()), media(suelo), media(vuelve.clone()), vuelve.len(), filas.iter().map(|f| f.1).fold(0.0, f32::max) * 100.0, ms[ms.len() / 2], ms[ms.len() * 95 / 100]);
