@@ -17,7 +17,7 @@
 
 **Orden de lo que queda** (acordado con la principal): 1) preajuste 1 en `olohuone`, `honka` y `computer`; 2) preajuste 1 en `coffee_room` al tamaño de la app frente a 640; 3) el preajuste 2, solo si queda claro que hace falta.
 - **Criterio de 2), puesto por la principal antes de medir:** 640 basta si su LPIPS, medido a tamaño completo en las mismas fotos apartadas, no es más de 0,03 peor.
-- **Límite:** estas fotos miden 738×994, así que «hasta 1.280» aquí es 994. Todas las notas de estas tablas ya están medidas a 994, también las entrenadas a 640.
+- **Límite:** estas fotos miden 738×994, así que «hasta 1.280» aquí es 994: 1,55 veces 640, no el doble. Todas las notas se miden pintando a 960 de lado, también las de lo entrenado a 640. Con fotos mayores del iPhone la diferencia podría ser más grande.
 
 ## 2026-12-27 22:25 UTC · «Un espacio con un vídeo»: la vista previa NO llega al criterio en ninguna de las cuatro salas
 
