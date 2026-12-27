@@ -14,6 +14,20 @@ use std::sync::Arc;
 /// Lado mayor al que se miran las fotos.
 const LADO: usize = 960;
 
+/// La foto a unos 480 px: para el color de los vértices sobra.
+fn menuda(j: &crate::textura::Imagen) -> crate::textura::Imagen {
+    let p = (j.w.max(j.h) / 480).max(1);
+    let (w, h) = (j.w / p, j.h / p);
+    let rgb = (0..w * h).flat_map(|i| {
+        let (x, y) = (i % w * p, i / w * p);
+        std::array::from_fn::<u8, 3, _>(|c| {
+            let s: u32 = (0..p * p).map(|q| j.rgb[((y + q / p) * j.w + x + q % p) * 3 + c] as u32).sum();
+            (s / (p * p) as u32) as u8
+        })
+    }).collect();
+    crate::textura::Imagen { w, h, rgb }
+}
+
 /// Un mapa del LiDAR tal como llegó, con la pose que le dio ARKit.
 struct Toma {
     t: f64,
@@ -37,6 +51,10 @@ pub struct Escaneo {
     prof: Vec<Toma>,
     /// Las demás del escaneo. Vacío: solo se funden las de las fotos.
     resto: Vec<Toma>,
+    /// Color de cada foto clave, reducido: lado, alto y RGB. Se mira con la cámara de su vista.
+    color: Vec<crate::textura::Imagen>,
+    /// Puntos comunes en el último ajuste.
+    comunes: usize,
     /// Por cuánto hay que multiplicar la profundidad: el LiDAR del iPhone mide de más, de 0 a unos 5 % según la escena (con verdad exacta, 3,4 % en un puente
     /// de LEGO y 0 en un coche), y ese error por sí solo separa la misma pared vista de cerca y de lejos.
     pub escala: f32,
@@ -50,7 +68,7 @@ impl Escaneo {
 
     /// La carpeta de un escaneo: con la grabación del sensor (`datos-*.escrec`), todo; si no, las fotos clave de dataset/ con su `.lidar`.
     pub fn lee(carpeta: &Path, a: Ajustes) -> Result<Self, String> {
-        let mut e = Self { odo: Odometria::nueva(None, a), prof: vec![], resto: vec![], escala: 1.0 };
+        let mut e = Self { odo: Odometria::nueva(None, a), prof: vec![], resto: vec![], color: vec![], comunes: 0, escala: 1.0 };
         let partes: Vec<_> = (1..100).map(|i| carpeta.join(format!("datos-{i}.escrec"))).take_while(|p| p.exists()).collect();
         if partes.is_empty() { e.de_fotos(&carpeta.join("dataset"))? } else { e.de_grabacion(&partes)? }
         if e.prof.len() < 4 { return Err("hacen falta al menos 4 fotos con su profundidad".into()) }
@@ -63,11 +81,13 @@ impl Escaneo {
         for (i, f) in fotos.iter().enumerate() {
             let Ok(b) = std::fs::read(dataset.join("lidar").join(format!("{}.lidar", f.name))) else { continue };
             if b.len() != 256 * 192 * 5 { continue }
-            let v = crate::acabado::lee_vista(dataset, f, LADO)?;
+            let j = crate::textura::lee_jpeg(&dataset.join("images").join(&f.name))?;
+            let v = crate::acabado::vista_de(&j, f.intrinsics.scaled(j.w as f32 / f.width as f32, j.h as f32 / f.height as f32), f.cam_to_world, LADO);
             let (w, h) = if f.width >= f.height { (256, 192) } else { (192, 256) };
             let z = b[..256 * 192 * 4].chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).map(|z| if z.is_finite() && z > 0.0 { z } else { 0.0 }).collect();
             let k = f.intrinsics.scaled(w as f32 / f.width as f32, h as f32 / f.height as f32);
             self.pon(Toma { t: i as f64, m: f.cam_to_world, z, c: b[256 * 192 * 4..].to_vec(), w, h, k }, v, 0.0);
+            self.color.push(menuda(&j));
         }
         Ok(())
     }
@@ -86,6 +106,7 @@ impl Escaneo {
             let t = tomas[i].take().unwrap();
             let dt = f.t - t.t;
             self.pon(t, v, dt);
+            self.color.push(menuda(&j));
         }
         self.resto = tomas.into_iter().flatten().collect();
         Ok(())
@@ -129,8 +150,9 @@ impl Escaneo {
         let (ca, cb) = (c(&a), c(&b));
         let gira = self.gira();
         let (sab, saa) = a.iter().zip(&b).fold((0.0, 0.0), |(x, y), (a, b)| (x + (gira * (*a - ca)).dot(*b - cb), y + (*a - ca).length_squared()));
-        // Con la cámara casi quieta no se sabe.
-        if saa / a.len() as f32 > 0.05 * 0.05 { self.escala = (sab / saa).clamp(0.92, 1.03) }
+        // Con la cámara casi quieta, o con pocas fotos o pocos puntos comunes, no se sabe: se queda en 1, y el tamaño, en el del LiDAR.
+        self.comunes = self.odo.claves.iter().map(|c| c.obs.len()).sum();
+        if saa / a.len() as f32 > 0.05 * 0.05 && a.len() >= 8 && self.comunes >= 60 * a.len() { self.escala = (sab / saa).clamp(0.92, 1.03) }
         self.encoge(self.escala);
         format!("{n} puntos comunes | {dicho} | profundidad × {:.3}", self.escala)
     }
@@ -159,14 +181,73 @@ impl Escaneo {
         Mat4::from_rotation_translation(Quat::from_mat4(&x).slerp(Quat::from_mat4(&y), f).normalize(), x.w_axis.truncate().lerp(y.w_axis.truncate(), f))
     }
 
-    /// `poses`: las de las fotos clave.
+    /// `poses`: las de las fotos clave. La malla, sin color.
     pub fn funde(&self, poses: &[Mat4], voxel: f32, objeto: bool) -> Mesh {
+        Self::malla(&self.volumen(poses, voxel, objeto))
+    }
+
+    fn malla(v: &TsdfVolume) -> Mesh {
+        crate::edit::remove_loose_parts(&crate::surface_nets::extract_mesh(v, 1.0), 0.0, 200).0
+    }
+
+    fn volumen(&self, poses: &[Mat4], voxel: f32, objeto: bool) -> TsdfVolume {
         let mut v = TsdfVolume::new(TsdfParams { voxel_size: voxel, truncation: 4.0 * voxel, min_depth: 0.15, max_depth: 4.0, max_weight: 128.0 });
         v.options = if objeto { FusionOptions::object() } else { FusionOptions::default() };
         let mut todo: Vec<(&Toma, Mat4)> = self.prof.iter().zip(poses.iter().copied()).chain(self.resto.iter().map(|t| (t, self.corregida(t.m, t.t, poses)))).collect();
         todo.sort_by(|a, b| a.0.t.total_cmp(&b.0.t));
         for (t, m) in todo { v.integrate(&t.mapa(m)); }
-        crate::edit::remove_loose_parts(&crate::surface_nets::extract_mesh(&v, 1.0), 0.0, 200).0
+        v
+    }
+
+    /// Pinta cada vértice con las tres fotos que lo ven más de frente y de cerca; el que no ve ninguna toma el de sus vecinos pintados, y si no hay, gris.
+    fn pinta(&self, m: &mut Mesh, poses: &[Mat4]) {
+        m.recompute_normals();
+        let cam: Vec<(Mat4, Mat4)> = poses.iter().zip(&self.odo.claves).zip(&self.prof).map(|((p, c), t)| {
+            // De la profundidad a su foto: lo que midió ARKit entre las dos.
+            let v = &c.vistas[0];
+            let foto = *p * Mat4::from_rotation_translation(v.giro, Quat::from_mat4(&t.m).inverse() * (c.v * v.dt));
+            (foto.inverse(), p.inverse())
+        }).collect();
+        let mut color: Vec<Option<Vec3>> = m.positions.par_iter().zip(&m.normals).map(|(p, n)| {
+            let (p, n) = (Vec3::from(*p), Vec3::from(*n));
+            let mut mejor: Vec<(f32, Vec3)> = vec![];
+            for (i, (foto, prof)) in cam.iter().enumerate() {
+                let t = &self.prof[i];
+                let x = prof.transform_point3(p);
+                let frente = -(prof.transform_vector3(n)).dot(x.normalize_or_zero());
+                if x.z < 0.1 || frente < 0.15 { continue }
+                // Tapado por otra cosa.
+                let Some((u, v)) = t.k.project(x) else { continue };
+                if u >= 0.0 && v >= 0.0 && (u as usize) < t.w && (v as usize) < t.h {
+                    let z = t.z[v as usize * t.w + u as usize];
+                    if z > 0.0 && z < x.z - 0.03 - 0.02 * x.z { continue }
+                }
+                let j = &self.color[i];
+                let pir = &self.odo.claves[i].vistas[0];
+                let e = j.w as f32 / (pir.pir.n[0].w as f32);
+                let Some((u, v)) = pir.pir.k.scaled(e, e).project(foto.transform_point3(p)) else { continue };
+                if u < 1.0 || v < 1.0 || u as usize + 1 >= j.w || v as usize + 1 >= j.h { continue }
+                let q = (v as usize * j.w + u as usize) * 3;
+                mejor.push((frente / x.z, Vec3::new(j.rgb[q] as f32, j.rgb[q + 1] as f32, j.rgb[q + 2] as f32)));
+            }
+            mejor.sort_by(|a, b| b.0.total_cmp(&a.0));
+            mejor.truncate(3);
+            let w: f32 = mejor.iter().map(|m| m.0).sum();
+            (w > 0.0).then(|| mejor.iter().map(|m| m.1 * m.0).sum::<Vec3>() / w)
+        }).collect();
+        for _ in 0..12 {
+            let mut suma: Vec<(Vec3, f32)> = vec![(Vec3::ZERO, 0.0); color.len()];
+            for t in m.indices.chunks_exact(3) {
+                for (a, b) in [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)] {
+                    if let (None, Some(c)) = (color[t[a] as usize], color[t[b] as usize]) {
+                        let s = &mut suma[t[a] as usize];
+                        *s = (s.0 + c, s.1 + 1.0);
+                    }
+                }
+            }
+            for (c, s) in color.iter_mut().zip(suma) { if s.1 > 0.0 { *c = Some(s.0 / s.1) } }
+        }
+        m.colors = color.into_iter().map(|c| c.map_or([180; 3], |c| c.to_array().map(|x| x.round() as u8))).collect();
     }
 
     /// Multiplica toda la profundidad.
@@ -204,6 +285,9 @@ impl Escaneo {
 
 /// Las de ARKit, antes de corregirlas.
 pub const DE_ARKIT: &str = "sparse/0/images_arkit.txt";
+
+/// El volumen fundido, con el formato de tsdf.bin.
+pub const VOLUMEN: &str = "tsdf_rehecho.bin";
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -275,7 +359,8 @@ pub unsafe extern "C" fn esc_rehace(
     e.corrige();
     let poses = e.poses();
     if !sigue(0.7) { return 1 }
-    let mut m = e.funde(&poses, voxel, objeto != 0);
+    let vol = e.volumen(&poses, voxel, objeto != 0);
+    let mut m = Escaneo::malla(&vol);
     let d = (e.casa(&poses), crate::capas::mide(&m));
     let mm: Vec<f32> = antes.iter().zip(&poses).map(|(a, b)| 1000.0 * a.w_axis.truncate().distance(b.w_axis.truncate())).collect();
     let g: Vec<f32> = antes.iter().zip(&poses).map(|(a, b)| Quat::from_mat4(a).normalize().angle_between(Quat::from_mat4(b).normalize()).to_degrees()).collect();
@@ -291,7 +376,10 @@ pub unsafe extern "C" fn esc_rehace(
     if m.indices.is_empty() || !mejora((a.0.0, a.1), (d.0.0, d.1)) { return 2 }
     if !sigue(0.95) { return 1 }
     if let Err(t) = corrige_fotos(&dir.join("dataset"), &e, &poses) { return falla(&t) }
-    m.colors.resize(m.positions.len(), [180; 3]);
+    // Para seguir añadiendo datos desde aquí. Si no se puede, la malla vale igual.
+    let _ = std::fs::remove_file(dir.join(VOLUMEN));
+    let _ = vol.save(&dir.join(VOLUMEN));
+    e.pinta(&mut m, &poses);
     unsafe { *malla = crate::planos::entregar(&m) };
     0
 }
