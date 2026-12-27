@@ -1,5 +1,25 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 08:23 UTC · Editar y limpiar sin fotos (`core/src/limpieza.rs`, `core/include/limpieza.h`)
+
+Todo son marcas, un byte por triángulo. Funciona con la malla y el `.esc3d`.
+
+- **`esc_modelo_recorta`**: 0,1–0,3 s con 60 mil triángulos. Con la misma malla no quita nada; sin lo que sobra, 1,06 → 0,40 MB, con la imagen recolocada a píxel entero.
+- **`esc_mesh_sobrantes`**: agrupa por zonas anchas separadas por cuellos y mira qué queda fuera de la envolvente del conjunto. Lo que compite en tamaño con el conjunto nunca sale marcado. Con `foco` acierta más. 9 s con 1,1 millones.
+- **`esc_mesh_trozo`**: corta por cuellos y cantos, con un alcance que crece con el deslizador. 0,1–0,3 s hasta 0,4; 4 s con 0,7 en una sala entera.
+- **`esc_mesh_limpia`**: normales guiadas (Zhang y otros, 2015) y luego vértices (Sun y otros, 2007), con tope según el ruido medido.
+- **`esc_modelo_mueve`**: el modelo con fotos sigue a la malla limpia y queda a 0,04 mm, lo mismo que antes de limpiar.
+
+**Ruido, medido:**
+
+| | Tal cual | Fuerza 0,5 | Fuerza 1 | Aplanar (hoy) |
+|---|---|---|---|---|
+| Mesa de MuSHRoom sin aligerar: rugosidad | 3,00 mm | 1,92 | 1,49 | 3,34 |
+| La misma, aplanada y aligerada | 2,65 mm | 0,97 | 0,80 | — |
+
+En MobileBrick (seis objetos, forma exacta) **casi no mejora**: con fotogrametría, distancia 2,15 mm igual y normales 27,4 → 26,7°; con LiDAR, nada, porque ahí el error es de forma. Quita aspereza en salas; no hace la medida más exacta.
+En una malla aligerada el ruido se estimaba en 5 mm y movía hasta 15: tiene un techo de 1,5 mm. El color no se usa como guía. El lazo solo está probado con datos inventados.
+
 ## 2026-12-27 02:09 UTC · Foto 3D: detrás de un objeto tapado, borde suave
 
 Con `partes = 1`, lo que un objeto sigue por detrás de otro llega el doble de lejos y se desvanece, en vez de acabar en escalera. Mirado en las dos sillas de MuSHRoom a ±10°; queda una pestaña naranja pequeña junto al respaldo.

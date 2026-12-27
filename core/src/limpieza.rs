@@ -842,6 +842,9 @@ pub struct EscLimpiaInforme {
     pub maximo: f32,
 }
 
+/// Lo más que puede medir el ruido (m). El LiDAR del iPhone, en una sala a vóxeles de 12 mm, deja 1,3 mm.
+const RUIDO_MAX: f32 = 0.0015;
+
 /// La malla con los vértices repetidos unidos, para que las costuras y los cantos partidos se muevan a la vez.
 struct Unida {
     pos: Vec<Vec3>,
@@ -915,7 +918,8 @@ pub fn limpia(m: &Mesh, fuerza: f32) -> (Option<Mesh>, EscLimpiaInforme) {
     if m.indices.is_empty() || fuerza == 0.0 { return (None, inf) }
     let u = Unida::nueva(m);
     let nf = u.tri.len();
-    inf.ruido = u.ruido();
+    // En una malla aligerada quedan sobre todo los vértices de los cantos y el detalle, y se apartan mucho sin ser ruido: el del LiDAR no pasa de aquí.
+    inf.ruido = u.ruido().min(RUIDO_MAX);
     if inf.ruido < 2e-5 { return (None, inf) }
     let centros: Vec<Vec3> = u.tri.par_iter().map(|t| (u.pos[t[0] as usize] + u.pos[t[1] as usize] + u.pos[t[2] as usize]) / 3.0).collect();
     let cruces: Vec<Vec3> = (0..nf).into_par_iter().map(|f| u.cruz(&u.pos, f)).collect();
