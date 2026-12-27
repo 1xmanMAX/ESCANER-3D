@@ -165,7 +165,7 @@ struct PhotoEngineTestView: View {
                     Text("Un espacio").tag(false)
                 }
                 .pickerStyle(.segmented)
-            } header: { Text("1. Las fotos") } footer: { Text("Valen las de cualquier escaneo que aún las conserve: aquí se usan sin su posición ni el LiDAR. Mejor de 30 a 60.") }
+            } header: { Text("1. Las fotos") } footer: { Text("Valen las de cualquier escaneo que aún las conserve: aquí se usan sin su posición ni el LiDAR. Mejor de 30 a 60, y de un objeto: una habitación sale casi vacía.") }
             .disabled(busy)
             Section {
                 ForEach(PhotoEngine.available) { e in
