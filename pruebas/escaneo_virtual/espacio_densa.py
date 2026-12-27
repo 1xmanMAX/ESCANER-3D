@@ -10,7 +10,7 @@ AQUI = Path(__file__).resolve(); _s = AQUI.with_name("espacios.py").read_text().
 import trimesh
 from scipy.spatial import cKDTree
 
-ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("sala"); ap.add_argument("trabajo"); ap.add_argument("--coloca", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--tramos", default="0:60,0:120:2"); ap.add_argument("--voxel", type=float, default=.008); ap.add_argument("--extra", default="lado=994", help="varias separadas por punto y coma: se prueban todas, con las mismas poses"); ap.add_argument("--solo", default="colocar,Polycam")
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("sala"); ap.add_argument("trabajo"); ap.add_argument("--coloca", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--tramos", default="0:60,0:120:2"); ap.add_argument("--voxel", type=float, default=.008); ap.add_argument("--extra", default="lado=994", help="separadas por punto y coma. La primera mide las profundidades; las demás solo repiten la fusión con ellas (en los pesos, / en vez de coma)"); ap.add_argument("--solo", default="colocar,Polycam")
 a = ap.parse_args(); S = Path(a.trabajo); A = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.]]); giro = 0
 if a.sala.startswith("arkit:"):
     R_, U_ = map(Path, a.sala.split(":")[1:]); todo, giro = arkit(R_); g, ti = [], [float(x[0].stem.split("_")[1]) for x in todo]; tl = {float(p.stem.split("_")[1]): p for p in (R_ / "lowres_depth").glob("*.png")}; tk = np.array(sorted(tl)); D_ = None
@@ -61,11 +61,13 @@ for tr in a.tramos.split(","):
         def lanza(cuales, nombre, extra):
             (W / "sparse/0").mkdir(parents=True, exist_ok=True); cam, im = [], []
             for i in cuales: x = np.linalg.inv(T[i]); o = Rotation.from_matrix(x[:3, :3]).as_quat(); k = ks[i]; cam.append(f"{i + 1} PINHOLE {w} {h} {k[0]} {k[1]} {k[2]} {k[3]}\n"); im.append(f"{i + 1} {o[3]} {o[0]} {o[1]} {o[2]} {x[0, 3]} {x[1, 3]} {x[2, 3]} {i + 1} {nombres[i]}\n\n")
-            (W / "sparse/0/images.txt").write_text("".join(im)); (W / "sparse/0/cameras.txt").write_text("".join(cam)); r = subprocess.run([a.densa, str(W), str(W / nombre), f"voxel={a.voxel}", *extra.split(",")], capture_output=True, text=True); f = W / nombre / "malla.ply"; [x.unlink() for x in (W / nombre).glob("*.f32")]
+            (W / "sparse/0/images.txt").write_text("".join(im)); (W / "sparse/0/cameras.txt").write_text("".join(cam)); r = subprocess.run([a.densa, str(W), str(W / nombre), f"voxel={a.voxel}", *[x.replace("/", ",") for x in extra.split(",")]], capture_output=True, text=True); f = W / nombre / "malla.ply"
             if r.returncode or not f.exists(): print(f"  {n}, {nombre}: densa FALLA {r.stderr[-300:]}", flush=True); return []
             return [f]
         puestas = [i for i in range(len(v)) if np.isfinite(T[i]).all()]
-        for e in a.extra.split(";"):
-            t = time.time(); juzga(lanza(puestas, "todo", e), f"  {n}, {e}", q, time.time() - t)
-            if len(puestas) > 60:  # la app reparte 60 fotos por todo el espacio; aquí, grupos seguidos de 60 que comparten 10, y todas las superficies juntas
-                t = time.time(); fs = []; [fs.extend(lanza(puestas[max(0, min(j, len(puestas) - 60)):][:60], f"zona{j}", e)) for j in range(0, len(puestas) - 10, 50)]; juzga(fs, f"  … por zonas de 60 ({len(fs)})", q, time.time() - t)
+        zonas = [puestas] if len(puestas) <= 60 else [[puestas[i] for i in np.linspace(0, len(puestas) - 1, 60).astype(int)]] + [puestas[max(0, min(j, len(puestas) - 60)):][:60] for j in range(0, len(puestas) - 10, 50)]
+        base = a.extra.split(";")[0]
+        for m_, e in enumerate(a.extra.split(";")):  # la app reparte 60 fotos por todo el espacio; con más, también grupos seguidos de 60 que comparten 10, y todas las superficies juntas
+            t = time.time(); fs = [lanza(z, f"z{i}", base if m_ == 0 else f"{base},{e},lee=1,poses=0") for i, z in enumerate(zonas)]; t = time.time() - t; juzga(fs[0], f"  {n}, {e}" + (" (60 repartidas)" if len(fs) > 1 else ""), q, t / len(fs))
+            if len(fs) > 1: juzga([f for x in fs[1:] for f in x], f"  … por {len(fs) - 1} zonas de 60", q, t)
+        for i in range(len(zonas)): shutil.rmtree(W / f"z{i}", ignore_errors=True)

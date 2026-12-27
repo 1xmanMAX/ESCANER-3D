@@ -4,7 +4,7 @@
 #   "45663165@0:60"            tramo del vídeo de ARKitScenes a 5 por segundo (baja unos 0,5 GB)
 set -euo pipefail
 Q="$(cd "$(dirname "$0")" && pwd)"; T="$1"; mkdir -p "$T"
-V="acuerdo=3,margen=0.005;acuerdo=2,margen=0.01;acuerdo=2,margen=0.02"
+F="cmax=0.8,pesos=0.5/0.75/1,pmin=0.5"; V=";$F;$F,margen=0.01;$F,margen=0.01,desvio=3"  # la fusión de claude/densa-paredes, y más holgura
 (cd "$Q/../../core" && cargo build --release --features densa --example densa --example coloca 2>&1 | tail -1)
 case "$OBJETO" in
 *@*)
@@ -21,10 +21,10 @@ for f in sorted(Path(sys.argv[1]).glob("*.png"), key=lambda p: float(p.stem.spli
     if s - u >= .195: u = s
     else: f.unlink()
 P
-  python -W ignore "$Q/espacio_densa.py" "arkit:$T/raw/$v:$(dirname "$(find "$T/up" -name highres_depth -type d | head -1)")" "$T/w" --coloca "$EJEMPLOS/coloca" --densa "$EJEMPLOS/densa" --tramos "$tr" --extra "lado=640,${V//;/;lado=640,}";;
+  python -W ignore "$Q/espacio_densa.py" "arkit:$T/raw/$v:$(dirname "$(find "$T/up" -name highres_depth -type d | head -1)")" "$T/w" --coloca "$EJEMPLOS/coloca" --densa "$EJEMPLOS/densa" --tramos "$tr" --extra "lado=640$V";;
 *)
   curl -sSfL --retry 5 "https://zenodo.org/records/10230733/files/computer_iphone.tar.gz?download=1" | tar xz -C "$T"
   mkdir -p "$T/v"; curl -sSfL --retry 5 "https://zenodo.org/records/10222321/files/computer_mesh_pd.tar.gz?download=1" | tar xz -C "$T/v"
   C="$(dirname "$(find "$T" -path '*computer/iphone' -type d | head -1)")"; for f in gt_mesh.ply icp_iphone.json; do [ -f "$C/$f" ] || cp "$(find "$T" -name "$f" | head -1)" "$C/"; done
-  python -W ignore "$Q/espacio_densa.py" "$C" "$T/w" --coloca "$EJEMPLOS/coloca" --densa "$EJEMPLOS/densa" --tramos "$OBJETO" --extra "lado=994,${V//;/;lado=994,}";;
+  python -W ignore "$Q/espacio_densa.py" "$C" "$T/w" --coloca "$EJEMPLOS/coloca" --densa "$EJEMPLOS/densa" --tramos "$OBJETO" --extra "lado=994$V";;
 esac
