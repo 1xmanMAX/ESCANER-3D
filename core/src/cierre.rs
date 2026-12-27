@@ -44,6 +44,7 @@ impl Default for Ajustes {
 }
 
 /// Mapa de una toma clave a la mitad, para casar otras con él.
+#[derive(Clone)]
 struct Clave {
     t: f64,
     /// Cámara → mundo de ARKit, sin sus saltos: `cose` · la que dio.
@@ -69,6 +70,14 @@ struct Nueva {
     gris: Gris,
 }
 
+impl Nueva {
+    /// De una clave ya guardada. Su profundidad tiene uno de cada dos píxeles, el (2x+1, 2y+1): su centro está en 2x+1,5.
+    fn de(c: &Clave, gris: Gris) -> Self {
+        let k = Intrinsics { fx: c.k.fx * 0.5, fy: c.k.fy * 0.5, cx: (c.k.cx - 0.5) * 0.5, cy: (c.k.cy - 0.5) * 0.5 };
+        Self { f: Fotograma { t: c.t, w: c.w, h: c.h, k, z: c.z.iter().map(|z| *z as f32 * 1e-3).collect(), confianza: None, principal: None, ultra: None }, gris }
+    }
+}
+
 /// La pose de ARKit `m`, de la hora `t`, con la corrección de las claves `i` e `i` + 1.
 fn entre(claves: &[Arc<Clave>], poses: &[Mat4], i: usize, t: f64, m: &Mat4) -> Mat4 {
     let lleva = |i: usize| rigida(&(poses[i] * claves[i].arkit.inverse() * *m));
@@ -80,6 +89,7 @@ fn entre(claves: &[Arc<Clave>], poses: &[Mat4], i: usize, t: f64, m: &Mat4) -> M
 }
 
 /// Un mapa entero, comprimido, para volver a fundirlo.
+#[derive(Clone)]
 struct Mapa {
     t: f64,
     /// La última clave antes que él.
@@ -96,6 +106,8 @@ struct Mapa {
     color: Vec<u8>,
     /// Fotogramas a los que representa.
     vale: f32,
+    /// Por cuánto multiplicar lo guardado.
+    escala: f32,
     /// Lo más lejano de cada celda (m).
     lejos: Vec<f32>,
 }
@@ -448,7 +460,8 @@ impl Mapa {
         (c..=d).any(|j| self.lejos[j * CELDAS + a..=j * CELDAS + b].iter().any(|l| *l > 0.0 && l + r > x.z))
     }
     fn abre(&self) -> (Vec<f32>, Vec<u8>) {
-        let z = suelta(&self.z, self.w, self.h).unwrap_or_else(|| vec![0.0; self.w * self.h]);
+        let mut z = suelta(&self.z, self.w, self.h).unwrap_or_else(|| vec![0.0; self.w * self.h]);
+        if self.escala != 1.0 { z.iter_mut().for_each(|z| *z *= self.escala) }
         let b = miniz_oxide::inflate::decompress_to_vec(&self.media).unwrap_or_default();
         let c = (0..z.len()).map(|i| if b.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 == 1) { 1 } else { 2 }).collect();
         (z, c)
@@ -637,6 +650,8 @@ pub struct Cierre {
     anclado: bool,
     /// Recién cargado de un archivo.
     retoma: bool,
+    /// Por cuánto se multiplica la profundidad que llega.
+    pub factor: f32,
     /// Con la primera clave llegó una foto: desde entonces solo son clave las tomas que traen una. Sin fotos se corrige solo con la forma, peor.
     fotos: bool,
     cargado: bool,
@@ -662,7 +677,7 @@ impl Cierre {
     pub fn nuevo(a: Ajustes) -> Self {
         Self {
             odo: Some(Odometria::nueva(None, Escaneo::ajustes())), nuevas: vec![],
-            a, claves: vec![], poses: vec![], mapas: vec![], ultimo_mapa: f64::MIN, crudos: Default::default(), asentados: 0, correccion: Mat4::IDENTITY, interna: Mat4::IDENTITY, base: Mat4::IDENTITY, suelto_antes: (0.0, 0.0), cose: Mat4::IDENTITY, salto: (0.0, 0.0), antes: None, quieto: 0.0, duda: (0.0, 0.0), suelto: (0.0, 0.0), pide: false, arregla: false, ancla: 0, anclado: false, retoma: false, fotos: false, cargado: false, va: Default::default(), ajenos: Default::default(),
+            a, claves: vec![], poses: vec![], mapas: vec![], ultimo_mapa: f64::MIN, crudos: Default::default(), asentados: 0, correccion: Mat4::IDENTITY, interna: Mat4::IDENTITY, base: Mat4::IDENTITY, suelto_antes: (0.0, 0.0), cose: Mat4::IDENTITY, salto: (0.0, 0.0), antes: None, quieto: 0.0, duda: (0.0, 0.0), suelto: (0.0, 0.0), pide: false, arregla: false, ancla: 0, anclado: false, retoma: false, factor: 1.0, fotos: false, cargado: false, va: Default::default(), ajenos: Default::default(),
             fondo: None, llega: None, ligero: false, grupo: Arc::new(rayon::ThreadPoolBuilder::new().num_threads(a.hilos).build().unwrap()), ajustadas: 0, fijas: 0, descansa: 0.0, informe: Informe::default(), tardado: vec![],
         }
     }
@@ -710,6 +725,11 @@ impl Cierre {
 
     /// `funde` falso: ya lo hará quien llama, con otra profundidad.
     pub(crate) fn fotograma_con(&mut self, vol: &mut TsdfVolume, f: &DepthFrame, gris: Option<Foto>, t: f64, funde: bool) -> Mat4 {
+        let z: Vec<f32>;
+        let f = if self.factor == 1.0 { f } else {
+            z = f.depth.iter().map(|z| z * self.factor).collect();
+            &DepthFrame { depth: &z, ..*f }
+        };
         if self.claves.is_empty() && self.mapas.is_empty() {
             self.ajenos = vol.coords.iter().copied().collect();
             self.fotos = gris.is_some();
@@ -850,7 +870,7 @@ impl Cierre {
         // Los puntos a medio camino, aquí: comprimido ya no están los vecinos de los que se deduce.
         let z: Vec<f32> = c.v.z.iter().enumerate().map(|(i, z)| if *z > 0.0 && d[i] > 0 && (c.v.w > 320 || !flying(&f, i % c.v.w, i / c.v.w)) { *z } else { 0.0 }).collect();
         // En medio segundo ARKit no falla ni un milímetro; la corrección en directo, en cambio, puede dar un salto al reconocer algo.
-        let mut m = Mapa { clave: c.clave, t: c.t, m: c.m, w: c.v.w, h: c.v.h, k: c.v.k, z: vec![], media: vec![], color: c.color.clone(), vale: c.vale, lejos: vec![] };
+        let mut m = Mapa { clave: c.clave, t: c.t, m: c.m, w: c.v.w, h: c.v.h, k: c.v.k, z: vec![], media: vec![], color: c.color.clone(), vale: c.vale, escala: 1.0, lejos: vec![] };
         m.guarda(&z, &d);
         self.mapas.push((Arc::new(m), c.pose, c.otra));
         self.asentados += 1;
@@ -944,7 +964,7 @@ impl Cierre {
     pub fn escala(&self) -> f32 {
         let mut v: Vec<f32> = (0..self.claves.len()).filter_map(|i| {
             let (a, p) = (rigida(&self.claves[i].arkit).1, rigida(&self.poses[i]).1);
-            let j = (i + 1..self.claves.len()).take_while(|j| self.claves[*j].salto.0 == 0.0 && self.claves[*j].t - self.claves[i].t < 15.0).find(|j| rigida(&self.claves[*j].arkit).1.distance(a) > 0.6)?;
+            let j = (i + 1..self.claves.len()).take_while(|j| self.claves[*j].salto.0 == 0.0 && self.claves[*j].t - self.claves[i].t < 15.0).find(|j| rigida(&self.claves[*j].arkit).1.distance(a) > 0.4)?;
             Some(rigida(&self.claves[j].arkit).1.distance(a) / rigida(&self.poses[j]).1.distance(p).max(0.1))
         }).collect();
         if v.len() < 20 || !self.fotos { return 1.0 }
@@ -952,7 +972,7 @@ impl Cierre {
         let q = |f: f32| v[(v.len() as f32 * f) as usize];
         // Lo que baila la mediana.
         let error = 0.5 * (q(0.84) - q(0.16)) / (v.len() as f32 / 6.0).sqrt();
-        if error > 0.01 { 1.0 } else { q(0.5).clamp(0.92, 1.03) }
+        if error > 0.01 { 1.0 } else { q(0.5) }
     }
 
     /// Una pose de ARKit de la hora `t` (la de una foto, por ejemplo), con la corrección de ahora de las dos claves entre las que cae.
@@ -995,6 +1015,47 @@ impl Cierre {
         sigue(1.0)
     }
 
+    /// Pasa todo al metro de ARKit: el volumen (basta con el lado del vóxel), las poses, lo guardado y lo que llegue después. Tras `termina`. Devuelve el factor de la profundidad.
+    pub fn escala_todo(&mut self, vol: &mut TsdfVolume) -> f32 {
+        let e = self.escala();
+        // Menos de medio punto no se distingue del ruido.
+        let e = if (e - 1.0).abs() < 0.005 { 1.0 } else { (self.factor * e).clamp(0.95, 1.05) / self.factor };
+        if e == 1.0 || self.fondo.is_some() { return self.factor }
+        let Some(odo) = self.odo.replace(Odometria::nueva(None, Escaneo::ajustes())) else { return self.factor };
+        self.factor *= e;
+        vol.params.voxel_size *= e;
+        vol.params.truncation *= e;
+        vol.changes += 1;
+        let hecho = vol.changes;
+        vol.stamps.iter_mut().for_each(|s| *s = hecho);
+        let lleva = |m: &mut Mat4| for q in 0..3 { m.w_axis[q] *= e };
+        self.poses.iter_mut().for_each(lleva);
+        for m in &mut self.mapas {
+            let x = Arc::make_mut(&mut m.0);
+            x.escala *= e;
+            x.lejos.iter_mut().for_each(|l| *l *= e);
+            lleva(&mut m.1);
+            lleva(&mut m.2);
+        }
+        let n = odo.cuantas_claves();
+        let cola = std::mem::take(&mut self.nuevas);
+        let mut fotos: Vec<Option<Gris>> = (0..n).map(|i| odo.foto_de(i)).chain(cola.into_iter().map(|n| Some(n.gris))).collect();
+        for (i, c) in self.claves.iter_mut().enumerate() {
+            let c = Arc::make_mut(c);
+            c.z.iter_mut().for_each(|z| *z = (*z as f32 * e).round() as u16);
+            c.mide_nube();
+            if self.fotos && let Some(g) = fotos.get_mut(i).and_then(Option::take) { self.nuevas.push(Nueva::de(c, g)) }
+        }
+        // El ajuste se rehace entero si se sigue escaneando.
+        self.cargado = true;
+        self.crudos.clear();
+        (self.asentados, self.ultimo_mapa) = (0, f64::MIN);
+        if let (Some(c), Some(p)) = (self.claves.last(), self.poses.last()) { self.base = *p * c.arkit.inverse() }
+        self.interna = self.base;
+        self.correccion = self.interna * self.cose;
+        self.factor
+    }
+
     /// Lo necesario para seguir otro día: claves, fotos en gris y mapas. El volumen se guarda aparte.
     pub fn escribe(&mut self, ruta: &Path) -> io::Result<()> {
         while self.asentados < self.crudos.len() { self.asienta() }
@@ -1003,6 +1064,7 @@ impl Cierre {
         let mut o = Escribe(io::BufWriter::new(std::fs::File::create(&tmp)?));
         o.0.write_all(MAGIA)?;
         o.n(self.fotos as usize)?;
+        o.f(&[self.factor])?;
         o.n(self.claves.len())?;
         for (i, c) in self.claves.iter().enumerate() {
             o.0.write_all(&c.t.to_le_bytes())?;
@@ -1026,7 +1088,7 @@ impl Cierre {
             o.n(m.clave)?;
             o.0.write_all(&m.t.to_le_bytes())?;
             for m in [&m.m, p, q] { o.f(&m.to_cols_array())? }
-            o.f(&[m.k.fx, m.k.fy, m.k.cx, m.k.cy, m.vale])?;
+            o.f(&[m.k.fx, m.k.fy, m.k.cx, m.k.cy, m.vale, m.escala])?;
             o.n(m.w)?;
             o.n(m.h)?;
             for b in [&m.z, &m.media, &m.color] { o.b(b)? }
@@ -1043,6 +1105,7 @@ impl Cierre {
         let mut l = Lee(b.strip_prefix(MAGIA)?);
         let mut s = Self::nuevo(a);
         s.fotos = l.n()? == 1;
+        s.factor = l.f(1)?[0];
         let lado = |n: usize| (32..=2048).contains(&n).then_some(n);
         for _ in 0..l.n()? {
             let t = f64::from_le_bytes(l.b(8)?.try_into().ok()?);
@@ -1059,9 +1122,7 @@ impl Cierre {
                 let kg = l.f(4)?;
                 let g = crate::textura::lee_jpeg_bytes(j.to_vec()).ok()?;
                 let gris = Gris { w: g.w, h: g.h, k: Intrinsics { fx: kg[0], fy: kg[1], cx: kg[2], cy: kg[3] }, g: g.rgb.iter().step_by(3).copied().collect() };
-                // La profundidad de las claves guarda uno de cada dos píxeles, el (2x+1, 2y+1): su centro está en 2x+1,5.
-                let kz = Intrinsics { fx: k.fx * 0.5, fy: k.fy * 0.5, cx: (k.cx - 0.5) * 0.5, cy: (k.cy - 0.5) * 0.5 };
-                s.nuevas.push(Nueva { f: Fotograma { t, w, h, k: kz, z: c.z.iter().map(|z| *z as f32 * 1e-3).collect(), confianza: None, principal: None, ultra: None }, gris });
+                s.nuevas.push(Nueva::de(&c, gris));
             }
             s.claves.push(Arc::new(c));
             s.poses.push(pose);
@@ -1070,11 +1131,11 @@ impl Cierre {
             let clave = l.n().filter(|c| *c < s.claves.len())?;
             let t = f64::from_le_bytes(l.b(8)?.try_into().ok()?);
             let (m, p, q) = (l.m()?, l.m()?, l.m()?);
-            let x = l.f(5)?;
+            let x = l.f(6)?;
             let (w, h) = (lado(l.n()?)?, lado(l.n()?)?);
             let (z, media, color) = (l.trozo()?.to_vec(), l.trozo()?.to_vec(), l.trozo()?.to_vec());
             let lejos = l.f(CELDAS * CELDAS)?;
-            s.mapas.push((Arc::new(Mapa { t, clave, m, w, h, k: Intrinsics { fx: x[0], fy: x[1], cx: x[2], cy: x[3] }, z, media, color, vale: x[4], lejos }), p, q));
+            s.mapas.push((Arc::new(Mapa { t, clave, m, w, h, k: Intrinsics { fx: x[0], fy: x[1], cx: x[2], cy: x[3] }, z, media, color, vale: x[4], escala: x[5], lejos }), p, q));
         }
         // ARKit vuelve a su mapa con unos centímetros de error, y ha pasado tiempo.
         (s.retoma, s.cargado, s.salto, s.suelto) = (true, true, (0.05, 0.02), (0.05, 0.02));
@@ -1083,7 +1144,7 @@ impl Cierre {
     }
 }
 
-const MAGIA: &[u8] = b"ESCCIERRE1\n";
+const MAGIA: &[u8] = b"ESCCIERRE2\n";
 
 struct Escribe<W: Write>(W);
 impl<W: Write> Escribe<W> {

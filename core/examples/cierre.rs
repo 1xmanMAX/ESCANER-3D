@@ -88,6 +88,7 @@ fn main() {
             if modo == "cierre" && num("guarda", 1.0) > 0.0 {
                 let r = std::env::temp_dir().join(format!("cierre-{}.bin", std::process::id()));
                 ci.termina(&mut vol, &|_| true);
+                ci.escala_todo(&mut vol);
                 ci.escribe(&r).unwrap();
                 println!("  guardado: {} MB", std::fs::metadata(&r).unwrap().len() >> 20);
                 ci = Cierre::lee(&r, ci.a).unwrap();
