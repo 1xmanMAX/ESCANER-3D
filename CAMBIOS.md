@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.18.1 (en preparación)
+## 0.18.1 (2026-12-27)
 
 - **Escaneos largos de un espacio:** corregir el recorrido gasta la mitad de memoria (de 1,7 a menos de 1 GB en uno de 6 minutos, en el ordenador). El informe apunta cuánto
   tarda y cuánto ocupa en tu iPhone.
