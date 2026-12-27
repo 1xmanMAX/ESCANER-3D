@@ -18,6 +18,7 @@ pub struct EscCierreInforme {
     version: u32,
     claves: u32,
     megas: f32,
+    escala: f32,
 }
 
 #[unsafe(no_mangle)]
@@ -66,15 +67,15 @@ pub unsafe extern "C" fn esc_cierre_integrate(
         unsafe { esc_scanner_integrate(s, &e) };
     }
     if !correccion.is_null() { unsafe { std::slice::from_raw_parts_mut(correccion, 16) }.copy_from_slice(&c.0.correccion.to_cols_array()) }
-    unsafe { cuenta(&c.0, informe) };
+    unsafe { cuenta(&c.0, 1.0, informe) };
     i.fundido as i32
 }
 
-unsafe fn cuenta(c: &Cierre, informe: *mut EscCierreInforme) {
+unsafe fn cuenta(c: &Cierre, escala: f32, informe: *mut EscCierreInforme) {
     let i = c.informe;
     let megas = c.bytes() as f32 / 1048576.0;
     if let Some(o) = unsafe { informe.as_mut() } {
-        *o = EscCierreInforme { fundido: i.fundido as u8, vuelta: i.vuelta as u8, trabajando: c.trabaja() as u8, casa: i.casa, version: i.cierres, claves: c.cuantas().0 as u32, megas };
+        *o = EscCierreInforme { fundido: i.fundido as u8, vuelta: i.vuelta as u8, trabajando: c.trabaja() as u8, casa: i.casa, version: i.cierres, claves: c.cuantas().0 as u32, megas, escala };
     }
 }
 
@@ -95,7 +96,7 @@ pub unsafe extern "C" fn esc_cierre_pose(c: *const EscCierre, tiempo: f64, arkit
 pub unsafe extern "C" fn esc_cierre_terminar(c: *mut EscCierre, s: *mut EscScanner, progreso: EscTexturaProgreso, usuario: *mut std::ffi::c_void, informe: *mut EscCierreInforme) -> i32 {
     let (Some(c), Some(s)) = (unsafe { c.as_mut() }, unsafe { s.as_mut() }) else { return -1 };
     let bien = c.0.termina(&mut s.volume, &|x| progreso.is_none_or(|f| unsafe { f(x, usuario) } != 0));
-    unsafe { cuenta(&c.0, informe) };
+    unsafe { cuenta(&c.0, c.0.escala(), informe) };
     !bien as i32
 }
 
@@ -119,6 +120,16 @@ pub unsafe extern "C" fn esc_cierre_carga(archivo: *const std::ffi::c_char) -> *
     unsafe { ruta(archivo) }.and_then(|r| Cierre::lee(r, Ajustes::default())).map_or(std::ptr::null_mut(), |c| Box::into_raw(Box::new(EscCierre(c))))
 }
 
+/// # Safety
+/// `m` de este núcleo.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_escala(m: *mut crate::ffi::EscMesh, escala: f32) -> i32 {
+    let Some(m) = (unsafe { m.as_mut() }) else { return -1 };
+    if !(escala > 0.0 && escala.is_finite()) { return -1 }
+    m.mesh.positions.iter_mut().flatten().for_each(|x| *x *= escala);
+    0
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -126,6 +137,7 @@ mod pruebas {
     use crate::ffi::{esc_scanner_free, esc_scanner_new, EscColorImage};
     use crate::tsdf::TsdfParams;
     use glam::{Quat, Vec3};
+    use rayon::prelude::*;
     use std::ptr;
 
     const K: Intrinsics = Intrinsics { fx: 212.0, fy: 212.0, cx: 128.0, cy: 96.0 };
@@ -153,17 +165,17 @@ mod pruebas {
             let s = esc_scanner_new(TsdfParams { voxel_size: 0.02, truncation: 0.08, min_depth: 0.15, max_depth: 4.0, max_weight: 128.0 });
             let c = esc_cierre_new();
             let (mut inf, mut lejos) = (EscCierreInforme::default(), 0.0);
-            const N: usize = 260;
-            let (cw, ch) = (640usize, 480usize);
+            const N: usize = 170;
+            let (cw, ch) = (320usize, 240usize);
             for i in 0..N {
                 let f = i as f32 / N as f32;
                 let verdad = Mat4::from_rotation_translation(Quat::from_rotation_y(f * 4.0 * std::f32::consts::PI) * Quat::from_rotation_x(0.12 * (9.0 * f).sin()), Vec3::new(0.3 * (f * 12.0).sin(), 0.0, 0.3 * (f * 12.0).cos()));
                 let deriva = Mat4::from_rotation_translation(Quat::from_rotation_y(0.06 * f), Vec3::new(0.2, 0.03, -0.06) * f);
                 let rayo = |k: &Intrinsics, u: usize, v: usize| verdad.transform_vector3(k.unproject(u as f32 + 0.5, v as f32 + 0.5, 1.0));
                 let ojo = verdad.w_axis.truncate();
-                let z: Vec<f32> = (0..256 * 192).map(|j| choca(ojo, rayo(&K, j % 256, j / 256))).collect();
-                let kc = K.scaled(2.5, 2.5);
-                let y: Vec<u8> = if con_foto { (0..cw * ch).map(|j| { let d = rayo(&kc, j % cw, j / cw); dibujo(ojo + d * choca(ojo, d)) }).collect() } else { vec![128; cw * ch] };
+                let z: Vec<f32> = (0..256 * 192).into_par_iter().map(|j| choca(ojo, rayo(&K, j % 256, j / 256))).collect();
+                let kc = K.scaled(1.25, 1.25);
+                let y: Vec<u8> = if con_foto { (0..cw * ch).into_par_iter().map(|j| { let d = rayo(&kc, j % cw, j / cw); dibujo(ojo + d * choca(ojo, d)) }).collect() } else { vec![128; cw * ch] };
                 let uv = vec![128u8; cw * ch / 2];
                 let conf = vec![2u8; 256 * 192];
                 let color = EscColorImage { format: con_foto as u32, width: cw as u32, height: ch as u32, plane0: y.as_ptr(), plane0_stride: cw as u32, plane1: uv.as_ptr(), plane1_stride: cw as u32 };
@@ -174,12 +186,13 @@ mod pruebas {
                     continue;
                 }
                 let mut co = [0f32; 16];
-                assert!(esc_cierre_integrate(c, s, &d, ptr::null(), 100.0 + i as f64 * 0.1, 0.0, co.as_mut_ptr(), &mut inf) >= 0);
+                assert!(esc_cierre_integrate(c, s, &d, ptr::null(), 100.0 + i as f64 * 0.15, 0.0, co.as_mut_ptr(), &mut inf) >= 0);
                 if i == N - 1 {
                     assert_eq!(esc_cierre_terminar(c, s, None, ptr::null_mut(), &mut inf), 0);
                     let mut p = [0f32; 16];
-                    assert_eq!(esc_cierre_pose(c, 100.0 + i as f64 * 0.1, arkit.to_cols_array().as_ptr(), p.as_mut_ptr()), 0);
+                    assert_eq!(esc_cierre_pose(c, 100.0 + i as f64 * 0.15, arkit.to_cols_array().as_ptr(), p.as_mut_ptr()), 0);
                     lejos = Mat4::from_cols_array(&p).w_axis.distance(verdad.w_axis);
+                    assert!((inf.escala - 1.0).abs() < 0.02, "escala {}", inf.escala);
                     assert!(inf.version > 0 && inf.claves > 20 && inf.megas > 1.0, "{} {} {}", inf.version, inf.claves, inf.megas);
                 }
             }

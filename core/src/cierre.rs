@@ -173,7 +173,7 @@ impl Clave {
     fn pixel(&self, x: Vec3) -> Option<usize> {
         let (u, v) = self.k.project(x)?;
         let (u, v) = ((u * 0.5) as i32, (v * 0.5) as i32);
-        (x.z > 0.1 && u >= 2 && v >= 2 && u + 2 < self.w as i32 && v + 2 < self.h as i32).then_some(v as usize * self.w + u as usize)
+        (x.z > 0.1 && u >= 2 && v >= 2 && u + 2 < self.w as i32 && v + 2 < self.h as i32).then(|| v as usize * self.w + u as usize)
     }
 
     /// Parte de unos puntos (ejes de `m`⁻¹) que esta clave también ve, a menos de 30 cm.
@@ -389,8 +389,8 @@ struct Vista {
 }
 
 /// Se queda con lo que otras tomas de alrededor también ven, como `odometria::captura::contrasta`: devuelve la confianza, 0 = fuera. Más estricto: si dos o más lo tienen
-/// delante y ninguna lo ve, tampoco vale.
-fn contrasta(m: &Vista, c: &[u8], p: &Mat4, otras: &[(&Vista, Mat4)]) -> Vec<u8> {
+/// delante y ninguna lo ve, tampoco vale. `directo`: lo que aún no confirma nadie entra con poco peso.
+fn contrasta(m: &Vista, c: &[u8], p: &Mat4, otras: &[(&Vista, Mat4)], directo: bool) -> Vec<u8> {
     let van: Vec<_> = otras.iter().map(|o| (o.0, o.1.inverse() * *p)).collect();
     let (w, k) = (m.w, m.k);
     m.z.par_iter().zip(c).enumerate().with_min_len(2048).map(|(i, (z, c))| {
@@ -406,7 +406,7 @@ fn contrasta(m: &Vista, c: &[u8], p: &Mat4, otras: &[(&Vista, Mat4)]) -> Vec<u8>
             miran += 1;
             if (d - q.z).abs() < 0.012 + 0.012 * q.z { si += 1 } else if d > q.z { no += 1 }
         }
-        if no >= 2 && no >= si || miran >= 2 && si == 0 { 0 } else if no > si { 1 } else { *c }
+        if no >= 2 && no >= si || miran >= 2 && si == 0 { 0 } else if no > si || directo && si == 0 { 1 } else { *c }
     }).collect()
 }
 
@@ -748,7 +748,7 @@ impl Cierre {
         let c: Vec<u8> = f.confidence.map_or(vec![2; w * h], |(c, p)| (0..h).flat_map(|y| c[y * p..][..w].iter().copied()).collect());
         let v = Vista { w, h, k: f.intrinsics, z };
         let otras: Vec<_> = self.crudos.iter().filter(|c| t - c.0 < 1.2).map(|c| (&c.1.v, c.1.m)).collect();
-        let d = contrasta(&v, &c, &f.cam_to_world, &otras);
+        let d = contrasta(&v, &c, &f.cam_to_world, &otras, true);
         if funde { _ = vol.integrate(&DepthFrame { depth: &v.z, stride: w, confidence: Some((&d, w)), min_confidence: f.min_confidence.max(1), cam_to_world: pose, ..*f }) }
         if t - self.ultimo_mapa >= self.a.mapa && !self.claves.is_empty() {
             self.ultimo_mapa = t;
@@ -845,7 +845,7 @@ impl Cierre {
         let i = self.asentados;
         let Some((_, c)) = self.crudos.get(i) else { return };
         let otras: Vec<_> = [-4i32, -2, -1, 1, 2, 4].iter().filter_map(|o| self.crudos.get(usize::try_from(i as i32 + o).ok()?)).filter(|o| (o.0 - self.crudos[i].0).abs() < 2.0).map(|o| (&o.1.v, o.1.m)).collect();
-        let d = contrasta(&c.v, &c.c, &c.m, &otras);
+        let d = contrasta(&c.v, &c.c, &c.m, &otras, false);
         let f = DepthFrame { depth: &c.v.z, width: c.v.w, height: c.v.h, stride: c.v.w, confidence: None, min_confidence: 0, intrinsics: c.v.k, cam_to_world: c.m, color: None };
         // Los puntos a medio camino, aquí: comprimido ya no están los vecinos de los que se deduce.
         let z: Vec<f32> = c.v.z.iter().enumerate().map(|(i, z)| if *z > 0.0 && d[i] > 0 && (c.v.w > 320 || !flying(&f, i % c.v.w, i / c.v.w)) { *z } else { 0.0 }).collect();
@@ -937,6 +937,22 @@ impl Cierre {
                 if movido(m, &p, self.a.mueve) { (m.1, m.2) = (p, p) }
             }
         }
+    }
+
+    /// Por cuánto hay que multiplicar el modelo para que mida lo que dice ARKit, que saca el metro del acelerómetro: el LiDAR del iPhone mide de más, hasta un 3–5 % según la
+    /// escena. De lo que avanza la cámara en ratos cortos, a los que la deriva apenas llega. 1 si no hay bastante movimiento o no está claro.
+    pub fn escala(&self) -> f32 {
+        let mut v: Vec<f32> = (0..self.claves.len()).filter_map(|i| {
+            let (a, p) = (rigida(&self.claves[i].arkit).1, rigida(&self.poses[i]).1);
+            let j = (i + 1..self.claves.len()).take_while(|j| self.claves[*j].salto.0 == 0.0 && self.claves[*j].t - self.claves[i].t < 15.0).find(|j| rigida(&self.claves[*j].arkit).1.distance(a) > 0.6)?;
+            Some(rigida(&self.claves[j].arkit).1.distance(a) / rigida(&self.poses[j]).1.distance(p).max(0.1))
+        }).collect();
+        if v.len() < 20 || !self.fotos { return 1.0 }
+        v.sort_by(f32::total_cmp);
+        let q = |f: f32| v[(v.len() as f32 * f) as usize];
+        // Lo que baila la mediana.
+        let error = 0.5 * (q(0.84) - q(0.16)) / (v.len() as f32 / 6.0).sqrt();
+        if error > 0.01 { 1.0 } else { q(0.5).clamp(0.92, 1.03) }
     }
 
     /// Una pose de ARKit de la hora `t` (la de una foto, por ejemplo), con la corrección de ahora de las dos claves entre las que cae.

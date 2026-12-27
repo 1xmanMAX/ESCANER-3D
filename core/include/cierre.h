@@ -17,6 +17,9 @@ typedef struct {
     uint32_t version;     // sube al corregir lo ya escaneado: las poses dadas antes han cambiado (esc_cierre_pose)
     uint32_t claves;
     float megas;          // de lo guardado para rehacer, sin contar las fotos en gris (0,4 MB por clave) ni el volumen
+    float escala;         // solo en esc_cierre_terminar (antes, 1): por cuánto multiplicar TODO para que mida lo que dice ARKit, porque el LiDAR del iPhone mide de más. Se aplica al
+                          // sacar el resultado: malla (esc_mesh_escala), posición de las fotos y profundidad guardada con ellas. No a tsdf.bin ni al archivo de esc_cierre_guarda: siguen
+                          // sin escalar para poder continuar. Con fotos y movimiento suficiente; si no está claro, 1
 } EscCierreInforme;
 
 EscCierre *esc_cierre_new(void);          // uno por escaneo
@@ -45,6 +48,9 @@ int32_t esc_cierre_terminar(EscCierre *c, EscScanner *s, EscTexturaProgreso prog
 // «Añadir más datos»: guardar tras terminar, junto a tsdf.bin, y cargar con él. Sin esto, lo de antes ni se corrige ni sirve para colocar lo nuevo. 0, o -1.
 int32_t esc_cierre_guarda(EscCierre *c, const char *archivo);
 EscCierre *esc_cierre_carga(const char *archivo);     // NULL si no vale: entonces, esc_cierre_new, y lo que ya había en el volumen no se toca
+
+// Multiplica las posiciones de la malla. 0, o -1.
+int32_t esc_mesh_escala(EscMesh *m, float escala);
 
 #ifdef __cplusplus
 }
