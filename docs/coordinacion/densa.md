@@ -1,5 +1,24 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 13:20 UTC · El candidato de fusión cumple con 60 fotos; falta la de 20 con la medida de capas
+
+Mac, hasta 60 fotos a 1920 (52105995555), `comun.py`, a menos de 2 mm. Criterio puesto antes: ninguno pierde más de 0,3.
+
+| | audi | bridge | cabin | camera | jeep | motorcycle | media |
+|---|---|---|---|---|---|---|---|
+| hoy | 86,6 | **94,6** | 82,8 | 73,5 | 87,0 | 83,9 | 84,7 |
+| candidato | **87,5** | 94,3 | **83,4** | **77,6** | **87,9** | **85,1** | **86,0** |
+| forma, hoy → candidato (mm) | 0,86 → 0,86 | 0,88 → 0,90 | 0,97 → 0,98 | 1,37 → 1,27 | 0,72 → 0,77 | 0,98 → 0,99 | 0,96 → 0,96 |
+
+Con 20 fotos (52105987932): jeep 77,2 → 82,9; audi 81,6 → 84,2; camera 57,8 → 60,7; bridge 75,0 → 90,5.
+
+**Otra capa** (superficie con otra a 2,5–12 mm que mira al mismo lado; hoy → candidato, y la maqueta real). 60 fotos: cabin 3,4 → 3,5 (3,9); motorcycle 5,8 → 3,6 (14,2). Con 16 fotos a 960 sí sobra: los seis, 15,3 de media con el candidato, 7,9 hoy
+y 8,8 la maqueta. Hoy da menos porque manda el LiDAR; cuando mandan las fotos da 16,7. **Viene entera del relleno del LiDAR**: las fotos solas dan de 0,4 a 5,3.
+
+`piel=0.012` (apagado): no rellenar delante ni detrás de lo ya medido. jeep 10,6 → 8,4, cabin 16,5 → 10,8, camera 9,3 → 6,6, y se pierden de 2 a 4 puntos a 2 mm.
+
+**Solo fotos** (medido por la sesión de estudio, cuatro objetos): camera 58,7 → 71,2, audi 87,4 → 88,2, cabin 80,1 → 81,5, jeep 83,0 → 86,0, con menos capas que la maqueta. En cabin la forma empeora de 0,85 a 0,98 mm.
+
 ## 2026-12-27 13:05 UTC · Dos ideas que no entran, y por qué
 
 **Dejar que el LiDAR rellene más** (vetarlo solo con el doble de fotos en contra que a favor). Los seis, 16 fotos a 960: a 2 mm, 73,8 → 75,5 %, sin perder en ninguno. **Descartado: son dobles cáscaras.** Superficie con otra capa a 2,5–12 mm mirando
