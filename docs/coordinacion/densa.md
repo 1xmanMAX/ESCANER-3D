@@ -2,15 +2,16 @@
 
 ## 2026-12-27 14:30 UTC · ENCENDIDA una sola piel: el LiDAR no rellena delante ni detrás de lo ya medido
 
-`Ajustes.una_piel = 0,012` m, solo cuando mandan las fotos. Decisión de la principal. Para volver a la fusión de antes de hoy en el ejemplo: `nuevo=0 piel=0`.
+`Ajustes.una_piel = 0,012` m, solo cuando mandan las fotos. 187 pruebas del núcleo pasan. Decisión de la principal. Para volver a la fusión de antes de hoy en el ejemplo: `nuevo=0 piel=0`.
 
-Mac, 20 fotos a 1920 (52114170655; 52111310507 para «antes»; faltan audi, bridge y cabin). Antes → fusión nueva → con una sola piel:
+Mac, 20 fotos a 1920 (52114170655; 52111310507 para «antes»; faltan audi y bridge). Antes → fusión nueva → con una sola piel:
 
 | | Otra capa, % (maqueta) | A 2 mm, `comun.py`, % | A 5 mm, % | Forma, mm |
 |---|---|---|---|---|
 | motorcycle | 16,9 → 30,9 → **12,8** (14,2) | 29,7 → 84,4 → 75,1 | 67,7 → 98,3 → 97,2 | 4,04 → 1,63 → **1,38** |
 | camera | 11,1 → 12,4 → **6,9** (4,3) | 57,8 → 60,7 → 57,8 | 76,9 → 80,5 → 79,8 | 2,12 → 1,79 → **1,72** |
 | jeep | 11,9 → 9,7 → **7,0** (6,4) | 77,2 → 82,9 → 79,2 | 91,2 → 93,6 → 93,3 | 1,20 → 1,06 → **0,99** |
+| cabin | 17,4 → 6,9 → **4,2** (3,9) | 55,1 → 80,3 → 77,0 | 83,8 → 90,0 → 89,5 | 3,02 → 1,10 → **1,04** |
 
 - **Lo que cuesta:** de 3 a 9 puntos a 2 mm. camera se queda como antes de la fusión nueva en esa cifra, y sus piezas finas, peor que antes (68,2 → 61,6 %).
 - **No borra piezas.** Solo quita superficie que mira al mismo lado que la medida. En camera y jeep, 16 fotos, lo que deja de estar a 2 mm queda todo a menos de 5: pasaba por ahí la capa que sobraba. Ningún hueco.
