@@ -17,6 +17,7 @@ typedef struct {
     uint32_t lado;    // píxeles del lado mayor de la foto central en las capas; 0 = 2048 (nunca más que la foto)
     float margen;     // lo que se añade alrededor de la foto con las demás, en partes de su lado; negativo = 0,15
     float relieve_fondo; // cuánto relieve propio conserva el fondo: 0 = un mural liso, 1 = el medido (se rompe junto a los muebles); negativo = 0
+    uint32_t partes;     // 1 = objetos: si en la figura hay cosas con aire entre ellas (dos sillas), cada una en su capa. 0 = persona: una sola capa
 } EscCapasAjustes;
 
 // Crea en `salida`: capas.json, capas.bin (relieves) y las imágenes de cada capa. Bloqueante, fuera del hilo principal; `progreso` llega
