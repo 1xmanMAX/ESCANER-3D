@@ -20,7 +20,7 @@ struct MeshEditorView: View {
     /// Marcas anteriores de esta malla.
     @State private var earlier: [[UInt8]] = []
     @State private var through = false
-    @State private var size: Float = 0.4
+    @State private var size: Float = 0.55
     @State private var touched: SIMD3<Float>?
     @State private var before: [UInt8] = []
     @State private var note = ""
@@ -101,7 +101,7 @@ struct MeshEditorView: View {
 
     private var message: String {
         if !note.isEmpty { return note }
-        if marked > 0 { return String(format: "En naranja, lo que se borrará (%.0f %% de la malla).", 100 * Double(marked) / Double(max(mesh.triangleCount, 1))) }
+        if marked > 0 { return "En naranja, lo que se borrará (\(marked * 200 < mesh.triangleCount ? "menos del 1" : String(100 * marked / max(mesh.triangleCount, 1))) % de la malla)." + (tool == .touch ? " Con el deslizador coges más o menos." : "") }
         switch tool {
         case .look: return "Pulsa «Sobrantes» para que la app busque lo que se coló, o elige «Tocar» o «Rodear»."
         case .touch: return "Toca el trozo que quieras quitar."

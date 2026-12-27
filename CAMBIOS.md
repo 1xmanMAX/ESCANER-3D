@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.17.0 (en preparación)
+## 0.17.0 (2026-12-27)
 
 - **Un solo formato para compartir:** «Compartir» envía siempre un `.html` que se ve en cualquier navegador y que la propia app vuelve a abrir (Biblioteca › Abrir un archivo
   compartido). USDZ, GLB, OBJ y los demás siguen en «Más».
