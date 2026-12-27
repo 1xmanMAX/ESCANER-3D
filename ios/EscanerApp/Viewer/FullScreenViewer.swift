@@ -36,6 +36,7 @@ struct FullScreenViewer<Content: View, Left: View, Right: View, Bottom: View>: V
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(chrome ? .visible : .hidden, for: .navigationBar)
         .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+        .toolbarColorScheme(dark ? .dark : nil, for: .navigationBar) // el título, legible sobre negro
         .toolbar(.hidden, for: .tabBar)
         .statusBarHidden(!chrome)
         .persistentSystemOverlays(chrome ? .automatic : .hidden)
