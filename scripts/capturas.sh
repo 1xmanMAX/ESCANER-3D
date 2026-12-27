@@ -25,7 +25,7 @@ for s in inicio metodos ajustes laboratorio informe experimento resultado distan
   xcrun simctl terminate "$DEV" "$ID" >/dev/null 2>&1; sleep 2
   xcrun simctl launch --terminate-running-process --stdout="$OUT/$s.log" --stderr="$OUT/$s.err" "$DEV" "$ID" -demo "$s" >/dev/null || echo "no arranca: $s"
   # Los proyectos escanean tres veces la escena sintética.
-  case $s in proyecto*|conjunto|textura|recorrido|foto3d) sleep 45 ;; *) sleep "${ESPERA:-12}" ;; esac
+  case $s in proyecto*|conjunto|textura|paseo|recorrido|foto3d) sleep 45 ;; *) sleep "${ESPERA:-12}" ;; esac
   xcrun simctl io "$DEV" screenshot --type=png "$OUT/$s.png" >/dev/null 2>&1
   vivos=$(xcrun simctl spawn "$DEV" launchctl list)
   if [[ "$vivos" == *"$ID"* ]]; then echo "bien   $s"; else echo "CIERRE $s"; fallos=$((fallos + 1)); fi

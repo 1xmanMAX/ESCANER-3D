@@ -31,7 +31,7 @@ struct SplatTrainView: View {
                 Picker("Calidad", selection: $preset) {
                     ForEach(SplatTrainer.Preset.allCases) { Text($0.label).tag($0) }
                 }
-                Toggle("Eliminar «floaters» con la nube LiDAR", isOn: $prune)
+                Toggle("Quitar manchas sueltas con el LiDAR", isOn: $prune)
                 Toggle("Guiar la geometría con el LiDAR (experimental, más lento)", isOn: $guide)
                 Picker("Qué entrenar", selection: $isolation) {
                     ForEach(Isolation.available) { Text($0.label).tag($0) }
@@ -41,7 +41,7 @@ struct SplatTrainView: View {
                 }
                 if let masking { ProgressView("Generando máscaras…", value: masking) }
             } footer: {
-                Text("Entrena en el iPhone con Brush (GPU). Las poses vienen de ARKit y la semilla del LiDAR, así que no hace falta calcular la estructura desde cero. Mantén el iPhone conectado y sin bloquear.\n\nSe ve bien desde donde se grabó: pasa despacio por todo lo que quieras enseñar. Es para mirar, no para medir.")
+                Text("Convierte las fotos en una escena por la que moverse, con brillos y transparencias. Se hace en el iPhone y tarda: mantén el iPhone conectado y sin bloquear.\n\nSe ve bien desde donde se grabó: pasa despacio por todo lo que quieras enseñar. Es para mirar, no para medir.")
             }
             Section {
                 switch trainer.state {
@@ -49,17 +49,17 @@ struct SplatTrainView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(trainer.stageText)
                         ProgressView(value: trainer.fraction)
-                        Text("Paso \(trainer.progress.iter)/\(trainer.progress.total) · \(trainer.progress.num_splats) gaussianas · \(Int(trainer.progress.elapsed_s)) s")
+                        Text("Paso \(trainer.progress.iter)/\(trainer.progress.total) · \(trainer.progress.num_splats) manchas · \(Int(trainer.progress.elapsed_s)) s")
                             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     Button("Cancelar", role: .destructive) { trainer.cancel() }
                 case .finished(let url):
                     Label("Listo", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     if let s = trainer.pruneStats {
-                        Text("Poda LiDAR: \(s.kept) de \(s.total) gaussianas conservadas (\(s.removed_far) flotantes, \(s.removed_transparent) transparentes).")
+                        Text("Se quedan \(s.kept) de \(s.total) manchas (fuera, \(s.removed_far) sueltas, \(s.removed_transparent) transparentes).")
                             .font(.caption)
                     }
-                    NavigationLink("Ver Gaussian Splat") { SplatViewerScreen(url: url) }
+                    NavigationLink("Ver la escena") { SplatViewerScreen(url: url) }
                     if trainer.checking { Label("Buscando zonas que no se parecen a las fotos…", systemImage: "eye").font(.caption).foregroundStyle(.secondary) }
                     if !trainer.weakZones.isEmpty {
                         Text("Aquí el resultado no se parece a las fotos. Para arreglarlo, vuelve a pasar despacio por ahí en otro escaneo.").font(.caption).foregroundStyle(.secondary)
@@ -81,12 +81,12 @@ struct SplatTrainView: View {
                     Text("Cancelado")
                     Button("Empezar") { start() }
                 case .idle:
-                    Button("Entrenar Gaussian Splat") { start() }
+                    Button("Crear la escena") { start() }
                         .disabled(!FileManager.default.fileExists(atPath: scanFolder.appending(path: "dataset/sparse/0/images.txt").path))
                 }
             }
         }
-        .navigationTitle("Gaussian Splatting")
+        .navigationTitle("Escena con calidad de foto")
         .sheet(isPresented: $picking) {
             NavigationStack { ObjectPickerView(scanFolder: scanFolder) { picked = true } }
         }

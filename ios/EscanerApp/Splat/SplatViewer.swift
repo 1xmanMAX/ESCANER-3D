@@ -293,7 +293,7 @@ struct SplatMetalView: UIViewRepresentable {
             let (url, device) = (url, view.device)
             let r = await Task.detached(priority: .userInitiated) { device.flatMap { SplatRenderer(url: url, device: $0) } }.value
             guard c.url == url else { return }
-            guard let r else { return error = "No se pudo cargar el splat" }
+            guard let r else { return error = "No se ha podido abrir la escena" }
             if let camera { r.follow(camera) }
             r.stroll(c.stroll.walk, at: c.stroll.place)
             c.renderer = r

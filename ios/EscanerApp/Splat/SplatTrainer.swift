@@ -13,10 +13,10 @@ final class SplatTrainer {
         var label: String {
             switch self {
             case .quick: "Rápido"
-            case .preview: "Vista previa (3k pasos, borrosa)"
-            case .standard: "Estándar (7k pasos)"
-            case .high: "Alta (15k pasos)"
-            case .maximum: "Máxima (30k pasos, como 3DGS original)"
+            case .preview: "Vista previa, borrosa"
+            case .standard: "Estándar"
+            case .high: "Alta, el doble de tiempo"
+            case .maximum: "Máxima, cuatro veces más"
             }
         }
     }
@@ -79,7 +79,7 @@ final class SplatTrainer {
         case 0: "Inicializando GPU y cargando fotos…"
         case 1: "Dataset cargado"
         case 2: "Entrenando"
-        case 3: "Densificando gaussianas"
+        case 3: "Añadiendo detalle"
         case 4: "Evaluando"
         default: "Terminado"
         }

@@ -223,7 +223,7 @@ struct ProjectListView: View {
                     Picker("Resolución", selection: $quality) {
                         ForEach(ScanQuality.allCases) { Text($0.label).tag($0) }
                     }
-                    Toggle("Guardar fotos (para Gaussian Splatting)", isOn: $withPhotos)
+                    Toggle("Guardar fotos (para el color y la escena)", isOn: $withPhotos)
                 }
                 .navigationTitle("Nuevo proyecto")
                 .toolbar {
