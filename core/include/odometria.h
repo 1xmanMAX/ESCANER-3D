@@ -71,9 +71,26 @@ int32_t esc_odo_terminar(EscOdometria *o);
 // Para depurar: desde ahora guarda en `ruta` todo lo que entra (unos 150 MB por minuto), y se puede repetir en el ordenador. 0, o -1.
 int32_t esc_odo_grabar(EscOdometria *o, const char *ruta);
 
+// ───────────── Escanear con las dos cámaras, sin ARKit ─────────────
+// La profundidad que entra por esc_odo_fotograma se guarda sola, comprimida en memoria (unos 7 MB por minuto a 256×192; a 320×240, unos 12): no hay que escribirla en
+// disco. Cinco mapas por segundo; si se llena (120 MB), se queda con uno de cada dos y sigue a la mitad de ritmo.
+
+// Para la vista en directo: lo escaneado hasta ahora, a 2 cm, con las correcciones ya hechas (se rehace sola cada vez que sube `version`). En la misma cola que las demás.
+// Tarda más cuanto más se lleva escaneado (aquí, 0,1 s en una casa de 120 m²): una vez por segundo, no más. NULL si aún no hay nada. esc_mesh_free.
+EscMesh *esc_odo_malla(const EscOdometria *o);
+
+typedef struct EscRehaceInforme EscRehaceInforme;
+// La malla final: hace esc_odo_terminar (no hay que llamarla antes) y funde toda la profundidad con las poses ajustadas, sin lo que otras tomas no confirman. Bloqueante, fuera
+// del hilo principal; mientras, no llamar a nada más con `o`. `voxel`: m; 0 = 7 mm; sube solo si no cabe
+// (como mínimo, 5 mm para 25 m² y 1 cm para 100). Después ya no se puede seguir la captura: esc_odo_free. Sale en gris (esc_mesh_free): para el color, esc_textura_exportar con las fotos y las poses de
+// esc_odo_poses. 0 = bien, 1 = cancelado, -1 = no se ha podido (`error`).
+// En `informe` (puede ser NULL) solo van fotos, fotogramas, casa_despues, dobles_despues y movidas; `escala` es 1: sin ARKit el tamaño lo pone el LiDAR, con su error.
+int32_t esc_odo_funde(EscOdometria *o, float voxel, uint8_t objeto, EscTexturaProgreso progreso, void *usuario, EscMesh **malla,
+                      EscRehaceInforme *informe, char *error, size_t cabe);
+
 // ───────────── Rehacer un escaneo hecho con ARKit ─────────────
 
-typedef struct {
+struct EscRehaceInforme {
     uint32_t fotos, fotogramas;           // fotos clave usadas, y mapas del LiDAR fundidos (contando los suyos)
     float escala;                         // por cuánto se ha multiplicado la profundidad: el LiDAR suele medir de más, de 0 a 5 % según la escena.
                                           // 1 si no está claro. Incluye el desfase fijo que se midiera aparte: no aplicar los dos
@@ -81,7 +98,7 @@ typedef struct {
     float dobles_antes, dobles_despues;   // parte de la superficie con otra capa a menos de 15 cm (paredes dobles), con los mismos datos
     float movidas_mm, movida_mas_mm;      // corrección de las cámaras: media y la mayor
     float giro_grados, giro_mas_grados;
-} EscRehaceInforme;
+};
 
 // Corrige las poses de ARKit y la escala del LiDAR, y vuelve a fundir. Unos segundos. Bloqueante: fuera del hilo principal.
 //   carpeta   la del escaneo. Con datos-1.escrec… se rehace con todos los fotogramas grabados; sin ellos, solo con las fotos clave de dataset/ que tengan su

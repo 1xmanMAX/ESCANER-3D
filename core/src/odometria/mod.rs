@@ -6,6 +6,7 @@
 //! midió hace un momento. Ideas de SVO (Forster et al., ICRA 2014), KinectFusion (Newcombe et al., ISMAR 2011) y DVO (Kerl et al., IROS 2013); código propio.
 
 mod ajuste;
+pub mod captura;
 pub mod escaneo;
 mod ffi;
 pub mod grabacion;
@@ -227,6 +228,8 @@ pub struct Odometria {
     pub poses: Vec<Pose>,
     pub version: u32,
     pub informe: Informe,
+    /// La profundidad de toda la captura, para la malla final.
+    rollo: captura::Rollo,
     n: u32,
     /// Segundos seguidos sin apoyo.
     perdida: f32,
@@ -243,7 +246,7 @@ impl Odometria {
         vol.options.confidence_weight = [0.3, 1.0, 10.0];
         Self {
             a, vol, lleva: [Some(Mat4::IDENTITY), ultra], lente: [Lente::default(); 2], imu: VecDeque::new(), r: Quat::IDENTITY, p: Vec3::ZERO, v: Vec3::ZERO, t: f64::NAN,
-            puntos: vec![], claves: vec![], desde: (Quat::IDENTITY, 0.0), poses: vec![], version: 0, informe: Informe::default(), n: 0, perdida: 0.0, fondo: None,
+            puntos: vec![], claves: vec![], desde: (Quat::IDENTITY, 0.0), poses: vec![], version: 0, informe: Informe::default(), rollo: Default::default(), n: 0, perdida: 0.0, fondo: None,
         }
     }
 
@@ -368,13 +371,14 @@ impl Odometria {
         }
         self.informe.puntos = self.puntos.len();
         let pose = Pose { t: f.t, m: Mat4::from_rotation_translation(self.r, self.p), estado, apoyo };
+        if estado != Estado::Perdida { self.rollo.guarda(self.poses.len(), f) }
         self.poses.push(pose);
         pose
     }
 
     /// En una captura larga las imágenes no caben: pasadas `IMAGENES` claves, se sueltan las de las más juntas. Lo ya medido con ellas se queda.
     fn adelgaza(&mut self) {
-        const IMAGENES: usize = 240;
+        const IMAGENES: usize = 160;
         let con: Vec<usize> = (0..self.claves.len()).filter(|i| self.claves[*i].vistas.iter().any(|v| !v.pir.n.is_empty())).collect();
         if con.len() <= IMAGENES { return }
         let cerca = |a: usize, b: usize| {

@@ -7,10 +7,15 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let mut o = Ajustes::default();
     let (mut sin_ultra, mut sin_principal, mut confia, mut salta, mut final_) = (false, false, false, 1, true);
-    let mut refe = None;
+    let (mut desde, mut hasta) = (0f64, 1e9f64);
+    let (mut refe, mut malla, mut poses) = (None, None, None::<String>);
     let mut lente = [escaner_core::odometria::Lente::default(); 2];
     for kv in &a[3..] {
         let (k, v) = kv.split_once('=').expect("clave=valor");
+        if k == "desde" { desde = v.parse().unwrap(); continue }
+        if k == "hasta" { hasta = v.parse().unwrap(); continue }
+        if k == "poses" { poses = Some(v.to_string()); continue }
+        if k == "malla" { malla = Some(v.to_string()); continue }
         if k == "ref" { refe = Some(v.to_string()); continue }
         if k == "lente" { let x: Vec<f32> = v.split(',').map(|x| x.parse().unwrap()).collect(); lente = std::array::from_fn(|i| escaner_core::odometria::Lente { f: x[3 * i], k1: x[3 * i + 1], k2: x[3 * i + 2] }); continue }
         let f: f32 = v.parse().unwrap();
@@ -25,6 +30,25 @@ fn main() {
     let mut odo = Odometria::nueva(ext.filter(|_| !sin_ultra), o);
     odo.lente = lente;
     let mut s = std::io::BufWriter::new(std::fs::File::create(&a[2]).unwrap());
+    // Con las poses de otra pasada (su salida.txt), solo la malla.
+    if let (Some(p), Some(f)) = (&poses, &malla) {
+        let m: Vec<(f64, glam::Mat4)> = std::fs::read_to_string(p).unwrap().lines().map(|l| {
+            let x: Vec<f64> = l.split_whitespace().map(|x| x.parse().unwrap()).collect();
+            (x[0], glam::Mat4::from_cols_array(&std::array::from_fn(|i| x[6 + i] as f32)).transpose())
+        }).collect();
+        let mut j = 0;
+        while let Some(r) = l.sigue().unwrap() {
+            if let Registro::Fotograma(mut f) = r {
+                while j + 1 < m.len() && m[j].0 < f.t - 1e-4 { j += 1 }
+                if !confia { f.confianza = None }
+                if (m[j].0 - f.t).abs() < 1e-3 && (desde..hasta).contains(&(f.t - m[0].0)) { odo.pon_mapa(&f, m[j].1) }
+            }
+        }
+        let (m, c) = odo.funde_todo(0.01, false, &|_| true).unwrap();
+        m.write_ply(f).unwrap();
+        println!("malla: casa a {:.2} cm", c * 100.0);
+        return;
+    }
     let (mut n, mut ms, mut cuenta, mut filas) = (0, vec![], [0usize; 4], vec![]);
     while let Some(r) = l.sigue().unwrap() {
         match r {
@@ -48,6 +72,17 @@ fn main() {
         let t = std::time::Instant::now();
         println!("{}", odo.termina());
         println!("ajuste final: {:.1} s", t.elapsed().as_secs_f32());
+    }
+    let (mapas, bytes) = odo.rollo();
+    let t = std::time::Instant::now();
+    let v = odo.vista();
+    println!("rollo: {mapas} mapas, {} MB; vista en directo: {} triángulos en {:.0} ms", bytes >> 20, v.indices.len() / 3, t.elapsed().as_secs_f32() * 1e3);
+    drop(v);
+    if let Some(f) = malla {
+        let t = std::time::Instant::now();
+        let (m, c) = odo.funde_todo(0.01, false, &|_| true).unwrap();
+        m.write_ply(f).unwrap();
+        println!("malla: casa a {:.2} cm, {:.1} s", c * 100.0, t.elapsed().as_secs_f32());
     }
     if let Some(r) = refe {
         // Trayectoria de ARKitScenes: t, eje·ángulo y traslación, mundo → cámara.

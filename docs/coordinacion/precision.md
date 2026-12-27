@@ -1,5 +1,49 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-27 03:55 UTC · Escanear con las dos cámaras, sin ARKit; y la comparación final
+
+### Escanear sin ARKit (`core/src/odometria/captura.rs`, `odometria.h`)
+`esc_odo_malla` (vista en directo) y `esc_odo_funde` (malla final). La profundidad se guarda sola, comprimida: 31 MB en 4 minutos a 256×192. Medido con ARKitScenes raw (iPad Pro; la ultra a 10 Hz), sin dar a la odometría
+el mapa de confianza, que AVFoundation no entrega. Vóxel de 1 cm. Superficie doble (`capas.py`), con el área:
+
+| | ARKit | ARKit + `esc_rehace` (0.16) | ARKit + `esc_rehace`, contrastado | **Dos cámaras, sin ARKit** |
+|---|---|---|---|---|
+| 45663149, 58 s | 6,6 % · 79 m² | 1,5 % · 79 | 0,8 % · 75 | **0,6 % · 75** |
+| 47331262, 62 s | 2,1 % · 65 | 1,7 % · 65 | 0,8 % · 60 | **0,3 % · 69** |
+| 48458732, 60 s | 3,3 % · 71 | 1,1 % · 74 | 0,8 % · 71 | **0,5 % · 69** |
+| 42897599, 240 s, 57 m andados | 4,5 % · 109 | 4,1 % · 111 | 3,0 % · 106 | **3,5 % · 102** |
+| 42899714, 150 s, no mirado al ajustar | 5,8 % · 137 | 1,2 % · 131 | 0,6 % · 129 | **0,7 % · 127** |
+
+- **Empata con ARKit + `esc_rehace` contrastado y gana de lejos a ARKit solo.** No se pierde en ninguno de los cinco. Posición frente a ARKit en el de 4 minutos: 2,5 cm de media.
+- **La ultra no mejora la malla** en tres vídeos (sin ella, igual o una décima mejor). Aporta en no perderse, no en la forma.
+- **Lo que más ha contado:** creer solo la profundidad que otras tomas de menos de un segundo confirman. En el largo, de 7,7 a 3,1 %. Vale también para `esc_rehace`, donde solo quita lo que otras contradicen, y cuesta entre un 2 y un 8 % de área.
+- **Recursos** en el de 4 minutos, por la API C, en Linux con 4 núcleos: 11 ms por fotograma, 0,85 GB durante la captura, 1,17 GB y 29 s al terminar. En un iPhone, sin medir.
+- **Límite:** sin ARKit, el tamaño lo pone el LiDAR, con su error de 0 a 3,4 % en iPhone. Falta sacar la escala del acelerómetro.
+
+### Comparación final con los objetos reservados (tanda 52013905429, congelado en 5e63aa0; D en 1ea8015)
+Una sola pasada. `comun.py`, superficie a menos de 2 mm:
+
+| | A LiDAR | D DA3 | C densa + LiDAR | E densa + DA3 | solo fotos |
+|---|---|---|---|---|---|
+| aston | 47,0 | 55,6 | 59,4 | 63,9 | 57,0 |
+| beetles | 33,7 | 64,5 | 63,9 | 71,9 | 63,5 |
+| big_ben | 21,1 | 58,5 | 63,5 | 61,1 | 56,0 |
+| boat | 32,5 | 50,9 | 78,6 | 78,8 | 68,5 |
+| castle | 14,8 | 23,0 | 35,2 | 32,5 | 23,7 |
+| colosseum | 16,8 | 33,1 | 44,7 | 44,7 | 39,9 |
+| convertible | 22,2 | 45,2 | 52,4 | 51,2 | 46,7 |
+| ferrari | 44,6 | 58,8 | 65,5 | 71,0 | 63,2 |
+| london_bus | 3,8 | 48,3 | 35,4 | 58,0 | 55,6 |
+| porsche | 15,0 | 57,5 | 61,4 | 65,1 | 59,0 |
+| satellite | 31,2 | 49,4 | 53,0 | 55,2 | 48,5 |
+| space_shuttle | 5,8 | 38,4 | 55,9 | (cortado) | 54,2 |
+| **Media de los 11 completos** | **25,7** | **49,5** | **55,7** | **59,4** | **52,9** |
+| a 5 mm | 52,3 | 77,0 | 80,9 | 81,9 | 75,0 |
+
+- **E gana por 3,7 puntos en los once**, más de los 3 acordados. No es definitivo: a space_shuttle lo cortó el límite de 350 minutos antes de medir E. Con los doce ganaría salvo que ahí E bajara de 51,5 %.
+- La ventaja de E está casi toda en london_bus (+22,6), donde el LiDAR no sirve y arrastra a C. Sin él, 1,8 puntos.
+- Todo baja mucho respecto a los seis de ajuste (C, de 85,0 a 55,7): aquellos eran más fáciles y se ajustó con ellos.
+
 ## 2026-12-27 02:20 UTC · El LiDAR del iPhone mide de más, y corregirlo quita paredes dobles
 
 **Con verdad exacta** (MobileBrick, `arkit_depth` frente a `gt_depth`, mediana, píxeles de confianza alta): bridge +3,4 %, cabin +2,0 %, jeep +0,4 %, camera 0,0 %, audi −0,3 %. Depende de la escena, y quizá del aparato: en cuatro

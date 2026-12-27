@@ -11,6 +11,15 @@ use rayon::prelude::*;
 
 type V6 = [f64; 6];
 
+/// Lo que dos claves que miran la misma superficie se dicen: matriz y lado derecho de sus doce incógnitas.
+struct Pareja {
+    i: usize,
+    j: usize,
+    h: [[f64; 12]; 12],
+    b: [f64; 12],
+    coste: f64,
+}
+
 struct Fila {
     /// Clave que mira y su derivada; clave de alta y la suya; de la distancia; residuo y peso.
     k: usize,
@@ -54,7 +63,8 @@ impl Odometria {
         if let Some(h) = self.fondo.take() { self.recibe(h.join().ok()) }
         if self.claves.len() < 3 { return "sin fotos clave".into() }
         let mut c = self.copia();
-        let dicho = c.afina_todo(3);
+        // Si ya se ha ido ajustando por el camino, falta poco.
+        let dicho = c.afina_todo(if self.version > 0 { 2 } else { 3 });
         self.adopta(c);
         dicho
     }
@@ -137,8 +147,8 @@ impl Odometria {
         self.version += 1;
     }
 
-    /// Parejas de claves que miran lo mismo: (i, j, derivadas, residuo, peso) por punto. Se vuelven a emparejar en cada vuelta: el coste baila un poco.
-    fn caras(&self) -> Vec<(usize, usize, V6, V6, f64, f64)> {
+    /// Parejas de claves que miran lo mismo, ya sumadas: guardar cada punto eran cientos de MB en una captura larga. Se vuelven a emparejar en cada vuelta: el coste baila un poco.
+    fn caras(&self) -> Vec<Pareja> {
         let (s, vale) = self.a.caras;
         if vale <= 0.0 { return vec![] }
         let n = self.claves.len();
@@ -153,11 +163,12 @@ impl Odometria {
             let mut c: Vec<usize> = (0..n).filter(|j| i.abs_diff(*j) >= 4 && frente[i].0.distance(frente[*j].0) < 1.0 && frente[i].1.dot(frente[*j].1) > 0.6).collect();
             let paso = c.len().div_ceil(8).max(1);
             c = c.into_iter().skip(i % paso).step_by(paso).collect();
-            c.into_iter().flat_map(move |j| {
+            c.into_iter().filter_map(move |j| {
                 let cj = &self.claves[j];
                 let (rot, t) = (cj.r.inverse() * ci.r, cj.r.inverse() * (ci.p - cj.p));
                 let k = cj.k;
-                let mut o: Vec<(V6, V6, f64, f64)> = vec![];
+                let mut o = Pareja { i, j, h: [[0.0; 12]; 12], b: [0.0; 12], coste: 0.0 };
+                let mut n = 0;
                 for (q, m) in &ci.nube {
                     let (x, nx) = (rot * *q + t, rot * *m);
                     let Some((u, v)) = k.project(x) else { continue };
@@ -177,10 +188,20 @@ impl Odometria {
                     let xw = ci.r * *q;
                     let (a, b) = (xw.cross(gw), -(xw + ci.p - cj.p).cross(gw));
                     let peso = 1.0 / (1.0 + (d / 0.04).powi(2)).powi(2);
-                    o.push(([a.x, a.y, a.z, gw.x, gw.y, gw.z].map(f64::from), [b.x, b.y, b.z, -gw.x, -gw.y, -gw.z].map(f64::from), d as f64, peso as f64));
+                    let f = [a.x, a.y, a.z, gw.x, gw.y, gw.z, b.x, b.y, b.z, -gw.x, -gw.y, -gw.z].map(f64::from);
+                    let (d, w) = (d as f64, peso as f64);
+                    for u in 0..12 {
+                        for v in 0..12 { o.h[u][v] += w * f[u] * f[v] }
+                        o.b[u] -= w * f[u] * d;
+                    }
+                    o.coste += w * d * d;
+                    n += 1;
                 }
-                let k = if o.len() < 60 { 0.0 } else { (vale / o.len() as f32 / (s * s)) as f64 };
-                o.into_iter().filter(move |_| k > 0.0).map(move |(a, b, d, w)| (i, j, a, b, d, w * k))
+                if n < 60 { return None }
+                let k = (vale / n as f32 / (s * s)) as f64;
+                o.h.iter_mut().flatten().chain(&mut o.b).for_each(|x| *x *= k);
+                o.coste *= k;
+                Some(o)
             }).collect::<Vec<_>>()
         }).collect()
     }
@@ -351,15 +372,17 @@ impl Odometria {
                 }
             }
             // Superficie del LiDAR de una clave contra la de otra: punto a plano.
-            for (i, j, x, y, r, w) in yo.caras() {
-                coste += w * r * r;
-                bloque(&mut h, i, i, &x, &x, w);
-                bloque(&mut h, j, j, &y, &y, w);
-                bloque(&mut h, i, j, &x, &y, w);
-                bloque(&mut h, j, i, &y, &x, w);
+            for c in yo.caras() {
+                coste += c.coste;
                 for u in 0..6 {
-                    b[6 * i + u] -= w * x[u] * r;
-                    b[6 * j + u] -= w * y[u] * r;
+                    for v in 0..6 {
+                        h.en(c.i, c.i)[u][v] += c.h[u][v];
+                        h.en(c.j, c.j)[u][v] += c.h[u + 6][v + 6];
+                        h.en(c.i, c.j)[u][v] += c.h[u][v + 6];
+                        h.en(c.j, c.i)[u][v] += c.h[u + 6][v];
+                    }
+                    b[6 * c.i + u] += c.b[u];
+                    b[6 * c.j + u] += c.b[u + 6];
                 }
             }
             if vuelta == 0 { primero = coste }
@@ -378,9 +401,11 @@ impl Odometria {
                 if lambda > 1e3 { break }
                 continue;
             }
+            // Ya no baja: lo que queda es ruido.
+            let quieto = vuelta > 4 && antes < f64::MAX && antes - coste < 1e-3 * coste;
             antes = coste;
             lambda = (lambda * 0.1f64).max(1e-6);
-            if vuelta == vueltas { break }
+            if vuelta == vueltas || quieto { break }
             // Se elimina la distancia de cada punto.
             let mut atras = Vec::with_capacity(trozos.len());
             for (i, f, _) in &trozos {

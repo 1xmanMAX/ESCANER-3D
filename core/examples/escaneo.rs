@@ -13,9 +13,10 @@ fn main() {
     for kv in a.iter().skip(5) {
         let (k, v) = kv.split_once('=').unwrap();
         let f: f32 = v.parse().unwrap();
-        match k { "focal" => o.s_lente[0] = f, "caras" => o.caras.1 = f, "scaras" => o.caras.0 = f, "px" => o.s_px = f, "puntos" => o.puntos = f as usize, "giro" => o.s_giro.0 = f, "paso" => o.s_paso.0 = f, "paso2" => o.s_paso.1 = f, _ => panic!("no conozco {k}") }
+        match k { "contrasta" => {} "focal" => o.s_lente[0] = f, "caras" => o.caras.1 = f, "scaras" => o.caras.0 = f, "px" => o.s_px = f, "puntos" => o.puntos = f as usize, "giro" => o.s_giro.0 = f, "paso" => o.s_paso.0 = f, "paso2" => o.s_paso.1 = f, _ => panic!("no conozco {k}") }
     }
     let mut e = Escaneo::lee(Path::new(&a[1]), o).unwrap();
+    e.contrasta = !a.iter().any(|x| x == "contrasta=0");
     let antes = e.antes();
     println!("{} fotos, {:.1} s en leer", antes.len(), t.elapsed().as_secs_f32());
     let (x, m0) = (e.casa(&antes), e.funde(&antes, voxel, objeto));

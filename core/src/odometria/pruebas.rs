@@ -89,6 +89,19 @@ fn una_vuelta_en_el_sitio_se_cierra() {
     let (m, g) = error(&o, &pose);
     assert!(m < 0.01 && g < 0.2, "al terminar: {m} m, {g}°");
     assert!(o.version > 0);
+    // La malla de la captura: las paredes, en su sitio y una sola vez.
+    let (malla, casa) = o.funde_todo(0.02, false, &|_| true).unwrap();
+    assert!(casa < 0.01, "casa a {casa}");
+    let c = crate::capas::mide(&malla);
+    assert!(c.dobles < 0.005 && c.area > 25.0, "{c:?}");
+    let a_sala = Mat4::from_rotation_translation(pose(0.0).0, pose(0.0).1) * o.poses[0].m.inverse();
+    let (lo, hi) = (Vec3::new(-2.0, -1.4, -2.7), Vec3::new(2.0, 1.2, 2.3));
+    let lejos = malla.positions.iter().filter(|p| {
+        let p = a_sala.transform_point3(Vec3::from(**p));
+        (p - lo).abs().min((p - hi).abs()).min_element() > 0.03
+    }).count();
+    assert!((lejos as f32) < 0.01 * malla.positions.len() as f32, "{lejos} de {} fuera de las paredes", malla.positions.len());
+    assert!(!o.vista().indices.is_empty());
 }
 
 #[test]
