@@ -1,5 +1,34 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 09:05 UTC · Cerrar agujeros desde Editar; y el mapa de normales, medido, no compensa
+
+**Agujeros** (`limpieza.h`): `esc_mesh_huecos` los propone con su nota y una malla de parches para enseñarlos; `esc_mesh_cierra` cierra los elegidos, con lo de antes intacto y delante; `esc_modelo_cierra` los lleva al `.esc3d`, con el color de la orilla.
+
+- Sala de MuSHRoom aligerada (58 mil triángulos): 293 propuestos, 242 seguros, 0,05 s. Borde total 144 → 128 m. Con `lado` 0,15 se cierra también el hueco que se ve en el tablero.
+- La completa: 4.161 propuestos, 3.431 seguros, 6 s.
+- El `.esc3d` pasa de 1,06 a 1,07 MB. La imagen se guarda con la calidad que traía (también en `esc_modelo_recorta`, que usaba siempre 92).
+
+Agujeros hechos adrede en la malla completa, 250 de cada tamaño:
+
+| Diámetro | Propuestos | Seguros | Parche a lo que había: mediana / p95 |
+|---|---|---|---|
+| 4 cm | 76 % | 73 % | 0,4 / 2,0 mm |
+| 7 cm | 64 % | 60 % | 0,6 / 3,5 mm |
+| 9 cm | 59 % | 52 % | 0,7 / 4,4 mm |
+
+No cierra lo que llega al borde de la malla ni lo que rodea un objeto. Que no tape un hueco de verdad solo está probado con un tubo sintético (boca de 6 cm: nota menor de 0,5); con asas reales, no.
+
+**Mapa de normales: no hecho.** Dos mallas de la misma zona (mesa y sillas de MuSHRoom), con fotogramas pares e impares: el detalle real sale en las dos y el ruido, no. Ángulo con la otra mitad, mediana:
+
+| Fuente | Aligerada, sin mapa | Mapa de la completa | Mapa de la completa limpia |
+|---|---|---|---|
+| Densa, 3 mm | 11,2° | 13,4° | 11,3–11,7° |
+| LiDAR, 12 mm | 6,6° | 7,1° | 6,5° |
+| LiDAR, 6 mm | 14,8° | 16,9° | 13,9° |
+
+Con la forma exacta de MobileBrick (fotogrametría): aligerada 27,8°, completa 27,4°, completa limpia 26,4°. Límite: cada mitad lleva 14 o 15 fotos, la mitad que un escaneo entero, y no hay un primer plano de tela.
+En LiDAR, limpiar **antes** de aligerar da 6,4° (6,6 hoy) y 13,1° (14,8 hoy), con un 16–27 % menos de triángulos, sin mapa.
+
 ## 2026-12-27 08:42 UTC · `esc_rehace`: las fotos se leen por lotes de 4 a la vez
 
 `odometria/escaneo.rs`: `de_fotos`, `de_grabacion` y el principio de `pon`. Se abre, se reduce y se hace la pirámide en paralelo; el alta sigue en orden. Las mallas de antes y de después salen **idénticas byte a byte** por los dos caminos.

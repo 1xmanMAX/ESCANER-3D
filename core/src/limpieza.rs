@@ -199,7 +199,7 @@ fn recompacta(t: &MallaTexturizada, jpg: &[u8]) -> Option<(MallaTexturizada, Vec
             }
         }
     }
-    let jpg = crate::glb::jpeg(&atlas, w, h, 92).ok()?;
+    let jpg = crate::glb::jpeg(&atlas, w, h, calidad(jpg)).ok()?;
     Some((out, jpg))
 }
 
@@ -217,6 +217,13 @@ pub fn recorta_esc3d(entrada: &Path, queda: &Mesh, margen: f32, salida: &Path) -
     };
     guarda(salida, &b)?;
     Ok((quitado.max(0.0) * (t.indices.len() / 3) as f64).round() as u32)
+}
+
+/// La calidad con la que se guardó un JPEG, por su primera tabla. Volver a guardarlo igual casi no pierde ni engorda.
+fn calidad(jpg: &[u8]) -> u8 {
+    let tabla = |b: &[u8]| -> Option<Vec<u8>> { let i = b.windows(2).position(|w| w == [0xff, 0xdb])?; b.get(i + 5..i + 69).map(<[u8]>::to_vec) };
+    let Some(t) = tabla(jpg) else { return 92 };
+    (50..=100u8).min_by_key(|&q| crate::glb::jpeg(&[128; 192], 8, 8, q).ok().and_then(|j| tabla(&j)).map_or(u32::MAX, |u| u.iter().zip(&t).map(|(a, b)| a.abs_diff(*b) as u32).sum())).unwrap_or(92)
 }
 
 /// Hasta dónde se busca, en la malla de antes, lo que se movió junto a un vértice del modelo (m).
@@ -833,6 +840,147 @@ pub fn lazo(m: &Mesh, vp: Mat4, poligono: &[Vec2], solo_visible: bool) -> Vec<bo
     }).collect()
 }
 
+// ───────────────────────────── Agujeros ─────────────────────────────
+
+use crate::huecos::Parche;
+
+/// Los agujeros que se pueden cerrar, de más a menos seguro, sobre la malla con los vértices repetidos unidos: por una costura o un canto partido no hay agujero.
+/// Con ella, qué vértice de `m` es cada uno de los suyos.
+fn huecos(m: &Mesh, lado: f32) -> (Mesh, Vec<u32>, Vec<(f32, Parche)>) {
+    let lado = if lado > 0.0 { lado.min(0.5) } else { 0.10 };
+    let mut sitio: FxHashMap<IVec3, u32> = Default::default();
+    let mut u = Mesh::default();
+    let mut vuelta: Vec<u32> = vec![];
+    let color = m.colors.len() == m.positions.len();
+    let de: Vec<u32> = m.positions.iter().enumerate().map(|(i, p)| *sitio.entry((Vec3::from(*p) * 1e5).round().as_ivec3()).or_insert_with(|| {
+        u.positions.push(*p);
+        u.colors.push(if color { m.colors[i] } else { [180; 3] });
+        vuelta.push(i as u32);
+        vuelta.len() as u32 - 1
+    })).collect();
+    u.indices = m.indices.chunks_exact(3).map(|t| [de[t[0] as usize], de[t[1] as usize], de[t[2] as usize]]).filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]).flatten().collect();
+    u.recompute_normals();
+    let mut v: Vec<(f32, Parche)> = crate::huecos::parches(&u, lado, true, &|_, _| false).into_iter().flatten().flatten().map(|p| (p.seguro(lado), p)).filter(|p| p.0 > 0.05).collect();
+    // Siempre en el mismo orden: el número de cada uno vale para cerrarlo después.
+    v.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.lado.total_cmp(&a.1.lado)).then_with(|| a.1.centro.to_array().map(f32::to_bits).cmp(&b.1.centro.to_array().map(f32::to_bits))));
+    (u, vuelta, v)
+}
+
+/// La malla con los agujeros elegidos cerrados; lo de antes, intacto y delante. `None` si no hay ninguno.
+pub fn cierra(m: &Mesh, lado: f32, cuales: &[u8]) -> Option<Mesh> {
+    let (u, vuelta, v) = huecos(m, lado);
+    let mut q = u.clone();
+    let (nv, ni) = (u.positions.len(), u.indices.len());
+    v.iter().zip(cuales).filter(|c| *c.1 != 0).for_each(|(p, _)| p.1.pega(&mut q, true));
+    if q.indices.len() == ni { return None }
+    let mut r = m.clone();
+    let base = r.positions.len() as u32;
+    r.positions.extend(&q.positions[nv..]);
+    if r.colors.len() == base as usize { r.colors.extend(&q.colors[nv..]) }
+    r.indices.extend(q.indices[ni..].iter().map(|&i| if (i as usize) < nv { vuelta[i as usize] } else { base + i - nv as u32 }));
+    r.recompute_normals();
+    Some(r)
+}
+
+/// `esc_modelo_cierra`: los triángulos que `ahora` tiene de más, al modelo, con un trozo nuevo de imagen por parche pintado con los colores de su orilla.
+pub fn cierra_esc3d(entrada: &Path, antes: &Mesh, ahora: &Mesh, salida: &Path) -> Result<(), String> {
+    let (nv, ni) = (antes.positions.len(), antes.indices.len());
+    if ahora.indices.len() <= ni || ahora.positions.len() < nv || ahora.indices[..ni] != antes.indices[..] { return Err("la malla nueva tiene que ser la de antes con parches".into()) }
+    let (mut t, jpg) = MallaTexturizada::lee_esc3d(&std::fs::read(entrada).map_err(|e| e.to_string())?).ok_or("el modelo con fotos no se puede leer")?;
+    let q = calidad(&jpg);
+    let img = crate::textura::lee_jpeg_bytes(jpg)?;
+    let nuevos = &ahora.indices[ni..];
+    // Cada parche, por los vértices que comparte.
+    let mut jefe: FxHashMap<u32, u32> = Default::default();
+    fn raiz(j: &mut FxHashMap<u32, u32>, i: u32) -> u32 { let mut i = i; while let Some(&p) = j.get(&i) { if p == i { break } i = p } j.entry(i).or_insert(i); i }
+    for f in nuevos.chunks_exact(3) {
+        let v: Vec<u32> = f.iter().copied().filter(|i| *i as usize >= nv).collect();
+        for w in v.windows(2) { let (a, b) = (raiz(&mut jefe, w[0]), raiz(&mut jefe, w[1])); jefe.insert(a.max(b), a.min(b)); }
+    }
+    let mut parches: std::collections::BTreeMap<u32, Vec<[u32; 3]>> = Default::default();
+    for f in nuevos.chunks_exact(3) {
+        let Some(&v) = f.iter().find(|i| **i as usize >= nv) else { continue };
+        parches.entry(raiz(&mut jefe, v)).or_default().push([f[0], f[1], f[2]]);
+    }
+    let como_malla = Mesh { positions: t.posiciones.clone(), indices: t.indices.clone(), ..Default::default() };
+    let c = Cubos::nuevo(&como_malla, JUNTO);
+    // Texeles por metro de lo que ya hay.
+    let mut dens: Vec<f32> = t.indices.chunks_exact(3).step_by((t.indices.len() / 60_000).max(1)).filter_map(|f| {
+        let p = [0, 1, 2].map(|k| punto(&como_malla, f[k]));
+        let u = [0, 1, 2].map(|k| Vec2::from(t.uv[f[k] as usize]) * Vec2::new(t.ancho as f32, t.alto as f32));
+        let a = (p[1] - p[0]).cross(p[2] - p[0]).length();
+        (a > 1e-10).then(|| ((u[1] - u[0]).perp_dot(u[2] - u[0]).abs() / a).sqrt())
+    }).collect();
+    dens.sort_by(f32::total_cmp);
+    let dens = dens.get(dens.len() / 2).copied().unwrap_or(500.0).clamp(50.0, 4000.0);
+    // Trozos de imagen: uno por parche, en filas debajo de lo que hay.
+    struct Hecho { tri: Vec<[u32; 3]>, u: Vec3, v: Vec3, lo: Vec2, tam: (usize, usize), dens: f32, orilla: Vec<(Vec2, Vec3)>, en: (usize, usize) }
+    const M: usize = 2;
+    let p = |i: u32| punto(ahora, i);
+    let muestra = |x: Vec3| -> Option<Vec3> {
+        let (j, b, _) = c.cercano(x)?;
+        // Un poco hacia dentro: el borde mismo mezcla con lo de al lado en la imagen.
+        let b = b.map(|b| b * 0.8 + 0.2 / 3.0);
+        let u = (0..3).map(|k| Vec2::from(t.uv[t.indices[3 * j + k] as usize]) * b[k]).sum::<Vec2>();
+        let (x, y) = (((u.x * t.ancho as f32) as usize).min(img.w - 1), ((u.y * t.alto as f32) as usize).min(img.h - 1));
+        let o = 3 * (y * img.w + x);
+        Some(Vec3::new(img.rgb[o] as f32, img.rgb[o + 1] as f32, img.rgb[o + 2] as f32))
+    };
+    let mut hechos: Vec<Hecho> = parches.into_values().map(|tri| {
+        let n = tri.iter().map(|f| (p(f[1]) - p(f[0])).cross(p(f[2]) - p(f[0]))).sum::<Vec3>().normalize_or(Vec3::Y);
+        let (u, v) = n.any_orthonormal_pair();
+        let q = |i: u32| Vec2::new(p(i).dot(u), p(i).dot(v));
+        let (lo, hi) = tri.iter().flatten().fold((Vec2::MAX, Vec2::MIN), |b, i| (b.0.min(q(*i)), b.1.max(q(*i))));
+        // El color de la orilla es suave: no hace falta más.
+        let d = dens.min(96.0 / (hi - lo).max_element().max(1e-4));
+        let mut o: Vec<u32> = tri.iter().flatten().copied().filter(|i| (*i as usize) < nv).collect();
+        o.sort_unstable();
+        o.dedup();
+        let orilla = o.iter().filter_map(|i| Some((q(*i), muestra(p(*i))?))).collect();
+        let tam = (((hi.x - lo.x) * d).ceil() as usize + 1 + 2 * M, ((hi.y - lo.y) * d).ceil() as usize + 1 + 2 * M);
+        Hecho { tri, u, v, lo, tam, dens: d, orilla, en: (0, 0) }
+    }).collect();
+    hechos.sort_by_key(|h| std::cmp::Reverse(h.tam.1));
+    let (mut x, mut y, mut fila) = (0, t.alto, 0);
+    let ancho = t.ancho.max(hechos.iter().map(|h| h.tam.0).max().unwrap_or(0));
+    for h in &mut hechos {
+        if x + h.tam.0 > ancho { (x, y, fila) = (0, y + fila, 0) }
+        h.en = (x, y);
+        x += h.tam.0;
+        fila = fila.max(h.tam.1);
+    }
+    let alto = (y + fila).next_multiple_of(16);
+    if alto > 16384 { return Err("la imagen del modelo no puede crecer más".into()) }
+    let mut atlas = vec![128u8; ancho * alto * 3];
+    for (a, b) in atlas.chunks_exact_mut(3 * ancho).zip(img.rgb.chunks_exact(3 * img.w)) { a[..3 * img.w].copy_from_slice(b) }
+    for h in &hechos {
+        for j in 0..h.tam.1 { for i in 0..h.tam.0 {
+            let q = h.lo + Vec2::new(i as f32 + 0.5 - M as f32, j as f32 + 0.5 - M as f32) / h.dens;
+            let (s, w) = h.orilla.iter().fold((Vec3::ZERO, 1e-12), |(s, w), (o, c)| { let g = 1.0 / (o.distance_squared(q) + 1e-7).powf(1.5); (s + *c * g, w + g) });
+            let c = if h.orilla.is_empty() { Vec3::splat(150.0) } else { s / w };
+            let o = 3 * ((h.en.1 + j) * ancho + h.en.0 + i);
+            atlas[o..o + 3].copy_from_slice(&c.to_array().map(|v| v.round() as u8));
+        } }
+    }
+    let e = Vec2::new(t.ancho as f32 / ancho as f32, t.alto as f32 / alto as f32);
+    t.uv.iter_mut().for_each(|u| *u = (Vec2::from(*u) * e).to_array());
+    for h in &hechos {
+        let mut de: FxHashMap<u32, u32> = Default::default();
+        for i in h.tri.iter().flatten() {
+            let k = *de.entry(*i).or_insert_with(|| {
+                let q = (Vec2::new(p(*i).dot(h.u), p(*i).dot(h.v)) - h.lo) * h.dens + Vec2::new((h.en.0 + M) as f32, (h.en.1 + M) as f32);
+                t.posiciones.push(ahora.positions[*i as usize]);
+                t.uv.push([q.x / ancho as f32, q.y / alto as f32]);
+                t.posiciones.len() as u32 - 1
+            });
+            t.indices.push(k);
+        }
+    }
+    (t.ancho, t.alto) = (ancho, alto);
+    let jpg = crate::glb::jpeg(&atlas, ancho, alto, q).map_err(|e| e.to_string())?;
+    guarda(salida, &t.esc3d(&jpg))
+}
+
 // ───────────────────────────── Ruido ─────────────────────────────
 
 #[repr(C)]
@@ -1089,6 +1237,67 @@ pub unsafe extern "C" fn esc_mesh_lazo(m: *const EscMesh, viewproj: *const f32, 
     unsafe { marca(&lazo(&m, vp, &p, solo_visible != 0), suma, marcas) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EscHueco {
+    pub seguro: f32,
+    pub lado: f32,
+    pub area: f32,
+    pub centro: [f32; 3],
+    pub normal: [f32; 3],
+}
+
+/// # Safety
+/// `salida` tiene sitio para `cabe`; `parches` y `de` pueden ser NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_huecos(m: *const EscMesh, lado: f32, salida: *mut EscHueco, cabe: u32, parches: *mut *mut EscMesh, de: *mut *mut u32) -> i32 {
+    let Some(m) = (unsafe { lee(m) }).filter(|_| !salida.is_null() || cabe == 0) else { return -1 };
+    let (u, _, v) = huecos(&m, lado);
+    let n = v.len().min(cabe as usize);
+    for (i, (s, p)) in v[..n].iter().enumerate() {
+        unsafe { salida.add(i).write(EscHueco { seguro: *s, lado: p.lado, area: p.area(&u), centro: p.centro.to_array(), normal: p.normal.to_array() }) }
+    }
+    if !parches.is_null() || !de.is_null() {
+        // Solo los parches: los vértices de la orilla que usan y los nuevos.
+        let mut q = Mesh { indices: vec![], ..u.clone() };
+        v[..n].iter().for_each(|p| p.1.pega(&mut q, true));
+        let mut num: Vec<u32> = v[..n].iter().enumerate().flat_map(|(i, p)| std::iter::repeat_n(i as u32 + 1, p.1.triangulos())).collect();
+        num.push(0);
+        let q = quita(&q, &vec![0; q.indices.len() / 3]);
+        unsafe {
+            if !parches.is_null() { *parches = if q.indices.is_empty() { std::ptr::null_mut() } else { crate::planos::entregar(&q) } }
+            // Con su largo delante, para poder soltarlo.
+            if !de.is_null() { let mut b = vec![num.len() as u32 + 1]; b.extend(num); *de = (Box::into_raw(b.into_boxed_slice()) as *mut u32).add(1) }
+        }
+    }
+    n as i32
+}
+
+/// # Safety
+/// `de` viene de `esc_mesh_huecos` y no se vuelve a usar. NULL vale.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_huecos_free(de: *mut u32) {
+    if !de.is_null() { unsafe { let p = de.sub(1); drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, *p as usize))) } }
+}
+
+/// # Safety
+/// `cuales` tiene `cuantos` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_cierra(m: *const EscMesh, lado: f32, cuales: *const u8, cuantos: u32) -> *mut EscMesh {
+    let Some(m) = (unsafe { lee(m) }).filter(|_| !cuales.is_null()) else { return std::ptr::null_mut() };
+    cierra(&m, lado, unsafe { std::slice::from_raw_parts(cuales, cuantos as usize) }).map_or(std::ptr::null_mut(), |r| crate::planos::entregar(&r))
+}
+
+/// # Safety
+/// Punteros como dice `limpieza.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_modelo_cierra(esc3d: *const c_char, antes: *const EscMesh, ahora: *const EscMesh, salida: *const c_char, error: *mut c_char, cabe: usize) -> i32 {
+    let falla = |t: &str| unsafe { avisa(error, cabe, t) };
+    if esc3d.is_null() || salida.is_null() { return falla("faltan datos") }
+    let (Ok(e), Ok(s), Some(a), Some(b)) = (unsafe { CStr::from_ptr(esc3d) }.to_str(), unsafe { CStr::from_ptr(salida) }.to_str(), unsafe { lee(antes) }, unsafe { lee(ahora) }) else { return falla("faltan datos") };
+    cierra_esc3d(Path::new(e), &a, &b, Path::new(s)).map_or_else(|e| falla(&e), |_| 0)
+}
+
 /// # Safety
 /// `informe` puede ser NULL.
 #[unsafe(no_mangle)]
@@ -1174,6 +1383,42 @@ mod tests {
         chapa(&mut m, Vec3::ZERO, Vec3::X * 3.0, Vec3::Z * -3.0, 0.1);
         chapa(&mut m, Vec3::new(0.0, 0.0, -3.0), Vec3::X * 3.0, Vec3::Y * 2.4, 0.1);
         assert!(sobrantes(&m, None).1.is_empty(), "{:?}", sobrantes(&m, None).1);
+    }
+
+    /// Quita los triángulos con el centro donde diga `f`.
+    fn perfora(m: &Mesh, f: &dyn Fn(Vec3) -> bool) -> Mesh {
+        quita(m, &m.indices.chunks_exact(3).map(|t| f(centro(m, t)) as u8).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn propone_los_agujeros_y_no_un_asa() {
+        // Una pared con un agujero de 6 cm y otro de 30; y un tubo de 3 cm de radio abierto por arriba y por abajo, como un asa: su boca mide 6 cm.
+        let mut m = Mesh::default();
+        chapa(&mut m, Vec3::ZERO, Vec3::X * 1.2, Vec3::Y * 0.8, 0.01);
+        let mut m = perfora(&m, &|c| c.distance(Vec3::new(0.3, 0.4, 0.0)) < 0.03 || c.distance(Vec3::new(0.8, 0.4, 0.0)) < 0.15);
+        let (nv, lados) = (m.positions.len() as u32, 24u32);
+        for j in 0..10u32 { for i in 0..lados { let a = i as f32 / lados as f32 * std::f32::consts::TAU; m.positions.push([2.0 + 0.03 * a.cos(), 0.01 * j as f32, 0.03 * a.sin()]); m.colors.push([90; 3]) } }
+        for j in 0..9 { for i in 0..lados { let (a, b) = (nv + j * lados + i, nv + j * lados + (i + 1) % lados); m.indices.extend([a, a + lados, b, b, a + lados, b + lados]) } }
+        m.recompute_normals();
+        let (_, _, v) = huecos(&m, 0.0);
+        let seguros: Vec<_> = v.iter().filter(|v| v.0 >= 0.5).collect();
+        assert!(seguros.len() == 1 && seguros[0].1.centro.distance(Vec3::new(0.3, 0.4, 0.0)) < 0.01, "{:?}", v.iter().map(|v| (v.0, v.1.lado, v.1.centro)).collect::<Vec<_>>());
+        // Se cierra: en su sitio, y lo de antes intacto.
+        let r = cierra(&m, 0.0, &[1]).unwrap();
+        assert!([70, 85, 95].iter().all(|&q| calidad(&crate::glb::jpeg(&[90; 768], 16, 16, q).unwrap()) == q));
+        assert!(r.positions[..m.positions.len()] == m.positions[..] && r.indices[..m.indices.len()] == m.indices[..]);
+        assert!(r.positions[m.positions.len()..].iter().all(|p| p[2].abs() < 1e-4 && Vec3::from(*p).distance(Vec3::new(0.3, 0.4, 0.0)) < 0.035));
+        assert!(huecos(&r, 0.0).2.iter().all(|v| v.0 < 0.5) && cierra(&m, 0.0, &[0, 0]).is_none());
+        // Y al modelo con fotos: una imagen lisa de un verde.
+        let t = MallaTexturizada { posiciones: m.positions.clone(), uv: m.positions.iter().map(|p| [(p[0] / 2.1).clamp(0.0, 1.0), p[1].clamp(0.0, 1.0)]).collect(), indices: m.indices.clone(), ancho: 256, alto: 256, atlas: vec![] };
+        let f = std::env::temp_dir().join(format!("escaner_hueco_{}.esc3d", std::process::id()));
+        std::fs::write(&f, t.esc3d(&crate::glb::jpeg(&[30u8, 160, 60].repeat(256 * 256), 256, 256, 95).unwrap())).unwrap();
+        cierra_esc3d(&f, &m, &r, &f).unwrap();
+        let (q, j) = MallaTexturizada::lee_esc3d(&std::fs::read(&f).unwrap()).unwrap();
+        let i = crate::textura::lee_jpeg_bytes(j).unwrap();
+        assert!(q.indices.len() == r.indices.len() && i.h > 256 && (i.w, i.h) == (q.ancho, q.alto));
+        for u in &q.uv { let o = 3 * (((u[1] * i.h as f32) as usize).min(i.h - 1) * i.w + ((u[0] * i.w as f32) as usize).min(i.w - 1)); assert!((i.rgb[o + 1] as i32 - 160).abs() < 12 && (i.rgb[o] as i32 - 30).abs() < 14, "{u:?} {:?}", &i.rgb[o..o + 3]) }
+        std::fs::remove_file(f).unwrap();
     }
 
     #[test]

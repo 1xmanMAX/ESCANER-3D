@@ -59,6 +59,29 @@ int32_t esc_mesh_trozo(const EscMesh *m, const float punto[3], float tamano, uin
 // Devuelve los triángulos marcados, o -1.
 int32_t esc_mesh_lazo(const EscMesh *m, const float viewproj[16], const float *poligono, uint32_t puntos, uint8_t solo_visible, uint8_t suma, uint8_t *marcas);
 
+// Agujeros del escaneo que se pueden cerrar siguiendo la superficie. No cambia nada: es para proponerlo, como los sobrantes. No propone lo que parece un hueco de
+// verdad: un asa, el espacio entre dos patas, una puerta.
+//   lado     hasta qué tamaño, de punta a punta (m). 0 = 10 cm.
+//   parches  si no es NULL, una malla con todos los parches, para enseñarlos en naranja (esc_mesh_free; NULL si no hay ninguno), y
+//   de       si no es NULL, un número por triángulo de esa malla: n = salida[n − 1]. Se libera con esc_huecos_free.
+typedef struct {
+    float seguro;     // 0 a 1. Desde 0,5 conviene proponerlo ya marcado
+    float lado;       // de punta a punta (m)
+    float area;       // m²
+    float centro[3], normal[3];
+} EscHueco;
+// Devuelve cuántos hay (como mucho `cabe`, del más al menos seguro), o -1. Siempre salen los mismos y en el mismo orden para la misma malla y `lado`.
+int32_t esc_mesh_huecos(const EscMesh *m, float lado, EscHueco *salida, uint32_t cabe, EscMesh **parches, uint32_t **de);
+void esc_huecos_free(uint32_t *de);
+
+// Malla nueva con los agujeros elegidos cerrados. `cuales`: un byte por agujero de esc_mesh_huecos con el mismo `lado`, 1 = cerrar. Los vértices y triángulos de
+// antes van primero y no cambian: para deshacer, quedarse con la de antes. NULL si no hay nada que cerrar.
+EscMesh *esc_mesh_cierra(const EscMesh *m, float lado, const uint8_t *cuales, uint32_t cuantos);
+
+// Añade al modelo con fotos los parches que `ahora` tiene de más respecto a `antes` (la de esc_mesh_cierra), con el color de la imagen en su orilla.
+// `salida` puede ser el mismo archivo. 0 = bien, -1 = no se ha podido (`error` dice por qué) y el archivo sigue como estaba.
+int32_t esc_modelo_cierra(const char *esc3d, const EscMesh *antes, const EscMesh *ahora, const char *salida, char *error, size_t cabe);
+
 // Quita ruido sin redondear cantos. Mismos vértices y triángulos, movidos; el color no cambia.
 //   fuerza   0 a 1; 0,5 = lo recomendado.
 typedef struct {
