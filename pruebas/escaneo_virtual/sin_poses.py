@@ -2,9 +2,9 @@
   python sin_poses.py <captura> … --fotos 12,30,60 --metodos sift,aliked,sift-global,da3b,da3b+sift --salida carpeta [--codigo depth-anything-3/src --pesos-da3b DA3-BASE] [--densa examples/densa]
 Capturas en el formato de renderizar.py con verdad (mobilebrick.py sin --deriva, skoltech.py, mushroom.py). Las fotos se dan derechas, como en el carrete, repartidas por todo el recorrido. La focal se da
 con un 3 % de error (la de la foto, EXIF); las redes no la reciben.
-Métodos: sift → puntos y parejas de COLMAP (BSD); aliked → ALIKED (BSD-3) con LightGlue (Apache-2.0); xfeat → XFeat con LighterGlue (Apache-2.0); y y su reconstrucción incremental; «-global», la global (GLOMAP). da3s/da3b/da3l → Depth Anything 3 de una pasada.
+Métodos: sift → puntos y parejas de COLMAP (BSD); aliked → ALIKED (BSD-3) con LightGlue (Apache-2.0); xfeat → XFeat con LighterGlue (Apache-2.0); y y su reconstrucción incremental; «-global», la global (GLOMAP). da3s/da3b/da3l → Depth Anything 3 de una pasada; mu → VGGT-μ (MIT; «muf», con la focal de la foto), que además da metros.
 «red+puntos»: poses de la red, puntos triangulados con ellas y ajuste de haces, que es lo que haría la app. Se mide: fotos colocadas; por parejas de fotos, el mayor entre el error de giro y el de dirección del
-desplazamiento → AUC a 5 y 10° (una foto sin colocar cuenta como fallo); centro de las cámaras en mm tras encajar giro, sitio y escala; focal; y con --densa, la forma (comun.py). Escala: libre salvo que la red la dé."""
+desplazamiento → AUC a 5 y 10° (una foto sin colocar cuenta como fallo); centro de las cámaras en mm tras encajar giro, sitio y escala; focal; y con --densa, la forma (comun.py). «escala»: metros de la red entre los de verdad, solo vale para mu."""
 import argparse, json, shutil, subprocess, sys, time
 from pathlib import Path
 
@@ -38,7 +38,7 @@ def mide(T, G):
         d = ok.copy()
         for _ in range(6): s, R, x = semejanza(T[d, :3, 3], G[d, :3, 3]); f = np.linalg.norm(s * T[:, :3, 3] @ R.T + x - G[:, :3, 3], axis=1); d = ok & (f <= max(3 * np.median(f[ok]), 1e-4))
         M[:, :3, :3] = R @ T[:, :3, :3]; M[:, :3, 3] = s * T[:, :3, 3] @ R.T + x; c = 1000 * np.median(f[ok])
-    return dict(puestas=int(ok.sum()), auc5=auc(5), auc10=auc(10), centro_mm=c), M
+    return dict(puestas=int(ok.sum()), auc5=auc(5), auc10=auc(10), centro_mm=c, escala=1 / s if ok.sum() >= 3 else np.nan), M
 
 
 def puntos(S, fotos, k, tipo):
@@ -94,10 +94,10 @@ def con_ajuste(S, T, f, wh, vueltas=3):
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("capturas", nargs="+"); ap.add_argument("--fotos", default="12,30,60"); ap.add_argument("--metodos", default="sift,aliked,sift-global,da3b,da3b+sift"); ap.add_argument("--salida", required=True)
-ap.add_argument("--codigo"); ap.add_argument("--pesos-da3b"); ap.add_argument("--pesos-da3l"); ap.add_argument("--pesos-da3s"); ap.add_argument("--lightglue", help="repositorio de cvg/LightGlue"); ap.add_argument("--xfeat", help="repositorio de verlab/accelerated_features"); ap.add_argument("--lado", type=int, default=504)
+ap.add_argument("--codigo"); ap.add_argument("--pesos-da3b"); ap.add_argument("--pesos-da3l"); ap.add_argument("--pesos-da3s"); ap.add_argument("--pesos-mu"); ap.add_argument("--codigo-mu"); ap.add_argument("--lightglue", help="repositorio de cvg/LightGlue"); ap.add_argument("--xfeat", help="repositorio de verlab/accelerated_features"); ap.add_argument("--lado", type=int, default=504)
 if __name__ == "__main__":
     a = ap.parse_args(); XFEAT = a.xfeat; sys.path[:0] = [q for q in (a.lightglue, a.xfeat) if q]; S0 = Path(a.salida); S0.mkdir(parents=True, exist_ok=True); csv = S0 / "poses.csv"
-    if not csv.exists(): csv.write_text("captura,fotos,metodo,puestas,auc5,auc10,centro_mm,focal_err,segundos\n")
+    if not csv.exists(): csv.write_text("captura,fotos,metodo,puestas,auc5,auc10,centro_mm,focal_err,segundos,escala\n")
     hecho = {tuple(l.split(",")[:3]) for l in csv.read_text().splitlines()}
     for cap in a.capturas:
         D = Path(cap)
@@ -113,16 +113,16 @@ if __name__ == "__main__":
                     f_ = S0 / f"{D.name}_{n}_{q}.npz"
                     if q not in red and f_.exists(): z = np.load(f_); red[q] = z["T"], float(z["f"]), float(z["s"])
                     if q not in red:  # en otro proceso: devuelve la memoria al acabar
-                        np.save(S0 / "fotos.npy", np.stack(fotos)); nom, pes = {"da3b": ("da3-base", a.pesos_da3b), "da3l": ("da3-large", a.pesos_da3l), "da3s": ("da3-small", a.pesos_da3s)}[q]
-                        subprocess.run([sys.executable, "-W", "ignore", str(AQUI.with_name("red_fotos.py")), nom, pes, a.codigo, str(a.lado), str(S0 / "fotos.npy"), str(f_)], check=True); z = np.load(f_); red[q] = z["T"], float(z["f"]), float(z["s"])
+                        np.save(S0 / "fotos.npy", np.stack(fotos)); np.save(S0 / "focal.npy", k[0] * 1.03); nom, pes = {"da3b": ("da3-base", a.pesos_da3b), "da3l": ("da3-large", a.pesos_da3l), "da3s": ("da3-small", a.pesos_da3s), "mu": ("vggtmu", a.pesos_mu), "muf": ("vggtmu-focal", a.pesos_mu)}[q]
+                        subprocess.run([sys.executable, "-W", "ignore", str(AQUI.with_name("red_fotos.py")), nom, pes, a.codigo_mu if q[:2] == "mu" else a.codigo, "256" if q[:2] == "mu" else str(a.lado), str(S0 / "fotos.npy"), str(f_)], check=True); z = np.load(f_); red[q] = z["T"], float(z["f"]), float(z["s"])
                     return red[q]
                 try:
-                    if partes[0].startswith("da3"):
+                    if partes[0][:2] in ("da", "mu"):
                         T, f, s = pasa(partes[0])
                         if len(partes) > 1: S, s2 = prepara(partes[1]); t1 = time.time(); T, f, r = con_ajuste(S, T, f, fotos[0].shape[1::-1]); s += s2 + time.time() - t1
                     else: tipo, *gl = m.split("-"); S, s = prepara(tipo); t1 = time.time(); T, f, r = clasico(S, n_, bool(gl)); s += time.time() - t1
                 except Exception as e: print(f"{D.name} {n} {m}: FALLA {str(e)[:200]}", flush=True); T, f, s = np.full((n_, 4, 4), np.nan), np.nan, time.time() - t0
                 r_, M = mide(T, G); np.savez(S0 / f"{D.name}_{n}_{m.replace('+', '_y_')}_poses.npz", M=M @ np.linalg.inv(giro), usa=usa, f=f); fe = 100 * (f / k[0] - 1)
-                print(f"{D.name:18s} {n_:3d} fotos {m:14s} puestas {r_['puestas']:3d}  AUC5 {r_['auc5']:5.1f}  AUC10 {r_['auc10']:5.1f}  centro {r_['centro_mm']:7.1f} mm  focal {fe:+5.1f} %  {s:5.0f} s", flush=True)
-                with csv.open("a") as h: h.write(f"{D.name},{n},{m},{r_['puestas']},{r_['auc5']:.2f},{r_['auc10']:.2f},{r_['centro_mm']:.2f},{fe:.2f},{s:.1f}\n")
+                print(f"{D.name:18s} {n_:3d} fotos {m:14s} puestas {r_['puestas']:3d}  AUC5 {r_['auc5']:5.1f}  AUC10 {r_['auc10']:5.1f}  centro {r_['centro_mm']:7.1f} mm  focal {fe:+5.1f} %  escala {r_['escala']:6.3f}  {s:5.0f} s", flush=True)
+                with csv.open("a") as h: h.write(f"{D.name},{n},{m},{r_['puestas']},{r_['auc5']:.2f},{r_['auc10']:.2f},{r_['centro_mm']:.2f},{fe:.2f},{s:.1f},{r_['escala']:.4f}\n")
             for t in base: shutil.rmtree(S0 / f"{D.name}_{n}_{t}", ignore_errors=True)
