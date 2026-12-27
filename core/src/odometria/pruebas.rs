@@ -181,7 +181,10 @@ fn un_escaneo_con_deriva_y_lidar_largo_se_corrige() {
         let (mut m, mut i) = (std::ptr::null_mut(), escaneo::EscRehaceInforme::default());
         let r = escaneo::esc_rehace(ruta.as_ptr(), 0.01, 0, None, std::ptr::null_mut(), &mut m, &mut i, std::ptr::null_mut(), 0);
         let hay = !m.is_null();
+        // Con color de las fotos: gris con dibujo, no el gris liso de relleno.
+        let pintada = hay && { let m = crate::planos::leer(m).unwrap(); m.colors.iter().filter(|c| **c != [180; 3]).count() * 10 > 9 * m.colors.len() && m.colors.iter().any(|c| c[0] < 90) };
         crate::ffi::esc_mesh_free(m);
+        assert!(!hay || pintada, "sin color");
         (r, i, hay)
     };
     let lista = || std::fs::read_to_string(dir.join("dataset/sparse/0/images.txt")).unwrap();
@@ -193,6 +196,8 @@ fn un_escaneo_con_deriva_y_lidar_largo_se_corrige() {
     assert!(i.casa_despues < 0.006 && i.casa_despues < 0.3 * i.casa_antes, "casa {} → {}", i.casa_antes, i.casa_despues);
     // Las fotos quedan con las poses nuevas, y las de ARKit, guardadas.
     assert!(lista() != arkit && std::fs::read_to_string(dir.join("dataset").join(escaneo::DE_ARKIT)).unwrap() == arkit);
+    let v = crate::tsdf::TsdfVolume::load(&dir.join(escaneo::VOLUMEN)).unwrap();
+    assert!(v.params.voxel_size == 0.01 && v.blocks.len() > 100);
     std::fs::remove_dir_all(&dir).unwrap();
     // Uno que ya está bien no se toca.
     guarda_escaneo(&dir.join("dataset"), 0.0, 1.0);

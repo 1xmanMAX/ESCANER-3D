@@ -75,7 +75,8 @@ int32_t esc_odo_grabar(EscOdometria *o, const char *ruta);
 
 typedef struct {
     uint32_t fotos, fotogramas;           // fotos clave usadas, y mapas del LiDAR fundidos (contando los suyos)
-    float escala;                         // por cuánto se ha multiplicado la profundidad: el LiDAR suele medir de más, de 0 a 5 % según la escena
+    float escala;                         // por cuánto se ha multiplicado la profundidad: el LiDAR suele medir de más, de 0 a 5 % según la escena.
+                                          // 1 si no está claro. Incluye el desfase fijo que se midiera aparte: no aplicar los dos
     float casa_antes, casa_despues;       // m: distancia típica entre lo que miden unas fotos y otras del mismo sitio
     float dobles_antes, dobles_despues;   // parte de la superficie con otra capa a menos de 15 cm (paredes dobles), con los mismos datos
     float movidas_mm, movida_mas_mm;      // corrección de las cámaras: media y la mayor
@@ -86,8 +87,9 @@ typedef struct {
 //   carpeta   la del escaneo. Con datos-1.escrec… se rehace con todos los fotogramas grabados; sin ellos, solo con las fotos clave de dataset/ que tengan su
 //             dataset/lidar/<foto>.lidar (menos cobertura). Hacen falta 4 fotos
 //   voxel     m; 0 = 5 mm.   objeto   1 = objeto, 0 = habitación (como en el escaneo)
-//   malla     la nueva, en el marco del escaneo y en gris (esc_mesh_free)
-// 0 = mejor: usar `malla`; dataset/sparse/0/images.txt queda corregido y el de ARKit, en images_arkit.txt. 1 = cancelado. 2 = no mejora: no se toca nada y `malla` es
+//   malla     la nueva, en el marco del escaneo y con el color de las fotos por vértice (esc_mesh_free)
+// 0 = mejor: usar `malla`; dataset/sparse/0/images.txt queda corregido y el de ARKit, en images_arkit.txt; carpeta/tsdf_rehecho.bin es el volumen nuevo (formato de
+// tsdf.bin), para «Añadir más datos»: lo que se añada debe multiplicar su profundidad por `escala`. 1 = cancelado. 2 = no mejora: no se toca nada y `malla` es
 // NULL. -1 = no se ha podido (`error`), sin tocar nada. `informe`, también con 2.
 int32_t esc_rehace(const char *carpeta, float voxel, uint8_t objeto, EscTexturaProgreso progreso, void *usuario, EscMesh **malla,
                    EscRehaceInforme *informe, char *error, size_t cabe);
