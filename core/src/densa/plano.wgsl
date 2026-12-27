@@ -23,6 +23,8 @@ struct Cam { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, k: vec4<f32>, capa: u32, 
 @group(0) @binding(5) var<storage, read_write> planos: array<vec4<f32>>;
 @group(0) @binding(6) var<storage, read_write> costes: array<f32>;
 @group(0) @binding(7) var<storage, read> previos: array<vec4<f32>>;
+// Plano de la guía en lo que las fotos no han confirmado (z = 0: nada), en la misma rejilla que los previos. Es otra hipótesis: no sustituye a lo que ya lleva la foto.
+@group(0) @binding(8) var<storage, read> guias: array<vec4<f32>>;
 
 const R: i32 = 5;
 const N: u32 = 36u;
@@ -139,32 +141,37 @@ fn con_previo(x: vec2<i32>, z: f32, fotos_solas: f32) -> f32 {
     var total = fotos_solas;
     if ((par.modo & 1u) != 0u) {
         let v = previo(x);
-        if (v.x > 5.5) {
-            // La guía manda tanto como poco dibujo haya: con dibujo, nada.
-            if (!solo_fotos && v.w > 0.0) { total = mix(total, min(abs(z - v.w) / (par.sigma_guia * v.w), 1.0), liso()); }
-            return total;
-        }
         let peso = select(par.peso_previo, par.peso_liso, v.x > 1.5);
         if (v.w > 0.0) { total += peso * min(abs(z - v.w) / (par.libre * v.w), 1.0); } else { total += peso; }
+    }
+    // La guía manda tanto como poco dibujo haya: con dibujo, nada.
+    if (par.peso_guia > 0.0 && !solo_fotos) {
+        let g = guia(x);
+        if (g.w > 0.0) { total = mix(total, min(abs(z - g.w) / (par.sigma_guia * g.w), 1.0), liso()); }
     }
     return total;
 }
 
 fn liso() -> f32 { let r = par.textura * par.ruido; return par.peso_guia * exp(-pvar / (r * r)); }
 
-// Los planos propuestos para zonas lisas llegan con 4 sumado a la x de la normal: atan más. Los de la guía, con 8: atan según el dibujo.
-fn previo(x: vec2<i32>) -> vec4<f32> {
-    let e = vec2(f32(par.pw) / f32(par.w), f32(par.ph) / f32(par.h));
-    let p = min(vec2<u32>(medio(x) * e), vec2(par.pw - 1u, par.ph - 1u));
-    var a = previos[p.y * par.pw + p.x];
+// Los planos propuestos para zonas lisas llegan con 4 sumado a la x de la normal: atan más.
+fn previo(x: vec2<i32>) -> vec4<f32> { return traido(x, previos[celda(x)]); }
+fn guia(x: vec2<i32>) -> vec4<f32> { return traido(x, guias[celda(x)]); }
+fn rejilla() -> vec2<f32> { return vec2(f32(par.pw) / f32(par.w), f32(par.ph) / f32(par.h)); }
+fn donde(x: vec2<i32>) -> vec2<u32> { return min(vec2<u32>(medio(x) * rejilla()), vec2(par.pw - 1u, par.ph - 1u)); }
+fn celda(x: vec2<i32>) -> u32 { let p = donde(x); return p.y * par.pw + p.x; }
+
+// El plano de la celda, en el centro de este píxel.
+fn traido(x: vec2<i32>, b: vec4<f32>) -> vec4<f32> {
+    var a = b;
     if (a.w <= 0.0) { return a; }
     let mas = suma(a.x); a.x -= mas;
     let r = dot(a.xyz, rayo(medio(x)));
     if (r > -0.05) { return vec4(a.xyz, 0.0); }
-    return vec4(a.xyz + vec3(mas, 0.0, 0.0), clamp(a.w * dot(a.xyz, rayo((vec2<f32>(p) + 0.5) / e)) / r, par.cerca, par.lejos));
+    return vec4(a.xyz + vec3(mas, 0.0, 0.0), clamp(a.w * dot(a.xyz, rayo((vec2<f32>(donde(x)) + 0.5) / rejilla())) / r, par.cerca, par.lejos));
 }
 
-fn suma(x: f32) -> f32 { return select(select(0.0, 4.0, x > 1.5), 8.0, x > 5.5); }
+fn suma(x: f32) -> f32 { return select(0.0, 4.0, x > 1.5); }
 fn mueve(n: vec3<f32>, cuanto: f32) -> vec3<f32> { return normalize(n + vec3(dos(), dos(), dos()) * cuanto + vec3(1e-6)); }
 fn suelta() -> f32 {
     let u = azar();
@@ -182,6 +189,10 @@ fn inicia(@builtin(global_invocation_id) g: vec3<u32>) {
         let p = previo(x);
         if (p.w < 0.0) { let i = indice(x); planos[i] = p; costes[i] = MAL; return; }
         if (p.w > 0.0) { e = vec4(p.x - suma(p.x), p.yzw); c = coste(x, e.w, e.xyz); }
+    }
+    if (par.peso_guia > 0.0) {
+        let g = guia(x);
+        if (g.w > 0.0) { let d = coste(x, g.w, g.xyz); if (d < c) { e = g; c = d; } }
     }
     if (c >= MAL) {
         for (var k = 0; k < 4; k++) {
@@ -300,10 +311,10 @@ fn propaga(@builtin(global_invocation_id) g: vec3<u32>) {
 fn acaba(@builtin(global_invocation_id) g: vec3<u32>) {
     let x = vec2<i32>(vec2(g.x, g.y + par.y0));
     if (u32(x.x) >= par.w || u32(x.y) >= par.h) { return; }
-    let i = indice(x); let v = previo(x);
-    if (planos[i].w < 0.0) { return; }
-    if (v.x < 5.5) { if ((par.modo & 8u) != 0u) { parche(x); costes[i] = coste(x, planos[i].w, planos[i].xyz); } return; }
-    solo_fotos = true; parche(x);
+    let i = indice(x); if (planos[i].w < 0.0) { return; }
+    var v = vec4(0.0); if (par.peso_guia > 0.0) { v = guia(x); }
+    if (v.w <= 0.0 && (par.modo & 8u) == 0u) { return; }
+    solo_fotos = v.w > 0.0; parche(x);
     let c = coste(x, planos[i].w, planos[i].xyz);
     costes[i] = select(c, 3.0, c > par.creible && v.w > 0.0 && abs(planos[i].w - v.w) < par.sigma_guia * v.w);
 }

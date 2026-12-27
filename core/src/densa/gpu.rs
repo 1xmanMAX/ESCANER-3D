@@ -42,6 +42,7 @@ pub struct Banco {
     costes: Buffer,
     cams: Buffer,
     previos: Buffer,
+    guias: Buffer,
     par: Buffer,
     /// Por donde salen los resultados, a trozos: a 3 MP, 8 MB en vez de 58.
     salida: Buffer,
@@ -64,7 +65,7 @@ impl Gpu {
         let forma = dev.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[
             bufer(0, BufferBindingType::Uniform), bufer(1, lee), capas(2, TextureSampleType::Float { filterable: true }),
             BindGroupLayoutEntry { binding: 3, visibility: ShaderStages::COMPUTE, ty: BindingType::Sampler(SamplerBindingType::Filtering), count: None },
-            capas(4, TextureSampleType::Uint), bufer(5, escribe), bufer(6, escribe), bufer(7, lee),
+            capas(4, TextureSampleType::Uint), bufer(5, escribe), bufer(6, escribe), bufer(7, lee), bufer(8, lee),
         ] });
         let pl = dev.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&forma)], ..Default::default() });
         let tubo = |e| dev.create_compute_pipeline(&ComputePipelineDescriptor { label: Some(e), layout: Some(&pl), module: &m, entry_point: Some(e), compilation_options: Default::default(), cache: None });
@@ -103,13 +104,14 @@ impl Gpu {
         Capas { fotos: f, profs: p, w, h }
     }
 
-    /// `previos`: cuántos planos previos trae como mucho una foto; `cams`: cuántas cámaras, contándola a ella.
-    pub fn banco(&self, capas: &Capas, previos: usize, cams: usize) -> Banco {
+    /// `previos`: cuántos planos previos trae como mucho una foto; `guia`: si traerá los de la guía; `cams`: cuántas cámaras, contándola a ella.
+    pub fn banco(&self, capas: &Capas, previos: usize, guia: bool, cams: usize) -> Banco {
         let n = capas.w as u64 * capas.h as u64;
         let crea = |t: u64, usage| self.dev.create_buffer(&BufferDescriptor { label: None, size: t, usage, mapped_at_creation: false });
         let (medida, dato) = (BufferUsages::STORAGE | BufferUsages::COPY_SRC, BufferUsages::STORAGE | BufferUsages::COPY_DST);
         let (planos, costes) = (crea(16 * n, medida), crea(4 * n, medida));
         let (cams, previos) = (crea((cams * size_of::<Relativa>()) as u64, dato), crea(16 * previos.max(1) as u64, dato));
+        let guias = crea(if guia { previos.size() } else { 16 }, dato);
         let par = crea(size_of::<Par>() as u64, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
         let salida = crea(20 * n.min(TROZO as u64), BufferUsages::MAP_READ | BufferUsages::COPY_DST);
         let matriz = |t: &Texture| t.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
@@ -119,15 +121,17 @@ impl Gpu {
             BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&vf) }, BindGroupEntry { binding: 3, resource: BindingResource::Sampler(&self.lee) },
             BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&vp) }, BindGroupEntry { binding: 5, resource: planos.as_entire_binding() },
             BindGroupEntry { binding: 6, resource: costes.as_entire_binding() }, BindGroupEntry { binding: 7, resource: previos.as_entire_binding() },
+            BindGroupEntry { binding: 8, resource: guias.as_entire_binding() },
         ] });
-        Banco { planos, costes, cams, previos, par, salida, grupo }
+        Banco { planos, costes, cams, previos, guias, par, salida, grupo }
     }
 
     /// Planos (normal, z) y coste de una foto, entregados por trozos seguidos. La última cámara de `cams` es ella misma.
     #[allow(clippy::too_many_arguments)]
-    pub fn mide(&self, capas: &Capas, b: &Banco, cams: &[Relativa], previos: Option<&[[f32; 4]]>, par: Par, vueltas: u32, recoge: &mut dyn FnMut(&[[f32; 4]], &[f32])) {
+    pub fn mide(&self, capas: &Capas, b: &Banco, cams: &[Relativa], previos: Option<&[[f32; 4]]>, guias: Option<&[[f32; 4]]>, par: Par, vueltas: u32, recoge: &mut dyn FnMut(&[[f32; 4]], &[f32])) {
         self.cola.write_buffer(&b.cams, 0, bytemuck::cast_slice(cams));
         if let Some(p) = previos { self.cola.write_buffer(&b.previos, 0, bytemuck::cast_slice(p)) }
+        if let Some(p) = guias { self.cola.write_buffer(&b.guias, 0, bytemuck::cast_slice(p)) }
         let filas = (TROZO / capas.w).div_ceil(8) * 8;
         let pasa = |tubo: &ComputePipeline, ancho: u32, color: u32, vuelta: u32| {
             for y0 in (0..capas.h).step_by(filas as usize) {

@@ -366,6 +366,7 @@ fn a16(z: f32, (cerca, lejos): (f32, f32)) -> u16 {
 struct Trabajo {
     rel: Vec<Relativa>,
     previo: Option<Vec<[f32; 4]>>,
+    guia: Option<Vec<[f32; 4]>>,
     par: Par,
 }
 
@@ -404,15 +405,17 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                 rel.push(relativa(&cams, e, i, i));
                 let k = e.k[i];
                 let mut fia = Fia::default();
+                let mut de_guia = None;
                 let previo: Option<Vec<[f32; 4]>> = match viejos.get(i) {
                     Some(m) => {
                         let si = a.caja.map(|c| if ne > 0 { dentro(m, &fijas[i], c) } else { cruza(m.w, m.h, &fijas[i].k.scaled(m.w as f32 / fijas[i].w as f32, m.h as f32 / fijas[i].h as f32), &fijas[i], c) });
                         let (pr, q) = propone(fijas, viejos, &vec_antes, i, &es[antes].gris[i], es[antes].ruido[i], guia, por_foto.get(i), a);
                         fia = q;
+                        if fia.peso > 0.0 { de_guia = Some(pr.iter().map(|(z, n, de)| [n.x, n.y, n.z, if *de == DE_GUIA { *z } else { 0.0 }]).collect()) }
                         Some((0..m.w * m.h).into_par_iter().map(|p| {
                             let (z, n, de) = pr.get(p).copied().unwrap_or((0.0, Vec3::NEG_Z, NADA));
                             if si.as_ref().is_some_and(|s| !s[p]) { return [0.0, 0.0, -1.0, -1.0] }
-                            if z > 0.0 { return [n.x + if de == DE_GUIA && a.previo > 0.0 { 8.0 } else { 4.0 }, n.y, n.z, z] }
+                            if z > 0.0 && !(de == DE_GUIA && a.previo > 0.0) { return [n.x + 4.0, n.y, n.z, z] }
                             let n = m.n(p);
                             [n.x, n.y, n.z, m.z(p)]
                         }).collect())
@@ -421,8 +424,9 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                         // Aún sin encajar: ata poco, y nada donde hay dibujo.
                         if a.previo > 0.0 { fia = Fia { sigma: 0.035, peso: 0.4 } }
                         let g = match por_foto.get(i) { Some(g) => g.a(e.w, e.h, &k), None => ve_malla(guia.unwrap(), &cams[i], &k, e.w, e.h) };
+                        if a.previo > 0.0 { de_guia = Some(g.iter().map(|(z, n)| [n.x, n.y, n.z, *z]).collect()) }
                         let si = a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fijas[i], c));
-                        Some(g.iter().enumerate().map(|(p, (z, n))| if si.as_ref().is_some_and(|s| !s[p]) { [0.0, 0.0, -1.0, -1.0] } else { [n.x + if a.previo > 0.0 && *z > 0.0 { 8.0 } else { 0.0 }, n.y, n.z, *z] }).collect())
+                        Some(g.iter().enumerate().map(|(p, (z, n))| if si.as_ref().is_some_and(|s| !s[p]) { [0.0, 0.0, -1.0, -1.0] } else { [n.x, n.y, n.z, *z] }).collect())
                     }
                     None => a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fijas[i], c).iter().map(|s| [0.0, 0.0, -1.0, if *s { 0.0 } else { -1.0 }]).collect()),
                 };
@@ -437,12 +441,12 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                 let par = Par {
                     w: e.w as u32, h: e.h as u32, nv: vec[i].len() as u32, y0: 0, color: 0, vuelta: 0, modo: previo.is_some() as u32 + if !viejos.is_empty() { 2 } else if por_foto.is_empty() { 4 } else { 0 } + if a.juntas { 8 } else { 0 } + if a.largo { 16 } else { 0 }, semilla: (i + 97 * ronda + 991 * ne) as u32,
                     cerca: a.cerca, lejos: a.lejos, paso: if viejos.is_empty() { 0.05 } else if nueva { 0.01 } else { 0.015 }, ruido: e.ruido[i], k: [k.fx, k.fy, k.cx, k.cy],
-                    pw, ph, peso_previo: if nueva { a.peso_previo } else { 0.0 }, peso_geo: a.peso_geo, mejores: a.mejores as u32, dw: pw, dh: ph, libre: 0.01, peso_liso: a.peso_liso, cerca1, lejos1,
+                    pw, ph, peso_previo: if nueva { a.peso_previo } else { 0.0 }, peso_geo: a.peso_geo, mejores: a.mejores as u32, dw: pw, dh: ph, libre: if viejos.is_empty() && a.previo > 0.0 { 0.035 } else { 0.01 }, peso_liso: a.peso_liso, cerca1, lejos1,
                     peso_guia: a.previo * fia.peso, sigma_guia: fia.sigma, textura: a.textura, creible: a.coste_max, nada: 0.0,
                 };
-                Some(Trabajo { rel, previo, par })
+                Some(Trabajo { rel, previo, guia: de_guia, par })
             };
-            let banco = gpu.banco(&capas, mapas.first().map_or(e.w * e.h, |m| m.w * m.h), a.vecinas + 1);
+            let banco = gpu.banco(&capas, mapas.first().map_or(e.w * e.h, |m| m.w * m.h), a.previo > 0.0, a.vecinas + 1);
             let vueltas = if mapas.is_empty() { a.vueltas.0 } else { a.vueltas.1 };
             // Mientras la GPU mide una foto, la CPU deja lista la siguiente (y solo esa: son muchos datos).
             let sigue_todo = std::thread::scope(|s| {
@@ -455,7 +459,7 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                     hecho += coste(e);
                     let Some(t) = t else { *nuevo = Mapa::vacio(e.w, e.h, a); continue };
                     *nuevo = Mapa::nuevo(e.w, e.h, a);
-                    gpu.mide(&capas, &banco, &t.rel, t.previo.as_deref(), t.par, vueltas, &mut |p, c| nuevo.sigue(p, c));
+                    gpu.mide(&capas, &banco, &t.rel, t.previo.as_deref(), t.guia.as_deref(), t.par, vueltas, &mut |p, c| nuevo.sigue(p, c));
                     if !sigue(hecho / total) { return false }
                 }
                 true
