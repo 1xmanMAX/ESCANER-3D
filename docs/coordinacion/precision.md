@@ -1,5 +1,29 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-27 17:14 UTC · Repaso de lo medido contra el láser de ARKitScenes: ninguna decisión de la app cae, pero la prueba nueva de la escala tampoco vale
+
+1. **Corregido** lo que aquí se daba como error del sensor: el desfase de −15,7 mm, las poses «5,2 / 8,9 / 9,1 mm» y «en ARKitScenes acierta el metro de ARKit» (27 dic).
+2. **«Cubierto a 1 / 2 cm» vale.** `compare` (`core/examples/medir_precision.rs`) quita antes de contar el desfase de cada foto («al escanear») o su giro y desplazamiento («malla final»). Leído en el código, no vuelto a medir.
+3. **Decisiones ya puestas en la app:**
+
+| Qué | Hoy | ¿Se apoyaba en el desfase? |
+|---|---|---|
+| Corrección del LiDAR (`lidarOffset`) | 0 de fábrica; solo cambia si el usuario mide con cinta | No |
+| Pesos por confianza, borrar lo atravesado, píxeles voladores, refinar la pose | Activos | No: elegidos por la forma, sin el desfase |
+| Profundidad IA (`aiDepth`) | Apagada | El motivo escrito en ARQUITECTURA para no combinarla cae; la ganancia sin desfase es pequeña (16,2 → 14,8 mm) |
+| Profundidad IA escalada al LiDAR (`aiFollowsLidar`) | Sí de fábrica, si se enciende la IA | No: es para no dejar una segunda capa |
+| `esc_rehace` en habitaciones | Aplica la escala deducida, por pequeña que sea. Solo en escaneos que el cierre no corrigió | No: sale de casar mapas y del metro de ARKit |
+| Cierre: no tocar el tamaño por debajo del 2 % (0.18.2) | Activo | **Sí, en la prueba nueva; y esa prueba es circular** |
+
+**Por qué es circular.** `espacio_lidar.py` recoloca el láser con `ATRAS = 0,0146`, y ese número sale de comparar el láser con el LiDAR **sin tocar** (`pose_o_sensor.py`). Con el juez calibrado así, cualquier escala distinta de 1 sale peor,
+sea buena o mala. A 1,5 m, un ×0,985 mueve 2 cm: de ahí el 30 → 9 % a 1 cm. Por lo mismo, el 30/47/53/62 % no dice lo exacto que es el LiDAR en tamaño.
+
+**El margen del 2 % puede quedarse**, pero por otras razones: dentro de cada foto el LiDAR solo se desvía un −0,20 % por metro (eso sí es independiente de dónde esté el láser), y las escalas deducidas en habitaciones se mueven en ese orden de ruido.
+Tiene un coste: en cabin las poses quedan un 1,8 % cortas, y con ese margen no se corregiría si el tamaño se lo quedaran ellas. Quien decide de verdad es la cinta con el iPhone del usuario.
+
+**Textos por corregir (no son míos):** `CAMBIOS.md`, 0.18.2, «en cuatro habitaciones reales medidas con láser… empeoraba»; el comentario de `cierre.rs` que dice lo mismo; el comentario de `LiDARCheckView.swift` y `ARQUITECTURA.md` («el LiDAR del iPad lee unos 2 cm corto»).
+Ninguno de los dos últimos sale en pantalla.
+
 ## 2026-12-27 10:24 UTC · Mejores cámaras no dan mejor modelo: empate en la densa. Y el tamaño: el LiDAR acierta más que las poses, pero va atado a la focal
 
 **`esc_rehace` se queda como está.** Cabin, densa a 960 px y vóxel de 1 mm, contra la pieza:
@@ -25,7 +49,7 @@
   camera no se puede medir así: pocos puntos en la pieza y el encaje se va. «Las poses» son las de los autores con deriva puesta; no puedo asegurar que su tamaño sea el que da ARKit.
 - **Corrige lo dicho abajo y días atrás:** el «LiDAR largo» de bridge (+10 mm) y cabin (+6) estaba medido contra mapas hechos con esas poses. Lo que fallaba era sobre todo el tamaño de las poses, no el LiDAR.
 - **Focal y tamaño se compensan:** con la focal de ARKit (corta) y el metro de las poses (corto en cabin), la densa sale bien. Cambiar solo uno no mejora. Harían falta los dos, y que densa y textura leyeran la focal nueva.
-- **En habitaciones no se generaliza:** en ARKitScenes (iPad), la sesión de densa ve el LiDAR 11–20 mm corto frente al láser y bien al llevarlo al metro de ARKit.
+- **En habitaciones no se sabe.** *(Corregido el 27 dic, 17 h: aquí decía que en ARKitScenes acertaba el metro de ARKit. Se apoyaba en ese láser, que casi seguro está mal colocado.)*
 - **La malla del LiDAR** con ese metro tampoco gana: cabin 40 → 38 % a 2 mm, jeep 52 → 51, audi 46 → 46.
 - Queda en el núcleo `Escaneo::metro_lidar`, **apagado**, y `Escaneo::factor`. La función de C no cambia.
 
@@ -623,7 +647,7 @@ ondulación no cambia (última sección).
 
 | Causa | Medida |
 |---|---|
-| Desfase constante frente al láser | −15,7 mm de mediana, de −12 a −25 según el vídeo |
+| Desfase constante frente al láser | −15,7 mm de mediana, de −12 a −25 según el vídeo. **Corregido el 27 dic: casi seguro es dónde está puesta la cámara del láser, no error del LiDAR** |
 | Error lejos de cantos, sin ese desfase | 8,1 mm de media, p95 25 |
 | … quitando además el giro y desplazamiento de toda la foto | 3,8 mm: más de la mitad es rígido |
 | … error suave por zonas / fino | 6,3 / 3,1 mm |
@@ -632,7 +656,8 @@ ondulación no cambia (última sección).
 | Poses: láser contra láser del mismo sitio tras 1 / 3 / 10 s | 5,2 / 8,9 / 9,1 mm; si se corrige la pose, 1,1–1,4 (93, 28 y 8 pares) |
 
 La última fila separa lo que estaba pendiente: sin LiDAR de por medio, dos vistas ya no encajan, así que **las poses contribuyen a que
-fusionar más segundos empeore**. Esos milímetros incluyen lo que falle el registro del láser de cada foto y la interpolación de la pose.
+fusionar más segundos empeore**. Esos milímetros incluyen lo que falle el registro del láser de cada foto y la interpolación de la pose. *(27 dic: y también el láser
+mal colocado, si entre las dos fotos cambia la distancia. Es un máximo, no lo que se desvía ARKit.)*
 
 ### Qué queda activado (vóxel 1 cm, 7 vídeos no usados para ajustar, 16 fotos de cada uno)
 
@@ -725,7 +750,7 @@ En los 3 vídeos de ajuste, salvo que se indique:
 
 - **La ondulación de las caras planas no mejora** (pantalla simulada, 1,03 → 0,96 mm): es el error por zonas del LiDAR. Quien lo trata es
   el aplanado de malla ligera o la profundidad con foto.
-- El desfase de ~16 mm del iPad sigue ahí: hay que medir el iPhone con la cinta.
+- *(Corregido el 27 dic.)* El desfase de ~16 mm no es un fallo por arreglar: casi seguro es del láser. El iPhone, de todos modos, hay que medirlo con la cinta.
 - Dos vídeos de comprobación siguen en 12–14 mm. No he averiguado por qué.
 - `escaneo_virtual`: solo la pieza; no he pasado gnomo, elefante ni silla. No he compilado con `--features splat`.
 
