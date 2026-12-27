@@ -52,7 +52,7 @@ for tr in a.tramos.split(","):
         for c, q in (("entrena", entrena), ("prueba", prueba)): (B / n / c / "images").mkdir(parents=True); [shutil.copy(B / "todas/images" / nombres[i], B / n / c / "images") for i in q]; escribe(B / n / c, nombres, X, ks, q, (w, h), pts)
         for nivel in a.niveles.split(","):
             E = B / n / f"n{nivel}"; r = subprocess.run([a.escena, str(B / n / "entrena"), str(B / n / "prueba"), str(E), f"nivel={nivel}", f"pasos={a.pasos}", f"lado={a.lado}"], capture_output=True, text=True)
-            if r.returncode: print(f"  {n}, nivel {nivel}: FALLA {r.returncode} {[l for l in r.stderr.splitlines() if l.strip()][:6]}", flush=True); continue
+            if r.returncode: print(f"  {n}, nivel {nivel}: FALLA {r.returncode} {[l for l in r.stderr.splitlines() if l.strip()][:25]}", flush=True); continue
             m = []; tira = []
             for i in prueba: y = Image.open(E / "pinta" / nombres[i].replace(".jpg", ".png")); x = Image.open(B / "todas/images" / nombres[i]).convert("RGB").resize(y.size, Image.LANCZOS); m.append(nota(x, y)); tira.append((x, y))
             m = np.array(m); o = np.argsort(m[:, 0])[: max(1, len(m) // 4)]; print(f"  {n:8s} nivel {nivel}: PSNR {m[:, 0].mean():.2f} (peor {m[o, 0].mean():.2f}), SSIM {m[:, 1].mean():.3f}, LPIPS {m[:, 2].mean():.3f}   {r.stdout.strip()}", flush=True)
