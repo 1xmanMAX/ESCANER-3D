@@ -205,12 +205,16 @@ impl Obra<'_> {
             let Some(k) = peor else { break }; for i in 0..n { if r[i] == k { fuera[i] = true; } }
             for (q, (p, &v)) in self.pares.iter().zip(&v).enumerate() { if v == 1 && (r[p.a] == k) != (r[p.b] == k) && !seguidas(p) { malas.push(q); } }
         }
-        // Si es un vídeo (casi todas casan con la siguiente), una foto suelta que no casa con ninguna vecina y queda a un salto imposible de las dos tampoco vale.
-        let mut casa = vec![false; n]; let (mut si, mut hay) = (0, 0); for (p, &v) in self.pares.iter().zip(&v) { if v == 1 && seguidas(p) && !fuera[p.a] && !fuera[p.b] { casa[p.a] = true; casa[p.b] = true; if p.a.abs_diff(p.b) == 1 { si += 1; } } }
-        let c: Vec<(usize, DVec3)> = (0..n).filter(|&i| !fuera[i]).filter_map(|i| poses[i].map(|p| (i, p.centro()))).collect(); let mut pasos: Vec<f64> = Vec::new(); for w in c.windows(2) { if w[1].0 == w[0].0 + 1 { hay += 1; pasos.push(w[0].1.distance(w[1].1)); } }
-        if hay >= 10 && si * 10 >= hay * 7 {
-            pasos.sort_by(f64::total_cmp); let paso = pasos[pasos.len() / 2]; let lejos = |a: &(usize, DVec3), b: &(usize, DVec3)| a.1.distance(b.1) > 2.0 * paso * a.0.abs_diff(b.0).min(3) as f64;
-            for (k, x) in c.iter().enumerate() { if !casa[x.0] && (k == 0 || lejos(x, &c[k - 1])) && (k + 1 == c.len() || lejos(x, &c[k + 1])) { fuera[x.0] = true; } }
+        // Con filas de mesas idénticas engañan hasta las parejas seguidas, y la foto queda una fila más allá, bien casada con todo. Solo la delata el movimiento: en un vídeo
+        // (fotos seguidas que casan) nadie da un salto y vuelve. Se quitan los picos de hasta tres fotos, con las parejas que los sostenían; quizá las otras la pongan bien.
+        let c: Vec<(usize, DVec3)> = (0..n).filter(|&i| !fuera[i]).filter_map(|i| poses[i].map(|p| (i, p.centro()))).collect(); let mut pasos: Vec<f64> = c.windows(2).filter(|w| w[1].0 == w[0].0 + 1).map(|w| w[0].1.distance(w[1].1)).collect();
+        let casan = self.pares.iter().zip(&v).filter(|(p, v)| **v == 1 && p.a.abs_diff(p.b) == 1 && !fuera[p.a] && !fuera[p.b]).count();
+        if pasos.len() >= 10 && casan * 2 >= pasos.len() {
+            pasos.sort_by(f64::total_cmp); let paso = pasos[pasos.len() / 2]; let lejos = |a: &(usize, DVec3), b: &(usize, DVec3)| a.1.distance(b.1) > 2.0 * paso * (b.0 - a.0) as f64; let mut k = 1;
+            while k + 1 < c.len() {
+                let largo = (1..=3).find(|l| k + l < c.len() && lejos(&c[k - 1], &c[k]) && lejos(&c[k + l - 1], &c[k + l]) && !lejos(&c[k - 1], &c[k + l]));
+                if let Some(l) = largo { for x in &c[k..k + l] { fuera[x.0] = true; for (q, (p, &v)) in self.pares.iter().zip(&v).enumerate() { if v == 1 && (p.a == x.0 || p.b == x.0) { malas.push(q); } } } k += l; } k += 1;
+            }
         }
         ((0..n).filter(|&i| fuera[i] && poses[i].is_some()).collect(), malas)
     }
