@@ -5,7 +5,8 @@
 - **Un solo formato para compartir:** «Compartir» envía siempre un `.html` que se ve en cualquier navegador y que la propia app vuelve a abrir (Biblioteca › Abrir un archivo
   compartido). USDZ, GLB, OBJ y los demás siguen en «Más».
 - **Editar** (botón nuevo en el resultado): la app busca lo que sobra (motas, trozos sueltos, lo visto por un hueco) y lo marca en naranja; también se puede tocar un trozo o
-  rodearlo con el dedo. Todo se puede deshacer, y vale también cuando ya no quedan las fotos.
+  rodearlo con el dedo. «Limpiar» alisa el ruido sin redondear los cantos (en una mesa real, de 3,0 a 1,9 mm
+  de aspereza; no hace las medidas más exactas). Todo se puede deshacer, y vale también cuando ya no quedan las fotos.
 - **El núcleo se compila para el A14 o posterior** (antes, para un procesador genérico de 2013), y el informe de cada escaneo apunta cuánto tarda, cuánta memoria usa y cuánto
   calienta cada paso en tu iPhone.
 - **Fotos más nítidas en los escaneos:** la app cuenta también lo que se mueve el iPhone de lado (de cerca, lo que más borra la foto), espera al momento más quieto y limita la
