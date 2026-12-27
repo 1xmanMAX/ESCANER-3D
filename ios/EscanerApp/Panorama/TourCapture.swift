@@ -30,6 +30,7 @@ import SwiftUI
 
     var message: String {
         guard turning else { return walked < 1.5 ? "¡Hecho! Ahora camina despacio unos 2 metros" : "Buen sitio: párate y gira otra vez, o termina" }
+        if walked > 0.4 { return "Te has separado del punto de giro: vuelve un paso atrás" }
         switch wanted {
         case .level: return seen[0].count < 3 ? "Gira despacio sobre ti mismo. Cada tramo se pone verde al hacer la foto" : "Sigue hasta que todo el círculo esté verde"
         case .up: return row == .up ? "Sigue girando, mirando hacia arriba" : "Ahora inclina el iPhone hacia el techo y da otra vuelta"
@@ -56,7 +57,7 @@ import SwiftUI
         if turning {
             // Un paso de más al girar es normal. Si se ha ido andando sin acabar, esta parada se queda como esté.
             if walked > 1.2 { turning = false; return }
-            guard shot, walked < 0.7 else { return }
+            guard shot, walked < 0.5 else { return }
             let before = wanted
             for k in ultra && row != .level ? [-1, 0, 1] : [0] { seen[row.rawValue].insert((sector + k + Self.sectors) % Self.sectors) }
             if Row.allCases.allSatisfy(full) {

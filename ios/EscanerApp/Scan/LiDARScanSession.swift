@@ -108,7 +108,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         case .dense: break
         case .sparse: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.12, 0.3, 120)
         case .quick: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.025, 0.06, 60)
-        case .tour: (r.minTranslation, r.minRotation, r.maxKeyframes, r.maxBlur) = (0.25, 0.26, 400, 5)
+        case .tour: (r.minTranslation, r.minRotation, r.maxKeyframes, r.maxBlur) = (0.25, 0.2, 400, 5)
         case .arc: (r.minTranslation, r.minRotation, r.maxKeyframes, r.maxBlur) = (0.05, 0.08, 40, 4)
         }
         return r

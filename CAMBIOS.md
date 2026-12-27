@@ -4,6 +4,7 @@
 
 - **Recorrido 360: los monitores negros cercanos salen enteros.** Lo negro toma la distancia del plano que lo rodea antes de unir las fotos, y las costuras no se casan en
   dibujos repetidos, como unas persianas.
+- **Recorrido 360: avisa si te separas del punto de giro** más de 40 cm, porque ahí lo cercano deja de casar.
 
 ## 0.15.0 (en preparación)
 
