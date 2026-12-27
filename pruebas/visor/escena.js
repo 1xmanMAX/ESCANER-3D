@@ -35,6 +35,31 @@ async function abre(b, opciones, antes) {
   await p.waitForTimeout(2500); await espera();
   const g = await p.evaluate(() => ({ ...meta, l: escena.limites }));
   mira(cerca(Math.abs(g.a), g.l[0], 1e-3) && cerca(Math.abs(g.b), g.l[1], 1e-3), `la mirada se queda en lo grabado: ${g.a.toFixed(2)} y ${g.b.toFixed(2)}`);
+  // Los gestos, con toques de verdad (los de Chromium: Safari hay que verlo en un iPhone).
+  const cdp = await c.newCDPSession(p), dedos = (type, ...t) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: t.map(([x, y], id) => ({ x, y, id })) }), pausa = ms => p.waitForTimeout(ms);
+  const arrastra = async (de, a, n = 6) => { await dedos('touchStart', de); for (let k = 1; k <= n; k++) await dedos('touchMove', [de[0] + (a[0] - de[0]) * k / n, de[1] + (a[1] - de[1]) * k / n]); await dedos('touchEnd') };
+  const est = () => p.evaluate(() => ({ s: meta.s, a: meta.a, b: meta.b, z: meta.z, zoom: visualViewport.scale, x: scrollX + visualViewport.offsetLeft, y: scrollY + visualViewport.offsetTop, sin: document.body.classList.contains('sin') }));
+  await p.locator('#inicio').tap(); await espera();
+  const y = r.y + r.height / 2, W = await p.evaluate(() => innerWidth), H = await p.evaluate(() => innerHeight);
+  mira(r.x > 40 && W - r.x - r.width >= 24, `el carril no llega a los bordes de Safari: ${r.x.toFixed(0)} a la izquierda, ${(W - r.x - r.width).toFixed(0)} a la derecha`);
+  await arrastra([r.x + r.width * .3, y], [r.x + r.width * .7, y - 60]); let q = await est();
+  mira(cerca(q.s, .7, .05) && q.a === 0 && q.b === 0, `arrastrar por el carril pasea y no gira la vista: ${q.s.toFixed(2)}`);
+  await arrastra([r.x + r.width * q.s + 8, y], [r.x + r.width * q.s - 92, y]); const q2 = await est();
+  mira(cerca(q.s - q2.s, 100 / (r.width - 14), .02), 'cogida por la bolita, no salta');
+  await arrastra([2, 300], [150, 330]); await pausa(300); q = await est();
+  mira(q.a < 0 && cerca(q.s, q2.s, 1e-6), 'desde el borde, el dedo gira la vista y no toca el paseo');
+  await dedos('touchStart', [100, 300]); await dedos('touchMove', [140, 300]); await dedos('touchCancel'); await pausa(100);
+  mira(await p.evaluate(() => dedos.size) === 0, 'si Safari se queda con el dedo, no se queda enganchado');
+  for (const [x, yy, que] of [[200, 250, 'la escena'], [r.x + 100, y, 'el carril'], ...await Promise.all(['#anda', '#inicio'].map(async i => { const c = await p.locator(i).boundingBox(); return [c.x + 24, c.y + 24, i] }))]) {
+    for (let k = 0; k < 2; k++) { await dedos('touchStart', [x, yy]); await dedos('touchEnd'); await pausa(60) }
+    await pausa(350); q = await est(); mira(q.zoom === 1 && q.x === 0 && q.y === 0 && !q.sin, `dos toques en ${que} no amplían la página`);
+  }
+  const pellizca = async (A, B, k) => { await dedos('touchStart', A, B); for (let i = 1; i <= 6; i++) await dedos('touchMove', [A[0] - k * i, A[1]], [B[0] + k * i, B[1]]); await dedos('touchEnd'); await pausa(200) };
+  await p.locator('#inicio').tap(); await espera(); await pellizca([180, 300], [240, 300], 10); q = await est();
+  mira(q.zoom === 1 && q.z < 1, `pellizcar acerca la escena, no la página: ${q.z.toFixed(2)}`);
+  await pellizca([r.x + 60, y], [r.x + 160, y], 8); await pellizca([r.x + 60, y], [200, H - 200], 8); q = await est();
+  mira(q.zoom === 1 && await p.evaluate(() => dedos.size) === 0, 'ni pellizcando sobre el carril');
+  mira(await p.evaluate(() => [...document.body.querySelectorAll('*')].every(e => getComputedStyle(e).touchAction === 'none')), 'ningún elemento deja gestos al navegador');
   await p.locator('#inicio').tap(); await espera();
   mira(cerca(await p.evaluate(() => vista.s), 0, 1e-3), 'el botón de la casa vuelve al principio');
   await p.locator('#anda').tap(); await p.waitForTimeout(3000); await p.locator('#anda').tap();

@@ -7,6 +7,8 @@
 <title>{{TITULO}}</title>
 <style>
 html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
+/* Que Safari no amplíe la página con dos toques, ni seleccione, ni saque su menú al dejar el dedo quieto. */
+*{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;outline:none}
 canvas:active{cursor:grabbing}
 .ui{position:fixed;left:0;right:0;pointer-events:none;transition:opacity .2s;text-align:center;text-shadow:0 1px 4px #000}
@@ -17,8 +19,10 @@ button:focus-visible,canvas:focus-visible{outline:3px solid #4da3ff;outline-offs
 #lado{position:fixed;right:12px;top:50%;transform:translateY(-50%);display:grid;gap:14px;transition:opacity .2s}
 .flecha{position:fixed;left:0;top:0;width:60px;height:60px;margin:-30px 0 0 -30px}
 .sin .ui,.sin #lado{opacity:0!important}.sin #lado button,.sin #paseo *{pointer-events:none}
-#paseo{display:flex;align-items:center;gap:12px;max-width:560px;margin:0 auto 10px}
-#paseo input{flex:1;height:44px;margin:0;pointer-events:auto;accent-color:#fff;touch-action:none;cursor:pointer}
+/* Lejos de los lados: ahí Safari usa el dedo para ir atrás o adelante. */
+#paseo{display:flex;align-items:center;gap:12px;max-width:560px;margin:0 auto 10px;padding:0 14px}
+#riel{flex:1;height:48px;display:flex;align-items:center;pointer-events:auto;cursor:pointer}
+#paseo input{width:100%;height:44px;margin:0;pointer-events:none;accent-color:#fff}
 #paseo input:focus-visible{outline:3px solid #4da3ff;border-radius:22px}
 #aviso{position:fixed;inset:0;display:grid;place-items:center;padding:30px;text-align:center}
 #cartel{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;opacity:.55;pointer-events:none}
@@ -253,11 +257,16 @@ float g=min(3.,sqrt(2.*log(max(1.01,c.a*255.))));l=(vec2(gl_VertexID&1,gl_Vertex
   const reordena=v=>{quiere=v;if(!libre||ahi&&Math.hypot(v[0]-ahi[0],v[1]-ahi[1],v[2]-ahi[2])<lejos*.002&&v[3]*ahi[3]+v[4]*ahi[4]+v[5]*ahi[5]>.9998)return;libre=false;orden=v;manda({v,cerca})};
 
   // ── el paseo ──
-  $("ayuda").insertAdjacentHTML("afterbegin",'<div id="paseo"><button id="anda" aria-label="Pasear solo"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></button><input id="donde" type="range" min="0" max="1000" step="1" value="0" aria-label="Pasear por donde se grabó"></div>');
+  $("ayuda").insertAdjacentHTML("afterbegin",'<div id="paseo"><button id="anda" aria-label="Pasear solo"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></button><div id="riel"><input id="donde" type="range" min="0" max="1000" step="1" value="0" aria-label="Pasear por donde se grabó"></div></div>');
   $("ayuda").append(matchMedia("(pointer:coarse)").matches?"Desliza para pasear · Arrastra para mirar":"Desliza para pasear · Arrastra para mirar · Rueda: acercar");
-  const donde=$("donde"),anda=$("anda");let solo=0;
+  const donde=$("donde"),anda=$("anda"),riel=$("riel");let solo=0;
   if(np<2)$("paseo").remove();
-  donde.oninput=()=>{para();meta.s=donde.value/1000;pide()};
+  donde.oninput=()=>{para();meta.s=donde.value/1000;pide()}; // con el teclado
+  // Con el dedo, en todo el carril: el de Safari solo se mueve si se coge por la bolita. Cogida por ella, no da un salto.
+  let coge=null;const BOLA=14,parte=e=>{const c=donde.getBoundingClientRect();return(e.clientX-c.left-BOLA/2)/(c.width-BOLA)};
+  riel.onpointerdown=e=>{if(coge||e.button>0)return;riel.setPointerCapture(e.pointerId);const d=meta.s-parte(e);coge={id:e.pointerId,d:Math.abs(d)*riel.clientWidth<22?d:0};riel.onpointermove(e)};
+  riel.onpointermove=e=>{if(coge?.id!==e.pointerId)return;para();meta.s=tope(parte(e)+coge.d,0,1);donde.value=meta.s*1000;pide()};
+  riel.onpointerup=riel.onpointercancel=e=>{if(coge?.id===e.pointerId)coge=null};
   const para=()=>{solo=0;anda.setAttribute("aria-label","Pasear solo");anda.querySelector("path").setAttribute("d","M7 4l13 8-13 8z")};
   anda.onclick=()=>{if(solo)return para();if(meta.s>.999)meta.s=vista.s=0;solo=performance.now();anda.setAttribute("aria-label","Parar");anda.querySelector("path").setAttribute("d","M8 5v14M16 5v14");pide()};
   const punto=s=>{const x=tope(s,0,1)*(np-1),i=Math.min(x|0,Math.max(np-2,0)),k=x-i,a=P[i],c=P[Math.min(i+1,np-1)];return a.map((v,j)=>v+(c[j]-v)*k)};
