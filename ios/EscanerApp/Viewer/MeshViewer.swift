@@ -217,6 +217,7 @@ struct MeshResultView: View {
 
     // MARK: - Botones
 
+    private var title: String { ScanFolder(url: result.folder).name ?? "Escaneo 3D" }
     private var hasPhotos: Bool { if case .ready = texture.state { return true } else { return appleModel != nil } }
 
     private func lookButton(_ l: Look, _ text: String, _ symbol: String) -> some View {
@@ -225,14 +226,17 @@ struct MeshResultView: View {
 
     @ViewBuilder private var shareButton: some View {
         if case .ready(let url) = texture.state {
-            ShareModel(url: url, side: true)
+            ShareModel(url: url, title: title, side: true)
         } else if let url = appleModel {
-            ShareModel(url: url, side: true)
+            ShareModel(url: url, title: title, side: true)
         } else if !hasDataset {
             if let url = exported.first, url.pathExtension == "usdz" {
-                ShareModel(url: url, side: true)
+                ShareModel(url: url, title: title, side: true)
             } else {
-                Button(action: makeUSDZ) { SideLabel(sharing ? "Un momento" : "Preparar", "square.and.arrow.up") }.disabled(sharing)
+                Menu {
+                    ShareLink(item: SharedWeb(source: .mesh(output), title: title), preview: SharePreview(title)) { Label("Página web: se abre en cualquier sitio", systemImage: "globe") }
+                    Button(action: makeUSDZ) { Label("Preparar para iPhone y Mac (USDZ)", systemImage: "arkit") }
+                } label: { SideLabel(sharing ? "Un momento" : "Compartir", "square.and.arrow.up") }.disabled(sharing)
             }
         }
     }

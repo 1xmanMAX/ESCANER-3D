@@ -36,8 +36,13 @@ struct Photo3DScreen: View {
             Button { whole.toggle() } label: { SideLabel(whole ? "Llenar" : "Entera", whole ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left") }
         } right: {
             if !remaking {
+                if !old {
+                    let name = ScanFolder(url: folder).name ?? "Foto 3D"
+                    ShareLink(item: SharedWeb(source: .file(LayeredPhotoStage.file(folder)), title: name), preview: SharePreview(name)) { SideLabel("Compartir", "globe") }
+                        .accessibilityHint("Como página web: se abre en cualquier sitio")
+                }
                 if let movie {
-                    ShareLink(item: movie) { SideLabel("Compartir", "square.and.arrow.up") }
+                    ShareLink(item: movie) { SideLabel("Enviar vídeo", "video.badge.checkmark") }
                 } else {
                     Button(action: film) { SideLabel(filming ? "Un momento" : "Vídeo", "video") }.disabled(filming)
                 }

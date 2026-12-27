@@ -2,6 +2,9 @@
 
 ## 0.17.0 (en preparación)
 
+- **Compartir como página web:** un solo archivo `.html` con el modelo, la Foto 3D o el recorrido 360 dentro. Se abre en cualquier navegador reciente, sin conexión y sin
+  instalar nada: se gira, se acerca y, en un recorrido, se avanza con flechas. Usa WebGL 2, propio y sin bibliotecas; WebGPU no funciona al abrir un archivo del disco.
+- **Recorrido 360 en la mitad de tiempo y memoria.**
 - Foto 3D: donde un objeto sigue por detrás de otro, el borde se difumina en vez de acabar en escalera.
 
 ## 0.16.0 (en preparación)

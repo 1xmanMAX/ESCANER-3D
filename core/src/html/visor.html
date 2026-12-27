@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="color-scheme" content="dark">
+<title>{{TITULO}}</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;outline:none}
+canvas:active{cursor:grabbing}
+.ui{position:fixed;left:0;right:0;pointer-events:none;transition:opacity .2s;text-align:center;text-shadow:0 1px 4px #000}
+#titulo{top:0;padding:calc(env(safe-area-inset-top) + 14px) 70px 24px;font-weight:600;background:linear-gradient(#000a,#0000);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ayuda{bottom:0;padding:24px 16px calc(env(safe-area-inset-bottom) + 16px);font-size:14px;opacity:.85}
+button{font:inherit;color:#fff;border:0;border-radius:50%;width:48px;height:48px;background:#0008;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);cursor:pointer;pointer-events:auto;display:grid;place-items:center}
+button:focus-visible,canvas:focus-visible{outline:3px solid #4da3ff;outline-offset:-3px}
+#lado{position:fixed;right:12px;top:50%;transform:translateY(-50%);display:grid;gap:14px;transition:opacity .2s}
+.flecha{position:fixed;left:0;top:0;width:60px;height:60px;margin:-30px 0 0 -30px}
+.sin .ui,.sin #lado{opacity:0!important}.sin #lado button{pointer-events:none}
+#aviso{position:fixed;inset:0;display:grid;place-items:center;padding:30px;text-align:center}
+svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="{{TITULO}}. Arrastra para girar; con el teclado, las flechas."></canvas>
+<div id="titulo" class="ui">{{TITULO}}</div>
+<div id="ayuda" class="ui"></div>
+<div id="lado"><button id="inicio" aria-label="Volver a la vista inicial"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v10h12V10"/></svg></button><button id="todo" aria-label="Pantalla completa"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
+<div id="aviso" role="status">Para verlo en 3D, abre este archivo con un navegador: Chrome, Edge, Firefox o Safari.</div>
+{{DATOS}}
+<script>
+"use strict";
+// Visor de Escáner 3D: un solo archivo, sin conexión y sin bibliotecas. WebGL 2, que funciona también al abrir el archivo desde el disco.
+const TIPO="{{TIPO}}",$=i=>document.getElementById(i),lienzo=$("c"),aviso=$("aviso");
+aviso.textContent="Abriendo…";
+const falla=t=>{aviso.style.display="grid";aviso.textContent=t};
+const dato=i=>{const s=atob($(i).textContent),b=new Uint8Array(s.length);for(let k=0;k<s.length;k++)b[k]=s.charCodeAt(k);return b};
+
+// ───── deflate ─────
+function infla(d,largo){
+  const o=new Uint8Array(largo);let p=0,n=0,w=0,q=0;
+  const bits=k=>{while(n<k){w|=d[p++]<<n;n+=8}const v=w&((1<<k)-1);w>>>=k;n-=k;return v};
+  const arbol=l=>{const c=new Uint16Array(16),s=new Uint16Array(l.length),e=new Uint16Array(16);for(const x of l)c[x]++;c[0]=0;for(let i=1;i<16;i++)e[i]=e[i-1]+c[i-1];l.forEach((x,i)=>{if(x)s[e[x]++]=i});return{c,s}};
+  const lee=a=>{let v=0,pr=0,ix=0;for(let i=1;i<16;i++){v|=bits(1);const c=a.c[i];if(v-c<pr)return a.s[ix+v-pr];ix+=c;pr=(pr+c)<<1;v<<=1}throw Error("datos dañados")};
+  const LB=[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258],LE=[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+  const DB=[1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577],DE=[0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+  let fin;
+  do{fin=bits(1);const t=bits(2);
+    if(t===0){w=n=0;const l=d[p]|d[p+1]<<8;p+=4;o.set(d.subarray(p,p+l),q);p+=l;q+=l;continue}
+    let L,D;
+    if(t===1){const l=[];for(let i=0;i<288;i++)l.push(i<144?8:i<256?9:i<280?7:8);L=arbol(l);D=arbol(Array(30).fill(5))}
+    else{const a=bits(5)+257,b=bits(5)+1,c=bits(4)+4,l=Array(19).fill(0);[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15].slice(0,c).forEach(i=>l[i]=bits(3));
+      const h=arbol(l),r=[];while(r.length<a+b){const s=lee(h);if(s<16)r.push(s);else{const v=s===16?r[r.length-1]:0;let k=s===16?3+bits(2):s===17?3+bits(3):11+bits(7);while(k--)r.push(v)}}
+      L=arbol(r.slice(0,a));D=arbol(r.slice(a))}
+    for(;;){let s=lee(L);if(s<256)o[q++]=s;else if(s===256)break;else{s-=257;const l=LB[s]+bits(LE[s]),k=lee(D),a=DB[k]+bits(DE[k]);for(let i=0;i<l;i++,q++)o[q]=o[q-a]}}
+  }while(!fin);
+  if(q!==largo)throw Error("datos incompletos");
+  return o}
+
+// ───── vectores y matrices (por columnas) ─────
+const resta=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],punto=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],cruz=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const uni=a=>{const l=Math.hypot(...a)||1;return a.map(v=>v/l)},tope=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dir=(lon,lat)=>[Math.cos(lat)*Math.sin(lon),Math.sin(lat),-Math.cos(lat)*Math.cos(lon)];
+const mira=(ojo,a)=>{const z=uni(resta(ojo,a)),x=uni(cruz([0,1,0],z)),y=cruz(z,x);return[x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-punto(x,ojo),-punto(y,ojo),-punto(z,ojo),1]};
+const lente=(alto,asp,n,f)=>{const t=1/Math.tan(alto/2);return[t/asp,0,0,0,0,t,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0]};
+const por=(a,b)=>{const o=Array(16).fill(0);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o};
+
+// ───── WebGL ─────
+const gl=lienzo.getContext("webgl2",{antialias:true,alpha:false,preserveDrawingBuffer:false});
+function programa(v,f){const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){const h=gl.createShader(t);gl.shaderSource(h,"#version 300 es\nprecision highp float;\n"+s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}gl.linkProgram(p);return{p,u:n=>gl.getUniformLocation(p,n)}}
+async function imagen(bytes,tipo){const u=URL.createObjectURL(new Blob([bytes],{type:tipo})),i=new Image();i.src=u;await i.decode();URL.revokeObjectURL(u);const m=gl.getParameter(gl.MAX_TEXTURE_SIZE);if(i.width<=m&&i.height<=m)return i;
+  const k=m/Math.max(i.width,i.height),c=document.createElement("canvas");c.width=i.width*k|0;c.height=i.height*k|0;c.getContext("2d").drawImage(i,0,0,c.width,c.height);return c}
+function textura(i,mip){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,i);if(mip){gl.generateMipmap(gl.TEXTURE_2D);const e=gl.getExtension("EXT_texture_filter_anisotropic");if(e)gl.texParameterf(gl.TEXTURE_2D,e.TEXTURE_MAX_ANISOTROPY_EXT,8)}
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,mip?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,mip?gl.CLAMP_TO_EDGE:gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return t}
+function malla(pos,uv,ix){const a=gl.createVertexArray();gl.bindVertexArray(a);[[pos,3],[uv,2]].forEach(([d,n],i)=>{gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,d,gl.STATIC_DRAW);gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,n,gl.FLOAT,false,0,0)});gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,ix,gl.STATIC_DRAW);gl.bindVertexArray(null);return{a,n:ix.length}}
+const V="layout(location=0)in vec3 p;layout(location=1)in vec2 t;uniform mat4 m;out vec2 q;void main(){q=t;gl_Position=m*vec4(p,1.);}";
+
+// ───── formatos propios ─────
+// .esc3d (core/src/compacto.rs)
+function modelo(b){
+  const v=new DataView(b.buffer,b.byteOffset);let p=8;const num=()=>{p+=4;return v.getUint32(p-4,true)},real=()=>{p+=4;return v.getFloat32(p-4,true)};
+  if(String.fromCharCode(...b.subarray(0,6))!=="ESC3D1")throw Error("no es un modelo");
+  const nt=num(),nv=num(),W=num()*4,H=num()*4,lo=[real(),real(),real()],s=[];
+  for(let i=0;i<4;i++){const n=num(),z=num();s.push(infla(b.subarray(p,p+z),n));p+=z}
+  const nj=num(),jpg=b.subarray(p,p+nj),e=[0,0,0,0];
+  const saca=k=>{let u=0,m=1,c;do{c=s[k][e[k]++];u+=(c&127)*m;m*=128}while(c&128);return u%2?-(u+1)/2:u/2};
+  const V5=new Float64Array(nv*5),ix=new Uint32Array(nt*3),sitios=[],enf=new Map(),cl=(a,c)=>a<c?a*67108864+c:c*67108864+a,r=[0,0,0,0,0];let n=0;
+  for(let t=0;t<nt;t++){const c=[-1,-1,-1];
+    for(let k=0;k<3;k++){const at=saca(0);if(at){c[k]=n-at;continue}
+      const a=c[(k+1)%3],d=c[(k+2)%3];
+      for(let i=0;i<5;i++)r[i]=0;
+      if(a>=0&&d>=0){const o=enf.get(cl(a,d));for(let i=0;i<5;i++)r[i]=o===undefined?Math.floor((V5[a*5+i]+V5[d*5+i])/2):V5[a*5+i]+V5[d*5+i]-V5[o*5+i]}
+      else{const j=a>=0?a:d>=0?d:n-1;if(j>=0)for(let i=0;i<5;i++)r[i]=V5[j*5+i]}
+      const re=saca(1);
+      if(re===0){for(let i=0;i<3;i++)V5[n*5+i]=r[i]+saca(2);sitios.push(n)}else{const o=sitios[sitios.length-re];for(let i=0;i<3;i++)V5[n*5+i]=V5[o*5+i]}
+      V5[n*5+3]=r[3]+saca(3);V5[n*5+4]=r[4]+saca(3);c[k]=n++}
+    for(let k=0;k<3;k++){enf.set(cl(c[(k+1)%3],c[(k+2)%3]),c[k]);ix[t*3+k]=c[k]}}
+  const pos=new Float32Array(nv*3),uv=new Float32Array(nv*2);
+  for(let i=0;i<nv;i++){for(let k=0;k<3;k++)pos[i*3+k]=lo[k]+V5[i*5+k]*1e-4;uv[i*2]=V5[i*5+3]/W;uv[i*2+1]=V5[i*5+4]/H}
+  return{pos,uv,ix,jpg}}
+// .foto3d (core/src/foto_capas.rs)
+function foto(b){
+  const v=new DataView(b.buffer,b.byteOffset),t={},n=v.getUint32(12,true);
+  if(String.fromCharCode(...b.subarray(0,7))!=="FOTO3D1")throw Error("no es una foto 3D");
+  for(let i=0;i<n;i++){const o=16+52*i;let s="";for(let k=0;k<24&&b[o+k];k++)s+=String.fromCharCode(b[o+k]);const en=Number(v.getBigUint64(o+28,true)),l=Number(v.getBigUint64(o+36,true)),a=Number(v.getBigUint64(o+44,true)),d=b.subarray(en,en+l);t[s]=v.getUint32(o+24,true)===1?infla(d,a):d}
+  const vista=a=>new DataView(a.buffer,a.byteOffset),f=vista(t.foto),g=i=>f.getFloat32(4*i,true),tr=i=>[g(i),g(i+1),g(i+2)];
+  const r={ojo:tr(0),x:tr(3),arriba:tr(6),delante:tr(9),sujeto:tr(12),campo:[g(15),g(16)],giro:g(17),capas:[]},fx=g(19),fy=g(20),cx=g(21),cy=g(22),y=r.arriba.map(v=>-v);
+  for(let i=0;i<f.getUint32(92,true);i++){const d=t[i+".relieve"],q=vista(d),u=k=>q.getUint32(4*k,true),nv=u(0),nt=u(1),w=u(2),h=u(3),x0=u(4),y0=u(5),mx=q.getFloat32(24,true);let p=28;
+    const difs=(c,by)=>{const o=new Uint32Array(c);let a=0;for(let k=0;k<c;k++){let z=0;for(let j=0;j<by;j++)z|=d[p+j*c+k]<<(8*j);a=(a+((z>>>1)^-(z&1)))>>>0;o[k]=a}p+=c*by;return o};
+    const U=difs(nv,3),Vv=difs(nv,3),Z=difs(nv,3),ix=difs(nt*3,4),pos=new Float32Array(nv*3),uv=new Float32Array(nv*2);
+    for(let k=0;k<nv;k++){const a=U[k]/65535,c=Vv[k]/65535,z=1/Math.max(Z[k]/65535*mx,1e-6),X=(x0+a*w-cx)/fx*z,Y=(y0+c*h-cy)/fy*z;uv[k*2]=a;uv[k*2+1]=c;for(let j=0;j<3;j++)pos[k*3+j]=r.ojo[j]+r.x[j]*X+y[j]*Y+r.delante[j]*z}
+    r.capas.push({pos,uv,ix,color:t[i+".color"],alfa:t[i+".alfa"]})}
+  return r}
+
+// ───── mirar ─────
+let pide=()=>{},vista={a:0,b:0,z:1},meta={a:0,b:0,z:1},velo=[0,0],escena;
+const dedos=new Map();let movido=0,sep=0;
+const mide=()=>{const d=[...dedos.values()];return d.length<2?0:Math.hypot(d[0][0]-d[1][0],d[0][1]-d[1][1])};
+lienzo.onpointerdown=e=>{lienzo.setPointerCapture(e.pointerId);dedos.set(e.pointerId,[e.clientX,e.clientY]);movido=dedos.size>1?99:0;sep=mide();velo=[0,0]};
+lienzo.onpointermove=e=>{const d=dedos.get(e.pointerId);if(!d)return;const dx=e.clientX-d[0],dy=e.clientY-d[1];dedos.set(e.pointerId,[e.clientX,e.clientY]);movido+=Math.abs(dx)+Math.abs(dy);
+  if(dedos.size>1){const s=mide();if(sep)escena.acerca(sep/s);sep=s}else{const k=2/Math.min(innerWidth,innerHeight);velo=[dx*k,dy*k];escena.mueve(...velo)}pide()};
+lienzo.onpointerup=lienzo.onpointercancel=e=>{const solo=dedos.size===1;dedos.delete(e.pointerId);sep=mide();if(solo&&movido<6&&e.type==="pointerup"){velo=[0,0];if(!escena.toca?.(e.clientX,e.clientY))document.body.classList.toggle("sin")}pide()};
+lienzo.addEventListener("wheel",e=>{e.preventDefault();escena.acerca(Math.exp(tope(e.deltaY,-60,60)*.004));pide()},{passive:false});
+lienzo.onkeydown=e=>{const k={ArrowLeft:[.12,0],ArrowRight:[-.12,0],ArrowUp:[0,.12],ArrowDown:[0,-.12]}[e.key];if(k)escena.mueve(...k);else if(e.key==="+"||e.key==="=")escena.acerca(.9);else if(e.key==="-")escena.acerca(1.1);else return;e.preventDefault();pide()};
+$("inicio").onclick=()=>{escena.inicio();pide()};
+$("todo").onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();
+if(!document.documentElement.requestFullscreen)$("todo").remove();
+
+async function abreModelo(){
+  const m=modelo(dato("d0")),g=malla(m.pos,m.uv,m.ix),t=textura(await imagen(m.jpg,"image/jpeg"),true);
+  const P=programa(V,"in vec2 q;uniform sampler2D s;out vec4 o;void main(){o=vec4(texture(s,q).rgb,1.);}");
+  gira(m.pos,M=>{gl.useProgram(P.p);gl.uniformMatrix4fv(P.u("m"),false,M);gl.bindTexture(gl.TEXTURE_2D,t);gl.bindVertexArray(g.a);gl.drawElements(gl.TRIANGLES,g.n,gl.UNSIGNED_INT,0)})
+}
+// Dar vueltas alrededor de un modelo.
+function gira(pos,dibuja){
+  // Centro y tamaño sin contar motas sueltas.
+  const lo=[],hi=[];for(let k=0;k<3;k++){const v=[],s=Math.max(1,pos.length/60000|0);for(let i=k;i<pos.length;i+=3*s)v.push(pos[i]);v.sort((a,b)=>a-b);lo.push(v[v.length*.005|0]);hi.push(v[Math.min(v.length-1,v.length*.995|0)])}
+  const c=lo.map((v,i)=>(v+hi[i])/2),r=Math.hypot(...resta(hi,lo))/2||1;
+  $("ayuda").textContent="Arrastra para girar · Pellizca o usa la rueda para acercarte · Toca para esconder los botones";
+  escena={fondo:[.24,.25,.28],inicio(){meta={a:.6,b:.35,z:1}},mueve(x,y){meta.a-=x*1.6;meta.b=tope(meta.b+y*1.2,-1.5,1.5)},acerca(k){meta.z=tope(meta.z*k,.08,4)},
+    pinta(w,h){const al=.8,as=w/h,d=r/Math.sin(Math.min(al,2*Math.atan(Math.tan(al/2)*as))/2)*vista.z,o=[Math.cos(vista.b)*Math.sin(vista.a),Math.sin(vista.b),Math.cos(vista.b)*Math.cos(vista.a)].map((v,i)=>c[i]+v*d);
+      gl.enable(gl.DEPTH_TEST);dibuja(por(lente(al,as,Math.max(d-r*2,d*.02),d+r*3),mira(o,c)),o)}};
+}
+async function abreMalla(){
+  const b=dato("d0"),v=new DataView(b.buffer),n=v.getUint32(0,true),nt=v.getUint32(4,true),lo=[8,12,16].map(i=>v.getFloat32(i,true)),s=v.getFloat32(20,true),d=infla(b.subarray(32,32+v.getUint32(28,true)),v.getUint32(24,true)),q=new DataView(d.buffer),pos=new Float32Array(n*3),col=new Uint8Array(n*3);
+  for(let k=0;k<3;k++)for(let i=0;i<n;i++){pos[i*3+k]=lo[k]+q.getUint16((k*n+i)*2,true)*s;col[i*3+k]=d[n*6+k*n+i]}
+  const ix=new Uint32Array(d.slice(n*9,n*9+nt*12).buffer),g=malla(pos,new Float32Array(n*2),ix);
+  gl.bindVertexArray(g.a);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,col,gl.STATIC_DRAW);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.UNSIGNED_BYTE,true,0,0);gl.bindVertexArray(null);
+  const P=programa("layout(location=0)in vec3 p;layout(location=1)in vec3 t;uniform mat4 m;out vec3 q,w;void main(){q=t;w=p;gl_Position=m*vec4(p,1.);}","in vec3 q,w;uniform vec3 e;out vec4 o;void main(){vec3 n=normalize(cross(dFdx(w),dFdy(w)));o=vec4(q*(.45+.65*abs(dot(n,normalize(e-w)))),1.);}");
+  gira(pos,(M,ojo)=>{gl.useProgram(P.p);gl.uniformMatrix4fv(P.u("m"),false,M);gl.uniform3f(P.u("e"),...ojo);gl.bindVertexArray(g.a);gl.drawElements(gl.TRIANGLES,g.n,gl.UNSIGNED_INT,0)})
+}
+async function abreFoto(){
+  const f=foto(dato("d0")),capas=[];
+  for(const c of f.capas)capas.push({g:malla(c.pos,c.uv,c.ix),c:textura(await imagen(c.color,"image/jpeg"),true),a:c.alfa&&textura(await imagen(c.alfa,"image/png"),true)});
+  const P=programa(V,"in vec2 q;uniform sampler2D s,a;uniform float ta;out vec4 o;void main(){float k=ta>.5?texture(a,q).r:1.;if(k<.02)discard;o=vec4(texture(s,q).rgb,k);}");
+  const d=resta(f.ojo,f.sujeto),r=Math.hypot(...d),lon=Math.atan2(d[0],-d[2]),lat=Math.asin(tope(d[1]/r,-1,1)),pie=Math.abs(f.arriba[1])>Math.abs(f.x[1]),alto=(pie?f.campo[1]:f.campo[0]),ancho=(pie?f.campo[0]:f.campo[1]),AF=Math.tan(ancho/2)/Math.tan(alto/2),giro=Math.min(f.giro,.14);
+  $("ayuda").textContent="Arrastra la foto para verla desde otros ángulos";
+  addEventListener("pointermove",e=>{if(e.pointerType==="mouse"&&!dedos.size){meta.a=-(e.clientX/innerWidth*2-1)*.8;meta.b=(e.clientY/innerHeight*2-1)*.8;pide()}});
+  escena={fondo:[0,0,0],suelta:true,inicio(){meta={a:0,b:0,z:1}},mueve(x,y){meta.a=tope(meta.a+x*1.3,-1.2,1.2);meta.b=tope(meta.b+y*1.3,-1.2,1.2)},acerca(k){meta.z=tope(meta.z*k,.6,1.03)},
+    pinta(w,h){let vw=w,vh=h;if(w/h>AF)vw=Math.round(h*AF);gl.viewport((w-vw)/2,(h-vh)/2,vw,vh);
+      const p=dir(lon+tope(vista.a,-1,1)*giro,lat+tope(vista.b,-1,1)*giro*.7),o=p.map((v,i)=>f.sujeto[i]+v*r*vista.z),m=por(lente(alto*.92,vw/vh,.03,300),mira(o,f.sujeto));
+      gl.useProgram(P.p);gl.uniformMatrix4fv(P.u("m"),false,m);gl.uniform1i(P.u("a"),1);gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+      // De atrás a delante; cada capa se tapa a sí misma, pero no la corta la de detrás.
+      for(const c of capas){gl.clear(gl.DEPTH_BUFFER_BIT);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,c.a||c.c);gl.uniform1f(P.u("ta"),c.a?1:0);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,c.c);gl.bindVertexArray(c.g.a);gl.drawElements(gl.TRIANGLES,c.g.n,gl.UNSIGNED_INT,0)}
+      gl.disable(gl.BLEND)}};
+}
+async function abreRecorrido(){
+  const L=JSON.parse(new TextDecoder().decode(dato("d0"))).paradas,hechas=new Map();
+  const P=programa("out vec2 q;void main(){q=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(q,0.,1.);}",
+    "in vec2 q;uniform sampler2D s,a;uniform float k;uniform vec2 l;uniform vec4 g;out vec4 o;vec3 pan(sampler2D t,vec2 u){return textureLod(t,u,0.).rgb;}void main(){vec3 d=normalize(vec3(q*l,-1.));d=vec3(d.x,d.y*g.w-d.z*g.z,d.y*g.z+d.z*g.w);d=vec3(d.x*g.y-d.z*g.x,d.y,d.x*g.x+d.z*g.y);vec2 u=vec2(atan(d.x,-d.z)/6.2831853+.5,.5-asin(clamp(d.y,-1.,1.))/3.1415927);vec3 c=pan(s,u);if(k<1.)c=mix(pan(a,u),c,k);o=vec4(c,1.);}");
+  const vacio=gl.createVertexArray();let aqui=0,antes=null,fase=1,cargando=false;
+  const trae=async i=>{if(!hechas.has(i)){hechas.set(i,textura(await imagen(dato("d"+(i+1)),"image/jpeg"),false));for(const k of hechas.keys())if(hechas.size>3&&k!==i&&k!==aqui){gl.deleteTexture(hechas.get(k));hechas.delete(k)}}return hechas.get(i)};
+  const F=[];
+  const flechas=()=>{F.splice(0).forEach(f=>f.b.remove());for(const i of L[aqui].enlaces){const b=document.createElement("button");b.className="flecha";b.setAttribute("aria-label","Avanzar al punto "+(i+1));b.innerHTML='<svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></svg>';b.onclick=()=>ve(i);document.body.append(b);const d=resta(L[i].posicion,L[aqui].posicion);F.push({b,lon:Math.atan2(d[0],-d[2])})}};
+  async function ve(i){if(cargando)return;cargando=true;const t=await trae(i);antes=hechas.get(aqui);aqui=i;fase=i===undefined?1:0;cargando=false;flechas();pide();void t}
+  await trae(0);flechas();
+  $("ayuda").textContent=L.length>1?"Arrastra para mirar · Pulsa las flechas para avanzar":"Arrastra para mirar a todas partes";
+  escena={fondo:[0,0,0],inicio(){meta={a:L[aqui].rumbo,b:0,z:1}},mueve(x,y){meta.a-=x*.75*vista.z;meta.b=tope(meta.b+y*.75*vista.z,-1.5,1.5)},acerca(k){meta.z=tope(meta.z*k,.35,1.25)},
+    pinta(w,h){const ty=Math.tan(.65*vista.z)*(w<h?1.15:1),tx=ty*w/h,s=Math.sin,c=Math.cos;if(fase<1){fase=Math.min(1,fase+.05);pide()}
+      gl.disable(gl.DEPTH_TEST);gl.useProgram(P.p);gl.uniform1i(P.u("a"),1);gl.uniform1f(P.u("k"),antes?fase:1);gl.uniform2f(P.u("l"),tx,ty);gl.uniform4f(P.u("g"),s(vista.a),c(vista.a),s(vista.b),c(vista.b));
+      gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,antes||hechas.get(aqui));gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,hechas.get(aqui));gl.bindVertexArray(vacio);gl.drawArrays(gl.TRIANGLES,0,3);
+      for(const f of F){const d=dir(f.lon-vista.a,-.5),y=d[1]*c(vista.b)+d[2]*s(vista.b),z=-d[1]*s(vista.b)+d[2]*c(vista.b),v=z<-.1;f.b.style.display=v?"":"none";if(v)f.b.style.transform=`translate(${(d[0]/-z/tx+1)/2*innerWidth}px,${(1-y/-z/ty)/2*innerHeight}px) rotate(${Math.atan2(d[0],-d[2])*.8}rad)`}}};
+}
+(async()=>{try{
+  if(!gl)return falla("Este navegador no puede mostrar 3D. Prueba con una versión reciente de Chrome, Safari, Edge o Firefox.");
+  await new Promise(r=>setTimeout(r,30));
+  await({modelo:abreModelo,malla:abreMalla,foto:abreFoto,recorrido:abreRecorrido})[TIPO]();
+  escena.inicio();vista={...meta};aviso.style.display="none";
+  let quedan=0;pide=()=>{if(quedan++===0)requestAnimationFrame(bucle)};
+  function bucle(){quedan=0;const k=Math.min(devicePixelRatio||1,2),w=Math.round(innerWidth*k),h=Math.round(innerHeight*k);if(lienzo.width!==w||lienzo.height!==h){lienzo.width=w;lienzo.height=h}
+    if(!dedos.size){if(Math.abs(velo[0])+Math.abs(velo[1])>2e-4){escena.mueve(...velo);velo=velo.map(v=>v*.92)}if(escena.suelta){meta.a=tope(meta.a,-1,1);meta.b=tope(meta.b,-1,1)}}
+    let falta=0;for(const i of["a","b","z"]){const d=meta[i]-vista[i];vista[i]+=d*.25;falta+=Math.abs(d)}
+    gl.viewport(0,0,w,h);gl.clearColor(...escena.fondo,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);escena.pinta(w,h);
+    document.body.dataset.listo="1";if(falta>1e-4||dedos.size===0&&Math.abs(velo[0])+Math.abs(velo[1])>2e-4)pide()}
+  addEventListener("resize",()=>pide());pide();
+  lienzo.addEventListener("webglcontextlost",()=>falla("El navegador ha cerrado la vista 3D. Vuelve a cargar la página."));
+}catch(e){falla("No se ha podido abrir: "+e.message)}})();
+</script>
+</body>
+</html>

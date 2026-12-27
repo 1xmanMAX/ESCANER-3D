@@ -144,7 +144,8 @@ struct LibraryView: View {
     @ViewBuilder private func menu(_ s: ScanEntry) -> some View {
         Button("Cambiar el nombre", systemImage: "pencil") { newName = s.name; renaming = s }
         let f = ScanFolder(url: s.url)
-        if let m = f.model { ShareModel(url: m) }
+        if let m = f.model { ShareModel(url: m, title: s.name) }
+        if LayeredPhotoStage.exists(s.url) { ShareLink(item: SharedWeb(source: .file(LayeredPhotoStage.file(s.url)), title: s.name), preview: SharePreview(s.name)) { Label("Compartir como página web", systemImage: "globe") } }
         if !f.shareData.isEmpty { ShareLink(items: f.shareData) { Label("Enviar informe y datos", systemImage: "paperplane") } }
         ShareLink(item: s.url) { Label("Compartir todos los archivos", systemImage: "folder") }
         Button("Borrar", systemImage: "trash", role: .destructive) { deleting = s }
@@ -224,7 +225,7 @@ struct ModelView: View {
             if let s = f.splat { NavigationLink { SplatViewerScreen(url: s) } label: { SideLabel("Ver escena", "sparkles") } }
             if f.hasDataset { NavigationLink { Lazy { SplatTrainView(scanFolder: entry.url) } } label: { SideLabel(f.splat == nil ? "Crear escena" : "Repetir", "wand.and.stars") } }
         } right: {
-            if let m = f.model { ShareModel(url: m, side: true) }
+            if let m = f.model { ShareModel(url: m, title: entry.name, side: true) }
             ShareLink(item: entry.url) { SideLabel("Archivos", "folder") }
         } bottom: { EmptyView() }
         .buttonStyle(.plain)

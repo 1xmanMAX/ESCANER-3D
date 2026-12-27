@@ -54,6 +54,7 @@ pub mod montar;
 pub mod notas;
 pub mod odometria;
 pub mod compacto;
+pub mod html;
 pub mod esfera;
 pub mod panorama;
 pub mod object;

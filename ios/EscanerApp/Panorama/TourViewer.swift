@@ -25,6 +25,8 @@ struct TourScreen: View {
         } right: {
             if let tour, tour.paradas.indices.contains(current) {
                 Menu {
+                    let name = ScanFolder(url: folder).name ?? "Recorrido 360"
+                    ShareLink(item: SharedWeb(source: .file(Tour.folder(folder)), title: name), preview: SharePreview(name)) { Label("Página web: se abre en cualquier sitio", systemImage: "globe") }
                     ShareLink("Compartir esta foto 360", item: Tour.folder(folder).appending(path: tour.paradas[current].archivo + ".jpg"))
                     ShareLink("Compartir todas las fotos 360", items: tour.paradas.map { Tour.folder(folder).appending(path: $0.archivo + ".jpg") })
                     ShareLink("Compartir todos los archivos", item: folder)
