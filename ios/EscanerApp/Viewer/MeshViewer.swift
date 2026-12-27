@@ -139,7 +139,7 @@ struct MeshResultView: View {
                 edits.append(MeshEdit(kind: .scale(k), before: old, after: new))
                 beforeRefining = nil // era del otro tamaño
             }) }
-            case .editor: Lazy { MeshEditorView(mesh: mesh, focus: FinalVersion.focus(result.folder)) { new, steps in
+            case .editor: Lazy { MeshEditorView(mesh: mesh, focus: FinalVersion.focus(result.folder), object: ScanFolder(url: result.folder).isObject) { new, steps in
                 edits += steps
                 replace(new)
             } }

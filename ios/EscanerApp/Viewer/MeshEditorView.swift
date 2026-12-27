@@ -43,12 +43,16 @@ struct MeshEditorView: View {
     let done: (ScanMesh, [MeshEdit]) -> Void
     /// Cerca de donde se escaneaba: lo que hay alrededor es lo importante.
     let focus: SIMD3<Float>?
+    /// En objetos lo delgado casi siempre es de verdad.
+    let object: Bool
     @State private var mesh: ScanMesh
     @State private var marks: [UInt8]
     @State private var marked = 0
     @State private var tool = Tool.look
     @State private var history: [MeshEdit] = []
     @State private var holes: Holes?
+    /// Lo que quizá sobre, sin marcar: de qué trozo es cada triángulo (0 = de ninguno). Se ve en azul y se toca para marcarlo entero.
+    @State private var doubts: [UInt32] = []
     /// Hasta qué tamaño se proponen (m).
     @State private var span: Float = 0.12
     /// Marcas anteriores de esta malla.
@@ -66,9 +70,10 @@ struct MeshEditorView: View {
     /// Solo para las capturas: un toque ya hecho al abrir.
     private let startTouch: SIMD3<Float>?
 
-    init(mesh: ScanMesh, focus: SIMD3<Float>?, startTouch: SIMD3<Float>? = nil, done: @escaping (ScanMesh, [MeshEdit]) -> Void) {
+    init(mesh: ScanMesh, focus: SIMD3<Float>?, object: Bool = false, startTouch: SIMD3<Float>? = nil, done: @escaping (ScanMesh, [MeshEdit]) -> Void) {
         self.done = done
         self.focus = focus
+        self.object = object
         self.startTouch = startTouch
         _mesh = State(initialValue: mesh)
         _marks = State(initialValue: [UInt8](repeating: 0, count: mesh.triangleCount))
@@ -76,7 +81,7 @@ struct MeshEditorView: View {
 
     var body: some View {
         FullScreenViewer(title: "Editar", chrome: $chrome, handlesTaps: true) {
-            EditorScene(mesh: mesh, marks: marks, stamp: marked &+ earlier.count &* 1_000_003, holes: holes, tool: tool, touch: touch, lasso: lasso, hole: toggle) { chrome.toggle() }
+            EditorScene(mesh: mesh, marks: marks, stamp: marked &+ earlier.count &* 1_000_003 &+ (doubts.isEmpty ? 0 : 500_009), holes: holes, doubts: doubts, tool: tool, touch: touch, lasso: lasso, hole: toggle) { chrome.toggle() }
         } left: {
             toolButton(.look, "Mover", "hand.draw")
             toolButton(.touch, "Tocar", "hand.tap")
@@ -107,7 +112,7 @@ struct MeshEditorView: View {
             guard let startTouch, touched == nil, history.isEmpty else { return }
             tool = .touch
             try? await Task.sleep(for: .seconds(1))
-            touch(startTouch)
+            touch(startTouch, .max)
         }
     }
 
@@ -165,9 +170,18 @@ struct MeshEditorView: View {
         if earlier.count > 20 { earlier.removeFirst() }
     }
 
-    private func touch(_ p: SIMD3<Float>) {
+    private func touch(_ p: SIMD3<Float>, _ triangle: Int) {
         note = ""
         save()
+        // Un trozo dudoso se marca o se quita entero.
+        if triangle < doubts.count, doubts[triangle] > 0 {
+            let piece = doubts[triangle], on: UInt8 = marks[triangle] == 0 ? 1 : 0
+            var m = marks
+            for (i, d) in doubts.enumerated() where d == piece { m[i] = on }
+            touched = nil
+            setMarks(m)
+            return
+        }
         (before, touched) = (marks, p)
         mark(at: p)
     }
@@ -192,20 +206,25 @@ struct MeshEditorView: View {
     }
 
     private func suggest() {
-        let current = mesh, now = marks, near = focus.map { [$0.x, $0.y, $0.z] }
-        run("Buscando lo que sobra…") { () -> ([UInt8], String) in
+        let current = mesh, now = marks, near = focus.map { [$0.x, $0.y, $0.z] }, object = object
+        run("Buscando lo que sobra…") { () -> ([UInt8], [UInt32], String) in
             var piece = [UInt32](repeating: 0, count: current.triangleCount), found = [EscSobra](repeating: EscSobra(), count: 512)
             let n: Int = if let near { Int(esc_mesh_sobrantes(current.handle, near, &piece, &found, UInt32(found.count))) } else { Int(esc_mesh_sobrantes(current.handle, nil, &piece, &found, UInt32(found.count))) }
-            guard n > 0 else { return (now, "No parece que sobre nada.") }
-            let chosen = (0..<n).map { found[$0].seguro >= 0.5 }
+            guard n > 0 else { return (now, [], "No parece que sobre nada.") }
+            let chosen = (0..<n).map { found[$0].seguro >= 0.5 }, unsure = (0..<n).map { !chosen[$0] && !(object && Int(found[$0].motivo) == Int(ESC_SOBRA_HILACHA)) }
             var m = now
-            for (i, p) in piece.enumerated() where p > 0 && Int(p) <= n && chosen[Int(p) - 1] { m[i] = 1 }
-            let far = (0..<n).filter { chosen[$0] && Int(found[$0].motivo) == Int(ESC_SOBRA_LEJOS) }.count, count = chosen.count { $0 }
-            return (m, count == 0 ? "Hay \(n) trozos dudosos, pero ninguno claro: tócalos tú si sobran."
-                : "Marcados \(count) trozos" + (far > 0 ? ", \(far) vistos de lejos o por un hueco" : "") + ". Repásalos y pulsa «Borrar».")
-        } then: { m, text in
+            for (i, p) in piece.enumerated() where p > 0 {
+                if Int(p) <= n, chosen[Int(p) - 1] { m[i] = 1 }
+                if Int(p) > n || !unsure[Int(p) - 1] { piece[i] = 0 }
+            }
+            let far = (0..<n).filter { chosen[$0] && Int(found[$0].motivo) == Int(ESC_SOBRA_LEJOS) }.count, count = chosen.count { $0 }, maybe = unsure.count { $0 }
+            return (m, piece, count == 0 ? maybe == 0 ? "No parece que sobre nada." : "Nada claro. En azul, \(maybe) trozos dudosos: toca los que sobren."
+                : "Marcados \(count) trozos" + (far > 0 ? ", \(far) vistos de lejos o por un hueco" : "") + ". Repásalos y pulsa «Borrar»." + (maybe > 0 ? " En azul, \(maybe) dudosos: toca los que sobren." : ""))
+        } then: { m, unsure, text in
             save()
             setMarks(m)
+            doubts = unsure
+            if unsure.contains(where: { $0 > 0 }) { tool = .touch }
             note = text
         }
     }
@@ -286,6 +305,7 @@ struct MeshEditorView: View {
         history.append(MeshEdit(kind: kind, before: mesh, after: new))
         mesh = new
         holes = nil
+        doubts = []
         earlier = []
         touched = nil
         setMarks([UInt8](repeating: 0, count: new.triangleCount))
@@ -299,6 +319,7 @@ struct MeshEditorView: View {
         if let m = earlier.popLast() { setMarks(m); return }
         guard let old = history.popLast() else { return }
         mesh = old.before
+        doubts = []
         setMarks([UInt8](repeating: 0, count: mesh.triangleCount))
     }
 
@@ -320,8 +341,9 @@ private struct EditorScene: UIViewRepresentable {
     /// Cambia cuando cambian las marcas.
     let stamp: Int
     let holes: MeshEditorView.Holes?
+    let doubts: [UInt32]
     let tool: MeshEditorView.Tool
-    let touch: (SIMD3<Float>) -> Void
+    let touch: (SIMD3<Float>, Int) -> Void
     let lasso: ([SIMD2<Float>], simd_float4x4) -> Void
     let hole: (Int) -> Void
     let tapped: () -> Void
@@ -368,10 +390,21 @@ private struct EditorScene: UIViewRepresentable {
         c.stamp = stamp
         c.orange?.removeFromParentNode()
         c.orange = nil
+        c.blue?.removeFromParentNode()
+        c.blue = nil
         guard let base = c.node?.geometry else { return }
         let all = mesh.indices
         var chosen: [UInt32] = []
         for (t, m) in marks.enumerated() where m != 0 && t * 3 + 2 < all.count { chosen += [all[t * 3], all[t * 3 + 1], all[t * 3 + 2]] }
+        var unsure: [UInt32] = []
+        for (t, d) in doubts.enumerated() where d != 0 && t < marks.count && marks[t] == 0 { unsure += [all[t * 3], all[t * 3 + 1], all[t * 3 + 2]] }
+        if !unsure.isEmpty {
+            let n = SCNNode(geometry: SCNGeometry(sources: base.sources(for: .vertex), elements: [Self.piece(unsure)]))
+            n.geometry?.materials = [Self.flat(.systemBlue)]
+            n.renderingOrder = 5
+            view.scene?.rootNode.addChildNode(n)
+            c.blue = n
+        }
         guard !chosen.isEmpty else { return }
         let n = SCNNode(geometry: SCNGeometry(sources: base.sources(for: .vertex), elements: [Self.piece(chosen)]))
         n.geometry?.materials = [Self.flat(.systemOrange)]
@@ -419,7 +452,7 @@ private struct EditorScene: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject {
         var tool = MeshEditorView.Tool.look
-        var touch: (SIMD3<Float>) -> Void = { _ in }
+        var touch: (SIMD3<Float>, Int) -> Void = { _, _ in }
         var lasso: ([SIMD2<Float>], simd_float4x4) -> Void = { _, _ in }
         var hole: (Int) -> Void = { _ in }
         var tapped: () -> Void = {}
@@ -431,6 +464,7 @@ private struct EditorScene: UIViewRepresentable {
         /// Triángulo de los parches que corresponde a cada uno de los dibujados.
         var triangles: [String: [Int]] = [:]
         var orange: SCNNode?
+        var blue: SCNNode?
         weak var drawing: UIPanGestureRecognizer?
         let line = CAShapeLayer()
         private var points: [CGPoint] = []
@@ -443,7 +477,7 @@ private struct EditorScene: UIViewRepresentable {
                 if let hit = hits.first(where: { $0.node.name == "on" || $0.node.name == "off" }), let from = triangles[hit.node.name!], hit.faceIndex < from.count { hole(from[hit.faceIndex]) } else { tapped() }
                 return
             }
-            if let hit = hits.first(where: { $0.node.name == "mesh" }) { touch(hit.simdWorldCoordinates) } else { tapped() }
+            if let hit = hits.first(where: { $0.node.name == "mesh" }) { touch(hit.simdWorldCoordinates, hit.faceIndex) } else { tapped() }
         }
 
         @objc func draw(_ g: UIPanGestureRecognizer) {
