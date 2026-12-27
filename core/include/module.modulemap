@@ -22,5 +22,6 @@ module EscanerCore {
     header "version_final.h"
     header "modelo.h"
     header "html.h"
+    header "colocar.h"
     export *
 }
