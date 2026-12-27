@@ -1068,6 +1068,8 @@ impl Cierre {
             if parte > 1 && self.quedan.is_empty() { break }
         }
         self.acaba = false;
+        // Si se sigue con este mismo, es como cargarlo: ARKit habrá vuelto a su mapa con unos centímetros de error.
+        (self.retoma, self.salto, self.suelto) = (true, (0.05, 0.02), (0.05, 0.02));
         sigue(1.0)
     }
 

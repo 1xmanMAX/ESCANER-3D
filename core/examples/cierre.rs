@@ -92,7 +92,7 @@ fn main() {
                 ci.escala_todo(&mut vol);
                 ci.escribe(&r).unwrap();
                 println!("  guardado: {} MB", std::fs::metadata(&r).unwrap().len() >> 20);
-                ci = Cierre::lee(&r, ci.a).unwrap();
+                if num("guarda", 1.0) != 2.0 { ci = Cierre::lee(&r, ci.a).unwrap() }
                 std::fs::remove_file(&r).unwrap();
             } else if modo == "cierre" { ci.termina(&mut vol, &|_| true); ci = Cierre::nuevo(ci.a) }
             if num("mal", 0.0) > 0.0 { a_mal = Mat4::from_translation(Vec3::new(0.06, 0.0, 0.03)) }
