@@ -85,9 +85,10 @@ pub fn profundidad(t: &Testigo, limpia: &Mesh, dentro: &(dyn Fn(Vec3) -> bool + 
     }).collect()
 }
 
+/// `veto`: cuántas fotos en contra hacen falta por cada una a favor; `holgura`: lo que además de la banda se le perdona a la guía (m).
 /// Donde lo fundido de las fotos no llega a `minimo`, completa con lo de la guía hasta ese peso. Pero no donde la mayoría de las fotos ya sabe que hay
 /// vacío o que es el interior, justo detrás de la superficie que miden: ahí la guía, unos milímetros desviada, pondría una segunda cáscara.
-pub fn completa(vol: &mut TsdfVolume, guia: &TsdfVolume, t: &[Testigo], minimo: f32) {
+pub fn completa(vol: &mut TsdfVolume, guia: &TsdfVolume, t: &[Testigo], minimo: f32, veto: f32, holgura: f32) {
     let (lado, banda) = (guia.params.voxel_size, guia.params.truncation);
     let sirve: Vec<Vec<bool>> = guia.blocks.par_iter().zip(&guia.coords).map(|(b, c)| (0..BLOCK_VOXELS).map(|v| {
         if b.weight[v] == 0 { return false }
@@ -103,9 +104,9 @@ pub fn completa(vol: &mut TsdfVolume, guia: &TsdfVolume, t: &[Testigo], minimo: 
             let (d, g) = (t.medido[i], t.guia[i]);
             // Más de 3 cm por detrás de lo que esta foto ve: no dice nada.
             if x.z > d.max(g) + 0.03 { continue }
-            if d <= 0.0 || (x.z - d).abs() <= banda { si += 1 } else { no += 1 }
+            if d <= 0.0 || (x.z - d).abs() <= banda + holgura { si += 1 } else { no += 1 }
         }
-        si >= no
+        si as f32 * veto >= no as f32
     }).collect()).collect();
     vol.changes += 1;
     for ((b, c), sirve) in guia.blocks.iter().zip(&guia.coords).zip(&sirve) {

@@ -99,13 +99,15 @@ pub struct Ajustes {
     pub si_mandan: Option<Fusion>,
     /// Con más coste que esto, un punto cuenta como el menos confirmado (0 = no se mira).
     pub dudoso: f32,
+    /// Lo que cuesta impedir que la guía rellene: fotos en contra por cada una a favor, y milímetros que se le perdonan (m).
+    pub veto: (f32, f32),
     /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
     pub huecos: f32,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, ajusta_poses: true, repite: 0, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: None, dudoso: 0.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, ajusta_poses: true, repite: 0, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: None, dudoso: 0.0, veto: (1.0, 0.0), huecos: 0.0 }
     }
 }
 
@@ -805,7 +807,7 @@ fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
             let d = relleno::profundidad(t, &limpia, &dentro);
             otro.integrate(&DepthFrame { depth: &d, width: t.w, height: t.h, stride: t.w, confidence: None, min_confidence: 0, intrinsics: t.k, cam_to_world: f.cam_a_mundo, color: None });
         }
-        relleno::completa(&mut vol, &otro, &testigos, a.peso_min);
+        relleno::completa(&mut vol, &otro, &testigos, a.peso_min, a.veto.0, a.veto.1);
     }
     let m = crate::surface_nets::extract_mesh(&vol, a.peso_min);
     let (mut m, _) = crate::edit::remove_loose_parts(&m, 0.0, 200);
