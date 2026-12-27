@@ -751,21 +751,27 @@ impl Fondo {
 /// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco o, si la hay, la guía entera, menos lo
 /// que las fotos contradicen.
 pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
-    if let Some(f) = a.si_mandan {
-        let b = Ajustes { coste_max: f.coste_max, pesos: f.pesos, peso_min: f.peso_min, dudoso: f.dudoso, ..a.clone() };
-        let (m, mandan) = funde_con(fotos, mapas, vec, guia, &b, &|x| sigue(0.5 * x))?;
-        if mandan { return Some(m) }
-        return funde_con(fotos, mapas, vec, guia, a, &|x| sigue(0.5 + 0.5 * x)).map(|m| m.0);
-    }
-    funde_con(fotos, mapas, vec, guia, a, sigue).map(|m| m.0)
+    funde_y_dice(fotos, mapas, vec, guia, a, sigue).map(|m| m.0)
 }
 
-/// La malla, y si han mandado las fotos.
-fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Mesh, bool)> {
+/// Y además, la superficie que han medido las fotos frente a la de la guía (sin guía, infinito).
+pub fn funde_y_dice(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Mesh, f32)> {
+    if let Some(f) = a.si_mandan {
+        let b = Ajustes { coste_max: f.coste_max, pesos: f.pesos, peso_min: f.peso_min, dudoso: f.dudoso, ..a.clone() };
+        let (m, mandan, miden) = funde_con(fotos, mapas, vec, guia, &b, &|x| sigue(0.5 * x))?;
+        if mandan { return Some((m, miden)) }
+        return funde_con(fotos, mapas, vec, guia, a, &|x| sigue(0.5 + 0.5 * x)).map(|m| (m.0, miden));
+    }
+    funde_con(fotos, mapas, vec, guia, a, sigue).map(|m| (m.0, m.2))
+}
+
+/// La malla, si han mandado las fotos y cuánto han medido.
+fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Mesh, bool, f32)> {
     use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(a.banda), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
     vol.options = FusionOptions { confidence_weight: a.pesos, ..FusionOptions::object() };
     let (mut testigos, mut detras) = (vec![], vec![]);
+    let mut miden = f32::INFINITY;
     for (i, (f, m)) in fotos.iter().zip(mapas).enumerate() {
         if !sigue(i as f32 / fotos.len() as f32) { return None }
         if a.huecos > 0.0 { detras.push(Fondo::nuevo(f, m, &acuerdos(fotos, mapas, vec, i, a))) }
@@ -789,7 +795,8 @@ fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         // Primero, quién manda en cada sitio; después, qué contradice lo que ha quedado de las fotos.
         let quedan = solas(&vol);
         let (g, quedan) = {
-            let (g, mandan) = relleno::una_sola(&mut vol, g, &quedan, a.mandan, &dentro);
+            let (g, mandan, cuanto) = relleno::una_sola(&mut vol, g, &quedan, a.mandan, &dentro);
+            miden = cuanto;
             if !mandan {
                 // Una habitación: las fotos miden poco de ella. Rehacer la malla del LiDAR solo la estropea (capas dobles y bordes): se queda la suya, movida
                 // donde las fotos la han medido y dentro de lo que el LiDAR puede fallar.
@@ -798,7 +805,7 @@ fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
                 m.indices = m.indices.chunks_exact(3).filter(|t| t.iter().all(|i| en[*i as usize])).flatten().copied().collect();
                 m.colors.resize(m.positions.len(), [180; 3]);
                 // Sus piezas sueltas son cosa de quien la hizo: aquí solo se van los vértices que ya no usa nadie.
-                return Some((crate::edit::remove_loose_parts(&m, 0.0, 0).0, false));
+                return Some((crate::edit::remove_loose_parts(&m, 0.0, 0).0, false, miden));
             }
             let q = solas(&vol);
             testigos.par_iter_mut().for_each(|t| t.mira(&g));
@@ -821,7 +828,7 @@ fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         crate::huecos::cierra(&mut m, a.huecos, &|p, n| Fondo::abierto(&detras, p, n, 2.0 * a.voxel));
     }
     m.taubin_smooth(2, 0.5, -0.53);
-    Some((m, true))
+    Some((m, true, miden))
 }
 
 fn en_caja(a: &Ajustes, f: &Vista, k: &Intrinsics, x: usize, y: usize, z: f32) -> bool {

@@ -1,7 +1,7 @@
 //! cargo run --release --features densa --example densa -- <dataset> <salida> [lado=1008] [fotos=5,20] [clave=valor …]
 //! `mide=1`: además `q_NNN.u8` (quién ha puesto cada píxel contrastado: 1 las fotos, 2 plano liso, 3 guía) y `g_NNN.f32` (la malla final vista desde la foto), para paredes.py.
 //! Escribe la malla y, de cada foto, `z_NNN.f32` (profundidad contrastada), `b_NNN.f32` (sin contrastar) y `m_NNN.bin` (Mapa::escribe). `lee=1` repite solo la fusión.
-use escaner_core::densa::{Ajustes, Mapa, contrasta_en_caja, corrige_poses, funde, gpu::Gpu, lee_fotos, lee_guias, profundidades};
+use escaner_core::densa::{Ajustes, Mapa, contrasta_en_caja, corrige_poses, funde_y_dice, gpu::Gpu, lee_fotos, lee_guias, profundidades};
 use std::{io::Write, path::Path, time::Instant};
 
 fn main() {
@@ -112,8 +112,9 @@ fn main() {
     let sal = Path::new(&saca);
     std::fs::create_dir_all(sal).unwrap();
     if cuales.is_empty() {
-        let malla = funde(&fotos, &m, &vec, guia.as_ref(), &a, &|_| true).unwrap();
+        let (malla, miden) = funde_y_dice(&fotos, &m, &vec, guia.as_ref(), &a, &|_| true).unwrap();
         malla.write_ply(&sal.join("malla.ply")).unwrap();
+        println!("las fotos miden {miden:.2} de la guía");
         println!("fundido en {:.1} s: {} triángulos", t.elapsed().as_secs_f32(), malla.indices.len() / 3);
         if mide {
             for (i, f) in fotos.iter().enumerate() {

@@ -188,9 +188,9 @@ impl Rejilla {
 /// Una sola superficie donde hay dos. Las fotos y el LiDAR casan a unos milímetros, o a unos centímetros en una habitación: juntos tal cual salen paredes dobles.
 ///
 /// Donde las fotos miden casi todo, mandan. Donde miden a trozos manda la guía: el trozo que se aparta más de lo que falla el LiDAR se borra de `vol`, y
-/// el que casa se queda, doblando la guía de su alrededor para que empalme. Devuelve la guía ya doblada, y si las fotos mandan en el conjunto (`umbral`: lo que
-/// tienen que medir frente a la superficie de la guía).
-pub fn una_sola(vol: &mut TsdfVolume, guia: &Mesh, fotos: &Mesh, umbral: f32, dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> (Mesh, bool) {
+/// el que casa se queda, doblando la guía de su alrededor para que empalme. Devuelve la guía ya doblada, si las fotos mandan en el conjunto (`umbral`: lo que
+/// tienen que medir frente a la superficie de la guía) y cuánto miden.
+pub fn una_sola(vol: &mut TsdfVolume, guia: &Mesh, fotos: &Mesh, umbral: f32, dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> (Mesh, bool, f32) {
     let mut g = guia.clone();
     g.recompute_normals();
     let pos: Vec<Vec3> = g.positions.iter().map(|p| Vec3::from(*p)).collect();
@@ -276,7 +276,7 @@ pub fn una_sola(vol: &mut TsdfVolume, guia: &Mesh, fotos: &Mesh, umbral: f32, de
     }
     for (p, (n, t)) in g.positions.iter_mut().zip(nor.iter().zip(&tira)) { *p = (Vec3::from(*p) + *n * *t).to_array() }
     g.recompute_normals();
-    (g, mandan)
+    (g, mandan, total as f32)
 }
 
 /// Olvida lo fundido alrededor de esos puntos, a todo lo ancho de la banda.
