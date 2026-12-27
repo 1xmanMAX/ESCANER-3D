@@ -8,10 +8,11 @@ struct Par {
     k: vec4<f32>,
     pw: u32, ph: u32, peso_previo: f32, peso_geo: f32,
     mejores: u32, dw: u32, dh: u32, libre: f32,
-    peso_liso: f32, cerca1: f32, lejos1: f32, nada: f32,
+    peso_liso: f32, cerca1: f32, lejos1: f32, peso_guia: f32,
+    sigma_guia: f32, textura: f32, creible: f32, nada: f32,
 }
 // modo: 1 = hay plano previo (con profundidad negativa, ese píxel no se busca); 2 = hay profundidad de las vecinas;
-// 4 = se siguen probando planos al azar. cerca1 y lejos1: donde más se busca.
+// 4 = se siguen probando planos al azar; 8 = las vecinas se eligen entre todas las hipótesis; 16 = propagación larga en lo liso. cerca1 y lejos1: donde más se busca.
 struct Cam { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, k: vec4<f32>, capa: u32, ruido: f32, x0: u32, x1: u32 }
 
 @group(0) @binding(0) var<uniform> par: Par;
@@ -45,6 +46,7 @@ fn indice(x: vec2<i32>) -> u32 { return u32(x.y) * par.w + u32(x.x); }
 var<private> pg: array<f32, 36>;
 var<private> pw: array<f32, 36>;
 var<private> pvar: f32;
+var<private> solo_fotos: bool;
 
 fn parche(x: vec2<i32>) {
     let capa = i32(cams[par.nv].capa);
@@ -60,6 +62,7 @@ fn parche(x: vec2<i32>) {
         }
     }
     let m = sg / sw; pvar = 0.0;
+    for (var j = 0u; j < 12u; j++) { vista[j] = NO_VE; }
     for (var j = 0u; j < N; j++) { pw[j] /= sw; pg[j] -= m; pvar += pw[j] * pg[j] * pg[j]; }
 }
 
@@ -82,6 +85,12 @@ fn vuelta(c: Cam, q: vec2<f32>, x: vec3<f32>, p: vec2<f32>) -> f32 {
     return min(length(par.k.xy * b.xy / b.z + par.k.zw - q), 3.0);
 }
 
+// Coste de cada vecina para el último plano mirado (uno = no lo ve), y cuánto cuenta cada una en este píxel.
+const NO_VE: f32 = 8.0;
+var<private> vista: array<f32, 12>;
+var<private> pesa: array<f32, 12>;
+var<private> elegidas: bool;
+
 // Media de las mejores vecinas de 1 − correlación.
 fn coste(x: vec2<i32>, z: f32, n: vec3<f32>) -> f32 {
     let q = medio(x); let r0 = rayo(q); let rn = dot(n, r0);
@@ -90,7 +99,7 @@ fn coste(x: vec2<i32>, z: f32, n: vec3<f32>) -> f32 {
     var lista: array<f32, 12>; var hay = 0u;
     let s = vec2(f32(par.w), f32(par.h));
     for (var i = 0u; i < par.nv; i++) {
-        let c = cams[i]; let t = trasla(c);
+        vista[i] = NO_VE; let c = cams[i]; let t = trasla(c);
         let o = gira(c, r0) + t / z;
         let ex = (vec3(c.a.x, c.b.x, c.c.x) + t * n.x * inv) / par.k.x;
         let ey = (vec3(c.a.y, c.b.y, c.c.y) + t * n.y * inv) / par.k.y;
@@ -112,6 +121,7 @@ fn coste(x: vec2<i32>, z: f32, n: vec3<f32>) -> f32 {
         let va = max(s2 - sg * sg, 0.0);
         var e = clamp(1.0 - sx / sqrt((pvar + par.ruido * par.ruido) * (va + c.ruido * c.ruido)), 0.0, 1.0);
         if ((par.modo & 2u) != 0u) { e += par.peso_geo * vuelta(c, q, r0 * z, p); }
+        vista[i] = e;
         var a = hay; hay++;
         while (a > 0u && lista[a - 1u] > e) { lista[a] = lista[a - 1u]; a--; }
         lista[a] = e;
@@ -121,26 +131,40 @@ fn coste(x: vec2<i32>, z: f32, n: vec3<f32>) -> f32 {
     for (var i = 0u; i < m; i++) { suma += lista[i]; }
     // Con pocas fotos se cree menos.
     var total = suma / f32(m) + 0.1 * f32(par.mejores - m);
+    if (elegidas) { total = junta(); }
+    return con_previo(x, z, total);
+}
+
+fn con_previo(x: vec2<i32>, z: f32, fotos_solas: f32) -> f32 {
+    var total = fotos_solas;
     if ((par.modo & 1u) != 0u) {
         let v = previo(x);
+        if (v.x > 5.5) {
+            // La guía manda tanto como poco dibujo haya: con dibujo, nada.
+            if (!solo_fotos && v.w > 0.0) { total = mix(total, min(abs(z - v.w) / (par.sigma_guia * v.w), 1.0), liso()); }
+            return total;
+        }
         let peso = select(par.peso_previo, par.peso_liso, v.x > 1.5);
         if (v.w > 0.0) { total += peso * min(abs(z - v.w) / (par.libre * v.w), 1.0); } else { total += peso; }
     }
     return total;
 }
 
-// Los planos propuestos para zonas lisas llegan con 4 sumado a la x de la normal: atan más.
+fn liso() -> f32 { let r = par.textura * par.ruido; return par.peso_guia * exp(-pvar / (r * r)); }
+
+// Los planos propuestos para zonas lisas llegan con 4 sumado a la x de la normal: atan más. Los de la guía, con 8: atan según el dibujo.
 fn previo(x: vec2<i32>) -> vec4<f32> {
     let e = vec2(f32(par.pw) / f32(par.w), f32(par.ph) / f32(par.h));
     let p = min(vec2<u32>(medio(x) * e), vec2(par.pw - 1u, par.ph - 1u));
     var a = previos[p.y * par.pw + p.x];
     if (a.w <= 0.0) { return a; }
-    let mas = select(0.0, 4.0, a.x > 1.5); a.x -= mas;
+    let mas = suma(a.x); a.x -= mas;
     let r = dot(a.xyz, rayo(medio(x)));
     if (r > -0.05) { return vec4(a.xyz, 0.0); }
     return vec4(a.xyz + vec3(mas, 0.0, 0.0), clamp(a.w * dot(a.xyz, rayo((vec2<f32>(p) + 0.5) / e)) / r, par.cerca, par.lejos));
 }
 
+fn suma(x: f32) -> f32 { return select(select(0.0, 4.0, x > 1.5), 8.0, x > 5.5); }
 fn mueve(n: vec3<f32>, cuanto: f32) -> vec3<f32> { return normalize(n + vec3(dos(), dos(), dos()) * cuanto + vec3(1e-6)); }
 fn suelta() -> f32 {
     let u = azar();
@@ -157,7 +181,7 @@ fn inicia(@builtin(global_invocation_id) g: vec3<u32>) {
     if ((par.modo & 1u) != 0u) {
         let p = previo(x);
         if (p.w < 0.0) { let i = indice(x); planos[i] = p; costes[i] = MAL; return; }
-        if (p.w > 0.0) { e = vec4(p.x - select(0.0, 4.0, p.x > 1.5), p.yzw); c = coste(x, e.w, e.xyz); }
+        if (p.w > 0.0) { e = vec4(p.x - suma(p.x), p.yzw); c = coste(x, e.w, e.xyz); }
     }
     if (c >= MAL) {
         for (var k = 0; k < 4; k++) {
@@ -188,6 +212,45 @@ fn mejor(x: vec2<i32>, lado: u32) -> i32 {
     return m;
 }
 
+// Media de las vecinas con los pesos de `elige`; la que no ve el plano cuenta como que no se parece.
+fn junta() -> f32 {
+    var s = 0.0; var w = 0.0;
+    for (var i = 0u; i < par.nv; i++) { s += pesa[i] * min(vista[i], 1.0); w += pesa[i]; }
+    return s / max(w, 1e-6);
+}
+
+var<private> tabla: array<array<f32, 12>, 9>;
+// Elección conjunta de vecinas de ACMH (Xu y Tao 2019, MIT): cuenta la vecina en la que varias hipótesis salen bien y pocas mal, tanto más cuanto mejores.
+fn elige(n: u32) {
+    let tau = 0.65 * exp(-f32(par.vuelta * par.vuelta) / 90.0); var alguna = 0.0;
+    for (var i = 0u; i < par.nv; i++) {
+        var bien = 0u; var mal = 0u; var w = 0.0;
+        for (var h = 0u; h < n; h++) {
+            let m = tabla[h][i];
+            if (m < tau) { bien++; w += exp(-m * m / 0.18); } else if (m > 0.95) { mal++; }
+        }
+        pesa[i] = select(0.0, w / f32(max(bien, 1u)), bien > 2u && mal < 3u); alguna += f32(pesa[i] > 0.0);
+    }
+    elegidas = alguna >= 2.0;
+}
+
+// En lo liso, a lo largo de cada dirección hasta que cambia el gris (la idea de frenar en los bordes es de DPE-MVS): el mejor plano pasado el alcance normal.
+fn lejos(x: vec2<i32>, lado: u32) -> i32 {
+    let d = array(vec2(0, -1), vec2(0, 1), vec2(-1, 0), vec2(1, 0))[lado]; let capa = i32(cams[par.nv].capa);
+    let tope = max(4.0 * par.ruido, 0.02); let g0 = textureLoad(fotos, x, capa, 0).x; var g = g0; var m = -1; var c = MAL;
+    for (var i = 1; i <= 48; i++) {
+        let o = x + d * 3 * i;
+        if (any(o < vec2(0)) || o.x >= i32(par.w) || o.y >= i32(par.h)) { break; }
+        let v = textureLoad(fotos, o, capa, 0).x;
+        if (abs(v - g) > tope || abs(v - g0) > 3.0 * tope) { break; }
+        g = v;
+        // El color contrario, y más allá de lo que ya mira `mejor`.
+        if (i < 8 || (i & 1) == 0) { continue; }
+        let j = indice(o); if (costes[j] < c) { c = costes[j]; m = i32(j); }
+    }
+    return m;
+}
+
 @compute @workgroup_size(8, 8)
 fn propaga(@builtin(global_invocation_id) g: vec3<u32>) {
     let y = i32(g.y + par.y0); let x = vec2(i32(g.x) * 2 + ((y + i32(par.color)) & 1), y);
@@ -196,12 +259,27 @@ fn propaga(@builtin(global_invocation_id) g: vec3<u32>) {
     siembra(x, 2u + par.vuelta * 2u + par.color); parche(x);
     let q = medio(x); let r = rayo(q); let u = normalize(r);
     var e = planos[i]; var c = coste(x, e.w, e.xyz);
-    for (var l = 0u; l < 8u; l++) {
-        let j = mejor(x, l); if (j < 0) { continue; }
+    let juntas = (par.modo & 8u) != 0u; var n = 1u; var hip: array<vec4<f32>, 9>; hip[0] = e; tabla[0] = vista;
+    let largo = (par.modo & 16u) != 0u && pvar < 4.0 * par.ruido * par.ruido;
+    for (var l = 0u; l < select(8u, 12u, largo); l++) {
+        var j = -1; if (l < 8u) { j = mejor(x, l); } else { j = lejos(x, l - 8u); }
+        if (j < 0) { continue; }
         let o = planos[j]; let a = dot(o.xyz, r); if (a > -0.05) { continue; }
         let z = o.w * dot(o.xyz, rayo(medio(vec2(j % i32(par.w), j / i32(par.w))))) / a;
         if (z < par.cerca || z > par.lejos) { continue; }
-        let d = coste(x, z, o.xyz); if (d < c) { c = d; e = vec4(o.xyz, z); }
+        let d = coste(x, z, o.xyz);
+        if (juntas && l < 8u && d < MAL) { hip[n] = vec4(o.xyz, z); tabla[n] = vista; n++; }
+        if (d < c) { c = d; e = vec4(o.xyz, z); }
+    }
+    if (juntas) {
+        elige(n);
+        if (elegidas) {
+            c = coste(x, e.w, e.xyz);
+            for (var h = 0u; h < n; h++) {
+                vista = tabla[h]; let d = con_previo(x, hip[h].w, junta());
+                if (d < c) { c = d; e = hip[h]; }
+            }
+        }
     }
     // Variaciones: cada vuelta, más pequeñas. `paso` es relativo a la profundidad.
     let s = par.paso * exp2(-f32(par.vuelta));
@@ -215,4 +293,17 @@ fn propaga(@builtin(global_invocation_id) g: vec3<u32>) {
     }
     if ((par.modo & 4u) != 0u) { let z = suelta(); let n = mueve(-u, 0.7); let d = coste(x, z, n); if (d < c) { c = d; e = vec4(n, z); } }
     planos[i] = e; costes[i] = c;
+}
+
+// Al terminar, con guía: el coste que vale es el de las fotos solas, y lo que ellas no sostienen y está en la guía es de la guía (3).
+@compute @workgroup_size(8, 8)
+fn acaba(@builtin(global_invocation_id) g: vec3<u32>) {
+    let x = vec2<i32>(vec2(g.x, g.y + par.y0));
+    if (u32(x.x) >= par.w || u32(x.y) >= par.h) { return; }
+    let i = indice(x); let v = previo(x);
+    if (planos[i].w < 0.0) { return; }
+    if (v.x < 5.5) { if ((par.modo & 8u) != 0u) { parche(x); costes[i] = coste(x, planos[i].w, planos[i].xyz); } return; }
+    solo_fotos = true; parche(x);
+    let c = coste(x, planos[i].w, planos[i].xyz);
+    costes[i] = select(c, 3.0, c > par.creible && v.w > 0.0 && abs(planos[i].w - v.w) < par.sigma_guia * v.w);
 }

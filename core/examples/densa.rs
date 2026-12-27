@@ -7,7 +7,7 @@ use std::{io::Write, path::Path, time::Instant};
 fn main() {
     let v: Vec<String> = std::env::args().skip(1).collect();
     let (mut a, mut cuales, mut guia, mut lee, mut por) = (Ajustes::default(), vec![], None, false, false);
-    let mut mide = false;
+    let (mut mide, mut escala) = (false, 1.0f32);
     let (mut canto, mut zetas, mut cc, mut saca) = (false, false, escaner_core::densa::cantos::Cantos::default(), v[1].clone());
     for x in &v[2..] {
         let (c, n) = x.split_once('=').expect("clave=valor");
@@ -23,6 +23,12 @@ fn main() {
             "pgeo" => a.peso_geo = f(),
             "pprevio" => a.peso_previo = f(),
             "pliso" => a.peso_liso = f(),
+            "previo" => a.previo = f(),
+            "textura" => a.textura = f(),
+            "escala" => escala = f(),
+            "juntas" => a.juntas = f() > 0.0,
+            "largo" => a.largo = f() > 0.0,
+            "encaja" => a.encaja_guia = f() > 0.0,
             "menor" => a.menor = f() as usize,
             "lejos" => a.lejos = f(),
             "cmax" => a.coste_max = f(),
@@ -56,6 +62,11 @@ fn main() {
     let (t, sal) = (Instant::now(), Path::new(&v[1]));
     std::fs::create_dir_all(sal).unwrap();
     let mut fotos = lee_fotos(Path::new(&v[0]), a.lado).unwrap();
+    // Para probar qué pasa si el LiDAR mide de más: la guía, agrandada desde el centro de las cámaras.
+    if let Some(g) = guia.as_mut().filter(|_| escala != 1.0) {
+        let c = fotos.iter().map(|f| f.cam_a_mundo.w_axis.truncate()).sum::<glam::Vec3>() / fotos.len() as f32;
+        g.positions.iter_mut().for_each(|p| *p = (c + (glam::Vec3::from(*p) - c) * escala).to_array());
+    }
     let (mut m, vec): (Vec<Mapa>, Vec<Vec<usize>>) = if lee {
         (0..fotos.len()).map(|i| {
             let v: Vec<f32> = bytemuck::pod_collect_to_vec(&std::fs::read(sal.join(format!("v_{i:03}.f32"))).unwrap());
