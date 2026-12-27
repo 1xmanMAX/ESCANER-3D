@@ -50,7 +50,7 @@ impl Rollo {
 }
 
 /// Diferencias con el píxel de la izquierda, octetos bajos y altos aparte, y deflate. Lo de confianza baja se tira.
-fn aprieta(z: &[f32], c: Option<&[u8]>, w: usize) -> Vec<u8> {
+pub(crate) fn aprieta(z: &[f32], c: Option<&[u8]>, w: usize) -> Vec<u8> {
     let q: Vec<u16> = z.iter().enumerate().map(|(i, z)| if *z > 0.0 && c.is_none_or(|c| c[i] >= 1) { (z * 4000.0).round().min(65535.0) as u16 } else { 0 }).collect();
     let d: Vec<u16> = (0..q.len()).map(|i| if i % w == 0 { q[i] } else { q[i].wrapping_sub(q[i - 1]) }).map(|d| (d << 1) ^ (((d as i16) >> 15) as u16)).collect();
     miniz_oxide::deflate::compress_to_vec(&d.iter().map(|d| *d as u8).chain(d.iter().map(|d| (d >> 8) as u8)).collect::<Vec<_>>(), 2)
@@ -99,7 +99,7 @@ pub(super) fn contrasta(t: &Toma, m: &Mat4, otras: &[(&Toma, Mat4)], exige: bool
     }).collect()
 }
 
-fn suelta(b: &[u8], w: usize, h: usize) -> Option<Vec<f32>> {
+pub(crate) fn suelta(b: &[u8], w: usize, h: usize) -> Option<Vec<f32>> {
     let b = miniz_oxide::inflate::decompress_to_vec_with_limit(b, 2 * w * h).ok()?;
     if b.len() != 2 * w * h { return None }
     let mut a = 0u16;

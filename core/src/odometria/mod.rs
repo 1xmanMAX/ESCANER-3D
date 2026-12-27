@@ -5,9 +5,10 @@
 //! que se dieron de alta, no con el de la anterior, así que mientras algo siga a la vista no hay deriva. La ultra gran angular conserva a la vista lo que el LiDAR
 //! midió hace un momento. Ideas de SVO (Forster et al., ICRA 2014), KinectFusion (Newcombe et al., ISMAR 2011) y DVO (Kerl et al., IROS 2013); código propio.
 
-mod ajuste;
+pub(crate) mod ajuste;
 pub mod captura;
 pub mod escaneo;
+pub(crate) mod externa;
 mod ffi;
 pub mod grabacion;
 mod imagen;
@@ -688,7 +689,7 @@ impl Tapa<'_> {
     }
 }
 
-fn resuelve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
+pub(crate) fn resuelve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
     for i in 0..6 {
         let p = a[i][i];
         if !(p > 1e-9) { return None }

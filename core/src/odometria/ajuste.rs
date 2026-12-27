@@ -9,7 +9,7 @@ use crate::tsdf::{DepthFrame, TsdfVolume};
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use rayon::prelude::*;
 
-type V6 = [f64; 6];
+pub(crate) type V6 = [f64; 6];
 
 /// Lo que dos claves que miran la misma superficie se dicen: matriz y lado derecho de sus doce incógnitas.
 struct Pareja {
@@ -468,17 +468,17 @@ impl Odometria {
 }
 
 /// Matriz simétrica de bloques de 6×6 en la que solo se guardan los que hay: dos claves que no comparten puntos no se tocan.
-struct Bloques {
+pub(crate) struct Bloques {
     n: usize,
     sitio: Vec<u32>,
     b: Vec<[[f64; 6]; 6]>,
 }
 
 impl Bloques {
-    fn nuevos(n: usize) -> Self {
+    pub(crate) fn nuevos(n: usize) -> Self {
         Self { n, sitio: vec![u32::MAX; n * n], b: vec![] }
     }
-    fn en(&mut self, i: usize, j: usize) -> &mut [[f64; 6]; 6] {
+    pub(crate) fn en(&mut self, i: usize, j: usize) -> &mut [[f64; 6]; 6] {
         let s = &mut self.sitio[i * self.n + j];
         if *s == u32::MAX {
             *s = self.b.len() as u32;
@@ -487,14 +487,14 @@ impl Bloques {
         &mut self.b[*s as usize]
     }
     #[inline]
-    fn suma(&mut self, i: usize, j: usize, x: &V6, y: &V6, w: f64) {
+    pub(crate) fn suma(&mut self, i: usize, j: usize, x: &V6, y: &V6, w: f64) {
         for (f, x) in self.en(i, j).iter_mut().zip(x) {
             let k = w * x;
             for (o, y) in f.iter_mut().zip(y) { *o += k * y }
         }
     }
     /// Gradiente conjugado con los bloques de la diagonal como precondicionador.
-    fn resuelve(&self, b: &[f64]) -> Vec<f64> {
+    pub(crate) fn resuelve(&self, b: &[f64]) -> Vec<f64> {
         let filas: Vec<Vec<(usize, &[[f64; 6]; 6])>> = (0..self.n).map(|i| {
             (0..self.n).filter_map(|j| self.b.get(self.sitio[i * self.n + j] as usize).map(|b| (j, b))).collect()
         }).collect();
