@@ -1,5 +1,76 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 18:15 UTC · RESERVADOS: la pasada única. La 0.18 gana mucho con 20 fotos y casi nada, con LiDAR, con 60
+
+Commit e3cd3c0, Mac, fotos a 1920. L = con LiDAR, F = solo fotos; 17 y 18 = la fusión de la 0.17 y la de la 0.18, con los mismos mapas. A 2 y 5 mm (%) y forma (mm), con `comun.py`; capa = superficie con otra a 2,5–12 mm (%). Reglas fijadas antes de
+mirar. No se ha cambiado ni se cambiará ningún ajuste con esto.
+
+**20 fotos** (52127232451)
+
+| | L17: 2 mm · 5 mm · forma · capa | L18: 2 mm · 5 mm · forma · capa | F17: 2 mm · 5 mm · forma · capa | F18: 2 mm · 5 mm · forma · capa | maqueta |
+|---|---|---|---|---|---|
+| aston | 42,6 · 70,3 · 3,79 · 22,6 | 55,3 · 75,8 · 2,19 · 19,6 | 30,4 · 43,4 · 1,04 · 0,7 | 39,1 · 51,4 · 1,09 · 1,9 | 9,2 |
+| beetles | 40,2 · 77,0 · 4,31 · 16,1 | 60,7 · 85,2 · 2,07 · 13,9 | 35,5 · 52,3 · 1,22 · 1,6 | 46,7 · 68,6 · 1,32 · 2,5 | 13,9 |
+| big_ben | 28,6 · 63,5 · 3,25 · 7,6 | 55,5 · 85,0 · 1,97 · 22,5 | 12,0 · 23,6 · 0,89 · 0,8 | 34,9 · 58,7 · 1,13 · 3,3 | 23,0 |
+| boat | 59,7 · 84,5 · 2,40 · 15,3 | 72,8 · 92,4 · 1,47 · 12,1 | 28,0 · 47,1 · 1,35 · 1,6 | 47,1 · 66,1 · 1,35 · 6,9 | 10,6 |
+| castle | 20,0 · 48,3 · 42,66 · 15,3 | 20,0 · 48,3 · 42,66 · 15,3 | 7,5 · 23,0 · 46,05 · 0,8 | 17,2 · 41,2 · 47,67 · 3,2 | 10,8 |
+| colosseum | 19,5 · 46,7 · 3,08 · 7,5 | 35,7 · 60,5 · 2,21 · 15,2 | 14,2 · 30,6 · 1,42 · 0,7 | 24,3 · 47,1 · 1,53 · 3,3 | 8,9 |
+| convertible | 47,7 · 70,7 · 3,03 · 17,1 | 47,0 · 70,7 · 2,65 · 11,4 | 31,4 · 49,1 · 1,17 · 0,8 | 40,6 · 62,4 · 1,45 · 4,1 | 9,2 |
+| ferrari | 63,3 · 83,6 · 1,58 · 15,2 | 61,0 · 81,4 · 1,50 · 10,9 | 39,5 · 56,1 · 0,88 · 1,9 | 51,0 · 70,0 · 1,14 · 4,2 | 10,6 |
+| london_bus | 22,8 · 48,9 · 10,62 · 14,1 | 22,8 · 48,9 · 10,62 · 14,1 | 20,5 · 31,5 · 0,75 · 1,2 | 37,9 · 61,0 · 1,31 · 3,5 | 7,9 |
+| porsche | 35,6 · 65,5 · 6,52 · 22,8 | 56,8 · 74,1 · 2,08 · 10,8 | 27,1 · 43,8 · 1,41 · 0,5 | 44,5 · 62,0 · 1,49 · 2,5 | 8,6 |
+| satellite | 47,2 · 73,0 · 2,31 · 15,2 | 46,2 · 73,2 · 2,12 · 8,8 | 29,5 · 50,7 · 1,41 · 0,8 | 41,5 · 64,8 · 1,68 · 5,1 | 12,4 |
+| space_shuttle | 15,7 · 51,9 · 6,31 · 1,6 | 46,6 · 73,5 · 2,98 · 17,2 | 13,6 · 22,6 · 0,76 · 0,2 | 28,2 · 42,6 · 1,01 · 1,1 | 9,4 |
+| **media** | **36,9 · 65,3 · 7,49 · 14,2** | **48,4 · 72,4 · 6,21 · 14,3** | **24,1 · 39,5 · 4,86 · 1,0** | **37,7 · 58,0 · 5,18 · 3,5** | 11,2 |
+
+**60 fotos** (52130622684)
+
+| | L17: 2 mm · 5 mm · forma · capa | L18: 2 mm · 5 mm · forma · capa | F17: 2 mm · 5 mm · forma · capa | F18: 2 mm · 5 mm · forma · capa | maqueta |
+|---|---|---|---|---|---|
+| aston | 59,8 · 77,1 · 1,93 · 9,3 | 59,2 · 76,9 · 1,88 · 6,2 | 57,2 · 72,4 · 1,32 · 2,4 | 60,7 · 74,7 · 1,53 · 4,0 | 9,2 |
+| beetles | 63,5 · 87,8 · 2,31 · 12,3 | 64,1 · 88,6 · 2,00 · 8,2 | 63,6 · 86,6 · 1,54 · 3,9 | 65,6 · 88,5 · 1,71 · 5,8 | 13,9 |
+| big_ben | 66,5 · 91,1 · 1,50 · 8,4 | 66,7 · 91,4 · 1,44 · 7,2 | 55,9 · 79,6 · 1,05 · 1,6 | 62,1 · 85,7 · 1,13 · 2,7 | 23,0 |
+| boat | 78,9 · 95,2 · 1,36 · 4,9 | 79,6 · 96,0 · 1,45 · 4,2 | 66,4 · 85,5 · 1,22 · 1,9 | 73,7 · 92,4 · 1,40 · 5,4 | 10,6 |
+| castle | 22,1 · 53,4 · 46,12 · 11,1 | 35,0 · 74,3 · 40,87 · 11,6 | 13,4 · 35,1 · 27,77 · 12,2 | 17,6 · 42,0 · 25,85 · 12,2 | 10,8 |
+| colosseum | 44,5 · 68,4 · 1,69 · 6,8 | 45,8 · 69,6 · 1,58 · 5,5 | 40,2 · 64,7 · 1,32 · 2,8 | 45,4 · 68,5 · 1,43 · 4,6 | 8,9 |
+| convertible | 53,8 · 77,0 · 2,24 · 8,8 | 53,8 · 78,6 · 2,26 · 8,5 | 46,4 · 68,9 · 1,77 · 3,7 | 51,5 · 74,5 · 1,95 · 6,2 | 9,2 |
+| ferrari | 65,9 · 84,1 · 1,45 · 5,0 | 65,5 · 83,9 · 1,47 · 3,5 | 63,2 · 82,4 · 1,18 · 1,4 | 66,1 · 83,8 · 1,47 · 2,9 | 10,6 |
+| london_bus | 49,8 · 89,7 · 4,62 · 26,7 | 46,7 · 88,2 · 4,97 · 20,8 | 55,7 · 83,6 · 2,11 · 8,9 | 56,6 · 87,7 · 2,63 · 13,6 | 7,9 |
+| porsche | 61,8 · 77,4 · 2,15 · 6,6 | 62,2 · 78,2 · 2,15 · 6,8 | 59,2 · 73,1 · 1,42 · 2,2 | 62,7 · 75,8 · 1,55 · 2,7 | 8,6 |
+| satellite | 51,9 · 76,3 · 1,99 · 6,1 | 53,4 · 78,6 · 1,82 · 3,2 | 48,2 · 71,3 · 1,60 · 2,2 | 53,2 · 76,6 · 1,72 · 3,6 | 12,4 |
+| space_shuttle | 57,5 · 83,3 · 2,58 · 10,2 | 58,0 · 82,8 · 2,18 · 7,6 | 53,8 · 73,0 · 1,63 · 4,4 | 60,0 · 78,7 · 1,96 · 6,1 | 9,4 |
+| **media** | **56,3 · 80,1 · 5,83 · 9,7** | **57,5 · 82,3 · 5,34 · 7,8** | **51,9 · 73,0 · 3,66 · 4,0** | **56,3 · 77,4 · 3,69 · 5,8** | 11,2 |
+
+| Diferencia a 2 mm, 17 → 18 | Media | Gana · pierde · igual | Media sin castle |
+|---|---|---|---|
+| LiDAR, 20 fotos | **+11,5** | 7 · 3 · 2 | +12,5 |
+| solo fotos, 20 | **+13,7** | 12 · 0 · 0 | +14,0 |
+| LiDAR, 60 fotos | **+1,2** | 8 · 3 · 1 | **+0,1** |
+| solo fotos, 60 | **+4,3** | 12 · 0 · 0 | +4,3 |
+
+- **Con LiDAR y 60 fotos no hay mejora general:** sale entera de castle (22,1 → 35,0). london_bus pierde 3,1.
+- **La capa doble con LiDAR y 20 fotos no baja: 14,2 → 14,3** (maqueta 11,2). En los de ajuste bajaba de 13,2 a 6,8: eso no se ha repetido. Suben big_ben, colosseum y space_shuttle, que antes entregaba casi enteros el LiDAR. Con 60 sí baja, 9,7 → 7,8.
+- **Solo fotos, la forma empeora algo:** mediana 1,19 → 1,33 mm con 20 y 1,48 → 1,63 con 60.
+- **castle falla en las cuatro:** la forma media, de 26 a 48 mm, no dice nada en ese objeto y desfigura la media. Forma mediana con LiDAR: 3,52 → 2,16 mm con 20 y 2,07 → 1,94 con 60. castle y london_bus quedan igual con 20 fotos: sigue mandando el LiDAR.
+- **Control:** L17 con 60 da 56,2 en los mismos once del 55,7 publicado. Pero castle baja 13,1 puntos respecto a aquella tabla y london_bus sube 14,4; se compensan. Los otros diez cambian como mucho 3. Aquella se midió en 5e63aa0, anterior a `una_sola`;
+  puede ser eso, sin comprobar.
+- **Son objetos más difíciles que los de ajuste** (L18 con 20 fotos: 48,4 frente a 76,7 %).
+
+## 2026-12-27 18:15 UTC · Para la 0.19: ni `escalones` ni `repite=1` cumplen su criterio
+
+Los seis de ajuste, Mac, commit e72e3ee, `comun.py`, criterios escritos antes de medir. Medias:
+
+| | A 2 mm, 20 fotos | Capa, 20 | A 2 mm, 60 | Capa, 60 |
+|---|---|---|---|---|
+| LiDAR, 0.18 | 76,7 | 6,8 | 85,8 | 4,9 |
+| · `escalones=0.0015` | 78,7 | **8,6** | 85,9 | 4,9 |
+| solo fotos, 0.18 | 69,6 | 2,8 | 85,6 | 2,9 |
+| · `repite=1` | 75,2 | 2,7 | 86,2 | 2,4 |
+
+- **escalones: NO.** audi (83,3) y camera (58,6) ya superan a la 0.17 (81,6 y 57,8), pero la capa media sube 1,7 puntos y el tope era 1,5. motorcycle, 12,8 → 17,2.
+- **repite=1: NO.** Con 20 fotos gana en los seis (+5,6). Con 60, audi baja de 88,4 a 87,8 y bridge y motorcycle quedan igual; el criterio era ganar en los seis. La forma no empeora (0,84 en los dos casos con 60) y tarda un 25 % más con 60 fotos y un 23 % con 20.
+- Los dos siguen apagados.
+
 ## 2026-12-27 16:10 UTC · Para la 0.19: que la piel única respete los escalones que las fotos han visto
 
 `escalones` (apagado): un trozo de LiDAR pegado a lo ya medido se queda si, a esa distancia, lo confirman más fotos de las que dicen otra cosa. Los seis de ajuste, 16 fotos a 960, los mismos mapas:
