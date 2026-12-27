@@ -2,6 +2,8 @@
 
 ## 0.18.1 (en preparación)
 
+- **Escaneos largos de un espacio:** corregir el recorrido gasta la mitad de memoria (de 1,7 a menos de 1 GB en uno de 6 minutos, en el ordenador). El informe apunta cuánto
+  tarda y cuánto ocupa en tu iPhone.
 - **COLMAP en «Probar otros motores»:** el programa abierto de referencia, compilado para el iPhone, coloca las fotos y nuestro motor mide la forma. En un Mac, con 24 fotos, tarda
   unos 2 minutos frente a los 15 segundos del nuestro.
 - **Escena con calidad de foto:** si el iPhone no tiene lo que hace falta, lo dice en vez de cerrarse.

@@ -67,6 +67,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     @ObservationIgnored private let inProject: Bool
     /// Se corrige el recorrido entero al volver a una zona.
     @ObservationIgnored private var closesLoops = false
+    @ObservationIgnored private var closingNote = ""
     // Movimiento entre fotogramas seguidos, se fundan o no. Hilo principal.
     @ObservationIgnored private var previous: (pose: simd_float4x4, time: TimeInterval)?
     @ObservationIgnored private var holdUntil: TimeInterval = 0
@@ -436,7 +437,10 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     /// En la cola de fusión: guarda malla, nube, TSDF y dataset de la sección actual.
     private func saveCurrent(smoothIterations: UInt32 = 3) -> ScanMesh? {
         if let scanner, scanner.closesLoops {
+            let t0 = CACurrentMediaTime()
             scanner.finishClosing()
+            let i = scanner.closing
+            closingNote = String(format: "Recorrido corregido al terminar en %.0f s: %d correcciones, %d zonas recordadas, %.0f MB, tamaño del LiDAR ×%.3f", CACurrentMediaTime() - t0, i.version, i.claves, i.megas, i.escala)
             recorder?.move { scanner.place($0, at: $1) }
             scanner.saveClosing(folder)
         }
@@ -490,6 +494,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                            fusionMS: (cost.fusion - cost.ai) / Double(max(cost.count, 1)) * 1000, aiMS: cost.ai / Double(max(cost.aiCount, 1)) * 1000,
                            covered: live.hint.covered.map(Double.init), triangles: mesh?.triangleCount ?? 0)
         report.fill(&r)
+        if !closingNote.isEmpty { r.events.append(closingNote) }
         if let mesh {
             var n: UInt32 = 0
             esc_mesh_free(esc_mesh_remove_loose(mesh.handle, 0, 150, &n))
