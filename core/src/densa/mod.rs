@@ -28,6 +28,8 @@ pub struct Ajustes {
     pub menor: usize,
     pub vecinas: usize,
     pub mejores: usize,
+    /// Elegir las vecinas con las distancias de la guía mientras no se sepan otras.
+    pub vecinas_guia: bool,
     /// Vueltas en la primera escala y en cada una de las siguientes.
     pub vueltas: (u32, u32),
     /// Rondas con consistencia geométrica en la primera escala.
@@ -77,7 +79,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, huecos: 0.0 }
     }
 }
 
@@ -287,8 +289,8 @@ fn pon(k: &Intrinsics, c: Vec3) -> Vec2 {
     Vec2::new(k.fx * c.x / c.z + k.cx, k.fy * c.y / c.z + k.cy)
 }
 
-/// Fotos con las que comparar cada una: las que miran a lo mismo con un ángulo útil, repartidas alrededor. `z`: lo que se sabe ya.
-fn vecinas(cams: &[Camara], e: &Escala, z: Option<&[Mapa]>, a: &Ajustes) -> Vec<Vec<usize>> {
+/// Fotos con las que comparar cada una: las que miran a lo mismo con un ángulo útil, repartidas alrededor. `z`: lo que se sabe ya; donde no llega, `malla`.
+fn vecinas(cams: &[Camara], e: &Escala, z: Option<&[Mapa]>, malla: Option<&Mesh>, a: &Ajustes) -> Vec<Vec<usize>> {
     // Sin profundidades: el punto que más cerca queda de todos los ejes, y distancias alrededor.
     let (mut h, mut b) = (Mat3::ZERO, Vec3::ZERO);
     for c in cams {
@@ -302,12 +304,20 @@ fn vecinas(cams: &[Camara], e: &Escala, z: Option<&[Mapa]>, a: &Ajustes) -> Vec<
         let c = &cams[i];
         let rt = c.r.transpose();
         let mut pts = vec![];
+        // Una foto que aún no ha medido nada, o una habitación al empezar: sin esto se quedaba sin vecinas para siempre.
+        let g = malla.map(|m| ve_malla(m, c, &e.k[i].scaled(15.0 / e.w as f32, 15.0 / e.h as f32), 15, 15));
         for q in 0..225 {
+            let p = q;
             let q = Vec2::new((q % 15) as f32 + 0.5, (q / 15) as f32 + 0.5) / 15.0 * Vec2::new(e.w as f32, e.h as f32);
             match z {
                 Some(z) if !z.is_empty() => {
                     let m = &z[i];
                     let v = m.z((q.y * m.h as f32 / e.h as f32) as usize * m.w + (q.x * m.w as f32 / e.w as f32) as usize);
+                    let v = if v > 0.0 { v } else { g.as_ref().map_or(0.0, |g| g[p].0) };
+                    if v > 0.0 { pts.push(rt * (rayo(&e.k[i], q) * v - c.t)) }
+                }
+                _ if g.as_ref().is_some_and(|g| g.iter().filter(|g| g.0 > 0.0).count() > 45) => {
+                    let v = g.as_ref().unwrap()[p].0;
                     if v > 0.0 { pts.push(rt * (rayo(&e.k[i], q) * v - c.t)) }
                 }
                 _ => {
@@ -365,7 +375,8 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
     let mut cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
     let mut es = escalas(fotos, a.menor);
     let mut mapas: Vec<Mapa> = vec![];
-    let mut vec = vecinas(&cams, &es[0], None, a);
+    let para_vecinas = guia.filter(|_| a.vecinas_guia);
+    let mut vec = vecinas(&cams, &es[0], None, para_vecinas, a);
     let coste = |e: &Escala| (e.w * e.h) as f32;
     let total: f32 = es.iter().enumerate().map(|(i, e)| coste(e) * if i == 0 { 1.0 + a.geometricas as f32 } else { 1.0 }).sum::<f32>() * fotos.len() as f32;
     let mut hecho = 0.0;
@@ -376,7 +387,7 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
         for ronda in 0..if ne == 0 { 1 + a.geometricas } else { 1 } {
             let vec_antes = vec.clone();
             if !mapas.is_empty() {
-                vec = vecinas(&cams, e, Some(&mapas), a);
+                vec = vecinas(&cams, e, Some(&mapas), para_vecinas, a);
             }
             let z16: Vec<Vec<u16>> = mapas.par_iter().map(|m| m.z.iter().zip(&m.c).map(|(z, c)| if *c < 160 || *c == DE_LISA || (*c == DE_GUIA && a.previo <= 0.0) { *z } else { 0 }).collect()).collect();
             let gris: Vec<&[u8]> = e.gris.iter().map(|g| &g[..]).collect();
