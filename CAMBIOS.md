@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.15.0 (en preparación)
+
+- **Todo se ve a pantalla completa, como una foto en el iPhone:** modelos, fotos 3D, recorridos 360 y escenas comparten el mismo visor. Al tocar, aparecen o se esconden
+  los botones, a los lados: a la izquierda, cómo verlo; a la derecha, qué hacer con ello. Lo técnico está en «Más».
+
 ## 0.14.0 (en preparación)
 
 - **Foto 3D rehecha desde cero:** la foto principal se ve tal cual, con la figura en relieve delante y el fondo completo detrás. Las demás fotos solo rellenan lo tapado, y

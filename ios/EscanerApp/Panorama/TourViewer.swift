@@ -9,38 +9,37 @@ struct TourScreen: View {
     @State private var motion = false
     @State private var loaded = false
 
+    @State private var chrome = true
+
     var body: some View {
-        ZStack(alignment: .bottom) {
+        FullScreenViewer(title: ScanFolder(url: folder).name ?? "Recorrido 360", dark: true, chrome: $chrome, handlesTaps: true) {
             if let tour {
-                TourSceneView(tour: tour, folder: Tour.folder(folder), motion: motion, current: $current).ignoresSafeArea()
-                HStack(spacing: 14) {
-                    TourMap(tour: tour, current: current).frame(width: 92, height: 92).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                        .accessibilityLabel("Punto \(current + 1) de \(tour.paradas.count)")
-                    Spacer()
-                    Button { motion.toggle() } label: { Image(systemName: motion ? "gyroscope" : "hand.draw").font(.title2).frame(width: 56, height: 56).background(.ultraThinMaterial, in: Circle()) }
-                        .accessibilityLabel(motion ? "Mirar arrastrando el dedo" : "Mirar moviendo el iPhone")
-                }
-                .padding()
+                TourSceneView(tour: tour, folder: Tour.folder(folder), motion: motion, current: $current) { chrome.toggle() }
             } else if loaded {
                 ContentUnavailableView("No se pudo abrir el recorrido", systemImage: "pano", description: Text("Faltan archivos o están dañados."))
             } else {
                 ProgressView()
             }
-        }
-        .navigationTitle(ScanFolder(url: folder).name ?? "Recorrido 360")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.dark, for: .navigationBar) // se ve encima de la foto
-        .toolbarBackground(.black.opacity(0.35), for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbar {
+        } left: {
+            Button { motion.toggle() } label: { SideLabel("Mover", "gyroscope", selected: motion) }.accessibilityHint("Se mira moviendo el iPhone")
+        } right: {
             if let tour, tour.paradas.indices.contains(current) {
                 Menu {
                     ShareLink("Compartir esta foto 360", item: Tour.folder(folder).appending(path: tour.paradas[current].archivo + ".jpg"))
                     ShareLink("Compartir todas las fotos 360", items: tour.paradas.map { Tour.folder(folder).appending(path: $0.archivo + ".jpg") })
                     ShareLink("Compartir todos los archivos", item: folder)
-                } label: { Label("Compartir", systemImage: "square.and.arrow.up") }
+                } label: { SideLabel("Compartir", "square.and.arrow.up") }
+            }
+        } bottom: {
+            if let tour, tour.paradas.count > 1, chrome {
+                HStack {
+                    TourMap(tour: tour, current: current).frame(width: 92, height: 92).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityLabel("Punto \(current + 1) de \(tour.paradas.count)")
+                    Spacer()
+                }
             }
         }
+        .buttonStyle(.plain)
         .task {
             tour = await Task.detached { [folder] in Tour.load(folder) }.value
             loaded = true
@@ -79,8 +78,10 @@ private struct TourSceneView: UIViewRepresentable {
     let folder: URL
     let motion: Bool
     @Binding var current: Int
+    /// Se ha tocado donde no hay por dónde avanzar.
+    let tapped: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(tour, folder) { current = $0 } }
+    func makeCoordinator() -> Coordinator { Coordinator(tour, folder, moved: { current = $0 }, tapped: tapped) }
 
     func makeUIView(context: Context) -> SCNView {
         let view = SCNView()
@@ -96,6 +97,7 @@ private struct TourSceneView: UIViewRepresentable {
         private let tour: Tour
         private let folder: URL
         private let moved: (Int) -> Void
+        private let tapped: () -> Void
         private weak var view: SCNView?
         private let camera = SCNNode()
         private let arrows = SCNNode()
@@ -116,8 +118,8 @@ private struct TourSceneView: UIViewRepresentable {
             }
         }
 
-        init(_ tour: Tour, _ folder: URL, moved: @escaping (Int) -> Void) {
-            (self.tour, self.folder, self.moved) = (tour, folder, moved)
+        init(_ tour: Tour, _ folder: URL, moved: @escaping (Int) -> Void, tapped: @escaping () -> Void) {
+            (self.tour, self.folder, self.moved, self.tapped) = (tour, folder, moved, tapped)
         }
 
         func attach(_ view: SCNView) {
@@ -193,14 +195,15 @@ private struct TourSceneView: UIViewRepresentable {
             guard let view, !loading else { return }
             let p = g.location(in: view)
             let far = view.unprojectPoint(SCNVector3(Float(p.x), Float(p.y), 1)), from = camera.simdPosition
-            let aim = simd_normalize(SIMD2(far.x - from.x, far.z - from.z))
+            let ray = simd_normalize(SIMD3(far.x - from.x, far.y - from.y, far.z - from.z)), aim = simd_normalize(SIMD2(ray.x, ray.z))
             // La parada más de frente a donde se toca.
             let here = tour.paradas[stop_].position
             let best = tour.paradas[stop_].enlaces.filter { tour.paradas.indices.contains($0) }.map { i -> (Int, Float) in
                 let d = tour.paradas[i].position - here
                 return (i, simd_dot(simd_normalize(SIMD2(d.x, d.z)), aim))
             }.max { $0.1 < $1.1 }
-            if let best, best.1 > 0.75 { go(best.0) }
+            // Se avanza tocando el suelo, donde están las flechas; en lo demás, se enseñan o se esconden los botones.
+            if let best, best.1 > 0.75, ray.y < -0.1 { go(best.0) } else { tapped() }
         }
 
         private func go(_ i: Int) {

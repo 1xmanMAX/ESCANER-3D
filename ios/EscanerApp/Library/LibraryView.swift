@@ -213,21 +213,20 @@ private struct ScanCard: View {
 /// Escaneos sin malla propia: captura guiada, habitación, fotos, IA y escenas rápidas.
 struct ModelView: View {
     let entry: ScanEntry
+    @State private var chrome = true
     var body: some View {
         let f = ScanFolder(url: entry.url)
-        VStack(spacing: 0) {
+        FullScreenViewer(title: entry.name, chrome: $chrome) {
             if let m = f.model { TexturedViewer(url: m) } else if f.splat == nil {
                 ContentUnavailableView("Solo hay fotos", systemImage: "photo.on.rectangle", description: Text("Puedes crear una escena con ellas."))
             } else { ContentUnavailableView("Escena con calidad de foto", systemImage: "sparkles") }
-            List {
-                if let s = f.splat { NavigationLink("Ver la escena con calidad de foto") { SplatViewerScreen(url: s) } }
-                if f.hasDataset { NavigationLink(f.splat == nil ? "Crear escena con calidad de foto" : "Volver a crear la escena") { Lazy { SplatTrainView(scanFolder: entry.url) } } }
-                if let m = f.model { ShareModel(url: m) }
-                ShareLink("Compartir todos los archivos", item: entry.url)
-            }
-            .frame(maxHeight: 240)
-        }
-        .navigationTitle(entry.name)
-        .navigationBarTitleDisplayMode(.inline)
+        } left: {
+            if let s = f.splat { NavigationLink { SplatViewerScreen(url: s) } label: { SideLabel("Ver escena", "sparkles") } }
+            if f.hasDataset { NavigationLink { Lazy { SplatTrainView(scanFolder: entry.url) } } label: { SideLabel(f.splat == nil ? "Crear escena" : "Repetir", "wand.and.stars") } }
+        } right: {
+            if let m = f.model { ShareModel(url: m, side: true) }
+            ShareLink(item: entry.url) { SideLabel("Archivos", "folder") }
+        } bottom: { EmptyView() }
+        .buttonStyle(.plain)
     }
 }
