@@ -19,7 +19,7 @@
 sea buena o mala. A 1,5 m, un ×0,985 mueve 2 cm: de ahí el 30 → 9 % a 1 cm. Por lo mismo, el 30/47/53/62 % no dice lo exacto que es el LiDAR en tamaño.
 
 **El margen del 2 % puede quedarse**, pero por otras razones: dentro de cada foto el LiDAR solo se desvía un −0,20 % por metro (eso sí es independiente de dónde esté el láser), y las escalas deducidas en habitaciones se mueven en ese orden de ruido.
-Tiene un coste: en cabin las poses quedan un 1,8 % cortas, y con ese margen no se corregiría si el tamaño se lo quedaran ellas. Quien decide de verdad es la cinta con el iPhone del usuario.
+Quien decide de verdad es la cinta con el iPhone del usuario.
 
 **Textos por corregir (no son míos):** `CAMBIOS.md`, 0.18.2, «en cuatro habitaciones reales medidas con láser… empeoraba»; el comentario de `cierre.rs` que dice lo mismo; el comentario de `LiDARCheckView.swift` y `ARQUITECTURA.md` («el LiDAR del iPad lee unos 2 cm corto»).
 Ninguno de los dos últimos sale en pantalla.
