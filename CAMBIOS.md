@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.17.0 (en preparación)
+
+- Foto 3D: donde un objeto sigue por detrás de otro, el borde se difumina en vez de acabar en escalera.
+
 ## 0.16.0 (en preparación)
 
 - **Menos paredes dobles, también las que causaba ARKit:** al terminar un escaneo con LiDAR y fotos, la app corrige por dónde se movió el iPhone y vuelve a fundir lo medido. En
