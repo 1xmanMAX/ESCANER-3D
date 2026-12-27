@@ -49,7 +49,7 @@ mirar. No se ha cambiado ni se cambiará ningún ajuste con esto.
 | solo fotos, 60 | **+4,3** | 12 · 0 · 0 | +4,3 |
 
 - **Con LiDAR y 60 fotos no hay mejora general:** sale entera de castle (22,1 → 35,0). london_bus pierde 3,1.
-- **La capa doble con LiDAR y 20 fotos no baja: 14,2 → 14,3** (maqueta 11,2). En los de ajuste bajaba de 13,2 a 6,8: eso no se ha repetido. Suben big_ben, colosseum y space_shuttle, que antes entregaba casi enteros el LiDAR. Con 60 sí baja, 9,7 → 7,8.
+- **La capa doble con LiDAR y 20 fotos no baja: 14,2 → 14,3** (maqueta 11,2). En los de ajuste bajaba de 13,2 a 6,8: eso no se ha repetido. Suben big_ben, colosseum y space_shuttle; quizá porque antes los entregaba el LiDAR casi enteros, sin comprobar. Con 60 sí baja, 9,7 → 7,8.
 - **Solo fotos, la forma empeora algo:** mediana 1,19 → 1,33 mm con 20 y 1,48 → 1,63 con 60.
 - **castle falla en las cuatro:** la forma media, de 26 a 48 mm, no dice nada en ese objeto y desfigura la media. Forma mediana con LiDAR: 3,52 → 2,16 mm con 20 y 2,07 → 1,94 con 60. castle y london_bus quedan igual con 20 fotos: sigue mandando el LiDAR.
 - **Control:** L17 con 60 da 56,2 en los mismos once del 55,7 publicado. Pero castle baja 13,1 puntos respecto a aquella tabla y london_bus sube 14,4; se compensan. Los otros diez cambian como mucho 3. Aquella se midió en 5e63aa0, anterior a `una_sola`;
