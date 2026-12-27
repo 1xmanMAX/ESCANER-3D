@@ -1,7 +1,7 @@
 """Cuánta pared mide densa con fotos REALES y cuánta pone el LiDAR: ARKitScenes (iPad Pro, láser FARO). Los datos, solo para medir y fuera del repositorio.
   python paredes.py <carpeta> --escenas 47331262,45663149 --nucleo libescaner_core.so --densa …/examples/densa [--variantes "antes:;previo:previo=1"] [--fotos 20] [--extra lado=960]
-Baja lo que falte. Por escena: `--fotos` fotos seguidas de 1920×1440 que se separen al menos 12 cm o 9°, desde la mitad del vídeo; poses de ARKit interpoladas; de guía, la malla del
-LiDAR de esos segundos (2 cm). Cada foto se compara con SU láser (highres_depth), así que las poses no cuentan. «alineado»: quitando a cada foto un solo
+Baja lo que falte. Por escena: `--fotos` fotos seguidas de 1920×1440 que se separen al menos 12 cm o 9°, en el tramo que mejor se solapa; poses y malla del LiDAR como en la app: ARKit y
+después `esc_rehace` (2 cm). Cada foto se compara con SU láser (highres_depth), así que las poses no cuentan. «alineado»: quitando a cada foto un solo
 desfase, el mismo para todo lo que se compara (la mediana de lo medido con las fotos menos el láser): el láser de ARKitScenes y el LiDAR difieren unos 2 cm por registro o por sensor. «liso»: en 11×11 píxeles de la foto a 960, el gris varía menos de 3.
 Sale, de lo que ve el láser: qué parte han medido las fotos y a qué distancia; lo mismo con lo que ponen los planos lisos y la guía; y la malla final. m²: celdas de 5 cm distintas."""
 import argparse, json, subprocess, sys, time, zipfile, io, urllib.request
@@ -39,19 +39,32 @@ def poses(D):
 seg = lambda p: float(p.stem.split("_")[1])
 
 
-def prepara(D, S, n, L):
+def prepara(D, S, n, L, escaneo=None):
     """Fotos en formato COLMAP y malla del LiDAR. Los 256×192 del LiDAR y la foto tienen el mismo encuadre."""
     pose, t0, t1 = poses(D); fs = [p for p in sorted((D / "wide").glob("*.png"), key=seg) if t0 < seg(p) < t1 and (D / f"highres_depth/{p.name}").exists()]; T, el = [], []
     for p in fs:
         M = pose(seg(p))
         if T and np.linalg.norm(M[:3, 3] - T[-1][:3, 3]) < .12 and np.degrees(Rotation.from_matrix(M[:3, :3].T @ T[-1][:3, :3]).magnitude()) < 9: continue
         T.append(M); el.append(p)
-    i = max(0, (len(el) - n) // 2); el, T = el[i:i + n], T[i:i + n]; (S / "images").mkdir(parents=True, exist_ok=True); (S / "sparse/0").mkdir(parents=True, exist_ok=True); cam, im = [], []
-    for i, (p, M) in enumerate(zip(el, T)):
-        w, h, fx, fy, cx, cy = np.loadtxt(D / f"wide_intrinsics/{p.stem}.pincam"); Image.open(p).convert("RGB").save(S / f"images/{i:05}.jpg", quality=95); M = np.linalg.inv(M); q = Rotation.from_matrix(M[:3, :3]).as_quat()
-        cam.append(f"{i + 1} PINHOLE {w:.0f} {h:.0f} {fx} {fy} {cx} {cy}\n"); im.append(f"{i + 1} {q[3]} {q[0]} {q[1]} {q[2]} {M[0, 3]} {M[1, 3]} {M[2, 3]} {i + 1} {i:05}.jpg\n\n")
-        Image.open(D / f"highres_depth/{p.name}").save(S / f"laser_{i:03}.png")
-    (S / "sparse/0/cameras.txt").write_text("".join(cam)); (S / "sparse/0/images.txt").write_text("".join(im)); np.save(S / "poses.npy", np.array(T)); np.save(S / "k.npy", np.array([[float(x) for x in c.split()[4:]] for c in cam]))
+    # El tramo en el que cada foto tiene más compañeras útiles: a 5 cm–1 m y a menos de 35°.
+    C_ = np.array(T)[:, :3, 3]; G = np.array(T)[:, :3, 2] @ np.array(T)[:, :3, 2].T; d = np.linalg.norm(C_[:, None] - C_[None], axis=2); u = (d > .05) & (d < 1) & (G > np.cos(np.radians(35))); nota = lambda i: np.minimum(u[i:i + n, i:i + n].sum(1), 6).mean()
+    i = max(range(max(1, len(el) - n + 1)), key=nota); el, T = el[i:i + n], T[i:i + n]; buena = nota(i); ld = sorted((D / "lowres_depth").glob("*.png"), key=seg); lt = np.array([seg(p) for p in ld])
+    for x in ("images", "sparse/0", "lidar"): (S / x).mkdir(parents=True, exist_ok=True)
+
+    def colmap(T):
+        cam, im = [], []
+        for i, (p, M) in enumerate(zip(el, T)):
+            w, h, *k = np.loadtxt(D / f"wide_intrinsics/{p.stem}.pincam"); M = np.linalg.inv(M); q = Rotation.from_matrix(M[:3, :3]).as_quat()
+            cam.append(f"{i + 1} PINHOLE {w:.0f} {h:.0f} {' '.join(map(str, k))}\n"); im.append(f"{i + 1} {q[3]} {q[0]} {q[1]} {q[2]} {M[0, 3]} {M[1, 3]} {M[2, 3]} {i + 1} {i:05}.jpg\n\n")
+        (S / "sparse/0/cameras.txt").write_text("".join(cam)); (S / "sparse/0/images.txt").write_text("".join(im)); np.save(S / "poses.npy", np.array(T)); np.save(S / "k.npy", np.array([[float(x) for x in c.split()[4:]] for c in cam]))
+
+    for i, p in enumerate(el):
+        Image.open(p).convert("RGB").save(S / f"images/{i:05}.jpg", quality=95); Image.open(D / f"highres_depth/{p.name}").save(S / f"laser_{i:03}.png"); q = ld[int(np.abs(lt - seg(p)).argmin())]
+        (S / f"lidar/{i:05}.jpg.lidar").write_bytes((np.asarray(Image.open(q)).astype("<f4") / 1000).tobytes() + np.asarray(Image.open(D / f"confidence/{q.name}")).astype(np.uint8).tobytes())
+    colmap(T)
+    if escaneo:  # como en la app: esc_rehace antes, que corrige las poses y vuelve a fundir el LiDAR; el resto del vídeo no se usa
+        (S / "rehace").mkdir(exist_ok=True); (S / "rehace/dataset").unlink(missing_ok=True); (S / "rehace/dataset").symlink_to(S.resolve()); r = subprocess.run([escaneo, S / "rehace", S / "rehace_sale", "0.02", "0"], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-600:]
+        print("  " + " | ".join(r.stdout.strip().splitlines()[1:]), flush=True); P = np.fromfile(S / "rehace_sale/poses.f32", np.float32).reshape(-1, 4, 4).astype(float); assert len(P) == len(el); colmap(P); (S / "rehace_sale/despues.ply").replace(S / "lidar.ply"); print(f"{S.name}: {len(el)} fotos en {seg(el[-1]) - seg(el[0]):.0f} s, {buena:.1f} compañeras de media", flush=True); return
     a, b = seg(el[0]) - 1, seg(el[-1]) + 1; ls = [p for p in sorted((D / "lowres_depth").glob("*.png"), key=seg) if max(a, t0) < seg(p) < min(b, t1)]; ls = ls[::max(6, len(ls) // 300)]; ks = np.load(S / "k.npy").mean(0) * 256 / 1920; gris = np.full((192, 256, 3), 180, np.uint8)
     frames = ((np.asarray(Image.open(p)).astype(np.float32) / 1000, np.asarray(Image.open(D / f"confidence/{p.name}")), gris, pose(seg(p))) for p in ls); _, t, _ = scan(L, frames, ks, .02, S / "lidar.ply")
     print(f"{S.name}: {len(el)} fotos en {seg(el[-1]) - seg(el[0]):.0f} s, {len(ls)} mapas del LiDAR, {len(t)} triángulos", flush=True)
@@ -77,10 +90,10 @@ def mide(S, W):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("carpeta"); ap.add_argument("--escenas", default="ajuste"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--variantes", default="antes:")
-    ap.add_argument("--fotos", type=int, default=20); ap.add_argument("--extra", default="lado=960,voxel=0.01,banda=0.04"); ap.add_argument("--csv"); a = ap.parse_args(); a.objeto = False; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo); medias = {}
+    ap.add_argument("--fotos", type=int, default=20); ap.add_argument("--extra", default="lado=960,voxel=0.01,banda=0.04"); ap.add_argument("--escaneo", help="examples/escaneo; por defecto, junto a densa"); ap.add_argument("--arkit", action="store_true", help="con las poses de ARKit en crudo"); a = ap.parse_args(); a.objeto = False; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo); medias = {}
     for v in {"ajuste": AJUSTE, "comprueba": COMPRUEBA}.get(a.escenas) or a.escenas.split(","):
         S = Path(a.carpeta) / f"{v}_{a.fotos}"
-        if not (S / "lidar.ply").exists(): prepara(baja(Path(a.carpeta), v), S, a.fotos, L)
+        if not (S / "lidar.ply").exists(): prepara(baja(Path(a.carpeta), v), S, a.fotos, L, None if a.arkit else a.densa.replace("densa", "escaneo") if a.escaneo is None else a.escaneo)
         for var in filter(None, a.variantes.split(";")):
             n, op = var.split(":"); W = S / ("w_" + n.replace(" ", "_")); t0 = time.time()
             r = subprocess.run([a.densa, S, W, "mide=1", f"guia={S / 'lidar.ply'}", *filter(None, a.extra.split(",")), *filter(None, op.split(","))], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]

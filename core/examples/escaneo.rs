@@ -27,6 +27,8 @@ fn main() {
     let y = e.casa(&ahora);
     println!("la profundidad casa a {:.2} → {:.2} cm (p90 {:.1} → {:.1}); cámaras movidas {:.1} cm de media, {:.1} la que más", x.0 * 100.0, y.0 * 100.0, x.1 * 100.0, y.1 * 100.0,
         (0..antes.len()).map(mueve).sum::<f32>() / antes.len() as f32, (0..antes.len()).map(mueve).fold(0.0, f32::max));
+    // Las poses corregidas, cámara a mundo, por filas (para paredes.py).
+    std::fs::write(out.join("poses.f32"), ahora.iter().flat_map(|m| m.transpose().to_cols_array()).flat_map(f32::to_le_bytes).collect::<Vec<u8>>()).unwrap();
     m0.write_ply(out.join("antes.ply")).unwrap();
     e.funde(&ahora, voxel, objeto).write_ply(out.join("despues.ply")).unwrap();
 }
