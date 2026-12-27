@@ -32,9 +32,11 @@ jobs:
       - uses: actions/cache/save@v4
         if: steps.guardado.outputs.cache-hit != 'true'
         with: { path: .colmap, key: "${{ steps.guardado.outputs.cache-primary-key }}" }
+      - uses: actions/setup-python@v5 # con numpy ya compilado: el que se compila solo para 3.15 pinta mal la escena
+        with: { python-version: "3.13" }
       - name: En el propio Mac, con una escena pintada
         run: |
-          python3 -m venv venv && ./venv/bin/pip install -q numpy==2.2.6 pillow==11.3.0
+          python3 -m venv venv && ./venv/bin/pip install -q --only-binary :all: numpy==2.2.6 pillow==11.3.0
           ./venv/bin/python -VV; ./venv/bin/python -c "import numpy, PIL; print(numpy.__version__, PIL.__version__)"
           ./venv/bin/python motores/colmap/escena.py escena
           mal=0
@@ -45,6 +47,8 @@ jobs:
           }
           prueba 0; prueba 1
           echo "Sin Accelerate:"; ESC_SIN_ACCELERATE=1 prueba 0
+          (cd core && cargo build --release --example coloca 2>&1 | tail -1)
+          rm -rf escena/sparse; echo "Nuestro motor:"; /usr/bin/time -l core/target/release/examples/coloca carpeta=1 escena 0 2> t.txt || true; grep -E "real|maximum resident" t.txt; ./venv/bin/python motores/colmap/escena.py escena --comprueba || true
           exit $mal
       - uses: actions/upload-artifact@v4
         with: { name: EscanerColmap-xcframework, path: ios/Frameworks/EscanerColmap.xcframework, retention-days: 30 }
