@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # COLMAP 4.2.1 (BSD-3) como biblioteca estática para iPhone: ios/Frameworks/EscanerColmap.xcframework. En el repositorio solo van este guion, el puente (motores/colmap) y los avisos.
 #   ./scripts/build-colmap-ios.sh            en un Mac con Xcode, para iPhone (arm64, iOS 17). SIM=1: además, simulador.
-#   AQUI=1 ./scripts/build-colmap-ios.sh     para la máquina donde se ejecuta, Linux o Mac: deja probar_colmap en $TRABAJO/aqui/colmap. Necesita SQLite.
+#   AQUI=1 ./scripts/build-colmap-ios.sh     para la máquina donde se ejecuta, Linux o Mac: deja probar_colmap en $TRABAJO/aqui/colmap. Necesita SQLite. NATIVO="-march=native": más rápido en un PC (hay que empezar de cero).
 # Todo se baja con versión y suma SHA-256 fijadas. TRABAJO: carpeta para descargar y compilar (motores/colmap/.trabajo).
 set -euo pipefail
 R="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,7 +42,7 @@ compila() { # carpeta opciones…
   echo "OK → $B/colmap"
 }
 
-if [ -n "${AQUI:-}" ]; then compila aqui; exit; fi
+if [ -n "${AQUI:-}" ]; then compila aqui ${NATIVO:+-DCMAKE_CXX_FLAGS="$NATIVO" -DCMAKE_C_FLAGS="$NATIVO"}; exit; fi
 
 IOS=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY)
 XC=()
