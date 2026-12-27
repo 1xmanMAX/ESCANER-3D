@@ -4,7 +4,8 @@
 //! la cierran, sin tener que reconocer el sitio (la deriva hasta ahí es de pocos centímetros). Ajuste de haces con la distancia desde la foto de alta como única
 //! incógnita de cada punto (Civera et al., 2008), que se elimina antes de resolver las poses (Schur).
 
-use super::{Clave, Cuerpo, Obs, Odometria, Tapa};
+use super::{Clave, Cuerpo, Lente, Obs, Odometria, Tapa};
+use crate::tsdf::{DepthFrame, TsdfVolume};
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use rayon::prelude::*;
 
@@ -16,6 +17,8 @@ struct Fila {
     jk: V6,
     a: usize,
     ja: V6,
+    /// De las lentes: f, k1 y k2 de cada una.
+    jl: V6,
     jz: f64,
     r: f64,
     w: f64,
@@ -33,7 +36,7 @@ impl Odometria {
         let v = c.vistas.iter().find(|v| v.cam == p.cam).unwrap();
         let (giro, dt) = v.hora(p.q.y);
         let m = self.camara_de(Self::cuerpo(c), p.cam, giro, dt).inverse();
-        let dir = m.transform_vector3(p.foto.k.unproject(p.q.x, p.q.y, 1.0)).normalize();
+        let dir = m.transform_vector3(self.lente[p.cam].rayo(&p.foto.k, p.q.x, p.q.y)).normalize();
         let ojo = m.w_axis.truncate();
         (ojo + dir * p.z, dir, ojo, Mat3::from_mat4(m))
     }
@@ -46,31 +49,78 @@ impl Odometria {
         }
     }
 
-    /// Corrige todas las poses dadas. Texto con lo hecho.
+    /// Último ajuste, con todo: corrige todas las poses dadas. Texto con lo hecho.
     pub fn termina(&mut self) -> String {
+        if let Some(h) = self.fondo.take() { self.recibe(h.join().ok()) }
         if self.claves.len() < 3 { return "sin fotos clave".into() }
-        let antes: Vec<Mat4> = self.claves.iter().map(|c| Mat4::from_rotation_translation(c.r, c.p)).collect();
+        let mut c = self.copia();
+        let dicho = c.afina_todo(3);
+        self.adopta(c);
+        dicho
+    }
+
+    /// Las claves y los puntos, para ajustarlos aparte. Las imágenes no se copian: se comparten.
+    fn copia(&self) -> Self {
+        let mut c = Self::nueva(self.lleva[1], self.a);
+        (c.claves, c.puntos, c.lente) = (self.claves.clone(), self.puntos.clone(), self.lente);
+        c
+    }
+
+    /// Lanza un ajuste en segundo plano.
+    pub(super) fn ajusta_aparte(&mut self) {
+        let mut c = self.copia();
+        self.fondo = Some(std::thread::spawn(move || {
+            c.afina_todo(2);
+            // El modelo del LiDAR, rehecho con las poses nuevas.
+            for i in 0..c.claves.len() { c.funde(i) }
+            c
+        }));
+    }
+
+    /// Funde en el modelo la profundidad guardada de una clave.
+    fn funde(&mut self, i: usize) {
+        let c = &self.claves[i];
+        let z: Vec<f32> = c.z.iter().map(|z| *z as f32 * 1e-3).collect();
+        let m = Mat4::from_rotation_translation(c.r, c.p);
+        self.vol.integrate(&DepthFrame { depth: &z, width: c.zw, height: z.len() / c.zw, stride: c.zw, confidence: None, min_confidence: 0, intrinsics: c.k, cam_to_world: m, color: None });
+    }
+
+    pub(super) fn recibe(&mut self, c: Option<Self>) {
+        let Some(mut c) = c else { return };
+        let vol = std::mem::replace(&mut c.vol, TsdfVolume::new(self.vol.params));
+        let n = c.claves.len();
+        self.adopta(c);
+        self.vol = vol;
+        for i in n..self.claves.len() { self.funde(i) }
+    }
+
+    fn afina_todo(&mut self, rondas: usize) -> String {
         self.recoloca();
         let mut dicho = format!("{} claves, {} puntos", self.claves.len(), self.puntos.len());
-        for ronda in 0..3 {
-            let t = std::time::Instant::now();
-            let c = self.ajusta(if ronda == 0 { 6 } else { 8 });
-            eprintln!("ajusta {:?} {:?}", t.elapsed(), c);
-            let t = std::time::Instant::now();
+        for ronda in 0..rondas {
+            let c = self.ajusta(8);
             dicho += &format!(" | {} medidas, error {:.2} → {:.2}", c.0, c.1, c.2);
-            if ronda < 2 {
-                let n = self.reencuentra();
-                eprintln!("reencuentra {:?} {n}", t.elapsed());
-                dicho += &format!(", {n} reencuentros");
-            }
+            if ronda + 1 < rondas { dicho += &format!(", {} reencuentros", self.reencuentra()) }
         }
-        let ahora: Vec<Mat4> = self.claves.iter().map(|c| Mat4::from_rotation_translation(c.r, c.p)).collect();
-        let mueve: Vec<Mat4> = ahora.iter().zip(&antes).map(|(b, a)| *b * a.inverse()).collect();
+        dicho + &format!(" | lentes {:.4?}", self.lente.map(|l| [l.f, l.k1, l.k2]))
+    }
+
+    /// Toma lo ajustado en una copia y lleva con ello todo lo que ha venido después.
+    fn adopta(&mut self, c: Self) {
+        let n = c.claves.len();
+        let mueve: Vec<Mat4> = c.claves.iter().zip(&self.claves).map(|(b, a)| Mat4::from_rotation_translation(b.r, b.p) * Mat4::from_rotation_translation(a.r, a.p).inverse()).collect();
+        let Some(ultima) = mueve.last().copied() else { return };
+        let (_, giro, _) = ultima.to_scale_rotation_translation();
+        let lleva = |r: &mut Quat, p: &mut Vec3, v: &mut Vec3| {
+            *r = (giro * *r).normalize();
+            *p = ultima.transform_point3(*p);
+            *v = giro * *v;
+        };
         // Entre dos claves, la corrección pasa poco a poco de una a otra.
         let mut j = 0;
         for i in 0..self.poses.len() {
-            while j + 1 < self.claves.len() && self.claves[j + 1].i <= i { j += 1 }
-            let k = (j + 1).min(self.claves.len() - 1);
+            while j + 1 < n && self.claves[j + 1].i <= i { j += 1 }
+            let k = (j + 1).min(n - 1);
             let (a, b) = (self.claves[j].i, self.claves[k].i);
             let f = if b > a && i > a { ((i - a) as f32 / (b - a) as f32).min(1.0) } else { 0.0 };
             let m = self.poses[i].m;
@@ -78,8 +128,61 @@ impl Odometria {
             let r = Quat::from_mat4(&x).slerp(Quat::from_mat4(&y), f).normalize();
             self.poses[i].m = Mat4::from_rotation_translation(r, x.w_axis.truncate().lerp(y.w_axis.truncate(), f));
         }
+        for (a, b) in self.claves.iter_mut().zip(c.claves) { (a.r, a.p, a.v, a.obs) = (b.r, b.p, b.v, b.obs) }
+        for a in &mut self.claves[n..] { lleva(&mut a.r, &mut a.p, &mut a.v) }
+        for (a, b) in self.puntos.iter_mut().zip(c.puntos) { a.z = b.z }
+        self.lente = c.lente;
+        self.recoloca();
+        lleva(&mut self.r, &mut self.p, &mut self.v);
         self.version += 1;
-        dicho
+    }
+
+    /// Parejas de claves que miran lo mismo: (i, j, derivadas, residuo, peso) por punto. Se vuelven a emparejar en cada vuelta: el coste baila un poco.
+    fn caras(&self) -> Vec<(usize, usize, V6, V6, f64, f64)> {
+        let (s, vale) = self.a.caras;
+        if vale <= 0.0 { return vec![] }
+        let n = self.claves.len();
+        let frente: Vec<(Vec3, Vec3)> = self.claves.iter().map(|c| {
+            // Lo que mira: el centro de su nube.
+            let m = c.nube.iter().map(|q| q.0).sum::<Vec3>() / c.nube.len().max(1) as f32;
+            (c.p + c.r * m, c.r * Vec3::Z)
+        }).collect();
+        (0..n).into_par_iter().flat_map_iter(|i| {
+            let ci = &self.claves[i];
+            // Las que ven lo mismo, repartidas en el tiempo: hasta 8, sin las inmediatas.
+            let mut c: Vec<usize> = (0..n).filter(|j| i.abs_diff(*j) >= 4 && frente[i].0.distance(frente[*j].0) < 1.0 && frente[i].1.dot(frente[*j].1) > 0.6).collect();
+            let paso = c.len().div_ceil(8).max(1);
+            c = c.into_iter().skip(i % paso).step_by(paso).collect();
+            c.into_iter().flat_map(move |j| {
+                let cj = &self.claves[j];
+                let (rot, t) = (cj.r.inverse() * ci.r, cj.r.inverse() * (ci.p - cj.p));
+                let k = cj.k;
+                let mut o: Vec<(V6, V6, f64, f64)> = vec![];
+                for (q, m) in &ci.nube {
+                    let (x, nx) = (rot * *q + t, rot * *m);
+                    let Some((u, v)) = k.project(x) else { continue };
+                    let (u, v) = (u.floor(), v.floor());
+                    let (w, h) = (cj.zw, cj.z.len() / cj.zw);
+                    if u < 2.0 || v < 2.0 || u as usize + 2 >= w || v as usize + 2 >= h { continue }
+                    let e = v as usize * w + u as usize;
+                    let en = |i: usize| k.unproject((i % w) as f32 + 0.5, (i / w) as f32 + 0.5, cj.z[i] as f32 * 1e-3);
+                    let z = [e, e - 2, e + 2, e - 2 * w, e + 2 * w].map(|i| cj.z[i]);
+                    let (lo, hi) = (*z.iter().min().unwrap(), *z.iter().max().unwrap());
+                    if lo < 200 || (hi - lo) as f32 > 0.08 * lo as f32 { continue }
+                    let g = (en(e + 2) - en(e - 2)).cross(en(e + 2 * w) - en(e - 2 * w)).normalize_or_zero();
+                    let g = if g.dot(en(e)) > 0.0 { -g } else { g };
+                    let d = g.dot(x - en(e));
+                    if g.dot(nx) < 0.8 || d.abs() > 0.15 { continue }
+                    let gw = cj.r * g;
+                    let xw = ci.r * *q;
+                    let (a, b) = (xw.cross(gw), -(xw + ci.p - cj.p).cross(gw));
+                    let peso = 1.0 / (1.0 + (d / 0.04).powi(2)).powi(2);
+                    o.push(([a.x, a.y, a.z, gw.x, gw.y, gw.z].map(f64::from), [b.x, b.y, b.z, -gw.x, -gw.y, -gw.z].map(f64::from), d as f64, peso as f64));
+                }
+                let k = if o.len() < 60 { 0.0 } else { (vale / o.len() as f32 / (s * s)) as f64 };
+                o.into_iter().filter(move |_| k > 0.0).map(move |(a, b, d, w)| (i, j, a, b, d, w * k))
+            }).collect::<Vec<_>>()
+        }).collect()
     }
 
     /// Juez entre trayectorias: px que se apartan los puntos con las claves en `poses` (principal, OpenCV → mundo) y la mejor distancia para cada punto.
@@ -105,7 +208,7 @@ impl Odometria {
                 // La distancia que más le convenga, hasta tres errores del LiDAR.
                 let mejor = (-30..=30).filter_map(|i| {
                     let q = m.transform_point3(ojo + dir * (p.z0 + i as f32 * 0.1 * p.s_z0));
-                    kk.project(q).map(|(x, y)| (Vec2::new(x, y) - o.uv).length())
+                    self.lente[p.cam].ve(&kk, q).map(|(x, y)| (Vec2::new(x, y) - o.uv).length())
                 }).fold(f32::MAX, f32::min);
                 let dt = (self.poses[c.i].t - self.poses[self.claves[p.clave].i].t).abs();
                 if dt < 2.0 { e[0].push(mejor) } else if dt > 10.0 { e[1].push(mejor) }
@@ -142,16 +245,25 @@ impl Odometria {
         let usados: Vec<usize> = (0..por_punto.len()).filter(|i| !por_punto[*i].is_empty()).collect();
         let medidas = usados.iter().map(|i| por_punto[*i].len()).sum();
         let ini: Vec<(Quat, Vec3)> = self.claves.iter().map(|c| (c.r, c.p)).collect();
-        let (mut lambda, mut antes, mut primero) = (1e-4, f64::MAX, 0.0);
-        let mut guarda: Option<(Vec<(Quat, Vec3)>, Vec<f32>)> = None;
+        let (mut lambda, mut antes, mut primero, mut corte_antes) = (1e-4, f64::MAX, 0.0, 0.0);
+        let mut guarda: Option<(Vec<(Quat, Vec3)>, Vec<f32>, [Lente; 2])> = None;
         for vuelta in 0..=vueltas {
             let yo = &*self;
             let corte = if vuelta < 3 { 6.0 } else { 3.0 };
+            let lentes: [[Lente; 3]; 2] = yo.lente.map(|l| [Lente { f: l.f + 1e-3, ..l }, Lente { k1: l.k1 + 1e-3, ..l }, Lente { k2: l.k2 + 1e-3, ..l }]);
             let trozos: Vec<(usize, Vec<Fila>, f64)> = usados.par_iter().map(|&i| {
                 let p = &yo.puntos[i];
                 let (x, dir, _, _) = yo.coloca(i);
                 let mut coste = 0.0;
                 let mut f = vec![];
+                // El rayo del alta con cada parámetro de la lente un poco movido.
+                let rayos: [Vec3; 3] = {
+                    let c = &yo.claves[p.clave];
+                    let v = c.vistas.iter().find(|v| v.cam == p.cam).unwrap();
+                    let (giro, dt) = v.hora(p.q.y);
+                    let m = yo.camara_de(Self::cuerpo(c), p.cam, giro, dt).inverse();
+                    std::array::from_fn(|u| m.transform_vector3(lentes[p.cam][u].rayo(&p.foto.k, p.q.x, p.q.y)).normalize())
+                };
                 for (k, o) in &por_punto[i] {
                     let c = &yo.claves[*k];
                     let v = c.vistas.iter().find(|v| v.cam == p.cam).unwrap();
@@ -159,30 +271,45 @@ impl Odometria {
                     let rc = c.r * o.giro;
                     let y = x - (c.p + c.v * o.dt);
                     let q = l.transform_point3(rc.inverse() * y);
-                    if q.z < 0.05 { continue }
-                    let kk = &v.pir.k;
-                    let e = (Vec2::new(kk.fx * q.x / q.z + kk.cx, kk.fy * q.y / q.z + kk.cy) - o.uv) / yo.a.s_px;
+                    let Some((ve, du, dv)) = yo.lente[p.cam].ve_y_como(&v.pir.k, q) else { continue };
+                    let e = (ve - o.uv) / yo.a.s_px;
                     let c2 = (e.length_squared() / (corte * corte)) as f64;
                     coste += (corte * corte) as f64 * c2 / (1.0 + c2);
                     let w = 1.0 / (1.0 + c2).powi(2);
                     let m = (Mat3::from_mat4(l) * Mat3::from_quat(rc.inverse())).transpose();
                     let s = yo.a.s_px;
-                    for (g, r) in [(Vec3::new(kk.fx / q.z, 0.0, -kk.fx * q.x / (q.z * q.z)) / s, e.x), (Vec3::new(0.0, kk.fy / q.z, -kk.fy * q.y / (q.z * q.z)) / s, e.y)] {
+                    // La lente cambia dónde se ve y también hacia dónde salió el rayo del alta.
+                    let lente: [(Vec2, Vec3); 3] = std::array::from_fn(|u| {
+                        const H: f32 = 1e-3;
+                        let mas = lentes[p.cam][u];
+                        let d = (mas.ve(&v.pir.k, q).map_or(ve, |x| Vec2::new(x.0, x.1)) - ve) / (H * s);
+                        (d, (rayos[u] - dir) * (p.z / H))
+                    });
+                    for (eje, (g, r)) in [(du / s, e.x), (dv / s, e.y)].into_iter().enumerate() {
                         let d = m * g;
                         let (jw, ja) = (d.cross(x - c.p), (x - yo.claves[p.clave].p).cross(d));
-                        f.push(Fila { k: *k, jk: [jw.x, jw.y, jw.z, -d.x, -d.y, -d.z].map(f64::from), a: p.clave, ja: [ja.x, ja.y, ja.z, d.x, d.y, d.z].map(f64::from), jz: d.dot(dir) as f64, r: r as f64, w });
+                        let mut jl = [0.0; 6];
+                        for u in 0..3 { jl[3 * p.cam + u] = (lente[u].0[eje] + d.dot(lente[u].1)) as f64 }
+                        f.push(Fila { jl, k: *k, jk: [jw.x, jw.y, jw.z, -d.x, -d.y, -d.z].map(f64::from), a: p.clave, ja: [ja.x, ja.y, ja.z, d.x, d.y, d.z].map(f64::from), jz: d.dot(dir) as f64, r: r as f64, w });
                     }
                 }
                 coste += ((p.z - p.z0) / p.s_z0).powi(2) as f64;
                 (i, f, coste)
             }).collect();
+            let mut b_lente = [0f64; 6];
             let mut coste: f64 = trozos.iter().map(|t| t.2).sum();
-            let nn = 6 * n;
-            let mut h = vec![0f64; nn * nn];
+            // El último bloque son las lentes.
+            let nn = 6 * (n + 1);
+            let mut h = Bloques::nuevos(n + 1);
+            for (u, l) in yo.lente.iter().flat_map(|l| [l.f, l.k1, l.k2]).enumerate() {
+                let w = 1.0 / [0.01f64, 0.05, 0.03][u % 3].powi(2);
+                h.en(n, n)[u][u] += w;
+                b_lente[u] = -w * l as f64;
+                coste += w * (l as f64).powi(2);
+            }
             let mut b = vec![0f64; nn];
-            let bloque = |h: &mut [f64], i: usize, j: usize, x: &V6, y: &V6, w: f64| {
-                for u in 0..6 { for v in 0..6 { h[(6 * i + u) * nn + 6 * j + v] += w * x[u] * y[v] } }
-            };
+            b[6 * n..].copy_from_slice(&b_lente);
+            let bloque = |h: &mut Bloques, i: usize, j: usize, x: &V6, y: &V6, w: f64| h.suma(i, j, x, y, w);
             // Fijo entre claves: giro, avance (flojo) y gravedad.
             for k in 0..n {
                 let c = &yo.claves[k];
@@ -195,7 +322,7 @@ impl Odometria {
                     coste += w * (r as f64).powi(2);
                 }
                 if k == 0 {
-                    for u in 0..6 { h[u * nn + u] += 1e10 }
+                    for u in 0..6 { h.en(0, 0)[u][u] += 1e10 }
                     continue;
                 }
                 let a = &yo.claves[k - 1];
@@ -223,20 +350,36 @@ impl Odometria {
                     }
                 }
             }
+            // Superficie del LiDAR de una clave contra la de otra: punto a plano.
+            for (i, j, x, y, r, w) in yo.caras() {
+                coste += w * r * r;
+                bloque(&mut h, i, i, &x, &x, w);
+                bloque(&mut h, j, j, &y, &y, w);
+                bloque(&mut h, i, j, &x, &y, w);
+                bloque(&mut h, j, i, &y, &x, w);
+                for u in 0..6 {
+                    b[6 * i + u] -= w * x[u] * r;
+                    b[6 * j + u] -= w * y[u] * r;
+                }
+            }
             if vuelta == 0 { primero = coste }
-            if coste > antes {
+            if corte != corte_antes {
+                // El corte de atípicos ha cambiado: los costes no se comparan.
+                (antes, corte_antes) = (f64::MAX, corte);
+            }
+            if coste > 1.002 * antes {
                 // Peor: se deshace y se prueba con pasos más cortos.
-                if let Some((p, z)) = guarda.take() {
+                if let Some((p, z, l)) = guarda.take() {
+                    self.lente = l;
                     self.claves.iter_mut().zip(p).for_each(|(c, p)| (c.r, c.p) = p);
                     self.puntos.iter_mut().zip(z).for_each(|(p, z)| p.z = z);
                 }
                 lambda *= 100.0;
-                antes = f64::MAX;
-                if lambda > 1.0 { break }
+                if lambda > 1e3 { break }
                 continue;
             }
-            // El corte de atípicos cambia en la tercera: no se comparan entre sí.
-            antes = if vuelta == 2 { f64::MAX } else { coste };
+            antes = coste;
+            lambda = (lambda * 0.1f64).max(1e-6);
             if vuelta == vueltas { break }
             // Se elimina la distancia de cada punto.
             let mut atras = Vec::with_capacity(trozos.len());
@@ -255,13 +398,15 @@ impl Odometria {
                     bz -= l.w * l.jz * l.r;
                     mete(l.k, &l.jk, l.w * l.jz);
                     mete(l.a, &l.ja, l.w * l.jz);
-                    bloque(&mut h, l.k, l.k, &l.jk, &l.jk, l.w);
-                    bloque(&mut h, l.a, l.a, &l.ja, &l.ja, l.w);
-                    bloque(&mut h, l.k, l.a, &l.jk, &l.ja, l.w);
-                    bloque(&mut h, l.a, l.k, &l.ja, &l.jk, l.w);
+                    mete(n, &l.jl, l.w * l.jz);
+                    let t = [(l.k, &l.jk), (l.a, &l.ja), (n, &l.jl)];
+                    for (i, x) in t {
+                        for (j, y) in t { bloque(&mut h, i, j, x, y, l.w) }
+                    }
                     for u in 0..6 {
                         b[6 * l.k + u] -= l.w * l.jk[u] * l.r;
                         b[6 * l.a + u] -= l.w * l.ja[u] * l.r;
+                        b[6 * n + u] -= l.w * l.jl[u] * l.r;
                     }
                 }
                 for (i, x) in &e {
@@ -270,13 +415,18 @@ impl Odometria {
                 }
                 atras.push((*i, hz, bz, e));
             }
-            for u in 0..nn { h[u * nn + u] *= 1.0 + lambda }
-            let x = gradiente(&h, &b);
+            for k in 0..=n { (0..6).for_each(|u| h.en(k, k)[u][u] *= 1.0 + lambda) }
+            let x = h.resuelve(&b);
             let z: Vec<(usize, f32)> = atras.iter().map(|(i, hz, bz, e)| {
                 let s: f64 = e.iter().map(|(k, y)| (0..6).map(|u| y[u] * x[6 * k + u]).sum::<f64>()).sum();
                 (*i, ((bz - s) / hz) as f32)
             }).collect();
-            guarda = Some((self.claves.iter().map(|c| (c.r, c.p)).collect(), self.puntos.iter().map(|p| p.z).collect()));
+            guarda = Some((self.claves.iter().map(|c| (c.r, c.p)).collect(), self.puntos.iter().map(|p| p.z).collect(), self.lente));
+            for (l, x) in self.lente.iter_mut().zip(x[6 * n..].chunks_exact(3)) {
+                l.f += x[0] as f32;
+                l.k1 += x[1] as f32;
+                l.k2 += x[2] as f32;
+            }
             for (c, x) in self.claves.iter_mut().zip(x.chunks_exact(6)) {
                 c.r = (Quat::from_scaled_axis(Vec3::new(x[0] as f32, x[1] as f32, x[2] as f32)) * c.r).normalize();
                 c.p += Vec3::new(x[3] as f32, x[4] as f32, x[5] as f32);
@@ -288,36 +438,71 @@ impl Odometria {
         }
         self.recoloca();
         let m = 2.0 * medidas as f64;
-        (medidas, (primero / m).sqrt(), (if antes < f64::MAX { antes } else { primero } / m).sqrt())
+        (medidas, (primero / m).sqrt(), (antes / m).sqrt())
     }
 }
 
-/// Gradiente conjugado con los bloques de la diagonal como precondicionador.
-fn gradiente(h: &[f64], b: &[f64]) -> Vec<f64> {
-    let n = b.len();
-    let inv: Vec<[[f64; 6]; 6]> = (0..n / 6).map(|k| inversa6(&std::array::from_fn(|i| std::array::from_fn(|j| h[(6 * k + i) * n + 6 * k + j])))).collect();
-    let pre = |r: &[f64]| -> Vec<f64> { r.chunks_exact(6).zip(&inv).flat_map(|(r, m)| m.map(|f| f.iter().zip(r).map(|(a, b)| a * b).sum::<f64>())).collect() };
-    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    let (mut x, mut r) = (vec![0.0; n], b.to_vec());
-    let mut z = pre(&r);
-    let mut p = z.clone();
-    let mut rz = dot(&r, &z);
-    let fin = 1e-12 * rz;
-    for _ in 0..600 {
-        if !(rz > fin) { break }
-        let q: Vec<f64> = h.par_chunks_exact(n).with_min_len(32).map(|f| dot(f, &p)).collect();
-        let a = rz / dot(&p, &q);
-        for i in 0..n {
-            x[i] += a * p[i];
-            r[i] -= a * q[i];
-        }
-        z = pre(&r);
-        let nuevo = dot(&r, &z);
-        let be = nuevo / rz;
-        rz = nuevo;
-        for i in 0..n { p[i] = z[i] + be * p[i] }
+/// Matriz simétrica de bloques de 6×6 en la que solo se guardan los que hay: dos claves que no comparten puntos no se tocan.
+struct Bloques {
+    n: usize,
+    sitio: Vec<u32>,
+    b: Vec<[[f64; 6]; 6]>,
+}
+
+impl Bloques {
+    fn nuevos(n: usize) -> Self {
+        Self { n, sitio: vec![u32::MAX; n * n], b: vec![] }
     }
-    x
+    fn en(&mut self, i: usize, j: usize) -> &mut [[f64; 6]; 6] {
+        let s = &mut self.sitio[i * self.n + j];
+        if *s == u32::MAX {
+            *s = self.b.len() as u32;
+            self.b.push([[0.0; 6]; 6]);
+        }
+        &mut self.b[*s as usize]
+    }
+    #[inline]
+    fn suma(&mut self, i: usize, j: usize, x: &V6, y: &V6, w: f64) {
+        for (f, x) in self.en(i, j).iter_mut().zip(x) {
+            let k = w * x;
+            for (o, y) in f.iter_mut().zip(y) { *o += k * y }
+        }
+    }
+    /// Gradiente conjugado con los bloques de la diagonal como precondicionador.
+    fn resuelve(&self, b: &[f64]) -> Vec<f64> {
+        let filas: Vec<Vec<(usize, &[[f64; 6]; 6])>> = (0..self.n).map(|i| {
+            (0..self.n).filter_map(|j| self.b.get(self.sitio[i * self.n + j] as usize).map(|b| (j, b))).collect()
+        }).collect();
+        let inv: Vec<[[f64; 6]; 6]> = (0..self.n).map(|k| self.b.get(self.sitio[k * (self.n + 1)] as usize).map_or([[0.0; 6]; 6], inversa6)).collect();
+        let pre = |r: &[f64]| -> Vec<f64> { r.chunks_exact(6).zip(&inv).flat_map(|(r, m)| m.map(|f| f.iter().zip(r).map(|(a, b)| a * b).sum::<f64>())).collect() };
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        let (mut x, mut r) = (vec![0.0; b.len()], b.to_vec());
+        let mut z = pre(&r);
+        let mut p = z.clone();
+        let mut rz = dot(&r, &z);
+        let fin = 1e-9 * rz;
+        for _ in 0..400 {
+            if !(rz > fin) { break }
+            let mut q = vec![0.0; b.len()];
+            q.par_chunks_exact_mut(6).zip(&filas).with_min_len(16).for_each(|(q, f)| {
+                for (j, m) in f {
+                    let p = &p[6 * j..6 * j + 6];
+                    for u in 0..6 { q[u] += m[u].iter().zip(p).map(|(a, b)| a * b).sum::<f64>() }
+                }
+            });
+            let a = rz / dot(&p, &q);
+            for i in 0..b.len() {
+                x[i] += a * p[i];
+                r[i] -= a * q[i];
+            }
+            z = pre(&r);
+            let nuevo = dot(&r, &z);
+            let be = nuevo / rz;
+            rz = nuevo;
+            for i in 0..b.len() { p[i] = z[i] + be * p[i] }
+        }
+        x
+    }
 }
 
 fn inversa6(a: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
