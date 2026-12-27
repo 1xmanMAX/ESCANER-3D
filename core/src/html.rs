@@ -1,5 +1,5 @@
 //! Compartir en un solo archivo `.html`: se abre con cualquier navegador, sin conexión y sin instalar nada. Dentro van el visor (html/visor.html, WebGL 2, propio) y los
-//! datos en nuestros formatos: `.esc3d`, `.foto3d` o un recorrido 360. Es el formato único para compartir: la app lo vuelve a abrir (`desempaca`). WebGPU no serviría: los navegadores no lo dan al abrir un archivo del disco.
+//! datos en nuestros formatos: `.esc3d`, `.foto3d`, un recorrido 360 o una escena de gaussianas (escena_html.rs). Es el formato único para compartir: la app lo vuelve a abrir (`desempaca`). WebGPU no serviría: los navegadores no lo dan al abrir un archivo del disco.
 
 use crate::mesh::Mesh;
 use std::ffi::{CStr, c_char};
@@ -31,7 +31,7 @@ fn pagina(tipo: &str, titulo: &str, cartel: Option<Vec<u8>>, datos: &[Vec<u8>]) 
     VISOR.replace("{{TITULO}}", &limpio(titulo)).replace("{{TIPO}}", tipo).replace("{{CARTEL}}", &cartel.map_or(String::new(), |c| format!("<img id=\"cartel\" alt=\"\" src=\"data:image/jpeg;base64,{}\">", base64(&c)))).replace("{{DATOS}}", &d)
 }
 
-/// `.esc3d`, `.foto3d` o la carpeta de un recorrido.
+/// `.esc3d`, `.foto3d`, la carpeta de un recorrido o el `.ply` de una escena de gaussianas (el recorrido de las cámaras, al lado: `escena_html::camaras`).
 pub fn de_archivo(entrada: &Path, titulo: &str) -> Result<String, String> {
     let lee = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let cartel = entrada.parent().and_then(|p| std::fs::read(p.join("miniatura.jpg")).ok()).filter(|c| c.starts_with(&[0xff, 0xd8]));
@@ -64,7 +64,13 @@ pub fn de_archivo(entrada: &Path, titulo: &str) -> Result<String, String> {
         return Ok(pagina("recorrido", titulo, cartel, &datos));
     }
     let b = lee(entrada)?;
-    let tipo = if b.starts_with(b"ESC3D1") { "modelo" } else if b.starts_with(b"FOTO3D1") { "foto" } else { return Err("no es un modelo ni una foto 3D".into()) };
+    if crate::escena_html::es_escena(&b) {
+        let ply = crate::splat_ply::PlyVertices::parse(&b).map_err(|e| e.to_string())?;
+        drop(b);
+        let e = crate::escena_html::lee(&ply, crate::escena_html::camaras(entrada)?, crate::escena_html::TOPE)?;
+        return Ok(pagina("escena", titulo, cartel, &[crate::escena_html::empaqueta(&e)]));
+    }
+    let tipo = if b.starts_with(b"ESC3D1") { "modelo" } else if b.starts_with(b"FOTO3D1") { "foto" } else { return Err("no es un modelo, una foto 3D ni una escena".into()) };
     Ok(pagina(tipo, titulo, cartel, &[b]))
 }
 
@@ -159,6 +165,10 @@ pub fn desempaca(html: &str, carpeta: &Path) -> Result<(String, String), String>
             }
             std::fs::write(d.join("recorrido.json"), texto).map_err(mal)?;
         }
+        "escena" => {
+            let e = crate::escena_html::desempaqueta(&uno).ok_or("la escena está dañada")?;
+            crate::escena_html::escribe(&e, carpeta).map_err(mal)?;
+        }
         _ => return Err("lo ha hecho una versión más nueva de la app".into()),
     }
     if let Some(c) = entre(html, "id=\"cartel\" alt=\"\" src=\"data:image/jpeg;base64,", "\"").and_then(|t| de_base64(t.as_bytes())) { let _ = std::fs::write(carpeta.join("miniatura.jpg"), c); }
@@ -230,6 +240,25 @@ mod tests {
         // Un recorrido con una ruta en el nombre no puede escribir fuera.
         let malo = pagina("recorrido", "x", None, &[br#"{"paradas":[{"archivo":"../../fuera"}]}"#.to_vec(), vec![0xff, 0xd8]]);
         assert!(desempaca(&malo, &d).is_err());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn una_escena_va_y_vuelve_con_su_recorrido() {
+        let d = std::env::temp_dir().join(format!("esc-html-escena-{}", std::process::id()));
+        let vuelta = d.join("vuelta");
+        std::fs::create_dir_all(&d).unwrap();
+        crate::escena_html::escribe(&crate::escena_html::tests::pasillo(), &d).unwrap();
+        let ply = d.join("splat.ply");
+        let h = de_archivo(&ply, "Pasillo").unwrap();
+        assert!(!h.contains("{{"));
+        assert_eq!(desempaca(&h, &vuelta).unwrap(), ("escena".to_string(), "Pasillo".to_string()));
+        // Lo que se abre se puede volver a compartir, y ya no pierde nada más.
+        let otra = de_archivo(&vuelta.join("splat.ply"), "Pasillo").unwrap();
+        assert!(otra.len().abs_diff(h.len()) < h.len() / 50);
+        // Sin recorrido no hay por dónde pasear: se dice.
+        std::fs::remove_file(d.join("camino.txt")).unwrap();
+        assert!(de_archivo(&ply, "x").unwrap_err().contains("recorrido"));
         let _ = std::fs::remove_dir_all(d);
     }
 

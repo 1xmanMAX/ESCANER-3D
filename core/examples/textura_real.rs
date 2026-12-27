@@ -1,5 +1,5 @@
-//! Fotos reales: la textura de la app sobre una misma malla con distintas poses, juzgada en fotos apartadas (1 de cada 8).
-//!   cargo run --release --example textura_real -- BASE malla.ply poses.f32 MASCARAS salida [detalle [suavidad [variantes,…]]]
+//! Fotos reales: la textura de la app sobre una misma malla con distintas poses, juzgada en fotos apartadas (1 de cada 8: las de ese resto).
+//!   cargo run --release --example textura_real -- BASE malla.ply poses.f32 MASCARAS salida [detalle [suavidad [variantes,… [resto=4]]]]
 //! BASE: dataset con las poses de partida; poses.f32: las que corrigió densa (cámara → mundo, 4×4 por filas). MASCARAS: NNNNN.pgm del objeto.
 //! La pose de la foto apartada tampoco se sabe con exactitud: en cada variante se recoloca contra su propio modelo, igual para todas.
 mod comun;
@@ -22,7 +22,7 @@ fn main() {
     let densa: Vec<Photo> = partida.iter().zip(p.chunks_exact(16)).map(|(f, p)| { let mut f = f.clone(); f.cam_to_world = Mat4::from_cols_slice(p).transpose(); f }).collect();
     assert_eq!(densa.len(), partida.len());
     let imgs: Vec<Imagen> = partida.par_iter().map(|f| lee_jpeg(&base.join("images").join(&f.name)).unwrap()).collect();
-    let (fuera, dentro): (Vec<usize>, Vec<usize>) = (0..partida.len()).partition(|i| i % 8 == 4);
+    let (fuera, dentro): (Vec<usize>, Vec<usize>) = (0..partida.len()).partition(|i| i % 8 == n(8, 4.0) as usize);
     for (nombre, poses, alinea) in [("partida", &partida, false), ("hoy", &partida, true), ("densa", &densa, false), ("densa_alineada", &densa, true)] {
         if a.get(7).is_some_and(|v| !v.split(',').any(|x| x == nombre)) { continue }
         let d = sal.join(nombre);
