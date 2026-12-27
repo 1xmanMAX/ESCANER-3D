@@ -5,6 +5,8 @@
 - **Tamaño real en «Solo fotos»:** en Medir, toca los dos extremos de algo que hayas medido y escribe cuánto mide. El modelo entero pasa a su tamaño.
 - **Habitaciones con un vídeo, sin LiDAR** (Solo fotos › Un espacio): las coloca nuestro motor. Hace falta que siempre se vea algo con dibujo. Si el motor de Apple falla con un
   objeto, se prueba también con el nuestro.
+- **Espacio con las dos cámaras** (Crear › Otras formas), a prueba: la principal y la gran angular fotografían a la vez mientras escanea el LiDAR, sin ARKit. En dos salas de
+  prueba, la superficie que se queda sin foto baja del 26 al 8 % y del 24 al 4 %; la forma sale igual que con el escaneo normal.
 - **Cerrar agujeros** (Editar): la app propone los que puede cerrar siguiendo la superficie, de 5 a 20 cm; se tocan para ponerlos o quitarlos, y se puede deshacer.
 - **Poner las fotos sobre el modelo**, con la mitad de memoria y un tercio menos de tiempo en escaneos grandes, y sin aclarar las habitaciones oscuras.
 - **Corregir la posición al terminar**, más rápido: las fotos se leen en paralelo.

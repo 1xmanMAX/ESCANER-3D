@@ -193,20 +193,21 @@ final class DualCamera: NSObject {
     }
 
     /// Dispara las dos a la vez. nil si alguna falla. Con el iPhone quieto.
-    func shoot() async -> DualShot? {
+    /// `moving`: escaneando, sin pararse; juntar varias tomas tarda y dejaría la foto movida.
+    func shoot(moving: Bool = false) async -> DualShot? {
         guard takesPhotos else { return nil }
-        async let a = capture(widePhoto)
-        async let b = capture(ultraPhoto)
+        async let a = capture(widePhoto, moving ? .balanced : .quality)
+        async let b = capture(ultraPhoto, moving ? .balanced : .quality)
         guard let w = await a, let u = await b else { return nil }
         return DualShot(wide: w, ultra: u)
     }
 
-    private func capture(_ output: AVCapturePhotoOutput) async -> DualShot.Side? {
+    private func capture(_ output: AVCapturePhotoOutput, _ quality: AVCapturePhotoOutput.QualityPrioritization) async -> DualShot.Side? {
         await withCheckedContinuation { done in
             queue.async { [self] in
                 guard session.isRunning, output.connection(with: .video)?.isActive == true else { done.resume(returning: nil); return }
                 let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-                settings.photoQualityPrioritization = .quality
+                settings.photoQualityPrioritization = quality
                 settings.maxPhotoDimensions = output.maxPhotoDimensions
                 settings.flashMode = .off
                 let catcher = PhotoCatcher()
