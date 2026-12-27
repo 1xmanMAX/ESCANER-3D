@@ -1,5 +1,24 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 12:14 UTC · Hilachas cerradas: propuestas en `esc_mesh_sobrantes`, nunca marcadas
+
+Motivo nuevo, `ESC_SOBRA_HILACHA` (4): lengua o pellejo de menos de 2 cm de grueso, arrugado, que cuelga por una sola unión pequeña para su tamaño. `seguro` siempre < 0,25; al final de la lista, 40 como mucho, y solo con menos de 400.000 triángulos.
+
+**Por qué nunca marcadas:** lo delgado de verdad que llega a la malla (el asa de un balde, cables) mide y se arruga como lo falso. No he encontrado un rasgo que los separe.
+
+Nueve capturas virtuales (cada una en modo espacio y en modo objeto) y seis objetos de MobileBrick, con forma exacta:
+
+| | Propuestas | Piezas finas de verdad | Marcadas | A más de 10 mm de lo real | A menos de 5 mm |
+|---|---|---|---|---|---|
+| Espacio | 25 | **0** | **0** | 52 % | 24 % |
+| Objeto | 176 | **0** | **0** | 16 % | 38 % |
+| MobileBrick | 0 | — | — | — | — |
+
+- Con la unión permitida un poco mayor (4 en vez de 3) ya cae alguna fina: el margen es estrecho.
+- **En modo objeto aciertan poco:** mejor no enseñarlas.
+- **MuSHRoom aligerada:** 7 propuestas. Las que he mirado son pellejos colgando de un canto. Tarda 1 s en total.
+- **La maraña de debajo de la mesa no la resuelve:** es un bloque unido a la pata y a la silla. Al aflojar el filtro se llevaba trozos del tablero.
+
 ## 2026-12-27 11:37 UTC · Escalones en paredes, techo y mesa: los hacía `aplanar`
 
 **Causa.** `aplanar` movía hasta 6 mm lo que cabía en el plano y dejaba quieto al vecino que no cabía por poco: un corte dentado en un solo triángulo. Lo mismo entre dos planos casi iguales.
