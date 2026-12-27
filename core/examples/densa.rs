@@ -21,6 +21,7 @@ fn main() {
             "v1" => a.vueltas.1 = f() as u32,
             "geo" => a.geometricas = f() as usize,
             "pgeo" => a.peso_geo = f(),
+            // 0 = la fusión de antes del 27-12.
             "nuevo" => a.si_mandan = (f() > 0.0).then_some(escaner_core::densa::Fusion::OBJETO),
             "dudoso" => a.dudoso = f(),
             "repite" => a.repite = f() as u8,
