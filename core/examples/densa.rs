@@ -24,7 +24,8 @@ fn main() {
             // 0 = la fusión de antes del 27-12 (con piel=0).
             "nuevo" => a.si_mandan = (f() > 0.0).then_some(escaner_core::densa::Fusion::OBJETO),
             "dudoso" => a.dudoso = f(),
-            "repite" => a.repite = f() as u8,
+            // Un número fijo: sin la regla de las pocas fotos.
+            "repite" => (a.repite, a.repite_hasta) = (f() as u8, 0),
             "piel" => a.una_piel = f(),
             "escalones" => a.escalones = f(),
             "distancia" => a.por_distancia = f() > 0.0,

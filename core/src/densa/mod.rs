@@ -53,6 +53,8 @@ pub struct Ajustes {
     pub ajusta_poses: bool,
     /// Volver a medir con las poses ya corregidas: 1, las escalas anteriores a la última; 2, también la última (casi el doble de tiempo).
     pub repite: u8,
+    /// Sin guía y con menos fotos que estas, `repite` es al menos 1: con pocas fotos, las poses de la primera pasada fallan más y se deja mucho sin medir.
+    pub repite_hasta: usize,
     /// Y con ellas la focal, un solo factor para todas. En objetos reales la de los datos fallaba más de un 1 %, y el tamaño de la malla con ella.
     pub ajusta_focal: bool,
     pub peso_previo: f32,
@@ -98,7 +100,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, repite: 0, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: Some(Fusion::OBJETO), dudoso: 0.0, una_piel: 0.012, por_distancia: false, por_zonas: false, escalones: 0.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, repite: 0, repite_hasta: 30, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: Some(Fusion::OBJETO), dudoso: 0.0, una_piel: 0.012, por_distancia: false, por_zonas: false, escalones: 0.0, huecos: 0.0 }
     }
 }
 
@@ -389,6 +391,7 @@ struct Trabajo {
 /// Profundidad de cada foto de `cuales` (todas si está vacío; las demás solo se calculan a las escalas anteriores).
 /// `guia`: una malla (la del LiDAR) por donde empezar; ata poco. `por_foto`: una guía para cada foto, o vacío. `sigue(avance)` puede cancelar.
 pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_foto: &[Guia], cuales: &[usize], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Vec<Mapa>, Vec<Vec<usize>>)> {
+    let repite = if guia.is_none() && por_foto.is_empty() && fotos.len() < a.repite_hasta { a.repite.max(1) } else { a.repite };
     let mut cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
     let mut es = escalas(fotos, a.menor);
     let mut mapas: Vec<Mapa> = vec![];
@@ -402,7 +405,7 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
     let mut pasos: Vec<(usize, bool)> = vec![];
     for ne in 0..es.len() {
         pasos.push((ne, false));
-        if a.ajusta_poses && es.len() > 1 && (a.repite > 1 || a.repite == 1 && ne + 1 < es.len()) { pasos.push((ne, true)) }
+        if a.ajusta_poses && es.len() > 1 && (repite > 1 || repite == 1 && ne + 1 < es.len()) { pasos.push((ne, true)) }
     }
     let total = total + pasos.iter().filter(|p| p.1).map(|p| coste(&es[p.0])).sum::<f32>() * fotos.len() as f32;
     for (ne, otra) in pasos {
@@ -483,7 +486,7 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
             antes = ne;
         }
         // Después de cada escala menos la última: con más resolución, más precisas.
-        if (ne == 0 || ne + 1 < es.len() || a.repite > 1 && !otra) && a.ajusta_poses && let Some(inf) = poses::corrige(fotos, &mapas, &vec, &es[ne..], a) {
+        if (ne == 0 || ne + 1 < es.len() || repite > 1 && !otra) && a.ajusta_poses && let Some(inf) = poses::corrige(fotos, &mapas, &vec, &es[ne..], a) {
             es.iter_mut().flat_map(|e| &mut e.k).for_each(|k| (k.fx, k.fy) = (k.fx * inf.focal, k.fy * inf.focal));
             cams = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
         }
