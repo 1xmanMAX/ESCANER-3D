@@ -1,5 +1,19 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 10:20 UTC · Paredes, cerrado: medir más con las fotos no mejora la habitación; paso a objetos
+
+**¿Quién acierta más donde las fotos han medido?** Tres salas, 16 fotos a 640 px, quitando a cada foto y a la malla del LiDAR su propio desfase. A menos de 1 cm del láser, fotos / malla:
+
+| | Cantos | Con dibujo | Algo de dibujo | Liso |
+|---|---|---|---|---|
+| 47331262 | 36 / 34 % | 66 / 66 | 74 / 75 | 74 / 73 |
+| 45663149 | 31 / 30 | 75 / 69 | 73 / 72 | 77 / 74 |
+| 47333898 (la cámara recorre 25 cm) | 16 / 26 | 41 / 54 | 34 / 64 | 35 / 73 |
+
+- **Empatan, también en cantos y donde hay dibujo.** En el recorrido corto las fotos son peores. No hay ninguna zona donde convenga que manden, así que la fusión de habitaciones se queda como está.
+- **Límite:** fotos a 640 px y un láser que aquí no distingue bien por debajo de 1 cm. A 1920 las fotos podrían ganar en marcos y enchufes; no lo he medido.
+- Sin terminar, y paradas: vecinas tapadas y LiDAR un 3 % largo antes de `esc_rehace`.
+
 ## 2026-12-27 10:00 UTC · Primera mejora: en una habitación, elegir bien con qué fotos comparar
 
 **Todo aquí está medido en un servidor sin GPU, 16 fotos a 640 px y dos salas.** Falta confirmarlo a 1920 en Mac y ver que los seis objetos no bajan. En un iPhone, nada. Los interruptores están apagados de fábrica.
