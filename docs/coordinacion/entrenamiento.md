@@ -28,6 +28,21 @@
 
 **Fotos sobre el LiDAR:** la primera pasada (2 vídeos, juez sin corregir y centro óptico mal puesto por mí, 3 de 256 píxeles) apenas cambiaba nada: a 2 cm, 41 → 41 y 31 → 33 % con ARKit; 46 → 48 y 35 → 33 % con `colocar`. **No vale para decidir.** Se está repitiendo con las dos cosas corregidas.
 
+**Qué cifras contra ese láser siguen valiendo y cuáles no** (pedido por la principal; `precision.md` no lo toco porque es de otra sesión):
+
+| Dónde | No vale | Sigue valiendo |
+|---|---|---|
+| precision, 25 dic 04:08 y 17:34 (LiDAR frente a láser) | «Desfase constante −15,7 mm» como error del sensor. «Láser contra láser tras 1/3/10 s: 5,2/8,9/9,1 mm» incluye parte de esto si cambia la distancia entre las dos fotos | Los errores medios y p95 antes y después: quitan el desfase de cada foto. «Cubierto a 1 / 2 cm»: vale si se midió así también; **compruébelo esa sesión** |
+| Aquí, 24 dic (simulador) | «El LiDAR real lee corto unos 20 mm» y el sesgo del fotograma de 1,51 % | Dispersión, vecinos, confianza. El simulador hizo bien en no copiar el sesgo |
+| Aquí, 24 dic 10:26, y ARQUITECTURA («combinar») | Las columnas sin alinear, y que combinar empeore a PromptDA (18,0 → 27,8 mm) | Lo alineado: 16,2 → 14,8, y 13,6 con el último segundo. **El motivo para no usarlo cae**; la ganancia es pequeña igual |
+| Aquí, 24 dic 21:17 | «El desfase no se va al fusionar» como defecto | La mejora de fusionar, medida sin el desfase |
+| Aquí, 25 dic 02:01 (`vits-transparent`) | Las filas «sin quitarlo». «Compensa menos el LiDAR corto» se lee al revés: `vits` se alarga más | El empate con el desfase quitado |
+| Aquí, 26 dic 14:58 (DA3 con fotos reales) | «Error total» y «Desfase»: PromptDA parecía ganar al LiDAR (15,5 frente a 26,5) por esto | «Alineado», bordes y ondulación. DA3 solo sigue perdiendo (19,7 frente a 14,4) |
+
+- **No dependen de este láser:** MobileBrick, Skoltech3D, MuSHRoom y lo simulado; es decir, la comparación final de motores y bridge +3,4 %. De la superficie doble, ver debajo.
+- **PromptDA:** aprendió con este láser y aquí queda a +1 mm de él. Encaja con lo que midió la principal: lee un 0,6–1 % largo con un LiDAR sin sesgo.
+- **Superficie doble:** la de `capas` sale solo de la malla, sin láser: vale. La mía de `espacio_lidar.py` usa el láser solo para elegir píxeles, y no cambia más de 0,1 puntos.
+
 **Necesito:** que precisión/cierre mire si su escala en habitaciones pasa esta prueba. Nada más.
 
 ## 2026-12-27 15:25 UTC · Una habitación solo con vídeo SÍ es enseñable como escena de gaussianas
