@@ -33,7 +33,9 @@ def mide(D, R):
     print(f"{'':28s}fotos  corre px (mediana)  pelo %  dedos %  IoU %  pelo suave %")
     for q in Q:
         for p, n in (("3", "cara"), ("25", "cuerpo entero"), ("45", "medio cuerpo"), (None, "TODAS")):
-            x = np.array(sum((v for k, v in T.items() if k[0] == q and p in (None, k[1])), [])); e = np.nanmean(x, 0); print(f"{q:14s}{n:14s}{len(x):5d} {e[0]:9.2f} ({np.median(x[:, 0]):.2f}) {e[1]:10.1f} {e[2]:8.1f} {e[3]:6.1f} {e[4]:8.1f}")
+            x = np.array(sum((v for k, v in T.items() if k[0] == q and p in (None, k[1])), []))
+            if not len(x): continue
+            e = np.nanmean(x, 0); print(f"{q:14s}{n:14s}{len(x):5d} {e[0]:9.2f} ({np.median(x[:, 0]):.2f}) {e[1]:10.1f} {e[2]:8.1f} {e[3]:6.1f} {e[4]:8.1f}")
 
     print("\ncorre px si se corta en 0,2 · 0,35 · 0,5 · 0,65 · 0,8 en vez de en 0,5")
     for q in Q: print(f"{q:14s}", np.mean(S[q], 0).round(2))

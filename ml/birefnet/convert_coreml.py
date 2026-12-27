@@ -4,7 +4,7 @@ Entrada: `image`, RGB cuadrada de lado LADO (la foto entera, vertical u horizont
 La conversión usa dos piezas de https://github.com/miracle2k/birefnet-lite-coreml (MIT, a partir de imperatormk/coreml-birefnet, MIT): las convoluciones deformables como `resample` y las ventanas de Swin en
 cinco dimensiones; y, como allí, sin la fusión de transpose y matmul, que daba NaN en la GPU. Los pesos no se guardan en el repositorio: se bajan al compilar, con la revisión fijada.
   git clone https://github.com/miracle2k/birefnet-lite-coreml piezas && git -C piezas checkout PIEZAS   (el identificador, abajo)
-  pip install torch==2.7.1 torchvision==0.22.1 coremltools==9.0 transformers timm kornia einops safetensors huggingface_hub pillow
+  pip install numpy==2.2.6 torch==2.7.1 torchvision==0.22.1 coremltools==9.0 transformers==4.48.1 timm==1.0.28 kornia==0.8.3 einops==0.8.2 safetensors==0.8.0 huggingface-hub==0.36.2 pillow   (con numpy más nuevo no convierte)
   python convert_coreml.py --piezas piezas --out Recorte.mlpackage [--lado 1024] [--bits 8]"""
 import argparse
 import sys
