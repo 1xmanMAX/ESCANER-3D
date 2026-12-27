@@ -1,5 +1,50 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 17:09 UTC · El «LiDAR 2 cm corto» de ARKitScenes casi seguro no es del LiDAR: es dónde está puesta la cámara del láser
+
+**Corrige varias notas nuestras** (25 dic, «lee corto, unos 20 mm»; la de precisión, «desfase de −15,7 mm»; y lo que se dedujo en ARQUITECTURA sobre combinar).
+
+`pose_o_sensor.py`, 12 vídeos, 192 fotos con láser, LiDAR y láser del mismo instante, sin poses de por medio. Un sensor que lee corto falla más en lo lejano **dentro de la misma foto**. Una cámara de láser puesta atrás desplaza la foto entera por igual.
+
+| | Error por metro |
+|---|---|
+| Entre fotos (cerca frente a lejos) | **−1,46 %** (de −1,31 a −1,93 según el vídeo) |
+| Dentro de cada foto | **−0,20 %** (de −0,71 a +0,53) |
+
+- Encaja con una focal un 1,5 % distinta al colocar esas fotos en el láser. La causa exacta es una suposición; que no es una escala del sensor, no.
+- Vale para ese iPad y esos datos. No dice nada del iPhone 18 Pro Max: **medir la pared sigue haciendo falta**.
+- **Cambia el juez:** la malla del LiDAR con ARKit pasa, a 1 cm, de 17/10/9/17 % a **30/47/53/62 %** con el láser en su sitio (45663165, 45260900, 42898818, 42897549). Cualquier comparación contra el láser de ARKitScenes en milímetros que no quite esto premia al que lee de más.
+
+**Escala del LiDAR deducida de las fotos, en habitaciones: empeora en los cuatro vídeos.** Con los puntos de `colocar` en metros de ARKit salen ×0,985, 1,012, 1,004 y 1,012; en el último, de solo 6 fotos. A 1 cm, poses de ARKit y láser en su sitio:
+
+| | 45663165 | 45260900 | 42898818 | 42897549 |
+|---|---|---|---|---|
+| Sin tocar | **30,3 %** | **46,5 %** | **52,5 %** | **61,8 %** |
+| Con la escala de las fotos | 9,4 % | 13,0 % | 39,6 % | 27,4 % |
+
+- Es mi estimación, no la de `esc_rehace` ni la del cierre. Pero la suya en habitaciones es 1,00 ± 0,007, el mismo ruido. **Propuesta: no aplicar escala si sale a menos de un 2 % de 1**; en bridge (0,970) sí se aplicaría y en cabin (0,983) no. Sin probar con su código.
+
+**Poses de `colocar` frente a ARKit, solo LiDAR: no mejoran.** Dije hoy que en la casa los cantos subían de 25 a 35 %. Era del juez. Con el láser en su sitio, cantos a 2 cm: 44 → 32, 41 → 37 y 46 → 43 %. A 1 cm: 30 → 33, 47 → 39 y 53 → 43 %. Superficie doble: 5,1 → 3,3, 2,3 → 2,9 y 1,6 → 1,0 %. (3–5 fotos con láser por vídeo.)
+
+**Fotos sobre el LiDAR:** la primera pasada (2 vídeos, juez sin corregir y centro óptico mal puesto por mí, 3 de 256 píxeles) apenas cambiaba nada: a 2 cm, 41 → 41 y 31 → 33 % con ARKit; 46 → 48 y 35 → 33 % con `colocar`. **No vale para decidir.** Se está repitiendo con las dos cosas corregidas.
+
+**Necesito:** que precisión/cierre mire si su escala en habitaciones pasa esta prueba. Nada más.
+
+## 2026-12-27 15:25 UTC · Una habitación solo con vídeo SÍ es enseñable como escena de gaussianas
+
+`escena.py`, sala computer de MuSHRoom, 120 fotos cada 33 cm, 1 de cada 8 apartada (15). Preajuste de vista previa (3.000 pasos) a **640** de lado; la app usa 960. Semilla: los 23.801 puntos SIFT de `colocar`. Aquí, en CPU.
+
+| Poses | PSNR (peor cuarto) | SSIM | LPIPS | Gaussianas, archivo | Tiempo |
+|---|---|---|---|---|---|
+| **`colocar`** | **22,9 (17,5)** | **0,806** | **0,275** | 82.807, 7,6 MB | 27 min |
+| Polycam | 21,7 (16,2) | 0,770 | 0,323 | 77.808, 7,2 MB | 25 min |
+
+- A simple vista: el cartel se lee, y mesas, sillas y teclados están en su sitio. Falla donde pocas fotos ven algo: la columna y el suelo del final salen negros o borrosos.
+- El mismo tramo como malla solo con fotos cubría el 14–19 % (60 fotos, a 5 cm).
+- Las fotos de prueba se colocaron junto con las demás y están en el mismo recorrido: mide lo que se ve **por donde se pasó**, no desde cualquier sitio.
+- **No sirve para medir**: la escala es arbitraria.
+- Es una sola sala. Sin comprobar en ningún iPhone: ni tiempo, ni memoria, ni si termina. En los Mac de Actions no se puede (52116815652: Brush pide Metal 3 y su GPU virtual no lo tiene).
+
 ## 2026-12-27 14:30 UTC · `colocar` sin fotos mal puestas: lista para unir, con un límite
 
 Qué cambia en `core/src/colocar`:
