@@ -1,5 +1,15 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-27 17:21 UTC · `esc_rehace`: en habitaciones, no tocar el tamaño por menos de un 2 %. Y el ajuste conjunto, apagado
+
+- **Margen del 2 % solo en habitaciones**, como el cierre: por debajo, `escala` = 1 y todo queda del tamaño del LiDAR. En objetos se sigue aplicando la que salga.
+- **Lo decide el tamaño de lo escaneado**, no el modo elegido: habitación si la diagonal (sin el 5 % de puntos de cada extremo) pasa de **2,5 m**. Medido: cinco objetos sobre su mesa, 0,6–1,6 m; cinco escaneos de MuSHRoom con monitores y la
+  sala, 3,6–8,7 m.
+- Con datos reales no cambia nada de lo que ya se aplicaba: sala 0,971, cabin 0,984, bridge 0,969.
+- **Prueba nueva**, `la_escala_pequena_solo_se_aplica_a_los_objetos`: habitación con un 1 % de más, no se toca; con un 5 %, sí; objeto con un 1,5 %, sí. Escenas pintadas.
+- **El ajuste conjunto (puntos SIFT) queda apagado en `esc_rehace`**: esta rama se puede unir sin que cambie la app en eso. Se enciende con el tercer argumento de `Escaneo::lee`.
+- Corregido el comentario de `LiDARCheckView.swift`. La función de C no cambia. Batería completa sin densa: pasa entera, tras unir la rama principal.
+
 ## 2026-12-27 17:14 UTC · Repaso de lo medido contra el láser de ARKitScenes: ninguna decisión de la app cae, pero la prueba nueva de la escala tampoco vale
 
 1. **Corregido** lo que aquí se daba como error del sensor: el desfase de −15,7 mm, las poses «5,2 / 8,9 / 9,1 mm» y «en ARKitScenes acierta el metro de ARKit» (27 dic).

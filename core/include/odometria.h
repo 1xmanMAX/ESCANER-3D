@@ -93,7 +93,7 @@ int32_t esc_odo_funde(EscOdometria *o, float voxel, uint8_t objeto, EscTexturaPr
 struct EscRehaceInforme {
     uint32_t fotos, fotogramas;           // fotos clave usadas, y mapas del LiDAR fundidos (contando los suyos)
     float escala;                         // por cuánto se ha multiplicado la profundidad: el LiDAR suele medir de más, de 0 a 5 % según la escena.
-                                          // 1 si no está claro. Incluye el desfase fijo que se midiera aparte: no aplicar los dos
+                                          // 1 si no está claro, y en una habitación (más de 2,5 m de diagonal) si sale a menos de un 2 % de 1. Incluye el desfase fijo que se midiera aparte: no aplicar los dos
     float casa_antes, casa_despues;       // m: distancia típica entre lo que miden unas fotos y otras del mismo sitio
     float dobles_antes, dobles_despues;   // parte de la superficie con otra capa a menos de 15 cm (paredes dobles), con los mismos datos
     float movidas_mm, movida_mas_mm;      // corrección de las cámaras: media y la mayor

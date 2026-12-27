@@ -110,7 +110,7 @@ impl Odometria {
         for ronda in 0..rondas {
             let c = self.ajusta(8);
             dicho += &format!(" | {} medidas, error {:.2} → {:.2}", c.0, c.1, c.2);
-            if ronda + 1 < rondas { dicho += &format!(", {} reencuentros", self.reencuentra(if self.a.aparte == 0 && self.poses.is_empty() { 1 } else { 6 })) }
+            if ronda + 1 < rondas && self.a.parches { dicho += &format!(", {} reencuentros", self.reencuentra(if self.a.aparte == 0 && self.poses.is_empty() { 1 } else { 6 })) }
         }
         dicho + &format!(" | lentes {:.4?}", self.lente.map(|l| [l.f, l.k1, l.k2]))
     }
