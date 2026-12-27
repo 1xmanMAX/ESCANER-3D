@@ -304,10 +304,14 @@ final class ScanMesh {
         // Con la profundidad IA el ruido es menor: tolerancia automática. Un relieve menor que ella se pierde.
         let planes = EscPlanosParams(tolerancia: ScanSettings.shared.aiDepth || object ? 0 : 0.006, angulo: 0, lado_minimo: 0)
         // En objetos, la versión que respeta lo curvo: la otra dejaba un balde con caras.
-        let flat = elementsFixed ? nil : object ? esc_mesh_aplanar_objeto(handle, planes, nil) : esc_mesh_aplanar(handle, planes, nil)
+        // El borde de lo escaneado, sin flecos ni dientes. En objetos se comería algo de lo fino, y en mallas enormes tarda demasiado.
+        let trimmed = object || triangleCount > 4_000_000 ? nil : esc_mesh_repasa_borde(handle, 0)
+        defer { esc_mesh_free(trimmed) }
+        let base = trimmed ?? handle
+        let flat = elementsFixed ? nil : object ? esc_mesh_aplanar_objeto(base, planes, nil) : esc_mesh_aplanar(base, planes, nil)
         defer { esc_mesh_free(flat) }
         let options = EscLigeraParams(error_max: 0.001, color_max: textured ? -1 : 0, triangulos: 0, angulo_canto: textured ? 0 : 40)
-        return esc_mesh_aligerar(flat ?? handle, options).map { ScanMesh(handle: $0) }
+        return esc_mesh_aligerar(flat ?? base, options).map { ScanMesh(handle: $0) }
     }
 
     /// Altura del suelo o de la base: la más repetida en la mitad baja de la malla, no el punto más bajo,
