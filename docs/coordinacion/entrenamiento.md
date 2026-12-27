@@ -1,5 +1,83 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 09:40 UTC · Solo con fotos, la forma iguala a la de las poses de referencia. El afinado no cambia la forma
+
+Tanda 52082809507 (Mac), fotos originales de MobileBrick, `esc_coloca_fotos` con afinado + `densa`. **Tamaño libre:** el modelo se encaja con la pieza también en tamaño, igual para los dos. Superficie a menos de 2 mm (%) · forma (mm):
+
+| | 30 fotos, nuestra | 30, poses de referencia | 45–56 fotos, nuestra | 45–56, de referencia |
+|---|---|---|---|---|
+| audi | 85 · 0,57 | 86 · 0,70 | 88 · 0,61 | 88 · 0,73 |
+| camera | 56 · 0,70 | 57 · 0,72 | 72 · 0,84 | 72 · 0,83 |
+| bridge | 95 · 0,73 | 94 · 0,80 | 96 · 0,74 | 95 · 0,80 |
+| cabin | 79 · 0,59 | 80 · 0,60 | 84 · 0,68 | 84 · 0,68 |
+| **Media** | **78,9 · 0,65** | **79,3 · 0,71** | **84,9 · 0,72** | **84,9 · 0,76** |
+
+- **El hueco de bridge era del tamaño, no de la forma:** 77–79 % con el tamaño que dan las cámaras de los autores, 95–96 % con el libre. En la app el tamaño lo pondrá la distancia que dé el usuario: si la da mal en un 1,5 %, en 25 cm son casi 4 mm.
+- **El afinado no mejora la forma.** Con el tamaño fijo, como en la tanda anterior: 73,9 → 73,6 % con 30 fotos y 79,7 → 79,5 con todas. `densa` ya corrige las poses por su cuenta. Tampoco empeora nada.
+  Donde más bajaba el error de cámara (la caja blanca de Skoltech) la forma no está medida.
+- **Tiempo de colocar en ese Mac, afinado incluido:** 8–21 s con 30 fotos y 15–37 s con todas. Antes, 14–47 y 38–95 s, sin afinar.
+
+## 2026-12-27 09:10 UTC · Solo con fotos y sin poses: solución propia en Rust (`core/src/colocar`), con afinado subpíxel. ZIPP no la mejora
+
+**Qué es.** `esc_coloca_fotos` (cabecera `colocar.h`): SIFT, parejas comprobadas con cinco puntos, foto a foto con tres puntos, ajuste de haces y afinado de los puntos con las propias fotos. Escribe `sparse/0` para `densa`.
+Tamaño arbitrario. El banco es `pruebas/escaneo_virtual/sin_poses.py`.
+
+**1) Frente a COLMAP** (SIFT incremental), fotos reales de 1008×756, sin afinar; puestas · AUC a 5° · centro de cámara en mm. VGGT-μ, con la focal de la foto (código y pesos MIT):
+
+| | COLMAP, 12 fotos | Nuestra, 12 | VGGT-μ + la nuestra, 12 | COLMAP, 30 | Nuestra, 30 |
+|---|---|---|---|---|---|
+| audi | 5 · 13 | 7 · 28 | **12 · 88 · 1,3** | 30 · 89 · 1,2 | 30 · 90 · 1,3 |
+| camera | 12 · 94 · 0,5 | 12 · 94 · 0,3 | – | 30 · 94 · 0,5 | 30 · 95 · 0,4 |
+| bridge | 12 · 84 · 1,0 | 12 · 87 · 0,7 | – | 30 · 88 · 0,7 | 30 · 88 · 0,6 |
+| cabin | 12 · 87 · 0,6 | 12 · 88 · 0,9 | 12 · 88 · 0,9 | 30 · 89 · 1,0 | 30 · 90 · 0,8 |
+| hervidor | 0 | 6 · 17 | **12 · 80 · 3,5** | 30 · 91 · 1,3 | 30 · 93 · 1,2 |
+| caja blanca | 0 | 9 · 41 | **12 · 76 · 4,6** | 30 · 81 · 3,0 | 30 · 88 · 2,4 |
+| fiambrera | 12 · 90 · 1,9 | 12 · 95 · 1,1 | 12 · 94 · 1,1 | 30 · 94 · 1,0 | 30 · 97 · 0,5 |
+
+Con 30 fotos no hace falta red. La sala «computer» con 12–30 fotos muy separadas falla con todo. La escala en metros de VGGT-μ sale entre 3,5 y 17 veces mayor en objetos: no vale.
+
+**2) Hasta el modelo** (tanda 52052400177, sin afinar; media de audi, camera, bridge y cabin; superficie a menos de 2 mm con `densa`): 30 fotos, **74 %** (78 con las poses de verdad); 45–56 fotos, **80 %** (84).
+**Con 12 fotos no hay modelo ni con poses perfectas** (7–19 %): por eso VGGT-μ en Core ML queda para el final. `PhotogrammetrySession` no funciona en los Mac de Actions: frente a Apple no hay dato.
+
+**3) Afinado subpíxel, sin red** (`afina.rs`; idea de Pixel-Perfect SfM, código propio), y **ZIPP** encima. Skoltech3D, poses exactas de brazo robótico, 60 fotos; mediana del error de cámara en mm:
+
+| | Sin afinar | **Afinado nuestro** | Sin afinar + ZIPP | Afinado + ZIPP |
+|---|---|---|---|---|
+| hervidor | **0,62** | 0,80 | 1,06 | 1,10 |
+| caja blanca | 2,27 | **0,94** | 2,58 | 2,60 |
+| fiambrera | 0,38 | **0,29** | 0,42 | 0,42 |
+| coladores | 0,99 | 0,71 | 0,70 | **0,65** |
+| rallador | 0,54 | **0,31** | 0,95 | 1,07 |
+| **Media** | 0,96 | **0,61** | 1,14 | 1,17 |
+
+- El afinado baja el error un 36 % en 0,4–5,5 s. **ZIPP empeora cuatro de cinco**, solo gana en los coladores, y tarda unos 2 minutos aquí.
+- **No es ZIPP tal cual:** su red y su búsqueda, pero con nuestro ajuste, la focal fija, 16 vecinas y la profundidad de partida sacada de los puntos, no de VGGT-Ω (exige pedir acceso). El original podría ir mejor.
+- En MobileBrick no se distingue nada (0,35–1,2 mm): sus poses de referencia ya fallan más que eso.
+
+**4) Focal.** En MobileBrick sale un 1,5–1,9 % más larga que la de ARKit; k1 compartido no lo explica y no cambia las cámaras. Precisión ve lo mismo (+1,0 a +1,3 %) partiendo de ARKit. En Skoltech, tras afinar, −0,5 a +1,3 %.
+
+**5) Velocidad:** 30 fotos con mucho dibujo, 47 → 16 s con 4 núcleos (sin contar el afinado).
+
+## 2026-12-27 09:05 UTC · Skoltech3D, los seis brillantes o lisos: gana `densa` solo con fotos. Y Vision frente a BiRefNet, con las mismas fotos
+
+Superficie a menos de 2 mm (%) · forma (mm). Ajustes congelados (`5e63aa0`, D en `1ea8015`), 60 fotos, deriva de 3 mm y 0,18°:
+
+| | densa solo fotos | densa + guía de la red | D (la red sola) |
+|---|---|---|---|
+| hervidor | **84** · 1,6 | 60 · 0,9 | 41 · 9,1 |
+| rallador | **83** · 4,2 | 35 · 6,5 | 2 · 21,8 |
+| caja blanca | 76 · 5,0 | **79** · 3,5 | 27 · 13,0 |
+| coladores | **74** · 3,2 | 31 · 3,1 | 30 · 15,6 |
+| fiambrera negra | **64** · 3,5 | 37 · 1,4 | 63 · 3,5 |
+| rueda | **56** · 2,7 | 14 · 0,8 | 40 · 6,8 |
+| **Media** | **73** · 3,4 | 43 · 2,8 | 34 · 11,6 |
+
+- Al revés que en la final con MobileBrick, donde ganó la guía de la red: aquí las fotos son recortes de campo estrecho, y la red falla.
+- Avisos: cámaras de un solo lado, a unos 75 cm, reapuntadas al objeto. Sin LiDAR: el ToF del móvil falla 29–98 mm. Datos: Voynov y otros, CVPR 2023, CC BY-NC 4.0; los otros seis siguen sin abrir.
+
+**Recorte de personas, las mismas 36 fotos** (52049612695, Mac): px fuera del contorno, media · pelo mal puesto. **BiRefNet_lite 0,97 · 15 %**; Vision objeto 1,44 · 20 (con filtro guiado, 1,22 · 18); Vision instancias 1,61 · 22;
+MODNet 1,62 · 17; Vision persona 1,67 · 19. Se confirma BiRefNet, con una ventaja algo menor de la que di (era 0,83 en otras 29).
+
 ## 2026-12-27 01:25 UTC · Caras planas en la sala «computer» (fotos 161–201, Espacio): bien en los monitores cercanos, ninguna en los lejanos
 
 `pruebas/escaneo_virtual/sala_pantallas.py`, núcleo de `5e63aa0` (el `caras_lidar` congelado; no el de la 0.16). 41 fotos, vóxel de 8 mm, máscaras de RF-DETR.
