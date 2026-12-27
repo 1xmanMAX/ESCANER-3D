@@ -188,6 +188,7 @@ struct MeshResultView: View {
 
     /// Con fotos es como se aprecia el detalle: se hace solo. Tras cambiar la malla hay que repetirlo.
     private func dress() async {
+        ScanRecording.tidy(result.folder) // la mejora ya la ha usado
         if appleModel != nil { look = .photos }
         if case .ready = texture.state, texturedVersion == version { look = .photos; return }
         texture.cancel() // la que estuviera a medias era de la malla sin editar

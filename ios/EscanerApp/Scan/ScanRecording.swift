@@ -11,6 +11,12 @@ final class ScanRecording {
         (1...maxParts).map { folder.appending(path: "datos-\($0).escrec") }.filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
+    /// Ya usada: si el usuario no la quiere, fuera.
+    @MainActor static func tidy(_ folder: URL) {
+        guard !ScanSettings.shared.recordData else { return }
+        for f in parts(folder) { try? FileManager.default.removeItem(at: f) }
+    }
+
     private let folder: URL
     private var file: FileHandle
     private var part = 1
@@ -25,6 +31,9 @@ final class ScanRecording {
     private let started = Date()
     private static let partBytes = 24_000_000
     private static let maxParts = 5
+    /// Segundos entre dos mapas. Lo que no se graba se pierde al rehacer la malla: según se llena, mejor grabar menos a menudo que cortar.
+    private var pause = 0.2
+    private let lock = NSLock()
 
     init?(folder: URL, mode: String, voxel: Float, object: Bool, ai: Bool) {
         var info = utsname()
@@ -55,7 +64,7 @@ final class ScanRecording {
 
     /// En la cola de fusión. `fused`: si la app fundió este fotograma.
     func lidar(_ frame: ARFrame, turn: Float, fused: Bool) {
-        guard frame.timestamp - lastLidar >= 0.2, let data = frame.sceneDepth, let conf = data.confidenceMap,
+        guard frame.timestamp - lastLidar >= lock.withLock({ pause }), let data = frame.sceneDepth, let conf = data.confidenceMap,
               CVPixelBufferGetWidth(conf) == CVPixelBufferGetWidth(data.depthMap) else { return }
         lastLidar = frame.timestamp
         let d = data.depthMap, (w, h) = (CVPixelBufferGetWidth(d), CVPixelBufferGetHeight(d))
@@ -127,6 +136,8 @@ final class ScanRecording {
             (file, part, bytes) = (next, part + 1, header.count)
         }
         bytes += out.count
+        let used = (Double(part - 1) + Double(bytes) / Double(Self.partBytes)) / Double(Self.maxParts)
+        lock.withLock { pause = used < 0.5 ? 0.2 : used < 0.75 ? 0.4 : 0.8 }
         try? file.write(contentsOf: out)
     }
 

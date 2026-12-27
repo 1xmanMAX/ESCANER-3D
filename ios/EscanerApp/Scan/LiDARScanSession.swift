@@ -95,7 +95,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         // Con las pocas fotos del escaneo rápido no compensa (docs/coordinacion/precision.md).
         if photos != .quick, ScanSettings.shared.refinePoses { scanner?.refinePoses() }
         if object { try? Data("Modo objeto\n".utf8).write(to: self.folder.appending(path: "objeto.txt")) }
-        if ScanSettings.shared.recordData, folder == nil {
+        // Hace falta para corregir la posición al terminar. Si no se quiere guardar, se borra después (ScanRecording.tidy).
+        if folder == nil {
             recording = ScanRecording(folder: self.folder, mode: "\(photos)", voxel: voxelSize, object: object, ai: ScanSettings.shared.aiDepth && photos != .quick)
         }
         if recordKeyframes { recorder = newRecorder(self.folder) }
