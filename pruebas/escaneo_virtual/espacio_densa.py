@@ -38,7 +38,7 @@ for _ in range(giro): G_ = G_ @ np.array([[0, -1, 0, 0], [1, 0, 0, 0], [0, 0, 1,
 
 
 def juzga(fs, n, q, t):
-    ms = [m for m in (trimesh.load(f, process=False) for f in fs) if len(m.faces)]; ar = np.array([m.area for m in ms]); p = np.concatenate([m.sample(int(400_000 * x / ar.sum()) + 1) for m, x in zip(ms, ar)]) if ms else np.zeros((0, 3))
+    ms = [m for m in (trimesh.load(f, process=False) for f in fs) if len(getattr(m, "faces", []))]; ar = np.array([m.area for m in ms]); p = np.concatenate([m.sample(int(400_000 * x / ar.sum()) + 1) for m, x in zip(ms, ar)]) if ms else np.zeros((0, 3))
     if len(p) < 100: print(f"{n}: sin malla"); return
     for _ in range(15):  # las poses de Polycam y el láser no casan del todo: unos centímetros
         d, i = tg.query(p[::20], workers=-1); u = d < max(np.percentile(d, 70), .01); x, y = p[::20][u], g[i[u]]; U, _, Vt = np.linalg.svd((x - x.mean(0)).T @ (y - y.mean(0))); R = (U @ np.diag([1, 1, np.linalg.det(U @ Vt)]) @ Vt).T; p = (p - x.mean(0)) @ R.T + y.mean(0)

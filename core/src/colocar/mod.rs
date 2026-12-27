@@ -172,13 +172,15 @@ impl Obra<'_> {
                 (if k >= MINIMO { c.iter().filter(|x| **x).count() * 10000 + k.min(9999) } else { 0 }, i)
             }).filter(|t| t.0 > 0).collect();
             cand.sort_by_key(|t| std::cmp::Reverse(t.0)); let mut puesta = false;
-            for &(_, i) in cand.iter().take(4) {
+            // Con muchas ya puestas van varias por vuelta, las que ven casi tanto como la mejor: volver a situar todos los puntos es lo que más tarda.
+            let tanda = if puestas < 20 { 1 } else { puestas / 10 }; let mut van = 0;
+            for &(c, i) in cand.iter().take(3 + tanda) {
+                if van == tanda || (van > 0 && c / 10000 * 4 < cand[0].0 / 10000 * 3) { break; }
                 let v: Vec<(DVec3, DVec2)> = suyas[i].iter().filter_map(|&(t, q)| xs[t as usize].map(|x| (x, px(&self.puntos[i], q)))).collect();
-                if let Some(c) = self.coloca(&v, i as u64 + 1) { poses[i] = Some(c); puesta = true; break; }
-                fallos[i] += 1;
+                if let Some(c) = self.coloca(&v, i as u64 + 1) { poses[i] = Some(c); puesta = true; van += 1; } else { fallos[i] += 1; }
             }
             if !puesta { if cand.is_empty() { break; } else { continue; } }
-            ps = self.situa(&poses, todas, 4.0); let puestas = puestas + 1;
+            ps = self.situa(&poses, todas, 4.0); let puestas = puestas + van;
             if puestas <= 12 || puestas as f64 > 1.12 * ultimo as f64 { let o = self.opciones(if puestas <= 12 { 12 } else { 8 }); ajusta(&mut self.lente, &mut poses, &mut ps, &o); self.filtra(&poses, &mut ps, 4.0); ultimo = puestas; fallos.iter_mut().for_each(|f| *f = (*f).min(2)); }
         }
         (poses, ps)
@@ -226,9 +228,9 @@ impl Obra<'_> {
 /// Quita las fotos que contradicen a sus vecinas y las parejas que las engañaron, e intenta ponerlas otra vez sin ellas. Al final, las que sigan mal se quedan fuera:
 /// mejor menos y bien.
 fn sin_contradicciones(r: Resultado, puntos: &[Puntos], pares: &[Par], focal0: f64, distorsion: bool, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Resultado {
-    let mut r = r; let mut pares = pares.to_vec();
+    let mut r = r; let mut pares = pares.to_vec(); let ver = std::env::var_os("COLOCA_VER").is_some();
     for vuelta in 0..4 {
-        let mut o = Obra { puntos, pares: &pares, lente: r.lente, focal0, u: 2.0 * r.lente.cx.max(r.lente.cy) / 1600.0, distorsion, ancla: None }; let (fuera, malas) = o.contradicen(&r.poses, &r.pistas); if fuera.is_empty() || !sigue(1.0) { break; }
+        let mut o = Obra { puntos, pares: &pares, lente: r.lente, focal0, u: 2.0 * r.lente.cx.max(r.lente.cy) / 1600.0, distorsion, ancla: None }; let (fuera, malas) = o.contradicen(&r.poses, &r.pistas); if ver { eprintln!("vuelta {vuelta}: {} puestas, sobran {fuera:?}, parejas malas {}", r.puestas(), malas.len()); } if fuera.is_empty() || !sigue(1.0) { break; }
         for &i in &fuera { r.poses[i] = None; } let malas: std::collections::HashSet<usize> = malas.into_iter().collect(); let quedan: Vec<Par> = pares.iter().enumerate().filter(|(i, _)| !malas.contains(i)).map(|(_, p)| p.clone()).collect();
         o.pares = &quedan; let ps = o.rondas(&mut r.poses, &[4.0], false); if r.poses.iter().flatten().count() < 3 { r.pistas = ps; break; }
         if vuelta < 3 { let todas = o.pistas(&|_, _| true); let (mut p, _) = o.anade(r.poses.clone(), ps, &todas, sigue); let ps = o.rondas(&mut p, &[4.0, 4.0], false); r.poses = p; r.pistas = ps; } else { r.pistas = ps; }

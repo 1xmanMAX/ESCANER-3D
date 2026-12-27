@@ -53,7 +53,7 @@ fn previo(l: &Lente, o: &Opciones) -> f64 { PRIOR * (((l.f / o.focal0 - 1.0) / 0
 /// Mueve las fotos con pose (menos la primera, que fija el marco) y los puntos con sitio. Todas las observaciones deben ser de fotos con pose.
 pub fn ajusta(l: &mut Lente, poses: &mut [Option<Pose>], ps: &mut [Pista], o: &Opciones) -> f64 {
     let cual: Vec<usize> = (0..poses.len()).filter(|&i| poses[i].is_some()).collect(); let mut sitio = vec![usize::MAX; poses.len()]; for (k, &i) in cual.iter().enumerate() { sitio[i] = k; }
-    let (nc, q) = (cual.len(), 2); let n = 6 * nc + q; let s2 = o.robusto * o.robusto; let mut lam = 1e-4; let ancla = |p: &[Option<Pose>]| o.ancla.as_ref().map_or(0.0, |a| a.coste(p)); let mut c0 = coste(l, poses, ps, o.robusto) + previo(l, o) + ancla(poses);
+    if cual.len() < 2 { return f64::INFINITY; } let (nc, q) = (cual.len(), 2); let n = 6 * nc + q; let s2 = o.robusto * o.robusto; let mut lam = 1e-4; let ancla = |p: &[Option<Pose>]| o.ancla.as_ref().map_or(0.0, |a| a.coste(p)); let mut c0 = coste(l, poses, ps, o.robusto) + previo(l, o) + ancla(poses);
     for _ in 0..o.vueltas {
         // Por punto: inversa de su bloque, su gradiente y su unión con cada cámara.
         struct Trozo { h: Vec<f64>, b: Vec<f64> }

@@ -9,8 +9,16 @@ AQUI = Path(__file__).resolve(); _s = AQUI.with_name("espacios.py").read_text().
 from scipy.ndimage import uniform_filter
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("sala"); ap.add_argument("trabajo"); ap.add_argument("--coloca", required=True); ap.add_argument("--escena", required=True); ap.add_argument("--tramos", default="0:120"); ap.add_argument("--niveles", default="0,1"); ap.add_argument("--pasos", default="0"); ap.add_argument("--muestra", help="carpeta para una imagen con foto y escena juntas")
-a = ap.parse_args(); D = Path(a.sala) / "iphone/long_capture"; todo, _ = mushroom(D); fr = sorted(json.loads((D / "transformations.json").read_text())["frames"], key=lambda f: f["file_path"]); S = Path(a.trabajo)
-try: import torch, lpips; red = lpips.LPIPS(net="alex", verbose=False)
+a = ap.parse_args(); D = Path(a.sala) / "iphone/long_capture"; todo, _ = mushroom(D); fr = sorted(json.loads((D / "transformations.json").read_text())["frames"], key=lambda f: f["file_path"]); S = Path(a.trabajo).resolve()
+try:
+    import hashlib, torch, lpips, torchvision
+    # El AlexNet oficial de PyTorch viene en un formato antiguo que la carga segura ya no admite: solo se abre si su huella es la que lleva en el nombre.
+    u = torchvision.models.AlexNet_Weights.IMAGENET1K_V1.url; p_ = Path(torch.hub.get_dir()) / "checkpoints" / u.split("/")[-1]; p_.parent.mkdir(parents=True, exist_ok=True)
+    if not p_.exists(): torch.hub.download_url_to_file(u, str(p_), hash_prefix="7be5be79", progress=False)
+    assert hashlib.sha256(p_.read_bytes()).hexdigest().startswith("7be5be79"), "AlexNet: la huella no coincide"
+    red = lpips.LPIPS(net="alex", pretrained=False, pnet_rand=True, verbose=False); red.load_state_dict(torch.load(Path(lpips.__file__).parent / "weights/v0.1/alex.pth", weights_only=False, map_location="cpu"), strict=False); q_ = torchvision.models.alexnet(); q_.load_state_dict(torch.load(p_, weights_only=False, map_location="cpu")); capas = [m for m in q_.features if isinstance(m, torch.nn.Conv2d)]
+    for m, x in zip([m for m in red.net.modules() if isinstance(m, torch.nn.Conv2d)], capas): m.load_state_dict(x.state_dict())
+    red.eval(); x_ = torch.rand(1, 3, 64, 64) * 2 - 1; assert float(red(x_, x_)) == 0 and .3 < float(red(x_, -torch.ones_like(x_))) < 3
 except ImportError: red = None
 
 
