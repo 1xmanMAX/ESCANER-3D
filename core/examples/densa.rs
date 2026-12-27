@@ -22,6 +22,7 @@ fn main() {
             "geo" => a.geometricas = f() as usize,
             "pgeo" => a.peso_geo = f(),
             "nuevo" => a.si_mandan = (f() > 0.0).then_some(escaner_core::densa::Fusion::OBJETO),
+            "dudoso" => a.dudoso = f(),
             "falta" => a.falta = f(),
             "pprevio" => a.peso_previo = f(),
             "pliso" => a.peso_liso = f(),

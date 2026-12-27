@@ -93,13 +93,15 @@ pub struct Ajustes {
     pub peso_min: f32,
     /// Con qué fundir si así las fotos mandan, o si no hay guía. Si no mandan (una habitación), se funde con `coste_max`, `pesos` y `peso_min`.
     pub si_mandan: Option<Fusion>,
+    /// Con más coste que esto, un punto cuenta como el menos confirmado (0 = no se mira).
+    pub dudoso: f32,
     /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
     pub huecos: f32,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: None, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: None, dudoso: 0.0, huecos: 0.0 }
     }
 }
 
@@ -753,7 +755,8 @@ fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         // La malla ya se pone entera donde falta: contarla como medida de las fotos sería contarla dos veces.
         if guia.is_some() && a.previo > 0.0 { z.par_iter_mut().zip(&m.c).for_each(|(z, c)| if *c == DE_GUIA { *z = (0.0, 0) }) }
         let k = f.k.scaled(m.w as f32 / f.w as f32, m.h as f32 / f.h as f32);
-        let conf: Vec<u8> = z.iter().map(|z| z.1.clamp(2, 4) - 2).collect();
+        // Lo que pasa solo por haber subido el corte de coste, con el peso más bajo: llena donde no hay otra cosa y apenas mueve lo ya bien medido.
+        let conf: Vec<u8> = z.iter().zip(&m.c).map(|(z, c)| if a.dudoso > 0.0 && *c < DE_LISA && *c as f32 > 200.0 * a.dudoso { 0 } else { z.1.clamp(2, 4) - 2 }).collect();
         let d: Vec<f32> = z.iter().map(|z| if z.1 >= 2 { z.0 } else { 0.0 }).collect();
         vol.integrate(&DepthFrame { depth: &d, width: m.w, height: m.h, stride: m.w, confidence: Some((&conf, m.w)), min_confidence: 0, intrinsics: k, cam_to_world: f.cam_a_mundo, color: None });
         if let Some(g) = guia {
