@@ -86,7 +86,7 @@ struct SplatTrainView: View {
                 }
             }
         }
-        .navigationTitle("Escena con calidad de foto")
+        .navigationTitle("Crear una escena")
         .sheet(isPresented: $picking) {
             NavigationStack { ObjectPickerView(scanFolder: scanFolder) { picked = true } }
         }

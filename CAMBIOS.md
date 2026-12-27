@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.20.0 (en preparación)
+## 0.20.0 (2026-12-27)
 
 - **Pasear por una escena:** al abrir la escena de un sitio, un deslizador lleva por donde pasó el iPhone y se mira alrededor con el dedo. Así no se sale de lo grabado, que es donde se ve bien. «Girar» vuelve
   a la vista de siempre; los objetos se abren girando.

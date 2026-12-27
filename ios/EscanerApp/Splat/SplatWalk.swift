@@ -16,7 +16,8 @@ struct SplatWalk {
         guard cams.count >= 12 else { return nil }
         let w = max(2, cams.count / 40)
         func mean(_ i: Int, _ w: Int, _ v: (Int) -> SIMD3<Float>) -> SIMD3<Float> {
-            let r = max(0, i - w)...min(cams.count - 1, i + w)
+            // Lo mismo a cada lado, también en los extremos: si no, la posición y la mirada serían de momentos distintos.
+            let w = min(w, i, cams.count - 1 - i), r = (i - w)...(i + w)
             return r.map(v).reduce(.zero, +) / Float(r.count)
         }
         for i in cams.indices {

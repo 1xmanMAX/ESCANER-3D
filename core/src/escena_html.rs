@@ -243,7 +243,9 @@ fn vuelta(a: f32) -> f32 {
 pub fn paseo(c: &[Camara]) -> Vec<Paso> {
     let w = (c.len() / 40).max(2);
     let media = |i: usize, w: usize, v: &dyn Fn(&Camara) -> Vec3| {
-        let r = &c[i.saturating_sub(w)..(i + w + 1).min(c.len())];
+        // Lo mismo a cada lado, también en los extremos: si no, la posición y la mirada serían de momentos distintos.
+        let w = w.min(i).min(c.len() - 1 - i);
+        let r = &c[i - w..=i + w];
         r.iter().map(v).sum::<Vec3>() / r.len() as f32
     };
     let ojos: Vec<Vec3> = (0..c.len()).map(|i| media(i, w, &|c| c.ojo)).collect();

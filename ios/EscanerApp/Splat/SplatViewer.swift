@@ -214,7 +214,8 @@ final class SplatRenderer: NSObject, MTKViewDelegate {
               let cmd = queue.makeCommandBuffer(), let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
         let size = view.drawableSize
         let aspect = Float(size.width / max(size.height, 1))
-        let fovY: Float = 50 * .pi / 180
+        // De pie dentro de un sitio y con el iPhone en vertical, 50° dejan ver una franja muy estrecha. Más de 68° se saldría de lo que abarca una foto.
+        let fovY: Float = (walk != nil && aspect < 1 ? 68 : 50) * .pi / 180
         let e = eye
         let forward = simd_normalize(target - e)
         let viewM = Self.lookAt(eye: e, target: target, up: SIMD3(0, 1, 0))
