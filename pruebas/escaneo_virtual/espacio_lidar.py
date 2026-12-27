@@ -11,7 +11,7 @@ from scipy.ndimage import maximum_filter, minimum_filter
 from scipy.spatial.transform import Slerp
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("raw"); ap.add_argument("laser"); ap.add_argument("trabajo"); ap.add_argument("--nucleo", required=True); ap.add_argument("--coloca", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--tramos", default="0:120:2"); ap.add_argument("--voxel", type=float, default=.008)
-ap.add_argument("--extra", default="lado=640,cmax=0.8,pesos=0.5/0.75/1,pmin=0.5"); a = ap.parse_args(); R_, U_, S = Path(a.raw), Path(a.laser), Path(a.trabajo).resolve(); todo, giro = arkit(R_); ti = np.array([float(x[0].stem.split("_")[1]) for x in todo])
+ap.add_argument("--extra", default="lado=640,cmax=0.8,pesos=0.5/0.75/1,pmin=0.5;margen=0.01"); a = ap.parse_args(); R_, U_, S = Path(a.raw), Path(a.laser), Path(a.trabajo).resolve(); todo, giro = arkit(R_); ti = np.array([float(x[0].stem.split("_")[1]) for x in todo])
 # De reconstruir.py, solo las definiciones de la API C.
 _r = AQUI.with_name("reconstruir.py").read_text(); exec(_r[_r.index("f32, u32, u8p"): _r.index("def scan(")])
 L = core(a.nucleo); tl = {float(p.stem.split("_")[1]): p for p in (R_ / "lowres_depth").glob("*.png")}; tk = np.array(sorted(tl)); G_ = np.linalg.matrix_power(np.array([[0, -1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1.]]), giro)
@@ -43,7 +43,9 @@ def lidar(T, sel, sal):
         i = int(np.abs(ti - t).argmin()); p = tl[t]; d = np.ascontiguousarray(np.asarray(Image.open(p)).astype(np.float32) / 1000); c = np.ascontiguousarray(np.asarray(Image.open(R_ / "confidence" / p.name)).astype(np.uint8)); h, w = d.shape; k = todo[i][2] * w / 640
         f = Frame(ptr(d, C.c_float), w, h, w * 4, ptr(c, C.c_uint8), w, 1, (C.c_float * 4)(k, k, w / 2, h / 2), (C.c_float * 16)(*M.T.ravel()), Color(2, 64, 48, ptr(negro, C.c_uint8), 256, None, 0)); n_.append(L.esc_scanner_integrate(s, C.byref(f)))
     assert min(n_) >= 0 and np.count_nonzero(n_) > .8 * len(n_), n_
-    m = L.esc_scanner_extract_mesh(s, 1.0, 3); q = L.esc_mesh_remove_loose(m, 0, 200, None); nv, nt = L.esc_mesh_vertex_count(q), L.esc_mesh_triangle_count(q); V = np.ctypeslib.as_array(L.esc_mesh_positions(q), (nv, 3)).copy(); I = np.ctypeslib.as_array(L.esc_mesh_indices(q), (nt, 3)).astype(int).copy(); L.esc_mesh_free(m); L.esc_mesh_free(q); L.esc_scanner_free(s); trimesh.Trimesh(V, I, process=False).export(sal)
+    m = L.esc_scanner_extract_mesh(s, 1.0, 3); q = L.esc_mesh_remove_loose(m, 0, 200, None); nv, nt = L.esc_mesh_vertex_count(q), L.esc_mesh_triangle_count(q); V = np.ctypeslib.as_array(L.esc_mesh_positions(q), (nv, 3)).copy(); I = np.ctypeslib.as_array(L.esc_mesh_indices(q), (nt, 3)).astype(int).copy(); L.esc_mesh_free(m); L.esc_mesh_free(q); L.esc_scanner_free(s); m = trimesh.Trimesh(V, I, process=False)
+    v = np.zeros(nv, [("p", "<f4", 3), ("n", "<f4", 3), ("c", "u1", 3)]); v["p"], v["n"], v["c"] = V, m.vertex_normals, 180; c = np.zeros(nt, [("k", "u1"), ("i", "<u4", 3)]); c["k"], c["i"] = 3, I  # como Mesh::write_ply
+    sal.write_bytes(("ply\nformat binary_little_endian 1.0\ncomment ESCANER-3D\n" + f"element vertex {nv}\n" + "".join(f"property float {x}\n" for x in ("x", "y", "z", "nx", "ny", "nz")) + "".join(f"property uchar {x}\n" for x in ("red", "green", "blue")) + f"element face {nt}\nproperty list uchar uint vertex_indices\nend_header\n").encode() + v.tobytes() + c.tobytes())
 
 
 def juzga(f, T, sel, nombre):
