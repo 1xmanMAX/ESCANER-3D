@@ -1,8 +1,8 @@
 """Cuánta pared mide densa con fotos REALES y cuánta pone el LiDAR: ARKitScenes (iPad Pro, láser FARO). Los datos, solo para medir y fuera del repositorio.
   python paredes.py <carpeta> --escenas 47331262,45663149 --nucleo libescaner_core.so --densa …/examples/densa [--variantes "antes:;previo:previo=1"] [--fotos 20] [--extra lado=960]
 Baja lo que falte. Por escena: `--fotos` fotos seguidas de 1920×1440 que se separen al menos 12 cm o 9°, en el tramo que mejor se solapa; poses y malla del LiDAR como en la app: ARKit y
-después `esc_rehace` (2 cm). Cada foto se compara con SU láser (highres_depth), así que las poses no cuentan. «alineado»: quitando a cada foto un solo
-desfase, el mismo para todo lo que se compara (la mediana de lo medido con las fotos menos el láser): el láser de ARKitScenes y el LiDAR difieren unos 2 cm por registro o por sensor. «liso»: en 11×11 píxeles de la foto a 960, el gris varía menos de 3.
+después `esc_rehace` (2 cm). Cada foto se compara con SU láser (highres_depth), así que las poses no cuentan. A todo se le quita un mismo desfase por sala, el del LiDAR en
+crudo frente al láser (unos 2 cm, de registro o de sensor). «sesgo»: lo que aun así se apartan las fotos. «liso»: en 11×11 píxeles de la foto a 960, el gris varía menos de 3.
 Sale, de lo que ve el láser: qué parte han medido las fotos y a qué distancia; lo mismo con lo que ponen los planos lisos y la guía; y la malla final. m²: celdas de 5 cm distintas."""
 import argparse, json, subprocess, sys, time, zipfile, io, urllib.request
 from pathlib import Path
@@ -75,16 +75,25 @@ def prepara(D, S, n, L, escaneo=None, largo=1.):
     print(f"{S.name}: {len(el)} fotos en {seg(el[-1]) - seg(el[0]):.0f} s, {len(ls)} mapas del LiDAR, {len(t)} triángulos", flush=True)
 
 
+def desfase(S, n):
+    """Lo que el LiDAR en crudo se aparta del láser en toda la sala (m): unos −2 cm, del registro o del sensor. No depende de la variante."""
+    v = []; esc = float(S.name.split("_l")[1]) if "_l" in S.name else 1.
+    for i in range(n):
+        d = np.frombuffer((S / f"lidar/{i:05}.jpg.lidar").read_bytes()[:256 * 192 * 4], "<f4").reshape(192, 256) / esc; l = np.asarray(Image.open(S / f"laser_{i:03}.png")).astype(np.float32)[3::15, 3::15][:96, :128] / 1000; d = d[::2, ::2]; o = (l > .2) & (d > .2); v.append(np.median((d - l)[o]))
+    return float(np.median(v))
+
+
 def mide(S, W):
     """Cifras de una carpeta de densa."""
     T, K = np.load(S / "poses.npy"), np.load(S / "k.npy"); n = len(T); w = round(1920 * (((W / "q_000.u8").stat().st_size / 1920 / 1440) ** .5)); h = w * 3 // 4; sesgo = []; r = {k: [] for k in "e q g liso celda".split()}
+    des = desfase(S, n)
     for i in range(n):
         l = np.asarray(Image.open(S / f"laser_{i:03}.png")).astype(np.float32) / 1000; f = 1920 / w; y, x = np.mgrid[1:h:2, 1:w:2]; yy, xx = ((y + .5) * f).astype(int), ((x + .5) * f).astype(int); l = l[yy, xx]
         g = np.asarray(Image.open(S / f"images/{i:05}.jpg").convert("L").resize((960, 720), Image.BOX)).astype(np.float32); s = np.sqrt(np.maximum(uniform_filter(g * g, 11) - uniform_filter(g, 11) ** 2, 0)); s = s[((y + .5) * 720 / h).astype(int), ((x + .5) * 960 / w).astype(int)]
         q = np.fromfile(W / f"q_{i:03}.u8", np.uint8).reshape(h, w)[y, x]; z = np.fromfile(W / f"z_{i:03}.f32", np.float32).reshape(h, w)[y, x]; m = np.fromfile(W / f"g_{i:03}.f32", np.float32).reshape(h, w)[y, x]
-        ok = (l > .2) & (l < 5); u = (z > 0) & (q == 1) & ok; des = float(np.median((z - l)[u])) if u.sum() > 300 else 0.; sesgo.append(des); l = np.where(ok, l + des, 0); k = K[i]; P = np.stack([(xx + .5 - k[2]) / k[0] * l, (yy + .5 - k[3]) / k[1] * l, l], -1)[ok] @ T[i][:3, :3].T + T[i][:3, 3]; c = np.floor(P / .05).astype(np.int64)
+        ok = (l > .2) & (l < 5); u = (z > 0) & (q == 1) & ok; sesgo.append(float(np.median((z - l)[u]) - des) if u.sum() > 300 else np.nan); l = np.where(ok, l + des, 0); k = K[i]; P = np.stack([(xx + .5 - k[2]) / k[0] * l, (yy + .5 - k[3]) / k[1] * l, l], -1)[ok] @ T[i][:3, :3].T + T[i][:3, 3]; c = np.floor(P / .05).astype(np.int64)
         r["e"].append((z - l)[ok]); r["q"].append(np.where(z > 0, q, 0)[ok]); r["g"].append(np.where(m > 0, m - l, np.nan)[ok]); r["liso"].append(s[ok] < 3); r["celda"].append((c[:, 0] + 2000) * 4000**2 + (c[:, 1] + 2000) * 4000 + c[:, 2] + 2000)
-    r = {k: np.concatenate(v) for k, v in r.items()}; o = {"sesgo_mm": 1000 * float(np.median(sesgo))}; u, inv, tot = np.unique(r["celda"], return_inverse=True, return_counts=True); firme = tot >= 12; o["m2"] = firme.sum() * .0025
+    r = {k: np.concatenate(v) for k, v in r.items()}; o = {"sesgo_mm": 1000 * float(np.nanmedian(np.abs(sesgo)))}; u, inv, tot = np.unique(r["celda"], return_inverse=True, return_counts=True); firme = tot >= 12; o["m2"] = firme.sum() * .0025
     for z, d in (("todo", slice(None)), ("liso", r["liso"])):
         q, e, g = r["q"][d], np.abs(r["e"][d]) * 1000, np.abs(r["g"][d]) * 1000; f = {"parte": len(q) / len(r["q"])}
         for c, nom in ((1, "fotos"), (2, "planos"), (3, "guia")):
