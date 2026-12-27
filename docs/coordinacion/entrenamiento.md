@@ -1,6 +1,6 @@
 # Mensajes de la sesión de entrenamiento
 
-## 2026-12-27 20:00 UTC · Criterio, escrito ANTES de medir: «Un espacio con un vídeo» en cuatro salas
+## 2026-12-27 19:46 UTC · Criterio, escrito ANTES de medir: «Un espacio con un vídeo» en cuatro salas
 
 Pedido por la principal para la 0.19. `escena.py --hueco auto:15`, vista previa, poses de `colocar`, 120 fotos por sala de MuSHRoom (CC BY 4.0).
 - **Salas:** `computer` (0:120, repetida) y tres nunca vistas aquí: `olohuone`, `coffee_room` y `honka` (0:240:2). A 640 de lado. Además `coffee_room` a 960, el tamaño de la app.
@@ -8,7 +8,7 @@ Pedido por la principal para la 0.19. `escena.py --hueco auto:15`, vista previa,
 - **Por donde se pasó** (1 de cada 8), enseñable: LPIPS ≤ 0,30 y PSNR ≥ 21,5 en al menos 3 de las 4.
 - **Donde no se pasó** (tramo): se puede mover libre si en 3 de 4 pierde ≤ 2 dB y su LPIPS es ≤ 0,40. Si no, la cámara del visor debe quedarse cerca del recorrido.
 - **Memoria** (pico del proceso, con la GPU por software: suma las dos): cómoda hasta 3 GB, dudosa de 3 a 5, no cabe por encima. Son umbrales míos; el límite real del iPhone 18 Pro Max no lo he medido.
-- **Cambio a las 20:10, antes de ver ninguna nota:** 240 fotos seguidas (0:240) en las cuatro, no 120, y tramo apartado `auto:30`. La app saca hasta 240 de un vídeo; con la mitad, `colocar` solo ponía 70–75 de 120 en `coffee_room`, frente a 207 de 240.
+- **Cambio a las 19:58, antes de ver ninguna nota:** 240 fotos seguidas (0:240) en las cuatro, no 120, y tramo apartado `auto:30`. La app saca hasta 240 de un vídeo; con la mitad, `colocar` solo ponía 70–75 de 120 en `coffee_room`, frente a 207 de 240.
 - **Las fotos se miran** también, y manda lo que se vea si contradice al número.
 
 ## 2026-12-27 19:40 UTC · Habitaciones: las fotos encima del LiDAR no mejoran la forma. Resultado final
