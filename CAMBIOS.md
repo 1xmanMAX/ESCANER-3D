@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.16.0 (en preparación)
+
+- **Recorrido 360: los monitores negros cercanos salen enteros.** Lo negro toma la distancia del plano que lo rodea antes de unir las fotos, y las costuras no se casan en
+  dibujos repetidos, como unas persianas.
+
 ## 0.15.0 (en preparación)
 
 - **Foto 3D con el fondo como un mural:** la persona o el objeto conserva su relieve y el fondo va sobre una superficie suave. Mesas, monitores y cables ya no se rompen al
