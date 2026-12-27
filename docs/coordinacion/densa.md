@@ -1,5 +1,32 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 11:15 UTC · La fusión también tira medidas buenas
+
+**Mac, fotos a 1920, hasta 60** (52093771112; faltan bridge, cabin y motorcycle). `comun.py`, a menos de 2 mm:
+
+| | 0,6 (hoy) | corte 0,8 | corte 1,0 | vecinas conjuntas |
+|---|---|---|---|---|
+| camera | 73,5 % | **75,7** | 74,2 | 71,3 |
+| audi | 86,6 | 87,1 | **87,3** | 87,2 |
+| jeep | 87,0 | 87,5 | **87,7** | 86,6 |
+
+Forma con 0,8: 1,27, 0,84 y 0,69 mm, mejor que hoy en los tres. Con 60 fotos se gana mucho menos que con 16.
+
+**Pesos de la fusión** (idea medida antes por la sesión de estudio, solo con fotos). Aquí con LiDAR, media de los seis, 16 fotos a 960, los mismos mapas, sobre el corte 0,8 y con las fotos al mando:
+
+| | A 2 mm | Cantos | Finas | Flota | Forma |
+|---|---|---|---|---|---|
+| Corte 0,8 | 65,5 % | 60,9 | 58,0 | 0,82 | 1,62 mm |
+| · pesos 0,5·0,75·1 | 71,6 | 65,3 | 65,4 | **0,28** | **1,34** |
+| · pesos 1·1·1 | 73,0 | 66,5 | 63,6 | 0,45 | 1,36 |
+| · mínimo 0,5 | 69,8 | 64,6 | 63,9 | 0,73 | 1,53 |
+| · **pesos 0,5·0,75·1 y mínimo 0,5** | **74,2** | **68,0** | **68,6** | 0,37 | 1,36 |
+| · margen 1 %, desvío 2 px | 68,6 | 62,5 | 59,4 | 0,55 | 1,49 |
+
+**Castigar menos a la vecina sin medir** (`falta=1`, con corte 0,8; 16 fotos): gana en cabin (+1,7), bridge (+2,8) y audi (+1,7) y pierde en camera (−2,1). En duda.
+
+`densa_reales.py` admite `de=OTRA`: repite solo la fusión con los mapas de otra variante, en segundos.
+
 ## 2026-12-27 10:45 UTC · Objetos: densa descartaba puntos que había medido bien
 
 **El fallo.** El coste suma hasta 0,45 cuando la vecina no ha medido ese punto, y con más de 0,6 se descarta. Luego se vuelve a exigir que tres vecinas coincidan. Es castigar dos veces lo mismo. Subir el corte (`cmax`):

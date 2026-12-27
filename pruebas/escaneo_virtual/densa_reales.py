@@ -1,7 +1,7 @@
 """Fotogrametría densa con fotos y LiDAR REALES (MobileBrick, ver mobilebrick.py: solo para medir; nada de los datos va al repositorio), con las fotos originales de 1920×1440, como en la app.
   python densa_reales.py <carpeta> --objetos audi,camera --nucleo libescaner_core.so --densa target/release/examples/densa [--variantes "app:guia,alinea;solo fotos:"] [--extra clave=valor,…]
 Los baja si faltan. Sin GPU, unos 20 minutos por variante a 1920; en un Mac, un minuto o dos. Hace falta: cargo build --release --features densa --example densa, y el núcleo como cdylib.
-Variante = nombre:opciones; «guia»: la malla del LiDAR real como guía; «alinea»: esc_fotos_alinear antes, como la app; «red»: una profundidad por foto como guía
+Variante = nombre:opciones; «de=OTRA»: con los mapas ya medidos de esa variante, repetir solo contraste y fusión (segundos en vez de minutos); «guia»: la malla del LiDAR real como guía; «alinea»: esc_fotos_alinear antes, como la app; «red»: una profundidad por foto como guía
 (--red carpeta con mb_<objeto>_deriva_profundidad/NNNNN.bin, que hace motor_d.sh); lo demás, clave=valor de examples/densa.rs.
 La deriva es la de mobilebrick.py (misma semilla). «tamaño»: escala que falta o sobra; «movida»: cuánto hubo que desplazarla para que encajara."""
 import argparse, shutil, subprocess, sys
@@ -96,12 +96,12 @@ for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos
     for vox in (.005, .003): v, t, _ = scan(L, list(zip(l, c, rgb, T)), Ks([k * 1008 / w for k in ks]), vox, S / f"lidar{vox * 1000:g}.ply"); fila(f"LiDAR, vóxel {vox * 1000:g} mm", v, t); comun(f"LiDAR {vox * 1000:g} mm", v, t)
     lo, hi = G.reshape(-1, 3).min(0) - .02, G.reshape(-1, 3).max(0) + .02; caja = "caja=" + ",".join(f"{x:.4f}" for x in (*lo, *hi))
     for var in filter(None, a.variantes.split(";")):
-        n, op = var.split(":"); op = [o for o in op.split(",") if o] ; W = S / n.replace(" ", "_"); shutil.rmtree(W, ignore_errors=True); shutil.copytree(base, W / "app"); x = []
+        n, op = var.split(":"); op = [o for o in op.split(",") if o] ; W = S / n.replace(" ", "_"); shutil.rmtree(W, ignore_errors=True); de = next((S / o[3:].replace(" ", "_") for o in op if o.startswith("de=")), None); op = [o for o in op if not o.startswith("de=")]; de or shutil.copytree(base, W / "app"); x = []
         if "alinea" in op: e = C.create_string_buffer(512); r = L.esc_fotos_alinear(str(W / "app").encode(), str(S / "lidar5.ply").encode(), None, None, None, e, 512); r and print(f"  {ob}, {n}: no se han podido alinear las fotos con el LiDAR ({e.value.decode()}); sigue con las poses de partida", flush=True)
         if "red" in op:
             q = Path(a.red) / f"mb_{ob}_deriva_profundidad"; falta = [j for j in cuales if not (q / f"{j:05}.bin").exists()]; assert not falta, f"en {q} faltan las guías de las fotos {falta}"; (W / "app/profundidad").mkdir(); op.append("ia=1")
             for i, j in enumerate(cuales): shutil.copy(q / f"{j:05}.bin", W / f"app/profundidad/{i:05}.bin")
-        t0 = time.time(); r = subprocess.run([a.densa, W / "app", W, caja, *a.extra.split(","), *([f"guia={S / 'lidar5.ply'}"] if "guia" in op else []), *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
+        t0 = time.time(); r = subprocess.run([a.densa, (de or W) / "app", de or W, caja, *([f"saca={W}", "lee=1", "poses=0"] if de else []), *a.extra.split(","), *([f"guia={S / 'lidar5.ply'}"] if "guia" in op else []), *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
         m = trimesh.load(W / "malla.ply", process=False); fila(f"densa, {n}", np.asarray(m.vertices, float), np.asarray(m.faces, int), f"{time.time() - t0:.0f} s"); comun(n, np.asarray(m.vertices, float), np.asarray(m.faces, int))
 print()
 for n, m in todo.items(): x = np.nanmean(m, 0); print(f"MEDIA de {len(m):2d} ({np.isfinite([q[0] for q in m]).sum()} con malla)  {n:28s} forma {x[0]:5.2f} (p95 {x[1]:4.1f}) mm  a 5 mm {x[2]:3.0f} %, a 2 mm {x[3]:4.1f} % (cantos {x[6]:4.1f}, finas {x[7]:4.1f}), sobra {x[8]:.1f} %, tamaño {np.nanmean(np.abs([q[4] for q in m])):.2f} % en valor absoluto")
