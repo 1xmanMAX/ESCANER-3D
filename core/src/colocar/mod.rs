@@ -165,7 +165,7 @@ impl Obra<'_> {
         let mut fallos = vec![0usize; n]; let mut ultimo = poses.iter().flatten().count();
         loop {
             let puestas = poses.iter().flatten().count(); if !sigue(puestas as f32 / n as f32) { break; }
-            let mut xs = vec![None; todas.len()]; for t in &ps { let o = t.obs[0]; xs[de[&(o.0, o.1)] as usize] = t.x; }
+            let mut xs = vec![None; todas.len()]; for t in &ps { for o in &t.obs { if let Some(&k) = de.get(&(o.0, o.1)) { xs[k as usize] = t.x; break; } } }
             // La que más puntos conocidos ve, contando cuánto de la foto ocupan.
             let mut cand: Vec<(usize, usize)> = (0..n).filter(|&i| poses[i].is_none() && fallos[i] < 3).map(|i| {
                 let mut c = [false; 64]; let mut k = 0; for &(t, q) in &suyas[i] { if xs[t as usize].is_some() { k += 1; let u = px(&self.puntos[i], q); c[((u.y / (2.0 * self.lente.cy) * 8.0) as usize).min(7) * 8 + ((u.x / (2.0 * self.lente.cx) * 8.0) as usize).min(7)] = true; } }
