@@ -6,6 +6,7 @@
 //!
 //! El esquema es el de siempre (Schönberger y Frahm, «Structure-from-Motion Revisited», CVPR 2016); las rondas del final, de Keystone y VGGT-μ. Código propio.
 
+pub mod afina;
 pub mod ffi;
 pub mod haces;
 pub mod sift;
@@ -207,4 +208,14 @@ pub fn coloca(puntos: &[Puntos], pares: &[Par], lente: Lente, inicio: Option<&[P
         if mejor.as_ref().unwrap().puestas() as f64 >= 0.9 * puntos.len() as f64 { break; }
     }
     mejor
+}
+
+/// Repasa los puntos con las propias fotos (`afina`) y vuelve a ajustar. Devuelve qué parte de las observaciones ha encajado.
+pub fn repasa(r: &mut Resultado, fotos: &[afina::Gris], focal0: f64, distorsion: bool, vueltas: usize) -> f64 {
+    let mut o = Obra { puntos: &[], pares: &[], lente: r.lente, focal0, u: 2.0 * r.lente.cx.max(r.lente.cy) / 1600.0, distorsion, ancla: None }; let mut parte = 0.0;
+    for v in 0..vueltas {
+        let (bien, todas) = afina::afina(&o.lente, &r.poses, &mut r.pistas, fotos); if v == 0 { parte = bien as f64 / todas.max(1) as f64; }
+        let mut op = o.opciones(25); op.robusto = 0.4 * o.u; ajusta(&mut o.lente, &mut r.poses, &mut r.pistas, &op); o.filtra(&r.poses, &mut r.pistas, 1.5); ajusta(&mut o.lente, &mut r.poses, &mut r.pistas, &op);
+    }
+    r.error = o.error(&r.poses, &r.pistas); r.lente = o.lente; parte
 }
