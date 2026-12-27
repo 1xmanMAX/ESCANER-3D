@@ -14,6 +14,16 @@ pub(crate) struct Gris {
 }
 
 impl Gris {
+    pub(crate) fn jpeg(&self) -> Vec<u8> {
+        let mut j = vec![];
+        if jpeg_encoder::Encoder::new(&mut j, 92).encode(&self.g, self.w as u16, self.h as u16, jpeg_encoder::ColorType::Luma).is_err() { j.clear() }
+        j
+    }
+    pub(crate) fn abre(j: &[u8], k: Intrinsics) -> Option<Self> {
+        let g = crate::textura::lee_jpeg_bytes(j.to_vec()).ok()?;
+        Some(Self { w: g.w, h: g.h, k, g: g.rgb.iter().step_by(3).copied().collect() })
+    }
+
     /// Media por cuadros hasta `lado` px o menos.
     pub(crate) fn de(g: &[u8], w: usize, h: usize, paso: usize, k: Intrinsics, lado: usize) -> Self {
         let p = w.max(h).div_ceil(lado).max(1);
@@ -28,13 +38,6 @@ impl Gris {
 }
 
 impl Odometria {
-    /// La foto con la que se dio de alta la clave `i`, para guardarla.
-    pub(crate) fn foto_de(&self, i: usize) -> Option<Gris> {
-        let p = &self.claves.get(i)?.vistas.first()?.pir;
-        let n = p.n.first()?;
-        Some(Gris { w: n.w, h: n.h, k: p.k, g: n.d.clone() })
-    }
-
     pub(crate) fn cuantas_claves(&self) -> usize { self.claves.len() }
 
     /// Añade una toma: su profundidad (solo la fiable), su foto y su pose de fuera. `antes`: la de fuera en la clave anterior.
@@ -57,6 +60,7 @@ impl Odometria {
         let s_giro = duda.1 + self.a.s_giro.0 + self.a.s_giro.1 * giro.angle_between(Quat::IDENTITY);
         let arriba = Quat::from_mat4(&m).normalize().inverse() * Vec3::NEG_Y;
         self.claves.push(Clave { i: n, r, p, v: Vec3::ZERO, g: arriba, giro, s_giro, vistas: vec![vista], z: t.z.into_owned(), zw: t.w, k: t.k, obs: vec![], nube: nube(f) });
+        self.adelgaza();
     }
 
     /// Ajuste tras añadir claves (de `desde` en adelante). `entero`: volver a buscar los puntos de todas, no solo los de las nuevas.

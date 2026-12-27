@@ -1,0 +1,79 @@
+# Cierre en directo: que al volver no salga una segunda capa
+
+## 2026-12-27 · `esc_cierre_*` (`core/src/cierre.rs`, `core/include/cierre.h`)
+
+**Para qué.** Con ARKit, al moverse mucho y volver a una zona, la posición ha derivado unos centímetros y lo nuevo se funde al lado de lo viejo. `esc_rehace` lo arregla al terminar; esto, mientras se escanea.
+Sustituye a `esc_refiner_integrate` en espacios. **Nada está probado en un iPhone:** todo son grabaciones reales de iPad Pro (ARKitScenes raw) repetidas en Linux.
+
+### Antes y después
+Superficie con otra capa a 1,5–15 cm (`capas.rs`), vóxel de 1 cm, 10 fotogramas por segundo, descartando lo brusco como hace la app. Media de cinco vídeos **que no se habían mirado** (84–250 s), una pasada:
+
+| | ARKit | `refinePoses` (lo de hoy) | **cierre** |
+|---|---|---|---|
+| Al terminar | 18,6 % | 12,8 % | **2,9 %** |
+| En directo, lo que se tiene delante | 15,0 % | 11,8 % | **5,5 %** |
+| En directo, al volver a una zona | 20,2 % | 15,3 % | **5,9 %** |
+| Lo mismo, contando solo lo visto ya cerca de 1 s | 16,1 % | 11,7 % | **3,4 %** |
+
+Por vídeo, al terminar / en directo:
+
+| | 41254262 | 41254402 | 47331064 | 47334368 | 47895364 |
+|---|---|---|---|---|---|
+| ARKit | 30,8 / 21,1 | 38,3 / 27,1 | 12,5 / 11,4 | 6,6 / 9,0 | 5,0 / 6,2 |
+| `refinePoses` | 29,3 / 24,0 | 22,3 / 16,5 | 5,6 / **7,4** | 4,0 / 7,1 | **2,7 / 3,9** |
+| cierre | **3,2 / 4,9** | **1,6 / 4,0** | **3,7** / 8,5 | **3,2 / 6,0** | 3,0 / 4,3 |
+
+- **No gana siempre:** en 47895364 pierde por poco, y en 47331064 pierde en directo.
+- Hubo dos tandas de reservados antes. En ellas, al terminar ganaba igual (6,5 / 7,2 / 4,0 % y 10,4 / 7,3 / 3,5 %), pero en directo solo **empataba** con `refinePoses` (7,3 / 6,4 / 6,7 % y 10,0 / 6,3 / 6,6 %). De mirar por qué
+  salieron los arreglos de abajo. Entre la segunda y la tercera el código solo cambia en dar poco peso a lo que nadie confirma, que en cuatro vídeos bajó medio punto: el resto de la diferencia es que los últimos vídeos tienen más deriva.
+- **`refinePoses` a veces empeora:** 5,3 → 11,8 % en 47430471 y 8,8 → 14,0 % en 47331644. Encadena la corrección de un fotograma al siguiente.
+- **Superficie:** cierre deja menos m² (49 frente a 64 de ARKit en los cinco). Parte son capas repetidas y parte, cosas vistas de refilón que ya no se funden; no lo he separado.
+- Siguen quedando momentos malos: la peor mirada de cada vídeo, 28 % de media (ARKit, 47).
+
+Pruebas forzadas, en dos salas:
+
+| Superficie doble al terminar | `refinePoses` | cierre |
+|---|---|---|
+| Salto de ARKit de 12 cm y 2° a mitad | 17,0 y 13,7 % | **2,8 y 2,0 %** |
+| Seguir otro día, con ARKit 7 cm desplazado | 4,6 y 10,2 % (sin parar la app) | **2,9 y 2,0 %** · sin `esc_cierre_guarda`, 15,5 y 17,6 % |
+
+### Cómo funciona
+1. **Colocar.** Cada fotograma, contra lo que vieron las tomas clave **antiguas** de esa zona (superficie contra superficie), no contra el volumen, que solo tira de 4 cm y mezcla lo viejo con lo nuevo. Atado al último ajuste, con un margen que crece con lo andado.
+2. **Arreglo rápido.** Si al reconocer la zona da un salto, se reparte entre las tomas de los últimos segundos y se rehacen sus bloques.
+3. **Ajuste de todo**, aparte: el de la odometría (puntos de la foto + LiDAR), añadiendo claves de una en una y con el paso de ARKit siempre como referencia. Solo se aplica si las superficies no casan peor (margen del 10 %, el ruido de esa medida).
+4. **Rehacer** solo los bloques de lo que se haya movido más de 1 cm, con los mapas guardados (unos 35 kB cada uno, cinco por segundo).
+5. **No creer** lo que las tomas del último segundo contradicen, ni lo tomado a más de 1 m/s o 1,5 rad/s.
+6. **Escala.** Al terminar compara lo que avanza la cámara según ARKit y según el LiDAR. Alargando a propósito la profundidad un 3 % en tres salas, corrige × 0,972, 0,975 y 0,972 (exacto, 0,971). Se aplica al volumen, a las poses y a lo que se añada después.
+
+### Lo que más ha contado, y lo que no
+- **Las fotos.** Solo con la forma, el ajuste no pasaba de 8 % en 45663149; con puntos de la foto, 2–3 %.
+- **Atar a ARKit.** Partiendo cada vez del ajuste anterior, la solución se aleja poco a poco; y lo mismo el colocado, 2 mm por fotograma.
+- **Los mapas entre dos claves** deben repartirse entre las dos: ARKit se corrigió 6 cm en un segundo con la cámara casi quieta, y salían tres láminas perfectas.
+- **Descartado:** pulir al final solo con superficies (casan mejor y la capa doble sube, de 5–6 a 9 %); colocar también contra lo reciente aún sin ajustar; dar más peso al LiDAR en el ajuste.
+
+### Coste
+Midiéndose.
+
+### Límites
+- **Objetos: mejor `refinePoses`.** MobileBrick (cinco de ajuste, no los reservados), 5 mm, superficie a menos de 2 mm, ARKit / `refinePoses` / cierre: 42 / 44 / 40 % con 3 mm de deriva y 30 / 38 / 36 % con 25 mm. En `camera` pierde mucho (46 → 14 %). Son
+  unas 50 fotos por objeto, no vídeo. `bridge` no cuenta: 0 % con los tres.
+- **`esc_rehace` después no hace falta,** y encadenado corregiría dos veces. En tres salas, superficie doble: rehace 0,5 / 2,1 / 1,2 %, cierre 1,7 / 1,7 / 1,1 % (en la primera, rehace con un 13 % menos de superficie).
+- Con profundidad por IA, lo que se rehace se funde con la del LiDAR: se pierde ese detalle ahí.
+- Sin foto en el primer fotograma solo corrige con la forma, peor.
+- 10 fotogramas por segundo; la app funde más, y lo visto un instante pesa más en la vista. Si se ven láminas sueltas en directo, subir `min_weight` de la miniatura: aquí 2 equivale a cerca de 1 s.
+
+### De otros
+| | Qué hace | Licencia | Aquí |
+|---|---|---|---|
+| BundleFusion (2017) | quita y vuelve a fundir cada foto al corregirla | CC BY-NC-SA | la idea; rehacer bloques en vez de restar, porque nuestra fusión no se puede deshacer |
+| ElasticFusion (2015) | casa lo activo con lo inactivo y deforma el mapa | solo investigación | la idea de casar con lo antiguo |
+| Voxgraph (2020) | trozos de volumen rígidos y grafo | BSD-2 | no: mezclar trozos emborrona, y dentro de cada uno la deriva se queda |
+| RTAB-Map | reconoce sitios por palabras visuales y rechaza cierres malos | BSD-3 | no hace falta reconocer: con ARKit se llega a centímetros |
+| KISS-SLAM (2025) | cierres entre mapas locales, casi sin parámetros | MIT | la búsqueda crece con lo andado |
+| WarpVox ([2612.16897](https://arxiv.org/abs/2612.16897)) | deforma la malla y rehace el TSDF alrededor; dicen que 48 veces más rápido que refundir | sin código publicado, que haya visto | siguiente paso si rehacer pesa demasiado en el iPhone |
+
+No se ha copiado código de ninguno.
+
+### Repetirlo
+`python pruebas/cierre_descarga.py <vídeo> <carpeta>` (solo investigación; nada al repositorio) y `cargo run --release --example cierre -- <vídeo.sec> <arkit|refina|cierre>`. Con `filas=1`, mirada a mirada; `salta=45`, salto; `corta=50 mal=1`, seguir otro día;
+`largo=1.03`, LiDAR largo; `real=1 lento=0`, tiempo y memoria. Los vídeos usados hasta ahora ya no sirven de reservados.
