@@ -27,6 +27,7 @@ fn main() {
             "repite" => a.repite = f() as u8,
             "piel" => a.una_piel = f(),
             "seguir" => a.seguir = f(),
+            "escalones" => a.escalones = f(),
             "falta" => a.falta = f(),
             "pprevio" => a.peso_previo = f(),
             "pliso" => a.peso_liso = f(),
