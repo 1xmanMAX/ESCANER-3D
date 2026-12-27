@@ -14,6 +14,8 @@
   principal y otra con la gran angular, con todo su procesado y enfocando cada vez, en lugar de usar fotogramas de vídeo. Si falta alguno, avisa. Sale a 8192 píxeles.
 - **Guardar solo la versión final** («Más»): deja el modelo con fotos y una malla ligera para medir, y borra fotos, volumen y grabación. En tres escaneos reales, de unos 200 MB a
   1–2 MB. Antes comprueba que el modelo está entero; pide confirmación.
+- **Recorrido 360: lo recto sale recto.** Pantallas, tabletas y cantos cercanos ya no se doblan: cada foto se coloca respetando sus líneas rectas. La curvatura de los cantos a
+  menos de 1,3 m baja de alrededor del 1,2 al 0,25 % de su largo.
 - **Recorrido 360 en la mitad de tiempo y memoria.**
 - Foto 3D: donde un objeto sigue por detrás de otro, el borde se difumina en vez de acabar en escalera.
 
