@@ -1,7 +1,10 @@
-"""De un objeto de mobilebrick.py (con --deriva) a un .sec para examples/cierre.rs: python cierre_objetos.py <mb_objeto> <salida.sec>"""
+"""De un objeto de mobilebrick.py (con --deriva) a un .sec para examples/cierre.rs: python cierre_objetos.py <mb_objeto> <salida.sec> [mm] [grados]: además, una deriva seguida hasta ahí"""
 import sys, struct, numpy as np, cv2
 from pathlib import Path
-D = Path(sys.argv[1]); c = np.load(D / 'camaras.npz'); l = np.load(D / 'lidar_real.npz'); k = c['k'] * 256 / c['tam'][0]
+D = Path(sys.argv[1]); c = dict(np.load(D / 'camaras.npz')); l = np.load(D / 'lidar_real.npz'); k = c['k'] * 256 / c['tam'][0]
+mm, gr = [float(x) for x in (sys.argv[3:] + [0, 0])[:2]]; n = len(c['arkit'])
+for i, M in enumerate(c['arkit']):
+    R = cv2.Rodrigues(np.radians(gr) * i / n * np.array([0, 1., 0]))[0]; M[:3, 3] = R @ M[:3, 3] + mm / 1000 * i / n * np.array([.8, .3, .5]); M[:3, :3] = R @ M[:3, :3]
 with open(sys.argv[2], 'wb') as s:
     s.write(b'SEC1')
     for i, M in enumerate(c['arkit']):

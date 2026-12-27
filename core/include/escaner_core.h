@@ -71,6 +71,8 @@ int32_t esc_mesh_export(const EscMesh *m, const char *path, uint32_t format);
 
 // ───────────── Secciones: persistencia del TSDF y alineación ICP ─────────────
 int32_t esc_scanner_save(const EscScanner *s, const char *path);  // 0 ok
+// Como si el mundo midiera `escala` veces más, para que case con una malla ya multiplicada (esc_mesh_escala). 0 ok
+int32_t esc_scanner_save_scaled(const EscScanner *s, const char *path, float escala);
 EscScanner *esc_scanner_load(const char *path);                    // NULL si falla
 
 typedef struct {

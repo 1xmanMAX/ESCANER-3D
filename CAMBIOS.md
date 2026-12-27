@@ -5,6 +5,7 @@
 - **Sin segunda capa al volver a una zona, mientras escaneas un espacio:** la app reconoce que ha vuelto, corrige todo el recorrido en segundo plano y rehace solo lo que se ha
   movido. En cinco lugares reales que no se usaron para ajustarlo, la superficie doble al terminar baja del 7,3 al 3,5 % de media;
   mientras se escanea aún queda parecida, salvo cuando ARKit da un salto, que ahora se corrige.
+  El LiDAR suele medir algo de más: se deduce cuánto y se corrige.
   «Añadir más datos» recuerda el recorrido, para que lo nuevo no salga en otra capa.
 - **Paredes, techos y mesas sin escalones:** al enderezar una pared, la parte corregida se une con la de al lado poco a poco, en vez de con un corte. En pruebas con la forma exacta,
   los escalones bajan a un tercio y el error también baja.
