@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.19.0 (en preparación)
+## 0.19.0 (2026-12-27)
 
 - **Solo fotos con menos de 30 fotos: más completo.** La app mide dos veces, la segunda con las cámaras ya corregidas. En seis objetos nuevos, elegidos por sorteo, con 20 fotos la superficie a menos
   de 2 mm sube del 54 al 68 % de media y ganan los seis. Tarda alrededor de un 20 % más.
