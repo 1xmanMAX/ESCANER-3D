@@ -23,7 +23,8 @@ import simd
     @ObservationIgnored private let odometry: Odometry
     @ObservationIgnored private let store: Store
     @ObservationIgnored private let step = PhotoTexture.Progress()
-    @ObservationIgnored private var closed = false, shooting = false
+    @ObservationIgnored private var closed = false
+    @ObservationIgnored private var shooting = false
     @ObservationIgnored private var started = Date()
     @ObservationIgnored private let shutter = UIImpactFeedbackGenerator(style: .light)
 
