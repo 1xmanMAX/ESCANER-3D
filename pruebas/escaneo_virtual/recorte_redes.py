@@ -23,7 +23,7 @@ def cerrado(I, p, r=12):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("datos", type=Path); ap.add_argument("recortes", type=Path); ap.add_argument("--modnet"); ap.add_argument("--birefnet"); ap.add_argument("--birefnet512", help="la misma red exportada a 512×512; «_zoom»: segunda pasada solo con la caja de la persona"); ap.add_argument("--afina", default=""); a = ap.parse_args(); a.recortes.mkdir(exist_ok=True); redes, ms = {}, {}
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("datos", type=Path); ap.add_argument("recortes", type=Path); ap.add_argument("--modnet"); ap.add_argument("--birefnet"); ap.add_argument("--birefnet512", help="la misma red exportada a 512×512; «_zoom»: segunda pasada solo con la caja de la persona"); ap.add_argument("--afina", default=""); ap.add_argument("--sin-cf", action="store_true", help="solo el filtro guiado: el recorte cerrado tarda decenas de segundos por foto"); a = ap.parse_args(); a.recortes.mkdir(exist_ok=True); redes, ms = {}, {}
     if a.modnet or a.birefnet or a.birefnet512:
         import onnxruntime as ort
         redes = {n: ort.InferenceSession(p, providers=["CPUExecutionProvider"]) for n, p in (("modnet", a.modnet), ("birefnet", a.birefnet), ("birefnet512", a.birefnet512)) if p}
@@ -44,7 +44,7 @@ if __name__ == "__main__":
             g = a.recortes / f"{f.stem}_{q}.png"
             if q not in M and g.exists(): M[q] = np.asarray(Image.open(g).convert("L").resize((w, h), Image.BILINEAR)).astype(np.float32) / 255
             if q in M:
-                for n, z in (("gf", guiado), ("cf", cerrado)): t = time.time(); M[f"{q}_{n}"] = z(I, M[q]).astype(np.float32); ms.setdefault(n, []).append(time.time() - t)
+                for n, z in (("gf", guiado), ("cf", cerrado))[: 1 if a.sin_cf else 2]: t = time.time(); M[f"{q}_{n}"] = z(I, M[q]).astype(np.float32); ms.setdefault(n, []).append(time.time() - t)
         for n, y in M.items():
             if n not in ("persona", "instancias", "objeto"): Image.fromarray((y * 255).round().astype(np.uint8)).save(a.recortes / f"{f.stem}_{n}.png")
     print({n: f"{np.median(t):.2f} s" for n, t in ms.items()})
