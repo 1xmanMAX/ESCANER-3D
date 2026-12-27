@@ -1,0 +1,70 @@
+// Editar y limpiar el resultado, solo con la malla y el .esc3d: ni fotos ni volumen. Código en core/src/limpieza.rs.
+//
+// Todo trabaja con marcas: un byte por triángulo de la malla, 1 = quitar. Se enseñan en naranja, el usuario las cambia, esc_mesh_quita hace la malla nueva y
+// esc_modelo_recorta la pasa al modelo con fotos. Bloqueantes: fuera del hilo principal, salvo donde se dice otra cosa. Las mallas nuevas, con esc_mesh_free.
+#ifndef ESC_LIMPIEZA_H
+#define ESC_LIMPIEZA_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "escaner_core.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Deja del modelo `esc3d` solo lo que sigue en `queda` (la malla editada, en el mismo marco): lo que está a menos de `margen` metros y mira hacia el mismo lado.
+// Conserva triángulos, UV y fotos; si sobra mucha imagen, la recoloca en una más pequeña. `salida` puede ser el mismo archivo: no se toca hasta el final.
+//   margen     0 = 1 cm. Si `queda` se ha limpiado o aplanado, se ha movido: que sea mayor que lo que se movió.
+//   quitados   triángulos quitados (puede ser NULL).
+// 0 = bien, -1 = no se ha podido, y `error` dice por qué (puede ser NULL).
+int32_t esc_modelo_recorta(const char *esc3d, const EscMesh *queda, float margen, const char *salida, uint32_t *quitados, char *error, size_t cabe);
+
+// Malla sin los triángulos marcados. NULL si no queda ninguno.
+EscMesh *esc_mesh_quita(const EscMesh *m, const uint8_t *marcas);
+
+// Lo que parece sobrar, por trozos, de más a menos seguro. No quita nada: es para proponerlo.
+enum {
+    ESC_SOBRA_MOTA = 1,   // muy pequeño y suelto
+    ESC_SOBRA_SUELTO = 2, // suelto, sin tocar el conjunto principal
+    ESC_SOBRA_LEJOS = 3,  // visto de lejos o por un hueco: aparte del conjunto, o unido solo por un cuello, y ralo o deshilachado
+};
+typedef struct {
+    uint32_t motivo;      // ESC_SOBRA_…
+    float seguro;         // 0 a 1. Desde 0,5 conviene proponerlo ya marcado
+    float area;           // m²
+    float distancia;      // metros hasta lo más cercano del conjunto principal
+    float lejos;          // metros hasta el centro del conjunto principal
+    float centro[3], minimo[3], maximo[3];
+    uint32_t triangulos;
+} EscSobra;
+// `trozo`: un número por triángulo: 0 = se queda; n = salida[n − 1]. `salida` tiene sitio para `cabe`. Devuelve cuántos hay (como mucho `cabe`), o -1.
+int32_t esc_mesh_sobrantes(const EscMesh *m, uint32_t *trozo, EscSobra *salida, uint32_t cabe);
+
+// Marca lo que se borraría al tocar `punto` (sobre la malla): el trozo de alrededor, hasta donde se estrecha o cambia de superficie.
+//   tamano   cuánto puede crecer: 0 = lo que se ha tocado, 1 = todo lo que está unido. Para que un deslizador lo amplíe sin volver a tocar.
+//   suma     1 = añade a lo que ya hay en `marcas`; 0 = empieza de cero.
+// Devuelve los triángulos marcados, o -1 si no hay malla a menos de 5 cm.
+int32_t esc_mesh_trozo(const EscMesh *m, const float punto[3], float tamano, uint8_t suma, uint8_t *marcas);
+
+// Marca lo rodeado con el dedo.
+//   viewproj     proyección × vista, 4×4 por columnas, como simd y SceneKit.
+//   poligono     x, y de cada punto en la pantalla, de 0 a 1 y con (0, 0) arriba a la izquierda. Se cierra solo.
+//   solo_visible 1 = no atraviesa: lo tapado se queda.
+// Devuelve los triángulos marcados, o -1.
+int32_t esc_mesh_lazo(const EscMesh *m, const float viewproj[16], const float *poligono, uint32_t puntos, uint8_t solo_visible, uint8_t suma, uint8_t *marcas);
+
+// Quita ruido sin redondear cantos. Mismos vértices y triángulos, movidos; el color no cambia.
+//   fuerza   0 a 1; 0,5 = lo recomendado.
+typedef struct {
+    float ruido;     // el que tenía, medido (m)
+    float movido;    // lo que se ha movido, mediana (m)
+    float maximo;    // y como mucho
+} EscLimpiaInforme;
+// NULL si no hay nada que limpiar o si saldría peor: entonces, seguir con la de antes. `informe` puede ser NULL y se rellena siempre.
+EscMesh *esc_mesh_limpia(const EscMesh *m, float fuerza, EscLimpiaInforme *informe);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
