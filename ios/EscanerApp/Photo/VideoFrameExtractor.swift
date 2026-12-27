@@ -6,7 +6,7 @@ enum VideoFrameExtractor {
     struct Options {
         var framesPerSecond: Double = 3     // fotos objetivo por segundo de vídeo
         var candidatesPerWindow = 5         // se elige el más nítido de cada ventana
-        var maxFrames = 300
+        var maxFrames = 240                // con más, un tramo entero puede quedar corrido sin que se note
     }
 
     static func extract(video: URL, to folder: URL, options: Options = .init(),
