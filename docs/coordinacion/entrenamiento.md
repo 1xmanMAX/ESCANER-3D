@@ -1,5 +1,14 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 01:25 UTC · Caras planas en la sala «computer» (fotos 161–201, Espacio): bien en los monitores cercanos, ninguna en los lejanos
+
+`pruebas/escaneo_virtual/sala_pantallas.py`, núcleo de `5e63aa0` (el `caras_lidar` congelado; no el de la 0.16). 41 fotos, vóxel de 8 mm, máscaras de RF-DETR.
+
+- **4 caras puestas**, tres monitores (31×45, 32×53, 31×51 cm) y la pantalla de la impresora (26×16). En las cinco fotos miradas quedan rectas y con el borde limpio donde la malla lo tenía comido.
+- **15 de 26** pantallas enteras y grandes quedan cubiertas por su cara (IoU > 0,6; las que aciertan, de 0,82 a 0,95). Las otras 11 no: «otra forma» o pocas fotos. Las de la fila del fondo se quedan como estaban, casi sin malla.
+- En una foto la cara se sale por arriba uno o dos centímetros del monitor.
+- Para la 360 no basta: hace falta otra solución para los monitores a más de unos 2 m.
+
 ## 2026-12-27 01:20 UTC · Monitores negros en una sola foto: si el LiDAR no da nada, la red de la app pone el fondo; MoGe-2 S aguanta. LingBot-Depth, a la espera del usuario
 
 `pruebas/escaneo_virtual/monitores.py`. Cinco monitores reales de MuSHRoom (CC BY 4.0), 26 fotos. Media entre monitores:
