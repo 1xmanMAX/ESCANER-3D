@@ -1,5 +1,36 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 03:26 UTC · Recorrido 360: lo recto queda recto; listo para 20 + 20 fotos de 12 MP a 8192
+
+**Medida nueva.** Se buscan los segmentos rectos de cada foto (`rectas.rs`, detector propio) y se mira cómo quedan en la esfera donde esa foto se ve. Flecha: lo que más se aparta el canto de su recta, en % de su largo.
+Solo cantos de más de 8°, cada uno contado por lo que mide.
+
+| | Lo cercano (< 1,3 m), 90 % | Lo cercano, 97 % | Todo, 97 % | Costura, mediana / 90 % (px de 8192) |
+|---|---|---|---|---|
+| gris | 0,65 → **0,22** | 1,08 → **0,23** | 1,08 → 0,28 | 1,0 / 7,8 → 1,4 / 9,5 |
+| caso | 0,90 → **0,10** | 1,34 → **0,23** | 1,44 → 0,27 | 3,5 / 15,7 → 3,5 / 14,0 |
+| computer, giro | 0,61 → 0,11 | 0,94 → 0,22 | 0,99 → 0,23 | 1,9 / 9,9 → 3,4 / 13,3 |
+| columna | 1,32 → 0,28 | 1,32 → 0,28 | 1,32 → 0,28 | 2,2 / 11,6 → 2,6 / 13,3 |
+| verde | pocos cantos | pocos cantos | 1,69 → 0,29 | 1,5 / 7,3 → 1,7 / 8,3 |
+| kokko | sin cantos | sin cantos | 1,85 → 0,20 | 1,7 / 9,4 → 3,4 / 12,9 |
+
+**Cómo.** La causa era el relieve de cada foto, un campo libre. Ahora cada foto se lleva al centro con una lámina suave (B-spline, un nudo cada 2,3°) que cumple a la vez con la distancia medida, sin creerse lo que no encaja;
+con no doblarse; y con que cada segmento de la foto caiga en una recta. Las costuras se casan dentro de la misma lámina, así que tampoco doblan. Es la idea (b) de la principal. De la (a): cruzar una costura cuesta más
+cuanto más cerca está lo que cruza. Ideas de Liu y otros (2009) y Zaragoza y otros (2013); código propio.
+
+**A la vista** (en vista plana): monitores, mesas, impresora, puerta y ventana, rectos.
+
+**El precio:** las costuras casan algo peor en cuatro de seis sitios. Quedan escalones pequeños en la tele de «gris» y en el canto de la mesa de «verde», y en la sala de la columna aparece un hueco en un monitor del fondo.
+
+**Captura nueva**
+- 40 fotos de 12 MP a 8192: 18–22 s y unos 850 MB en esta máquina. Fotos ampliadas a ese tamaño: vale para tiempo y memoria, no para juzgar nitidez. Nunca hay más de tres fotos enteras abiertas.
+- Las fotos se reducen con Lanczos a 1,3 veces el detalle de la esfera antes de pintar: sin dientes y sin perder nitidez.
+- La principal gana a la ultra a igual ángulo (`ultra` = 0,5). Gana casi siempre, no siempre: donde la principal corta un objeto cercano, puede pintarlo entero la ultra.
+- La parada se acepta con lo que abarca cada foto, no solo con su rumbo: probado con 9 + 9 fotos separadas unos 40° (80 % de esfera, un resultado limpio).
+- Nombres `f…` y `uf…`: valen tal cual.
+
+**Sin comprobar:** fotos reales de 12 MP; objetos a 50–80 cm como los del usuario (en mis datos hay pocos cantos tan cerca); iPhone.
+
 ## 2026-12-27 02:17 UTC · `esfera.rs`: la mitad de tiempo y de memoria, con la misma imagen
 
 Una parada completa de «gris» (39 + 43 fotos, 5120 de ancho, llamada como la app): **32,3 → 16,1 s y 1.112 → 549 MB**. Las dos versiones, seguidas y en esta máquina (4 núcleos). El iPhone está sin medir.
