@@ -6,7 +6,8 @@ cd "$(dirname "$0")/../core"
 
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim >/dev/null
 
-# A20 Pro / A18 / A17: armv8.6+ con NEON; el target por defecto de iOS ya habilita NEON.
+# Sin decirle nada, Rust compila para el A7 (2013). Todo iPhone con LiDAR lleva un A14 o posterior. Solo para el iPhone, no para lo que se ejecuta al compilar.
+export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="-C target-cpu=apple-a14"
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 # NO_SPLAT=1: sin el entrenador Brush (compila en ~1 min; para trabajar en la app).
 # La fotogrametría densa va siempre: la app la llama.

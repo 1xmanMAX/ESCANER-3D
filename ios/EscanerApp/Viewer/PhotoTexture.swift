@@ -20,7 +20,7 @@ final class PhotoTexture {
         state = .running(0)
         progress.onChange = { [weak self] v in Task { @MainActor in if let self, case .running = self.state { self.state = .running(v) } } }
         work = Task {
-            let result = await Task.detached(priority: .userInitiated) { Self.run(mesh, folder, progress) }.value
+            let result = await StepMeter.measure("Poner las fotos", folder) { await Task.detached(priority: .userInitiated) { Self.run(mesh, folder, progress) }.value }
             guard job === progress else { return }
             switch result {
             case .success(let info):

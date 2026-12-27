@@ -120,7 +120,7 @@ struct MeshResultView: View {
             lookButton(.points, "Puntos", "circle.grid.3x3")
         } right: {
             shareButton
-            Button { destination = .editor } label: { SideLabel("Editar", "wand.and.rays") }.disabled(improving).accessibilityHint("Quitar lo que sobra y limpiar el ruido")
+            Button { destination = .editor } label: { SideLabel("Editar", "wand.and.rays") }.disabled(improving).accessibilityHint("Quitar lo que sobra")
             Button { destination = .tools } label: { SideLabel("Medir", "ruler") }.disabled(improving)
             if hasDataset, !improving, !bestSteps.isEmpty, canRefit || !ScanFolder(url: result.folder).improved {
                 Button { improve(bestSteps) } label: { SideLabel("Mejorar", "wand.and.stars") }
@@ -134,7 +134,7 @@ struct MeshResultView: View {
         .navigationDestination(item: $destination) { d in
             switch d {
             case .tools: Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) }
-            case .editor: Lazy { MeshEditorView(mesh: mesh) { replace($0) } }
+            case .editor: Lazy { MeshEditorView(mesh: mesh, focus: FinalVersion.focus(result.folder)) { replace($0) } }
             case .splat: Lazy { SplatTrainView(scanFolder: result.folder) }
             case .georeference: Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) }
             }
@@ -447,7 +447,8 @@ struct MeshResultView: View {
             if steps.first == .refit {
                 steps.removeFirst()
                 stepRange = steps.isEmpty ? 0.0...1.0 : 0.0...0.15
-                let made = await refiner.refit(current, folder: result.folder)
+                let from = current
+                let made = await StepMeter.measure("Corregir la posición", result.folder) { await refiner.refit(from, folder: result.folder) }
                 ScanReport.note(result.folder, "Corregir la posición: \(refiner.note.isEmpty ? "cancelado" : refiner.note)")
                 if refiner.note.isEmpty { stopped = true }
                 if let made { (current, moved, fixed) = (made, refiner.note, false) }
@@ -457,7 +458,7 @@ struct MeshResultView: View {
             // planas y luego se ponen en la malla de las fotos (cinco de cinco monitores reales planos; al revés, uno).
             if steps == [.dense, .elements] {
                 stepRange = first...(first + 0.12)
-                let flat = stopped ? nil : await elements.correct(base, folder: result.folder)
+                let flat = stopped ? nil : await StepMeter.measure("Reconocer objetos", result.folder) { await elements.correct(base, folder: result.folder) }
                 if !elements.note.isEmpty { ScanReport.note(result.folder, "Buscar pantallas y tapas: \(elements.note)") }
                 if flat != nil, !elements.faces.isEmpty { (faces, steps, corrected) = (elements.faces, [.dense], flat) }
             }
@@ -466,14 +467,16 @@ struct MeshResultView: View {
                 if stopped { break }
                 // Reconocer objetos es lo corto.
                 stepRange = steps.count == 1 ? start...1.0 : i == 0 ? start...0.85 : 0.85...1.0
-                let better: ScanMesh?, note: String
+                let better: ScanMesh?, note: String, from = current
                 if s == .elements {
-                    better = await elements.correct(current, folder: result.folder)
+                    better = await StepMeter.measure("Reconocer objetos", result.folder) { await elements.correct(from, folder: result.folder) }
                     note = elements.note
                     let list = elements.found.map { "\($0.name): \($0.text)" }.joined(separator: "; ")
                     ScanReport.note(result.folder, "Reconocer objetos: \(note.isEmpty ? "cancelado" : note) \(list)")
                 } else {
-                    better = await refiner.refine(current, folder: result.folder, engine: s == .multiview ? .multiview : s == .ai ? .network : s == .dense ? .dense : .photos)
+                    better = await StepMeter.measure("Medir con las fotos (\(s))", result.folder) {
+                        await refiner.refine(from, folder: result.folder, engine: s == .multiview ? .multiview : s == .ai ? .network : s == .dense ? .dense : .photos)
+                    }
                     note = refiner.note
                     ScanReport.note(result.folder, "\(s == .multiview ? "IA multivista" : s == .ai ? "Medir con IA y fotos" : s == .dense ? "Máxima calidad (fotogrametría)" : "Afinar"): \(note.isEmpty ? "cancelado" : note)")
                 }

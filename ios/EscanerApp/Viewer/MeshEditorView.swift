@@ -3,11 +3,13 @@ import SceneKit
 import SwiftUI
 import simd
 
-/// Quitar lo que sobra y limpiar el ruido, a pantalla completa. Lo marcado se ve en naranja antes de borrarlo, y todo se puede deshacer (core/include/limpieza.h).
+/// Quitar lo que sobra, a pantalla completa. Lo marcado se ve en naranja antes de borrarlo, y todo se puede deshacer (core/include/limpieza.h).
 struct MeshEditorView: View {
     enum Tool: Equatable { case look, touch, lasso }
     /// Al pulsar «Listo», si ha cambiado algo.
     let done: (ScanMesh) -> Void
+    /// Cerca de donde se escaneaba: lo que hay alrededor es lo importante.
+    let focus: SIMD3<Float>?
     @State private var mesh: ScanMesh
     @State private var marks: [UInt8]
     @State private var marked = 0
@@ -25,8 +27,9 @@ struct MeshEditorView: View {
     @State private var leaving = false
     @Environment(\.dismiss) private var dismiss
 
-    init(mesh: ScanMesh, done: @escaping (ScanMesh) -> Void) {
+    init(mesh: ScanMesh, focus: SIMD3<Float>?, done: @escaping (ScanMesh) -> Void) {
         self.done = done
+        self.focus = focus
         _mesh = State(initialValue: mesh)
         _marks = State(initialValue: [UInt8](repeating: 0, count: mesh.triangleCount))
     }
@@ -40,7 +43,6 @@ struct MeshEditorView: View {
             toolButton(.lasso, "Rodear", "lasso")
         } right: {
             Button { suggest() } label: { SideLabel("Sobrantes", "wand.and.stars") }.accessibilityHint("Propone motas, trozos sueltos y lo que se ha visto por un hueco")
-            Button { clean() } label: { SideLabel("Limpiar", "sparkles") }.accessibilityHint("Quita el ruido de la superficie sin redondear los cantos")
             if marked > 0 { Button { remove() } label: { SideLabel("Borrar", "trash", selected: true) } }
             if !history.isEmpty || !earlier.isEmpty { Button { undo() } label: { SideLabel("Deshacer", "arrow.uturn.backward") } }
         } bottom: { bottomBar }
@@ -129,10 +131,10 @@ struct MeshEditorView: View {
     }
 
     private func suggest() {
-        let current = mesh, now = marks
+        let current = mesh, now = marks, near = focus.map { [$0.x, $0.y, $0.z] }
         run("Buscando lo que sobra…") { () -> ([UInt8], String) in
             var piece = [UInt32](repeating: 0, count: current.triangleCount), found = [EscSobra](repeating: EscSobra(), count: 512)
-            let n = Int(esc_mesh_sobrantes(current.handle, &piece, &found, UInt32(found.count)))
+            let n: Int = if let near { Int(esc_mesh_sobrantes(current.handle, near, &piece, &found, UInt32(found.count))) } else { Int(esc_mesh_sobrantes(current.handle, nil, &piece, &found, UInt32(found.count))) }
             guard n > 0 else { return (now, "No parece que sobre nada.") }
             let chosen = (0..<n).map { found[$0].seguro >= 0.5 }
             var m = now
@@ -155,18 +157,6 @@ struct MeshEditorView: View {
             guard let new else { note = "No se puede borrar todo."; return }
             replace(new)
             note = ""
-        }
-    }
-
-    private func clean() {
-        let current = mesh
-        run("Limpiando el ruido…") { () -> (ScanMesh?, EscLimpiaInforme) in
-            var info = EscLimpiaInforme()
-            return (esc_mesh_limpia(current.handle, 0.5, &info).map { ScanMesh(handle: $0) }, info)
-        } then: { new, info in
-            guard let new else { note = String(format: "No hay ruido que limpiar (%.1f mm).", info.ruido * 1000); return }
-            replace(new)
-            note = String(format: "Quitados %.1f mm de ruido.", info.ruido * 1000)
         }
     }
 

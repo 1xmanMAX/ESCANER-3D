@@ -41,6 +41,9 @@ struct ScanReport: Codable {
     var looseParts = 0
     /// Lo que se ha hecho después (afinar, texturas…) y cómo ha ido.
     var events: [String] = []
+    /// Tiempo, memoria y temperatura de cada paso, y en qué iPhone. Opcional: desde la 0.17.
+    var steps: [StepCost]?
+    var device: String?
     /// Lo que dice quien ha escaneado.
     var opinion: [String] = []
     var comment = ""
@@ -65,6 +68,15 @@ struct ScanReport: Codable {
     @MainActor static func note(_ folder: URL, _ event: String) {
         guard var r = load(folder) else { return }
         r.events.append(event)
+        r.save(folder)
+    }
+
+    @MainActor static func note(_ folder: URL, _ cost: StepCost) {
+        var r = load(folder) ?? ScanReport()
+        r.steps = (r.steps ?? []) + [cost]
+        var u = utsname()
+        uname(&u)
+        r.device = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) } + " · iOS " + ProcessInfo.processInfo.operatingSystemVersionString
         r.save(folder)
     }
 

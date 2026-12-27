@@ -49,6 +49,19 @@ enum FinalVersion {
         try? out.write(to: folder.appending(path: "camaras.bin"))
     }
 
+    /// Posición media de la cámara, con el dataset o con lo que quedó de él.
+    static func focus(_ folder: URL) -> SIMD3<Float>? {
+        var p: [SIMD3<Float>] = []
+        if let photos = KeyframeRecorder.read(folder.appending(path: "dataset")) {
+            p = photos.map { SIMD3($0.camToWorld.columns.3.x, $0.camToWorld.columns.3.y, $0.camToWorld.columns.3.z) }
+        } else if let d = try? Data(contentsOf: folder.appending(path: "camaras.bin")), d.count >= 4 {
+            let n = Int(d.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian)
+            guard n < 100_000, d.count == 4 + n * 48 else { return nil }
+            p = (0..<n).map { k in d.withUnsafeBytes { b in SIMD3(b.loadUnaligned(fromByteOffset: 4 + k * 48, as: Float.self), b.loadUnaligned(fromByteOffset: 8 + k * 48, as: Float.self), b.loadUnaligned(fromByteOffset: 12 + k * 48, as: Float.self)) } }
+        }
+        return p.isEmpty ? nil : p.reduce(.zero, +) / Float(p.count)
+    }
+
     private static let heavy = ["dataset", "tsdf.bin", "tsdf_rehecho.bin", "puntos.ply", "malla_editada.ply", "malla_arkit_clasificada.obj", "export_ply.ply"]
 
     private static func leftovers(_ folder: URL) -> [URL] {

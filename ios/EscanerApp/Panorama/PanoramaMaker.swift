@@ -110,10 +110,12 @@ enum Relief {
         }
         let shape = mesh
         let say: @Sendable (String, Double) -> Void = { text, value in Task { @MainActor [weak self] in self?.stage = text; self?.progress = value } }
-        let error = await Task.detached(priority: .userInitiated) { () -> String? in
-            if kind == .tour { return Self.tour(shape, folder, job, say) }
-            return await Self.photo(shape, folder, job, say)
-        }.value
+        let error = await StepMeter.measure(kind == .tour ? "Recorrido 360" : "Foto 3D", folder) {
+            await Task.detached(priority: .userInitiated) { () -> String? in
+                if kind == .tour { return Self.tour(shape, folder, job, say) }
+                return await Self.photo(shape, folder, job, say)
+            }.value
+        }
         if let error { failure = error.isEmpty ? nil : error } else { FinalVersion.schedule(folder) }
         return error == nil
     }
