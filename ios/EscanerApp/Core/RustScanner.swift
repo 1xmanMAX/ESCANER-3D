@@ -59,7 +59,17 @@ final class RustScanner {
     }
 
     /// Último ajuste con todo, antes de sacar la malla. Bloqueante, unos segundos.
-    func finishClosing() { if let closer { _ = esc_cierre_terminar(closer, handle, &closing) } }
+    func finishClosing() { if let closer { _ = esc_cierre_terminar(closer, handle, nil, nil, &closing) } }
+
+    /// Lo que recuerda del recorrido, para seguir otro día sobre el mismo escaneo: sin ello, lo nuevo saldría en otra capa.
+    static func closingFile(_ folder: URL) -> URL { folder.appending(path: "cierre.bin") }
+    func saveClosing(_ folder: URL) { if let closer { _ = Self.closingFile(folder).path.withCString { esc_cierre_guarda(closer, $0) } } }
+    /// true si había algo guardado.
+    func loadClosing(_ folder: URL) -> Bool {
+        guard closer == nil, let c = Self.closingFile(folder).path.withCString({ esc_cierre_carga($0) }) else { return false }
+        closer = c
+        return true
+    }
 
     private func fuse(lidar: UnsafePointer<EscDepthFrame>, enhanced: UnsafePointer<EscDepthFrame>?, time: TimeInterval) -> Int64 {
         if let closer {

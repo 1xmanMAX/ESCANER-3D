@@ -438,6 +438,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         if let scanner, scanner.closesLoops {
             scanner.finishClosing()
             recorder?.move { scanner.place($0, at: $1) }
+            scanner.saveClosing(folder)
         }
         let mesh = scanner?.extractMesh(smoothIterations: smoothIterations)
         if let mesh {
@@ -510,6 +511,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             if scanner == nil {
                 scanner = RustScanner.load(folder.appending(path: "tsdf.bin"), voxelSize: voxelSize)
                 scanner?.setObjectMode(objectMode)
+                if closesLoops, scanner?.loadClosing(folder) == true { return }
                 correctPoses()
             }
         }

@@ -62,7 +62,7 @@ enum FinalVersion {
         return p.isEmpty ? nil : p.reduce(.zero, +) / Float(p.count)
     }
 
-    private static let heavy = ["dataset", "tsdf.bin", "tsdf_rehecho.bin", "puntos.ply", "malla_editada.ply", "malla_arkit_clasificada.obj", "export_ply.ply"]
+    private static let heavy = ["dataset", "tsdf.bin", "cierre.bin", "tsdf_rehecho.bin", "puntos.ply", "malla_editada.ply", "malla_arkit_clasificada.obj", "export_ply.ply"]
 
     private static func leftovers(_ folder: URL) -> [URL] {
         (heavy.map { folder.appending(path: $0) } + ScanRecording.parts(folder)).filter { FileManager.default.fileExists(atPath: $0.path) }
