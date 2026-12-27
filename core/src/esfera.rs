@@ -361,7 +361,7 @@ fn ajusta(rig0: &Rig, inicial: &Rig, m: &[Mirada], ps: &[Pareja]) -> Rig {
         let (mut mu, mut c0) = (1e-3, coste(&rig));
         for _ in 0..12 {
             let nulo = || (vec![0.0f64; n * n], vec![0.0f64; n]);
-            let (mut h, mut g) = ps.par_chunks(ps.len().div_ceil(16).max(1)).map(|ps| {
+            let (mut h, mut g) = ps.par_chunks(ps.len().div_ceil(6).max(1)).map(|ps| {
                 let (mut h, mut g) = nulo();
                 for p in ps.iter().filter(|p| !p.aparte) {
                     let Some((r, eje)) = de_pareja(&rig, m, p) else { continue };
@@ -428,8 +428,9 @@ pub struct Cuentas {
 }
 
 /// Poses y lentes ajustadas para que las fotos casen. Si en los puntos apartados no mejora, las de partida.
-pub fn alinea(fotos: &[Photo], imgs: &[Imagen], malla: &Mesh) -> (Rig, Cuentas) {
-    let m: Vec<Mirada> = fotos.par_iter().zip(imgs).map(|(f, i)| Mirada::nueva(f, i, malla)).collect();
+/// `lee(i)`: la foto `i`, al tamaño que sea; de cada una se guarda poco.
+pub fn alinea(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync), malla: &Mesh) -> Result<(Rig, Cuentas), String> {
+    let m: Vec<Mirada> = fotos.par_iter().enumerate().map(|(i, f)| Ok(Mirada::nueva(f, &lee(i)?, malla))).collect::<Result<_, String>>()?;
     // Tomas: `u00012.jpg` va con `00012.jpg`.
     let mut tomas: Vec<&str> = Vec::new();
     let mut poses: Vec<Pose> = Vec::new();
@@ -464,7 +465,7 @@ pub fn alinea(fotos: &[Photo], imgs: &[Imagen], malla: &Mesh) -> (Rig, Cuentas) 
             if v.len() < 6 { Vec::new() } else { v }
         }).collect();
         ps.iter_mut().enumerate().for_each(|(i, p)| p.aparte = (i * 2654435761) >> 7 & 15 == 0);
-        if ps.len() < 30 { return (inicial, Cuentas::default()) }
+        if ps.len() < 30 { return Ok((inicial, Cuentas::default())) }
         // Con unas decenas de miles sobra: una de cada tantas, y las apartadas todas, que solo se miden.
         let salto = (ps.len() / 24000).max(1);
         let algunas: Vec<Pareja> = ps.iter().filter(|p| !p.aparte).step_by(salto).copied().collect();
@@ -478,18 +479,24 @@ pub fn alinea(fotos: &[Photo], imgs: &[Imagen], malla: &Mesh) -> (Rig, Cuentas) 
     };
     let mut c = Cuentas { parejas: ps.len(), antes: mide(&inicial), despues: mide(&rig), aceptado: false };
     c.aceptado = c.despues[0] < c.antes[0];
-    if c.aceptado { (rig, c) } else { (inicial, c) }
+    Ok(if c.aceptado { (rig, c) } else { (inicial, c) })
 }
 
-fn ultra(f: &Photo) -> bool { f.name.starts_with('u') }
+pub fn ultra(f: &Photo) -> bool { f.name.starts_with('u') }
 
-/// La foto con su pose y su lente ajustadas, sin distorsión.
-fn endereza(f: &Photo, img: Imagen, rig: &Rig, i: usize) -> (Photo, Imagen) {
+/// Una foto con su pose y la focal de su lente ajustadas.
+pub fn colocada(f: &Photo, rig: &Rig, i: usize) -> Photo {
     let (l, p) = (rig.lentes[rig.de[i].1], rig.foto(i));
     let mut o = f.clone();
     o.cam_to_world = Mat4::from_mat3_translation(Mat3::from_quat(glam::DQuat::from_mat3(&p.r).as_quat().normalize()), p.t.as_vec3());
     o.intrinsics.fx *= l.f as f32;
     o.intrinsics.fy *= l.f as f32;
+    o
+}
+
+/// La foto con su pose y su lente ajustadas, y la imagen sin distorsión.
+pub fn endereza(f: &Photo, img: Imagen, rig: &Rig, i: usize) -> (Photo, Imagen) {
+    let (l, o) = (rig.lentes[rig.de[i].1], colocada(f, rig, i));
     let (k, n) = (f.intrinsics, o.intrinsics);
     let r2 = ((f.width as f64 / k.fx as f64).powi(2) + (f.height as f64 / k.fy as f64).powi(2)) / 4.0;
     if (l.k1 * r2 + l.k2 * r2 * r2).abs() * r2.sqrt() * (k.fx as f64) < 0.3 { return (o, img) }
@@ -1206,7 +1213,7 @@ pub fn parada(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + 
     let mut imgs: Vec<Imagen> = Vec::with_capacity(fotos.len());
     for g in (0..fotos.len()).collect::<Vec<_>>().chunks(3) { imgs.extend(g.par_iter().map(|&i| abre(i)).collect::<Result<Vec<_>, _>>()?) }
     if !sigue(0.05) { return Ok(None) }
-    let (rig, cuentas) = alinea(fotos, &imgs, malla);
+    let (rig, cuentas) = alinea(fotos, &|i| Ok(imgs[i].clone()), malla)?;
     let rig = if ajustar { rig } else { sin_ajustar(fotos) };
     if !sigue(0.4) { return Ok(None) }
     let lentes: Vec<Lente> = rig.de.iter().map(|d| rig.lentes[d.1]).collect();
@@ -1453,7 +1460,7 @@ mod tests {
             f.cam_to_world = Mat4::from_translation(t + 0.01 * Vec3::new((i * 1.7).sin(), (i * 2.9).cos(), (i * 0.7).sin())) * Mat4::from_quat(glam::Quat::from_scaled_axis(0.009 * Vec3::new((i * 2.3).cos(), (i * 1.1).sin(), (i * 3.7).cos()))) * Mat4::from_translation(-t) * f.cam_to_world;
             f
         }).collect();
-        let (_, c) = alinea(&fotos, &imgs, &malla);
+        let (_, c) = alinea(&fotos, &|i| Ok(imgs[i].clone()), &malla).unwrap();
         assert!(c.aceptado && c.despues[0] < 3.0 && c.despues[0] < 0.25 * c.antes[0], "{c:?}");
         let h = parada(&fotos, &|i| Ok(imgs[i].clone()), &malla, 1024, &Pesos::default(), true, &|_| true).unwrap().unwrap();
         // A ±46° de altura caben como mucho siete décimas de la esfera, sin contar el borde de las fotos.
