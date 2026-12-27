@@ -1,5 +1,50 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 00:55 UTC · Foto 3D: BiRefNet_lite corta con menos de la mitad de error y cabe por poco, SOLO en CPU
+
+**Propuesta:** BiRefNet_lite (MIT, código y pesos) a 1024 px y 8 bits, en la foto central, con `.cpuOnly`; Vision en las demás. Después, `con_mascara` o `capas` de `bordes_personas.py` sobre PromptDA.
+
+**1) Cadena completa**, 39 personas simuladas (SynthHuman en salas de ARKitScenes), media:
+
+| | Corte: px fuera | Pelo mal puesto (%) | Partes finas que se conservan (%) | Relieve (mm) |
+|---|---|---|---|---|
+| PromptDA sola | 1,60 | 26 | 30 | 9,4 |
+| **+ BiRefNet_lite 1024** | **0,68** | **15** | **61** | 9,3 |
+| … y escala por capas | 0,66 | 15 | 62 | 8,1 |
+| + máscara exacta (tope) | 0,18 | 3 | 93 | 9,3 |
+
+Mejora en las 39. Medida con la red en ONNX, sin comprimir.
+
+**2) Core ML** (`ml/birefnet/`, tanda 52030995871, Mac de Actions, 30 personas):
+
+| | Paquete | Corte: px fuera | Píxeles del mismo lado que PyTorch | Memoria máxima | Tiempo por foto | Carga y primera |
+|---|---|---|---|---|---|---|
+| 1024, 16 bits | 95 MB | 0,86 | 99,99 % | 1,4 GB | 4,4 s | 13 s |
+| **1024, 8 bits** | **50 MB** | 0,94 | 99,92 % | 1,4 GB | 5,3 s | 15 s |
+| 512, 8 bits | 49 MB | 1,51 | 99,92 % | 1,0 GB | 1,5 s | 11 s |
+
+- La memoria es la del proceso entero, Python incluido. En la tanda de 30 fotos seguidas llegó a 1,6 GB; en la app será una sola.
+- **La GPU y el Neural Engine NO están medidos.** Los cuatro modos dan la misma memoria, la misma diferencia y tiempos parecidos: lo más probable es que esa máquina virtual lo ejecute todo en CPU. Quien la convirtió cuenta que CPU+GPU
+  le cerraba el programa por memoria. **Por eso, `.cpuOnly`.**
+- **Falta el iPhone.** Lo que cuenta iOS para cerrar una app no es exactamente esta medida. Pedir antes `os_proc_available_memory()`, y con menos de 2 GB libres usar Vision; soltar el modelo al acabar.
+
+**3) Solo el recorte**, 29 personas: 1024, 0,83 px; 512 con segunda pasada en la caja de la persona, 1,10 (mediana 0,76); MODNet (Apache-2.0), 1,21; 512, 1,39. Afinarlo con la foto (filtro guiado, recorte cerrado) no ayuda a BiRefNet.
+Vision, en otra tanda de 120: 1,65 persona, 2,50 instancias, 1,44 objeto; se repite con las mismas fotos para todos.
+
+**4) Objetos**, 48 fotos reales de MobileBrick: IoU 91 % a 1024 y 90 % a 512 con segunda pasada. A 512 no vio el coche en 2 fotos en las que sale pequeño.
+
+**Avisos:** personas sintéticas y de 512 px de alto, ampliadas en parte de las pruebas. En fotos reales de 12 MP no está medido.
+
+**Para compilar** (en `ml/build_models.sh`, en su propio entorno; pesos con revisión y SHA-256 fijados, nada en el repositorio):
+```bash
+python3 -m venv "$WORK/venv-recorte"; . "$WORK/venv-recorte/bin/activate"
+pip install -q numpy==2.2.6 torch==2.7.1 torchvision==0.22.1 coremltools==9.0 transformers==4.48.1 timm==1.0.28 kornia==0.8.3 einops==0.8.2 safetensors==0.8.0 huggingface-hub==0.36.2 pillow --extra-index-url https://download.pytorch.org/whl/cpu
+[ -d "$WORK/birefnet" ] || git clone https://github.com/miracle2k/birefnet-lite-coreml "$WORK/birefnet"
+git -C "$WORK/birefnet" checkout -q 1f259fa70b937ce878102540c82d4881a37569d7
+python "$ROOT/ml/birefnet/convert_coreml.py" --piezas "$WORK/birefnet" --out "$ROOT/ios/Models/Recorte.mlpackage"
+```
+Entrada `image` (RGB 1024×1024, la foto entera estirada); salida `alpha` (1×1×1024×1024, 0–1), que se estira de vuelta. En la app, citar BiRefNet, miracle2k e imperatormk (MIT los tres).
+
 ## 2026-12-26 23:50 UTC · RECTIFICACIÓN: con las máscaras reales de Vision, el corte no baja a 0,2 px
 
 Tanda 52022750402 (Mac), 120 personas de SynthHuman, foto de 1.024 de alto. La mejora de la entrada de las 23:20 era con máscara exacta y **no se alcanza con Vision tal cual**:
