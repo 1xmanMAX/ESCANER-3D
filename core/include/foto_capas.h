@@ -18,7 +18,7 @@ typedef struct {
     float margen;     // lo que se añade alrededor de la foto con las demás, en partes de su lado; negativo = 0,15
 } EscCapasAjustes;
 
-// Crea en `salida`: capas.json, capas.bin (relieves) y una imagen por capa (fondo.jpg, figura.png…). Bloqueante, fuera del hilo principal; `progreso` llega
+// Crea en `salida`: capas.json, capas.bin (relieves) y las imágenes de cada capa. Bloqueante, fuera del hilo principal; `progreso` llega
 // en el hilo que llama (NULL = sin avisos; devolver 0 cancela). 0 = bien, 1 = cancelado, -1 = no se ha podido, y `error` dice por qué.
 //   dataset  images/, sparse/0/, masks/<foto>.png (blanco = figura; gris = borde suave) y, si las hay, profundidad/NNNNN.bin por número de foto (u32 ancho,
 //            u32 alto, f32 metros; 0 = nada), del tamaño que sea y con el encuadre de su foto. Las fotos pueden ser de cámaras distintas.
@@ -26,9 +26,12 @@ typedef struct {
 int32_t esc_foto_capas(const char *dataset, const EscMesh *malla, const EscCapasAjustes *ajustes, const char *salida, EscTexturaProgreso progreso, void *usuario,
                        char *error, size_t cabe);
 
-// Para pintarla. Abre lo que escribió esc_foto_capas; NULL si no vale. Los punteros viven hasta esc_capas_free.
+// Junta esa carpeta en un solo archivo .foto3d, que se abre igual; después la carpeta se puede borrar. 0 = bien, -1 = no se ha podido.
+int32_t esc_capas_empaqueta(const char *carpeta, const char *archivo, char *error, size_t cabe);
+
+// Para pintarla. Abre la carpeta que escribió esc_foto_capas o un archivo .foto3d; NULL si no vale. Los punteros viven hasta esc_capas_free.
 typedef struct EscCapas EscCapas;
-EscCapas *esc_capas_abre(const char *carpeta);
+EscCapas *esc_capas_abre(const char *ruta);
 void esc_capas_free(EscCapas *c);
 
 typedef struct {
@@ -41,10 +44,13 @@ typedef struct {
 } EscCapasInfo;
 void esc_capas_info(const EscCapas *c, EscCapasInfo *salida);
 
-// Las capas van de atrás a delante: pintarlas en ese orden, sin luces, por las dos caras y sin cortar por profundidad entre capas.
+// Las capas van de atrás a delante: pintarlas en ese orden, sin luces, por las dos caras y sin cortar por profundidad
+// entre capas (dentro de cada una, sí).
 typedef struct {
-    const char *imagen;       // nombre del archivo en la carpeta
-    uint8_t transparente;     // 1 = la imagen lleva alfa sin premultiplicar
+    const uint8_t *imagen;    // JPEG con el color
+    size_t imagen_bytes;
+    const uint8_t *alfa;      // PNG de grises, del mismo tamaño que el color: la transparencia (sin premultiplicar). NULL = capa opaca
+    size_t alfa_bytes;
     const float *posiciones;  // 3 por vértice, metros
     const float *uv;          // 2 por vértice; (0,0) = arriba a la izquierda
     const uint32_t *indices;  // 3 por triángulo
