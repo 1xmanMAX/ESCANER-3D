@@ -1,5 +1,32 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 09:16 UTC · Textura con dos cámaras: la mitad de memoria, cancelar responde, y por qué aclara las salas oscuras
+
+**Coste.** 104 + 120 fotos ampliadas a 12 MP, malla de 2,5 millones de caras, atlas de 8192 (`examples/textura_coste.rs`; 4 núcleos):
+
+| | Antes | Ahora |
+|---|---|---|
+| Tiempo | 209 s | 132–145 s |
+| Memoria máxima del proceso | 3,03 GB | 2,09 GB |
+| La misma, haciendo que Linux devuelva lo soltado | sin medir | **1,48 GB** |
+| Rato más largo sin atender a cancelar | 52 s | 9 s |
+
+La que cuenta en el iPhone debería parecerse a la de 1,48 GB, pero hay que medirla allí. No incluye el JPEG ni el archivo que se escriben después. Con más caras sube: la elección de foto por cara y el atlas son lo que más ocupa.
+
+**Cómo:** nunca más de tres fotos de 12 MP abiertas; la lente se corrige en la copia pequeña y al pintar, no en la foto entera; las listas por cara van seguidas; se suelta cada cosa en cuanto deja de usarse;
+y el reparto y el nivelado se saltan lo que ya no cambia. Calidad en las fotos apartadas de «gris» y «verde»: la misma, dentro de ± 0,2 dB y 0,003 de LPIPS.
+Recorrido 360: igual a la medida, dentro de su variación. Probé guardar sus grises en 8 bits y casaba peor; van en 16.
+
+**Salas oscuras: no es la igualación, es el aclarado.** `curva_clara` (antes `aclara`) sube a propósito las fotos cuya mediana baja de 95. En «verde» la mediana es 58. Fotos apartadas de la principal:
+
+| | Brillo mediano del modelo (fotos: 79) | PSNR en lo pintado |
+|---|---|---|
+| Con aclarado | 107 | 16,8 |
+| Sin aclarado | 72 | 18,5 |
+
+Se puso para fotos casi negras por una pantalla encendida, y aquí aclara una sala que es oscura. Es una decisión de producto de la sesión principal: **no la he cambiado**. Propongo que actúe solo por debajo de una mediana
+de unos 40, que es «casi negro»; ese número no lo he medido con una captura así. Sí he cambiado que, con dos cámaras, lo decida la principal.
+
 ## 2026-12-27 08:24 UTC · Textura con las dos cámaras: la superficie sin foto baja del 24–26 % al 4–8 %
 
 **Datos.** Dos escaneos andando de ARKitScenes con las dos cámaras (principal 1920×1440, ultra gran angular 640×480), malla del LiDAR. «Gris»: 71 + 89 fotos. «Verde»: 104 + 209. Una de cada ocho fotos, apartada para juzgar.

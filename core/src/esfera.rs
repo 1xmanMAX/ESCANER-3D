@@ -66,7 +66,10 @@ fn gira(w: DVec3) -> DMat3 { DMat3::from_quat(glam::DQuat::from_scaled_axis(w)) 
 struct Gris { w: usize, h: usize, v: Vec<f32> }
 
 /// Un tamaño de una foto: brillo e intrínsecos (fx, fy, cx, cy).
-struct Nivel { g: Gris, k: [f64; 4] }
+struct Nivel { g: Chica, k: [f64; 4] }
+
+/// En 16 bits (el brillo por 64): hay cientos en memoria.
+struct Chica { w: usize, h: usize, v: Vec<u16> }
 
 struct Mirada {
     /// De más fino a más basto.
@@ -93,7 +96,7 @@ impl Mirada {
         for fo in [F_FINA, F_FINA / 2.0] {
             let w = ((f.width as f64 * (fo / k[0]).min(1.0)).round() as usize).min(img.w);
             if niveles.last().is_some_and(|n: &Nivel| n.g.w * 4 <= w * 5) { continue }
-            let g = a_gris(&reduce(img, w));
+            let g = { let g = a_gris(&reduce(img, w)); Chica { w: g.w, h: g.h, v: g.v.iter().map(|v| (v * 64.0 + 0.5) as u16).collect() } };
             let (sx, sy) = (g.w as f64 / f.width as f64, g.h as f64 / f.height as f64);
             niveles.push(Nivel { k: [k[0] * sx, k[1] * sy, k[2] * sx, k[3] * sy], g });
         }
@@ -129,7 +132,8 @@ fn esquinas(m: &Mirada) -> Vec<DVec2> {
         for x in 9..w - 9 {
             let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
             for j in y - 2..=y + 2 { for i in x - 2..=x + 2 {
-                let (dx, dy) = (n.g.v[j * w + i + 1] - n.g.v[j * w + i - 1], n.g.v[(j + 1) * w + i] - n.g.v[(j - 1) * w + i]);
+                let v = |k: usize| n.g.v[k] as f32 / 64.0;
+                let (dx, dy) = (v(j * w + i + 1) - v(j * w + i - 1), v((j + 1) * w + i) - v((j - 1) * w + i));
                 a += dx * dx; b += dx * dy; c += dy * dy;
             } }
             f[x] = 0.5 * (a + c - ((a - c) * (a - c) + 4.0 * b * b).sqrt()) / 100.0;
@@ -213,7 +217,7 @@ fn busca(rig: &Rig, m: &[Mirada], a: usize, b: usize, ua: DVec2, radio: f64) -> 
         if px < 0.0 || py < 0.0 || px >= ga.w as f64 - 1.0 || py >= ga.h as f64 - 1.0 { return None }
         let (i, j) = (px as usize, py as usize);
         let (fx, fy) = ((px - i as f64) as f32, (py - j as f64) as f32);
-        let g = |o: usize| ga.v[j * ga.w + i + o];
+        let g = |o: usize| ga.v[j * ga.w + i + o] as f32 / 64.0;
         *t = (g(0) * (1.0 - fx) + g(1) * fx) * (1.0 - fy) + (g(ga.w) * (1.0 - fx) + g(ga.w + 1) * fx) * fy;
     }
     let n = t.len() as f32;
@@ -229,7 +233,7 @@ fn busca(rig: &Rig, m: &[Mirada], a: usize, b: usize, ua: DVec2, radio: f64) -> 
         let (w, h) = ((2 * (r + RP) + 1) as usize, (2 * (r + RP) + 1) as usize);
         let (x0, y0) = ((x0 - r - RP) as usize, (y0 - r - RP) as usize);
         // Uno más: la última fila lee uno de relleno.
-        ((y0..y0 + h).flat_map(|y| gb.v[y * gb.w + x0..][..w].iter().copied()).chain([0.0]).collect(), w, h)
+        ((y0..y0 + h).flat_map(|y| gb.v[y * gb.w + x0..][..w].iter().map(|v| *v as f32 / 64.0)).chain([0.0]).collect(), w, h)
     };
     let (cx, cy) = (c.0 as isize, c.1 as isize);
     // Basto y luego fino.
@@ -334,7 +338,8 @@ fn cholesky(h: &mut [f64], b: &mut [f64], n: usize) -> bool {
     true
 }
 
-fn ajusta(rig0: &Rig, inicial: &Rig, m: &[Mirada], ps: &[Pareja]) -> Rig {
+/// `None` = cancelado.
+fn ajusta(rig0: &Rig, inicial: &Rig, m: &[Mirada], ps: &[Pareja], sigue: &dyn Fn() -> bool) -> Option<Rig> {
     let nc = rig0.poses.len();
     let n = 6 * nc + G;
     let mut rig = rig0.clone();
@@ -360,6 +365,7 @@ fn ajusta(rig0: &Rig, inicial: &Rig, m: &[Mirada], ps: &[Pareja]) -> Rig {
         }).sum::<f64>() + previa(r).iter().map(|x| x * x).sum::<f64>();
         let (mut mu, mut c0) = (1e-3, coste(&rig));
         for _ in 0..12 {
+            if !sigue() { return None }
             let nulo = || (vec![0.0f64; n * n], vec![0.0f64; n]);
             let (mut h, mut g) = ps.par_chunks(ps.len().div_ceil(6).max(1)).map(|ps| {
                 let (mut h, mut g) = nulo();
@@ -415,7 +421,7 @@ fn ajusta(rig0: &Rig, inicial: &Rig, m: &[Mirada], ps: &[Pareja]) -> Rig {
             if mejora < 1e-4 { break }
         }
     }
-    rig
+    Some(rig)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -429,8 +435,14 @@ pub struct Cuentas {
 
 /// Poses y lentes ajustadas para que las fotos casen. Si en los puntos apartados no mejora, las de partida.
 /// `lee(i)`: la foto `i`, al tamaño que sea; de cada una se guarda poco.
-pub fn alinea(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync), malla: &Mesh) -> Result<(Rig, Cuentas), String> {
-    let m: Vec<Mirada> = fotos.par_iter().enumerate().map(|(i, f)| Ok(Mirada::nueva(f, &lee(i)?, malla))).collect::<Result<_, String>>()?;
+/// `sigue` recibe 0..1 y devuelve `false` para cancelar (error «cancelado»).
+pub fn alinea(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync), malla: &Mesh, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Result<(Rig, Cuentas), String> {
+    let sigue = |x: f32| if sigue(x) { Ok(()) } else { Err("cancelado".to_string()) };
+    let mut m: Vec<Mirada> = Vec::with_capacity(fotos.len());
+    for g in (0..fotos.len()).collect::<Vec<_>>().chunks(a_la_vez(fotos)) {
+        sigue(0.5 * m.len() as f32 / fotos.len() as f32)?;
+        m.extend(g.par_iter().map(|&i| Ok(Mirada::nueva(&fotos[i], &lee(i)?, malla))).collect::<Result<Vec<_>, String>>()?);
+    }
     // Tomas: `u00012.jpg` va con `00012.jpg`.
     let mut tomas: Vec<&str> = Vec::new();
     let mut poses: Vec<Pose> = Vec::new();
@@ -457,19 +469,25 @@ pub fn alinea(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + 
     let puntos: Vec<Vec<DVec2>> = m.par_iter().map(esquinas).collect();
     let mut rig = inicial.clone();
     let mut ps = Vec::new();
-    for radio in [0.04, 0.012] {
+    for (vez, radio) in [0.04, 0.012].into_iter().enumerate() {
+        let va = 0.5 + 0.25 * vez as f32;
+        sigue(va)?;
         let pares = vecinas(&rig, &m, &puntos);
-        ps = pares.par_iter().flat_map_iter(|&(a, b)| {
+        ps = Vec::new();
+        for l in pares.chunks(400) {
+            sigue(va + 0.02)?;
+            ps.par_extend(l.par_iter().flat_map_iter(|&(a, b)| {
             let v: Vec<Pareja> = puntos[a].iter().filter_map(|&u| busca(&rig, &m, a, b, u, radio)).collect();
             // Pocas parejas entre dos fotos suelen ser casualidades.
             if v.len() < 6 { Vec::new() } else { v }
-        }).collect();
+        }));
+        }
         ps.iter_mut().enumerate().for_each(|(i, p)| p.aparte = (i * 2654435761) >> 7 & 15 == 0);
         if ps.len() < 30 { return Ok((inicial, Cuentas::default())) }
         // Con unas decenas de miles sobra: una de cada tantas, y las apartadas todas, que solo se miden.
         let salto = (ps.len() / 24000).max(1);
         let algunas: Vec<Pareja> = ps.iter().filter(|p| !p.aparte).step_by(salto).copied().collect();
-        rig = ajusta(&rig, &inicial, &m, &algunas);
+        rig = ajusta(&rig, &inicial, &m, &algunas, &|| sigue(va + 0.1).is_ok()).ok_or("cancelado")?;
     }
     let mide = |r: &Rig| -> [f32; 2] {
         let mut e: Vec<f32> = ps.iter().filter(|p| p.aparte).filter_map(|p| { let (e, j) = de_pareja(r, &m, p)?; Some((blanco(e, j, p.s).length() * p.s / m[p.b].k[0] * 8192.0 / std::f64::consts::TAU) as f32) }).collect();
@@ -480,6 +498,11 @@ pub fn alinea(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + 
     let mut c = Cuentas { parejas: ps.len(), antes: mide(&inicial), despues: mide(&rig), aceptado: false };
     c.aceptado = c.despues[0] < c.antes[0];
     Ok(if c.aceptado { (rig, c) } else { (inicial, c) })
+}
+
+/// Fotos enteras que conviene tener abiertas a la vez: cada una de 12 MP son 36 MB, por muchos núcleos que haya.
+pub(crate) fn a_la_vez(fotos: &[Photo]) -> usize {
+    if fotos.iter().any(|f| f.width as usize * f.height as usize > 6_000_000) { 3 } else { rayon::current_num_threads().max(1) }
 }
 
 pub fn ultra(f: &Photo) -> bool { f.name.starts_with('u') }
@@ -1213,7 +1236,7 @@ pub fn parada(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + 
     let mut imgs: Vec<Imagen> = Vec::with_capacity(fotos.len());
     for g in (0..fotos.len()).collect::<Vec<_>>().chunks(3) { imgs.extend(g.par_iter().map(|&i| abre(i)).collect::<Result<Vec<_>, _>>()?) }
     if !sigue(0.05) { return Ok(None) }
-    let (rig, cuentas) = alinea(fotos, &|i| Ok(imgs[i].clone()), malla)?;
+    let (rig, cuentas) = match alinea(fotos, &|i| Ok(imgs[i].clone()), malla, &|x| sigue(0.05 + 0.35 * x)) { Err(e) if e == "cancelado" => return Ok(None), r => r? };
     let rig = if ajustar { rig } else { sin_ajustar(fotos) };
     if !sigue(0.4) { return Ok(None) }
     let lentes: Vec<Lente> = rig.de.iter().map(|d| rig.lentes[d.1]).collect();
@@ -1460,7 +1483,8 @@ mod tests {
             f.cam_to_world = Mat4::from_translation(t + 0.01 * Vec3::new((i * 1.7).sin(), (i * 2.9).cos(), (i * 0.7).sin())) * Mat4::from_quat(glam::Quat::from_scaled_axis(0.009 * Vec3::new((i * 2.3).cos(), (i * 1.1).sin(), (i * 3.7).cos()))) * Mat4::from_translation(-t) * f.cam_to_world;
             f
         }).collect();
-        let (_, c) = alinea(&fotos, &|i| Ok(imgs[i].clone()), &malla).unwrap();
+        let (_, c) = alinea(&fotos, &|i| Ok(imgs[i].clone()), &malla, &|_| true).unwrap();
+        assert_eq!(alinea(&fotos, &|i| Ok(imgs[i].clone()), &malla, &|x| x < 0.8).err().as_deref(), Some("cancelado"));
         assert!(c.aceptado && c.despues[0] < 3.0 && c.despues[0] < 0.25 * c.antes[0], "{c:?}");
         let h = parada(&fotos, &|i| Ok(imgs[i].clone()), &malla, 1024, &Pesos::default(), true, &|_| true).unwrap().unwrap();
         // A ±46° de altura caben como mucho siete décimas de la esfera, sin contar el borde de las fotos.
