@@ -196,7 +196,12 @@ fn describe(c: &Capa, x: f32, y: f32, s: f32, giro: f32) -> Option<[i16; LARGO]>
     Some(o)
 }
 
-fn producto(a: &[i16], b: &[i16]) -> i32 { a.iter().zip(b).map(|(&a, &b)| a as i32 * b as i32).sum() }
+#[inline]
+fn producto(a: &[i16; LARGO], b: &[i16; LARGO]) -> i32 { let mut s = 0i32; for i in 0..LARGO { s += a[i] as i32 * b[i] as i32; } s }
+
+/// ¿Merece la pena comparar dos fotos enteras? Se prueban antes los puntos de mayor escala, que son pocos y los más estables (Wu, «Towards Linear-Time Incremental
+/// Structure from Motion», 3DV 2013). Los puntos vienen ordenados por escala.
+pub fn se_parecen(a: &Puntos, b: &Puntos) -> bool { let corta = |p: &Puntos| { let n = p.p.len().min(800); Puntos { p: p.p[..n].to_vec(), d: p.d[..n * LARGO].to_vec() } }; parejas(&corta(a), &corta(b)).len() >= 4 }
 
 /// Parejas (punto de `a`, punto de `b`): cada uno es el mejor del otro, y claramente mejor que el segundo (0,8 en ángulo).
 pub fn parejas(a: &Puntos, b: &Puntos) -> Vec<(u32, u32)> {
@@ -206,9 +211,9 @@ pub fn parejas(a: &Puntos, b: &Puntos) -> Vec<(u32, u32)> {
     for i0 in (0..na).step_by(64) {
         for j0 in (0..nb).step_by(64) {
             for i in i0..(i0 + 64).min(na) {
-                let da = &a.d[i * LARGO..][..LARGO];
-                for j in j0..(j0 + 64).min(nb) {
-                    let s = producto(da, &b.d[j * LARGO..][..LARGO]);
+                let da: &[i16; LARGO] = a.d[i * LARGO..][..LARGO].try_into().unwrap(); let j1 = (j0 + 64).min(nb); let mut v = [0i32; 64];
+                for (v, d) in v.iter_mut().zip(b.d[j0 * LARGO..j1 * LARGO].chunks_exact(LARGO)) { *v = producto(da, d.try_into().unwrap()); }
+                for (j, &s) in (j0..j1).zip(&v) {
                     let q = &mut fa[i]; if s > q.0 { *q = (s, q.0, j as u32); } else if s > q.1 { q.1 = s; }
                     let q = &mut fb[j]; if s > q.0 { *q = (s, q.0, i as u32); } else if s > q.1 { q.1 = s; }
                 }

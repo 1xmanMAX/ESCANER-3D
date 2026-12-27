@@ -6,6 +6,7 @@
 //!
 //! El esquema es el de siempre (Schönberger y Frahm, «Structure-from-Motion Revisited», CVPR 2016); las rondas del final, de Keystone y VGGT-μ. Código propio.
 
+pub mod ffi;
 pub mod haces;
 pub mod sift;
 pub mod vistas;
@@ -52,7 +53,7 @@ pub fn empareja(l: &Lente, puntos: &[Puntos], cuales: &[(usize, usize)], sigue: 
     let u = 2.0 * l.cx.max(l.cy) / 1600.0; let hechos = std::sync::atomic::AtomicUsize::new(0); let para = std::sync::atomic::AtomicBool::new(false); use std::sync::atomic::Ordering::Relaxed;
     let r: Vec<Par> = cuales.par_iter().with_max_len(1).filter_map(|&(a, b)| {
         if para.load(Relaxed) { return None; }
-        let m = sift::parejas(&puntos[a], &puntos[b]); let r = comprueba(l, u, &puntos[a], &puntos[b], m, (a * puntos.len() + b) as u64 + 1);
+        let m = if cuales.len() > 200 && !sift::se_parecen(&puntos[a], &puntos[b]) { Vec::new() } else { sift::parejas(&puntos[a], &puntos[b]) }; let r = comprueba(l, u, &puntos[a], &puntos[b], m, (a * puntos.len() + b) as u64 + 1);
         if !sigue((hechos.fetch_add(1, Relaxed) + 1) as f32 / cuales.len() as f32) { para.store(true, Relaxed); }
         r.map(|(m, e)| Par { a, b, m, e })
     }).collect();
