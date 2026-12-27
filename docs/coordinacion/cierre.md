@@ -25,7 +25,7 @@ Por vídeo, al terminar / en directo:
 
 - **No gana siempre:** en 47895364 pierde por poco, y en 47331064 pierde en directo.
 - Hubo dos tandas de reservados antes. En ellas, al terminar ganaba igual (6,5 / 7,2 / 4,0 % y 10,4 / 7,3 / 3,5 %), pero en directo solo **empataba** con `refinePoses` (7,3 / 6,4 / 6,7 % y 10,0 / 6,3 / 6,6 %). De mirar por qué
-  salieron los arreglos de abajo. Entre la segunda y la tercera el código solo cambia en dar poco peso a lo que nadie confirma, que en cuatro vídeos bajó medio punto: el resto de la diferencia es que los últimos vídeos tienen más deriva.
+  salieron los arreglos de abajo. La tabla es de la versión b80e4cb; con la final, en cuatro de los cinco salen 3,1, 1,3, 3,5 y 2,5 %. Entre la segunda tanda y la tercera el código solo cambia en dar poco peso a lo que nadie confirma, que en cuatro vídeos bajó medio punto: el resto de la diferencia es que los últimos vídeos tienen más deriva.
 - **`refinePoses` a veces empeora:** 5,3 → 11,8 % en 47430471 y 8,8 → 14,0 % en 47331644. Encadena la corrección de un fotograma al siguiente.
 - **Superficie:** cierre deja menos m² (49 frente a 64 de ARKit en los cinco). Parte son capas repetidas y parte, cosas vistas de refilón que ya no se funden; no lo he separado.
 - Siguen quedando momentos malos: la peor mirada de cada vídeo, 28 % de media (ARKit, 47).
@@ -52,7 +52,20 @@ Pruebas forzadas, en dos salas:
 - **Descartado:** pulir al final solo con superficies (casan mejor y la capa doble sube, de 5–6 a 9 %); colocar también contra lo reciente aún sin ajustar; dar más peso al LiDAR en el ajuste.
 
 ### Coste
-Midiéndose.
+En este servidor (4 núcleos), a tiempo real y con la máquina libre. **En un iPhone, sin medir:** ni tiempo, ni memoria, ni calor.
+
+| | Sala, 100 s, 25 m² | Casa, 6 min 13 s, 85 m² |
+|---|---|---|
+| Por fotograma, mediana / 5 % peor | 8 / 21 ms (`refinePoses`, 5 / 7) | 9,9 / 20 ms |
+| El fotograma más lento | 114 ms | 273 ms |
+| Memoria del proceso, escaneando / al terminar | 0,33 / 0,41 GB | **0,76 / 0,95 GB** (el volumen, 0,27) |
+| `esc_cierre_terminar` | 4 s | 15 s |
+
+- Además, dos hilos en segundo plano, como mucho la mitad del tiempo en ajustar, más los arreglos rápidos.
+- **Pasa del límite pedido por fotograma** (lo que cuesta hoy). El pico del más lento es al recoger lo rehecho.
+- La sala se midió justo antes de los últimos cambios de memoria; la casa, con la versión final.
+- La primera versión llegaba a 1,7 GB. Se ha bajado guardando en JPEG las fotos de las claves viejas, rehaciendo por tandas y soltando los bloques vacíos.
+- Si el segundo plano se atrasa mucho, la malla empeora: fingiéndolo 5 veces más lento, 5,8 % en la casa, en vez de 4,1. Por eso, lo atrasado entra en el ajuste por grupos.
 
 ### Límites
 - **Objetos: mejor `refinePoses`.** MobileBrick (cinco de ajuste, no los reservados), 5 mm, superficie a menos de 2 mm, ARKit / `refinePoses` / cierre: 42 / 44 / 40 % con 3 mm de deriva y 30 / 38 / 36 % con 25 mm. En `camera` pierde mucho (46 → 14 %). Son

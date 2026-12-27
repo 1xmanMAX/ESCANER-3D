@@ -63,6 +63,13 @@ impl Odometria {
         self.adelgaza();
     }
 
+    /// Un ajuste corto, entre un grupo de claves nuevas y el siguiente.
+    pub(crate) fn asienta_de_fuera(&mut self, desde: usize) {
+        self.recoloca();
+        self.reencuentra_desde(1, desde);
+        self.ajusta(4);
+    }
+
     /// Ajuste tras añadir claves (de `desde` en adelante). `entero`: volver a buscar los puntos de todas, no solo los de las nuevas.
     pub(crate) fn ajusta_de_fuera(&mut self, desde: usize, entero: bool) -> Vec<Mat4> {
         self.recoloca();

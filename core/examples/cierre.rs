@@ -157,6 +157,7 @@ fn main() {
         ci.termina(&mut vol, &|_| true);
         let tf = t0.elapsed().as_secs_f32();
         picos.1 = pico();
+        println!("  juicios: {}", ci.juicios.iter().map(|j| format!("{:.0}:{:.1}/{:.1}{}", j.0, j.1, j.2, if j.3 { "" } else { "NO" })).collect::<Vec<_>>().join(" "));
         println!("  recoge, prepara, sitúa, guarda, contrasta, funde (ms): {}", ci.reloj());
         println!("  {:?} claves y mapas, {} MB, {:?}; terminar {tf:.1} s; escala {:.3}; aparte {:.1?} s", ci.cuantas(), ci.bytes() >> 20, ci.informe, ci.escala(), ci.tardado);
     }

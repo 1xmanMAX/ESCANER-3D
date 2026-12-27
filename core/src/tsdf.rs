@@ -324,14 +324,35 @@ impl TsdfVolume {
         Self::new(p).band_blocks(f, &px).into_iter().flat_map(|b| b.1).collect()
     }
 
+    /// Quita el bloque `c` si está vacío y no ha cambiado desde `antes` (que la miniatura lo haya visto ya vacío). Falso si aún no se puede.
+    pub(crate) fn quita_vacio(&mut self, c: &IVec3, antes: u64) -> bool {
+        let Some(i) = self.index.get(c).map(|i| *i as usize) else { return true };
+        if self.blocks[i].weight.iter().any(|w| *w != 0) { return true }
+        if self.stamps[i] >= antes { return false }
+        self.index.remove(c);
+        self.blocks.swap_remove(i);
+        self.coords.swap_remove(i);
+        self.stamps.swap_remove(i);
+        self.sides.swap_remove(i);
+        if i < self.blocks.len() {
+            // El que ocupa su sitio, como cambiado: quien recuerde algo por índice lo vuelve a mirar.
+            self.index.insert(self.coords[i], i as u32);
+            self.stamps[i] = self.changes;
+        }
+        true
+    }
+
     /// Pone el bloque `c` como en `de`; si allí no está, vacío.
-    pub(crate) fn cambia(&mut self, c: IVec3, de: &mut Self) {
+    /// Verdadero: ha quedado vacío.
+    pub(crate) fn cambia(&mut self, c: IVec3, de: &mut Self) -> bool {
         let nuevo = de.index.get(&c).map(|i| std::mem::replace(&mut de.blocks[*i as usize], Block::new()));
-        if nuevo.is_none() && !self.index.contains_key(&c) { return }
+        if nuevo.is_none() && !self.index.contains_key(&c) { return false }
+        let vacio = nuevo.is_none();
         let i = self.get_or_alloc(c);
         self.blocks[i] = nuevo.unwrap_or_else(Block::new);
         self.sides[i] = None;
         self.stamps[i] = self.changes;
+        vacio
     }
 
     /// Bloques en la banda ±truncación de los píxeles válidos, por franjas de filas: índices de los ya reservados y coordenadas
