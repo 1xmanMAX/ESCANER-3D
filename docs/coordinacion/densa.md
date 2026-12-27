@@ -1,5 +1,24 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 14:00 UTC · ENCENDIDA la fusión nueva, con LiDAR y solo con fotos
+
+`Ajustes.si_mandan = Some(Fusion::OBJETO)`. 186 pruebas del núcleo pasan. `nuevo=0` en el ejemplo vuelve a la de antes. Decisión de la principal, con el criterio puesto antes de medir.
+
+**20 fotos a 1920, Mac** (52111310507; a 2 mm con `comun.py`; otra capa, con la de la maqueta real entre paréntesis). Antes → ahora:
+
+| | audi | bridge | cabin | camera | jeep | motorcycle | **media** |
+|---|---|---|---|---|---|---|---|
+| A 2 mm, % | 81,6 → 84,2 | 75,0 → 90,5 | 55,1 → 80,3 | 57,8 → 60,7 | 77,2 → 82,9 | 29,7 → 84,4 | **62,7 → 80,5** |
+| Otra capa, % | 14,5 → 12,2 (15,5) | 7,7 → 4,7 (8,4) | 17,4 → 6,9 (3,9) | 11,1 → 12,4 (4,3) | 11,9 → 9,7 (6,4) | 16,9 → 30,9 (14,2) | **13,2 → 12,8 (8,8)** |
+| Forma, mm | 1,13 → 0,90 | 0,94 → 0,95 | 3,02 → 1,10 | 2,12 → 1,79 | 1,20 → 1,06 | 4,04 → 1,63 | **2,08 → 1,24** |
+
+- **60 fotos:** 84,7 → 86,0 % de media a 2 mm; bridge pierde 0,3. **Monitores y tres salas de ARKitScenes:** igual que antes; ahí manda el LiDAR.
+- **Lo que sale mal:** motorcycle y camera quedan con más segunda capa que antes y que la maqueta. `piel=0.012` la quita (jeep, 9,7 → 7,0 %, y de 82,9 a 79,2 % a 2 mm); falta medirla en los demás (52114170655). Apagada.
+- En una habitación se funde dos veces: 1–2 s más aquí y en Mac.
+- **Nada probado en un iPhone.** Los reservados siguen sin tocar.
+
+**En prueba, apagado:** `seguir` (premio a seguir a los vecinos donde falta dibujo; de la sesión de estudio). Solo con fotos gana en camera; con LiDAR y 16 fotos pierde ahí, 54,9 → 52,6 % a 2 mm.
+
 ## 2026-12-27 13:20 UTC · El candidato de fusión cumple con 60 fotos; falta la de 20 con la medida de capas
 
 Mac, hasta 60 fotos a 1920 (52105995555), `comun.py`, a menos de 2 mm. Criterio puesto antes: ninguno pierde más de 0,3.
