@@ -33,8 +33,8 @@ final class LayeredPhotoStage: PhotoStage {
         esc_capas_info(file, &info)
         let eye = SIMD3(info.ojo.0, info.ojo.1, info.ojo.2)
         subject = SIMD3(info.sujeto.0, info.sujeto.1, info.sujeto.2)
-        // Más allá de unos 6° se estira lo que pasa por delante de otra cosa, como un brazo o el canto de una mesa.
-        turn = min(info.giro, 0.105)
+        // Más allá de unos 8° se estira lo que pasa por delante de otra cosa, como un brazo.
+        turn = min(info.giro, 0.14)
         let d = eye - subject, r = simd_length(d)
         guard info.capas > 0, r > 0.05 else { return nil }
         base = (atan2(d.x, -d.z), asin(max(-1, min(1, d.y / r))), r)

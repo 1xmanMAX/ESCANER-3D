@@ -1,11 +1,10 @@
 # Cambios
 
-## 0.16.0 (en preparación)
-
-- **Pantallas negras en la Foto 3D y el 360:** se reconocen y se les pone su plano antes de pintar, porque el LiDAR no mide bien lo negro.
-
 ## 0.15.0 (en preparación)
 
+- **Foto 3D con el fondo como un mural:** la persona o el objeto conserva su relieve y el fondo va sobre una superficie suave. Mesas, monitores y cables ya no se rompen al
+  girar, el giro sube de 6° a 8° y el archivo pesa la mitad (0,3 MB en una prueba con fotos pequeñas).
+- **Pantallas negras en la Foto 3D y el 360:** se reconocen y se les pone su plano antes de pintar, porque el LiDAR no mide bien lo negro.
 - **Todo se ve a pantalla completa, como una foto en el iPhone:** modelos, fotos 3D, recorridos 360 y escenas comparten el mismo visor. Al tocar, aparecen o se esconden
   los botones, a los lados: a la izquierda, cómo verlo; a la derecha, qué hacer con ello. Lo técnico está en «Más».
 - **Foto 3D con mejor contorno:** la foto principal se recorta con BiRefNet_lite, que en personas simuladas deja el borde a 0,7 píxeles en lugar de 1,6. Añade 50 MB. Si no
