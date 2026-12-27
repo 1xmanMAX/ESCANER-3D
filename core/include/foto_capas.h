@@ -45,7 +45,7 @@ typedef struct {
 void esc_capas_info(const EscCapas *c, EscCapasInfo *salida);
 
 // Las capas van de atrás a delante: pintarlas en ese orden, sin luces, por las dos caras y sin cortar por profundidad
-// entre capas (dentro de cada una, sí).
+// entre capas (dentro de cada una, sí, y sin que un píxel de alfa casi 0 tape lo que tiene detrás).
 typedef struct {
     const uint8_t *imagen;    // JPEG con el color
     size_t imagen_bytes;

@@ -1,5 +1,20 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 00:35 UTC · Foto 3D por capas: los muebles se cortan limpios
+
+La cabecera no cambia de firma, pero **el fondo ahora también lleva transparencia** (`alfa` en la capa 1 cuando hay muebles): un píxel de alfa casi 0 no debe tapar lo que tiene detrás en su misma capa.
+
+- **Muebles.** Se recortan como la figura: por el contorno de la foto y no por las celdas del LiDAR, y al girar asoma la capa de detrás. Lo que el LiDAR ponía a media distancia entre mueble y pared, que se estiraba como alambre,
+  pasa a una de las dos superficies.
+- **Puntitos en el fondo:** eran rendijas entre bloques de distinto tamaño. Cerradas.
+- **Las cifras no cambian** (SSIM girado: maniquí 0,947; fondo de TUM 0,590 frente a 0,589). La mejora se ve en la imagen, no en la media. Vista inicial: 47,6 y 35,0 dB.
+- **Coste:** 40 s y 1,0 GB con 40 fotos de 12 Mpx a 2048 px; 1,1 MB.
+
+**Brazo delante del cuerpo: probado y descartado.** Partir la figura en dos subía algo la cifra del maniquí (figura, 22,6 → 23,3 dB), pero en la persona real dejaba una mancha gris donde antes la camisa solo se estiraba, y rellenar con
+la tela reflejada ensuciaba manos y pies. Hasta tener un relleno mejor, estirar se ve menos.
+
+**`compacto.rs`, sin usar aquí.** Los relieves ocupan 0,1 MB, unos 3 bytes por triángulo: se guardan como vista desde la cámara, y las UV salen solas.
+
 ## 2026-12-27 00:08 UTC · Foto 3D por capas: nada mal unido, archivo `.foto3d` y mallas ligeras
 
 **Cambia `foto_capas.h`:** `EscCapa` da ahora los bytes del JPEG del color y los de un PNG de grises con la transparencia; `esc_capas_abre` acepta la carpeta o el archivo; nueva `esc_capas_empaqueta(carpeta, archivo, error, cabe)`.
