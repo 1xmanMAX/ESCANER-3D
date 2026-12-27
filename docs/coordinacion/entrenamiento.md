@@ -1,5 +1,25 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 01:20 UTC · Monitores negros en una sola foto: si el LiDAR no da nada, la red de la app pone el fondo; MoGe-2 S aguanta. LingBot-Depth, a la espera del usuario
+
+`pruebas/escaneo_virtual/monitores.py`. Cinco monitores reales de MuSHRoom (CC BY 4.0), 26 fotos. Media entre monitores:
+
+| | Distancia al plano, mediana (mm) | p90 (mm) | A más de 3 cm (%) |
+|---|---|---|---|
+| LiDAR de la foto | 6,8 | 29 | 3 |
+| PromptDA_S | 15,2 | 31 | 17 |
+| MoGe-2 S + LiDAR suave | 11,2 | 24 | 8 |
+| **PromptDA_S + plano del LiDAR en la máscara de la pantalla** | **6,0** | **10** | **1** |
+| *Con la pantalla entera a 0:* LiDAR relleno | 726 | 1483 | 97 |
+| *ídem:* PromptDA_S | 621 | 1113 | 98 |
+| *ídem:* **MoGe-2 S** | **30** | 53 | 44 |
+
+- **Si el LiDAR falta en toda la pantalla, PromptDA la manda al fondo, a unos 60 cm.** Eso rompería la foto 3D. MoGe-2 S, que ve la foto sin depender de ese hueco, se queda a 3 cm.
+- **Si queda algo de LiDAR en la pantalla, basta un plano** en la máscara que ya da RF-DETR: sin red nueva, y ninguna otra opción se acerca más.
+- **Avisos.** 1) El plano de referencia sale del LiDAR de muchas fotos: favorece al LiDAR, y un error común a todas no se ve. 2) MuSHRoom no da confianza y Polycam ya entrega el LiDAR relleno: **no enseña cuántos huecos hay de verdad**, el caso
+  «a 0» lo he forzado yo. Para saberlo hacen falta grabaciones `.escrec` del iPhone del usuario. 3) El borde no se puede juzgar aquí: todos salen a 5–6 px, que es lo que falla el contorno puesto a mano.
+- **LingBot-Depth no está medido.** El modo automático denegó ese repositorio y no lo rodeo por Hugging Face; el permiso lo tiene que dar el usuario. El banco admite sus mapas con `--extra`.
+
 ## 2026-12-27 00:55 UTC · Foto 3D: BiRefNet_lite corta con menos de la mitad de error y cabe por poco, SOLO en CPU
 
 **Propuesta:** BiRefNet_lite (MIT, código y pesos) a 1024 px y 8 bits, en la foto central, con `.cpuOnly`; Vision en las demás. Después, `con_mascara` o `capas` de `bordes_personas.py` sobre PromptDA.
