@@ -3,6 +3,7 @@
 ## 0.19.0 (en preparación)
 
 - **Tamaño de los espacios:** el LiDAR solo se corrige si las dos mitades del recorrido ven, cada una por su cuenta, el mismo error.
+- **Comparar todas las fotos entre sí:** en una habitación avisa de que suele dar peor forma que el LiDAR solo. En tres habitaciones reales, la superficie a menos de 1 cm bajó entre 2 y 14 puntos.
 
 ## 0.18.2 (2026-12-27)
 
