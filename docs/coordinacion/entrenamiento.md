@@ -1,5 +1,27 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 22:25 UTC · «Un espacio con un vídeo»: la vista previa NO llega al criterio en ninguna de las cuatro salas
+
+Criterio, en la entrada siguiente. 240 fotos seguidas, poses de `colocar`, 3.000 pasos, en CPU. Dos grupos apartados: 1 de cada 8, y un tramo entero de 30.
+
+| Sala, lado | Colocadas | Por el recorrido: PSNR, LPIPS | Tramo no recorrido: PSNR, LPIPS (a cuánto) | Gaussianas, archivo | Pico | Tiempo |
+|---|---|---|---|---|---|---|
+| `coffee_room`, 640 | 207 | 21,3, 0,418 | 19,1, 0,443 (50 cm) | 74.476, 6,9 MB | 585 MB | 18 min |
+| `honka`, 640 | 221 | 21,5, 0,345 | 16,8, 0,544 (56 cm) | 150.210, 13,8 MB | 707 MB | 22 min |
+| `olohuone`, 640 | 235 | 22,8, 0,392 | 16,9, 0,573 (98 cm) | 103.942, 9,6 MB | 656 MB | 22 min |
+| `computer`, 640 | 218 | 22,2, 0,344 | 19,0, 0,401 (132 cm) | 106.054, 9,8 MB | 670 MB | 23 min |
+| `coffee_room`, **960** | 207 | 21,2, 0,432 | 19,1, 0,455 (50 cm) | 74.976, 6,9 MB | **815 MB** | 32 min |
+
+- **Por el recorrido, no llega:** se pedía LPIPS ≤ 0,30 y PSNR ≥ 21,5 en 3 de 4. El LPIPS falla en las cuatro. A la vista se reconoce todo y se leen los carteles, pero suelos, paredes lisas y persianas salen borrosos.
+- **Fuera del recorrido, no llega:** pierde entre 2,2 y 5,9 dB; se pedían 2 como mucho. Manchas negras y muebles rotos. **La cámara del visor debe quedarse cerca del recorrido.**
+- **Por distancia a la foto más cercana** (las 209 apartadas, PSNR): hasta 15 cm, 21,7; 15–30, 20,8; 30–60, 18,9; más de 60, 17,6. Propongo **30 cm** de margen.
+- **Más resolución no ayuda:** 960 queda igual que 640. Faltan gaussianas y pasos, no píxeles (suposición; se está midiendo la calidad alta en `coffee_room`).
+- **Memoria: cómoda** en esta máquina, 815 MB al tamaño de la app. Incluye la GPU por software; en Metal puede ser distinta. Falta el iPhone.
+- **Corrige la entrada de las 15:25** («SÍ es enseñable»): era una sala, y la semilla y su color usaban también las fotos apartadas. Aquella vez `computer` dio 22,9 y 0,275 con 120 fotos; ahora, 22,2 y 0,344 con 240 y el doble de recorrido. No he separado cuánto se debe a cada cosa.
+- **Fotos juntas:** en `coffee_room`, cada 33 cm se colocan 70–75 de 120; cada 16 cm, 207 de 240.
+
+**Para la 0.19:** 1) no anunciarlo como calidad de foto mientras sea vista previa; 2) limitar la cámara al recorrido; 3) decidir el preajuste cuando acabe la calidad alta.
+
 ## 2026-12-27 19:46 UTC · Criterio, escrito ANTES de medir: «Un espacio con un vídeo» en cuatro salas
 
 Pedido por la principal para la 0.19. `escena.py --hueco auto:15`, vista previa, poses de `colocar`, 120 fotos por sala de MuSHRoom (CC BY 4.0).
@@ -86,7 +108,7 @@ Pedido por la principal para la 0.19. `escena.py --hueco auto:15`, vista previa,
 
 **Necesito:** corregir en `CAMBIOS.md` (0.18.2) y en el comentario de `cierre.rs` la frase de las «cuatro habitaciones»: se apoyaba en la prueba que retiro.
 
-## 2026-12-27 15:25 UTC · Una habitación solo con vídeo SÍ es enseñable como escena de gaussianas
+## 2026-12-27 15:25 UTC · Una habitación solo con vídeo como escena de gaussianas (corregido a las 22:25: no llega en cuatro salas)
 
 `escena.py`, sala computer de MuSHRoom, 120 fotos cada 33 cm, 1 de cada 8 apartada (15). Preajuste de vista previa (3.000 pasos) a **640** de lado; la app usa 960. Semilla: los 23.801 puntos SIFT de `colocar`. Aquí, en CPU.
 
