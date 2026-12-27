@@ -464,7 +464,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         }
         finished = true
         stop()
-        let keep = memoryMB < 300 // para seguir añadiendo sin releerlo del disco
+        // Para seguir añadiendo sin releerlo del disco. Con el recorrido corregido se relee siempre: así está probado.
+        let keep = memoryMB < 300 && !closesLoops
         if !appleMesh.isEmpty {
             try? AppleMeshExporter.export(anchors: appleMesh, to: folder.appending(path: "malla_arkit_clasificada.obj"))
         }

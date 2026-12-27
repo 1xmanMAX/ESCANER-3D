@@ -5,8 +5,8 @@
 - **Objetos mucho más completos con pocas fotos:** se tiraban puntos que las fotos habían medido bien, y mandaba el LiDAR, que es menos fino. En seis objetos reales con 20 fotos, la
   superficie a menos de 2 mm sube del 63 al 81 % de media, y el error baja de 2,1 a 1,2 mm. Con 60 fotos, del 85 al 86 %. Vale también para «Solo fotos».
 - **Sin segunda capa al volver a una zona, mientras escaneas un espacio:** la app reconoce que ha vuelto, corrige todo el recorrido en segundo plano y rehace solo lo que se ha
-  movido. En cinco lugares reales que no se usaron para ajustarlo, la superficie doble al terminar baja del 7,3 al 3,5 % de media;
-  mientras se escanea aún queda parecida, salvo cuando ARKit da un salto, que ahora se corrige.
+  movido. En cinco lugares reales que no se usaron para ajustarlo, la superficie doble al terminar baja del 13 al 3 % de media, y
+  la que se ve al volver a una zona, del 15 al 6 %.
   El LiDAR suele medir algo de más: se deduce cuánto y se corrige.
   «Añadir más datos» recuerda el recorrido, para que lo nuevo no salga en otra capa.
 - **Paredes, techos y mesas sin escalones:** al enderezar una pared, la parte corregida se une con la de al lado poco a poco, en vez de con un corte. En pruebas con la forma exacta,
