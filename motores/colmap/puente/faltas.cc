@@ -36,6 +36,8 @@ class Exacto : public FeatureDescriptorIndex {
       for (int i = 0; i < nq; i += B) {
         const int n = std::min(B, nq - i); p.resize(n, m);
 #ifdef __APPLE__
+        static const bool sin = getenv("ESC_SIN_ACCELERATE");  // para comparar
+        if (sin) p.noalias() = q.data.middleRows(i, n) * t.transpose(); else
         cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, m, c, 1.f, q.data.data() + size_t(i) * c, c, t.data(), c, 0.f, p.data(), m);
 #else
         p.noalias() = q.data.middleRows(i, n) * t.transpose();
