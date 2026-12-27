@@ -57,6 +57,8 @@ pub struct Ajustes {
     pub falta: f32,
     /// Corregir las poses con las propias fotos después de cada escala, menos la última.
     pub ajusta_poses: bool,
+    /// Volver a medir con las poses ya corregidas: 1, las escalas anteriores a la última; 2, también la última (casi el doble de tiempo).
+    pub repite: u8,
     /// Y con ellas la focal, un solo factor para todas. En objetos reales la de los datos fallaba más de un 1 %, y el tamaño de la malla con ella.
     pub ajusta_focal: bool,
     pub peso_previo: f32,
@@ -103,7 +105,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: None, dudoso: 0.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, ajusta_poses: true, repite: 0, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: None, dudoso: 0.0, huecos: 0.0 }
     }
 }
 
@@ -420,9 +422,16 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
     let mut hecho = 0.0;
     // Fotos (en gris) y ruido de la escala de `mapas`.
     let mut antes = 0;
+    // Cada escala y, si se pide, otra vez con las poses corregidas.
+    let mut pasos: Vec<(usize, bool)> = vec![];
     for ne in 0..es.len() {
+        pasos.push((ne, false));
+        if a.ajusta_poses && es.len() > 1 && (a.repite > 1 || a.repite == 1 && ne + 1 < es.len()) { pasos.push((ne, true)) }
+    }
+    let total = total + pasos.iter().filter(|p| p.1).map(|p| coste(&es[p.0])).sum::<f32>() * fotos.len() as f32;
+    for (ne, otra) in pasos {
         let e = &es[ne];
-        for ronda in 0..if ne == 0 { 1 + a.geometricas } else { 1 } {
+        for ronda in if otra { 9..10 } else if ne == 0 { 0..1 + a.geometricas } else { 0..1 } {
             let vec_antes = vec.clone();
             if !mapas.is_empty() {
                 vec = vecinas(&cams, e, Some(&mapas), para_vecinas, a);
@@ -506,7 +515,7 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
             antes = ne;
         }
         // Después de cada escala menos la última: con más resolución, más precisas.
-        if (ne == 0 || ne + 1 < es.len()) && a.ajusta_poses && let Some(inf) = poses::corrige(fotos, &mapas, &vec, &es[ne..], a) {
+        if (ne == 0 || ne + 1 < es.len() || a.repite > 1 && !otra) && a.ajusta_poses && let Some(inf) = poses::corrige(fotos, &mapas, &vec, &es[ne..], a) {
             es.iter_mut().flat_map(|e| &mut e.k).for_each(|k| (k.fx, k.fy) = (k.fx * inf.focal, k.fy * inf.focal));
             cams = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
         }
