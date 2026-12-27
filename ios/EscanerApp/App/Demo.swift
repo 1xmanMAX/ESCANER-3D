@@ -8,7 +8,7 @@ import simd
 /// integración continua en el simulador (sin cámara ni LiDAR): `-demo <pantalla>`.
 enum Demo {
     static let screens = ["inicio", "metodos", "ajustes", "laboratorio", "informe", "experimento", "miniatura", "objeto", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
-                          "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura", "recorrido", "foto3d", "capturar_recorrido", "capturar_foto3d", "dos_camaras"]
+                          "conjunto", "splat", "paseo", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura", "recorrido", "foto3d", "capturar_recorrido", "capturar_foto3d", "dos_camaras"]
 
     static var screen: String? {
         let a = ProcessInfo.processInfo.arguments
@@ -177,7 +177,8 @@ struct DemoView: View {
             }
             if ["proyecto", "proyectos", "conjunto"].contains(screen) { project = ProjectController(Demo.project()) }
             if screen == "conjunto" { mesh = await project?.mergedMesh() }
-            if screen == "splat", let mesh {
+            if screen == "splat" || screen == "paseo", let mesh {
+                if screen == "paseo" { Demo.photos(url.appending(path: "dataset"), count: 24, every: 1) }
                 let out = url.appending(path: "splat.ply")
                 try? mesh.export(to: out, format: .gaussianPLY)
                 splat = out
