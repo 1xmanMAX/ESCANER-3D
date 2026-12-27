@@ -15,8 +15,8 @@ final class SplatTrainer {
             case .quick: "Rápido"
             case .preview: "Vista previa, borrosa"
             case .standard: "Estándar"
-            case .high: "Alta, el doble de tiempo"
-            case .maximum: "Máxima, cuatro veces más"
+            case .high: "Alta, más del doble de tiempo"
+            case .maximum: "Máxima, más del cuádruple"
             }
         }
     }
@@ -76,11 +76,11 @@ final class SplatTrainer {
 
     private var stageName: String {
         switch progress.stage {
-        case 0: "Inicializando GPU y cargando fotos…"
-        case 1: "Dataset cargado"
-        case 2: "Entrenando"
+        case 0: "Cargando las fotos…"
+        case 1: "Fotos listas"
+        case 2: "Creando la escena"
         case 3: "Añadiendo detalle"
-        case 4: "Evaluando"
+        case 4: "Comprobando"
         default: "Terminado"
         }
     }
