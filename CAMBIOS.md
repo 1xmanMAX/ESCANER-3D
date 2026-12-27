@@ -8,6 +8,9 @@
   rodearlo con el dedo. Todo se puede deshacer, y vale también cuando ya no quedan las fotos.
 - **El núcleo se compila para el A14 o posterior** (antes, para un procesador genérico de 2013), y el informe de cada escaneo apunta cuánto tarda, cuánta memoria usa y cuánto
   calienta cada paso en tu iPhone.
+- **Fotos más nítidas en los escaneos:** la app cuenta también lo que se mueve el iPhone de lado (de cerca, lo que más borra la foto), espera al momento más quieto y limita la
+  exposición.
+- **Captura guiada de Apple:** muestra sus avisos, guía tres vueltas y permite girar el objeto. Sus fotos se colocan además con nuestro motor, así que «Mejorar» afina también esos modelos.
 - **Al terminar se borra lo pesado** de los escaneos nuevos (Ajustes › Espacio): al volver a la biblioteca queda la versión final, comprobada antes.
 - **Probar otros motores** (Crear › Solo fotos): las mismas fotos con nuestro motor nuevo, que las coloca sin ARKit ni LiDAR, con el de Apple o con los dos, y se compara tiempo,
   memoria y resultado. El modo normal no cambia.

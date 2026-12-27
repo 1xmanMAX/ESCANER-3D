@@ -107,6 +107,43 @@ enum PhotogrammetryReconstructor {
         return (mesh, note)
     }
 
+    /// Las fotos de la captura guiada, para nuestra fotogrametría y el color a resolución completa. Las colocamos nosotros, al subpíxel, y el resultado se lleva al marco
+    /// de Apple por los sitios de las cámaras: así no importa cómo cuente Apple el giro de cada foto. Bloqueante. false = se queda como estaba.
+    static func bringPhotos(_ out: Output, from source: URL, folder: URL, mesh: ScanMesh, _ step: PhotoTexture.Progress) -> Bool {
+        let fm = FileManager.default, dataset = folder.appending(path: "dataset", directoryHint: .isDirectory), images = dataset.appending(path: "images", directoryHint: .isDirectory)
+        guard !fm.fileExists(atPath: dataset.path), (try? fm.createDirectory(at: images, withIntermediateDirectories: true)) != nil else { return false }
+        var done = false
+        defer { if !done { try? fm.removeItem(at: dataset) } }
+        let all = ((try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)) ?? []).filter { out.poses[$0.lastPathComponent] != nil }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        // Las que usa la fotogrametría, como mucho.
+        let n = min(all.count, 60)
+        guard n >= 12 else { return false }
+        var place: [String: SIMD3<Float>] = [:]
+        for i in 0..<n {
+            if step.cancelled { return false }
+            let url = all[i * all.count / n], name = String(format: "%05d.jpg", i)
+            autoreleasepool { if let d = try? Data(contentsOf: url), PhotoImport.upright(d, to: images.appending(path: name)) { place[name] = out.poses[url.lastPathComponent]?.translation } }
+        }
+        let report: EscTexturaProgreso = { v, user in Unmanaged<PhotoTexture.Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v)) ? 1 : 0 }
+        let code = withExtendedLifetime(step) { dataset.path.withCString { esc_coloca_fotos($0, 0, nil, 0, report, Unmanaged.passUnretained(step).toOpaque(), nil, nil, 0) } }
+        guard code == 0, let ours = KeyframeRecorder.read(dataset) else { return false }
+        let pairs = ours.compactMap { k in place[k.name].map { (from: SIMD3(k.camToWorld.columns.3.x, k.camToWorld.columns.3.y, k.camToWorld.columns.3.z), to: $0) } }
+        guard pairs.count >= 12, let fit = Similarity.fit(pairs), fit.error < 0.01 else { return false }
+        let (lo, hi) = mesh.bounds(), middle = (lo + hi) / 2
+        // Por si el archivo del modelo tiene otro origen que las poses.
+        let options = [SIMD3<Float>.zero, out.center.map { middle - $0 } ?? .zero].map { move in
+            ours.map { k -> KeyframeRecorder.Keyframe in
+                var m = simd_float4x4(fit.rotation) * k.camToWorld
+                m.columns.3 = SIMD4(fit.apply(SIMD3(k.camToWorld.columns.3.x, k.camToWorld.columns.3.y, k.camToWorld.columns.3.z)) + move, 1)
+                return .init(name: k.name, camToWorld: m, fx: k.fx, fy: k.fy, cx: k.cx, cy: k.cy, width: k.width, height: k.height)
+            }
+        }
+        guard let best = options.max(by: { seen(middle, $0) < seen(middle, $1) }), seen(middle, best) > 0.6, (try? KeyframeRecorder.write(best, to: dataset)) != nil else { return false }
+        try? mesh.export(to: dataset.appending(path: "init.ply"), format: .gaussianPLY)
+        done = true
+        return true
+    }
+
     /// Poses de Apple (cámara con y hacia arriba, mirando a −z) con la focal que dice cada foto.
     private static func keyframes(_ poses: [String: PhotogrammetrySession.Pose], _ images: URL) -> [KeyframeRecorder.Keyframe] {
         poses.sorted { $0.key < $1.key }.compactMap { name, pose in

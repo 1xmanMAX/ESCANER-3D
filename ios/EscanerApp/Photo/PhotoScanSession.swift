@@ -42,6 +42,7 @@ final class PhotoScanSession: NSObject, ARSessionDelegate {
         config.videoHDRAllowed = false
         config.environmentTexturing = .none
         arSession.run(config)
+        CameraLock.limitExposure(1 / 100)
         UIApplication.shared.isIdleTimerDisabled = true
     }
 
@@ -52,6 +53,7 @@ final class PhotoScanSession: NSObject, ARSessionDelegate {
 
     @MainActor func stop() {
         running = false
+        CameraLock.limitExposure(nil)
         arSession.pause()
         CameraLock.unlock()
         UIApplication.shared.isIdleTimerDisabled = false
@@ -84,7 +86,7 @@ final class PhotoScanSession: NSObject, ARSessionDelegate {
             if text != advice { advice = text }
         }
         // Parado casi del todo: a 12 MP o más se nota cualquier movimiento.
-        guard running, tracking, !pending, count < Self.maxPhotos, turn < 0.35, recorder.shouldCapture(frame, speed: turn) else { return }
+        guard running, tracking, !pending, count < Self.maxPhotos, turn < 0.35, recorder.shouldCapture(frame, speed: turn, depth: Self.distance(frame)) else { return }
         pending = true
         arSession.captureHighResolutionFrame { [weak self] hr, _ in
             DispatchQueue.main.async {
@@ -98,6 +100,14 @@ final class PhotoScanSession: NSObject, ARSessionDelegate {
                 self.cover(photo.camera.transform)
             }
         }
+    }
+
+    /// Distancia a lo que se ve, sin LiDAR: la mediana de los puntos que sigue ARKit.
+    private static func distance(_ frame: ARFrame) -> Float? {
+        guard let points = frame.rawFeaturePoints?.points, points.count >= 20 else { return nil }
+        let toCamera = frame.camera.transform.inverse
+        let d = points.map { -(toCamera * SIMD4($0, 1)).z }.filter { $0 > 0.05 }.sorted()
+        return d.count < 20 ? nil : d[d.count / 2]
     }
 
     private func hint(_ frame: ARFrame, _ turn: Float, _ tracking: Bool) -> String {

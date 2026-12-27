@@ -1,6 +1,6 @@
 # Investigación del 27-12 (segunda tanda)
 
-Dos informes de solo lectura: nada de lo que proponen está probado todavía.
+Tres informes de solo lectura: lo que proponen está sin probar, salvo lo que diga CAMBIOS.md.
 
 # A. Reconstrucción densa: qué hacen mejor los programas abiertos
 
@@ -200,3 +200,63 @@ Solo doy ganancia donde hay base.
 - Dentro de `esc_rehace`, `parada` y `profundidades`: junto a cada `sigue(…)`.
 
 **Protocolo:** mismo escaneo guardado, tres pasadas, empezando en `nominal`; anotar aparte la primera, que incluye preparar Core ML.
+
+# C. Cómo escanea Apple
+
+**Conclusión.** La tela sale bien sobre todo por las fotos (nítidas, muchas, de cerca) y por la textura y las normales, no por la malla. En iOS, Apple entrega menos de 50 000 triángulos. Y nuestra app tira parte de ese resultado al pulsar «Abrir».
+
+No he modificado el repositorio ni he compilado o probado nada: lo del código sale de leerlo.
+
+## Lo que dice Apple
+- **Disparo:** elige sola tomas con buena [nitidez, claridad y exposición](https://developer.apple.com/videos/play/wwdc2023/10191/), se detiene si vas rápido y avisa de luz, distancia y encuadre. Un dial marca qué ángulos faltan. Recomienda tres pasadas, girando el objeto solo si es rígido.
+- **Solape:** [70 % o más](https://developer.apple.com/documentation/realitykit/capturing-photographs-for-realitykit-object-capture) y ajustes de cámara constantes. En 2021 aconsejaba [20-200 fotos](https://developer.apple.com/videos/play/wwdc2021/10076/).
+- **HEIC:** [profundidad y gravedad](https://developer.apple.com/videos/play/wwdc2024/10107/), más [confianza](https://developer.apple.com/documentation/realitykit/photogrammetrysample/depthconfidencemap), cámara, caja y pasada. También una [nube LiDAR privada](https://developer.apple.com/forums/thread/810457), que ayuda en superficies lisas. Las poses de ARKit son solo el punto de partida: el motor las recalcula.
+- **Salidas** ([documentación](https://developer.apple.com/documentation/realitykit/photogrammetrysession/request/detail)):
+
+| Nivel | Triángulos | Textura | Mapas |
+|---|---|---|---|
+| `.reduced` (único en iOS) | <50 000 | 2048² | color, normales, oclusión |
+| `.medium` | <100 000 | 4096² | los mismos |
+| `.full` | <250 000 | 8192² | + rugosidad y desplazamiento |
+| `.raw` | <30 M | varias de 8192² | solo color |
+| `.custom` (macOS) | a elegir | hasta 16K | a elegir |
+
+- **2024:** modo área (iOS 18). En Mac, mallas de cuadriláteros y hasta 2000 fotos.
+- **2025-2026:** no encontré sesión propia de Object Capture ni novedades suyas en las notas de iOS 27. Sí hay un [algoritmo mejorado para poca textura](https://developer.apple.com/documentation/macos-release-notes/macos-26-release-notes) en macOS 26, para fotos hechas fuera de su captura, y [`Pose.intrinsics`](https://developer.apple.com/documentation/realitykit/photogrammetrysession/pose/intrinsics) (iOS 26).
+- **No publicado:** umbrales de disparo, límite de fotos del iPhone, resolución de captura y algoritmo de malla.
+
+**Aviso:** en el [foro de Apple](https://developer.apple.com/forums/tags/object-capture) un desarrollador dice que Object Capture figura como no compatible en el iPhone 18 Pro Max (FB24864578). No pude leer la respuesta. Conviene saber con qué iPhone, iOS y app se escaneó la tela.
+
+## Patentes y artículos de Apple
+- [US 11580692](https://patents.google.com/patent/US11580692B2/en): descarta fotos movidas calculando la velocidad de cada píxel con el **movimiento y la distancia**. También filtra por distancia, encuadre y ángulo rasante (más de 60°). No consta que Object Capture la use.
+- [LivePose](https://arxiv.org/abs/2304.00054): cuando se corrige una pose, **retira** del volumen lo fundido con la antigua y lo vuelve a fundir. Volver a fundir sin retirar deja la capa vieja.
+- [RoomPlan](https://machinelearning.apple.com/research/roomplan): depende del SLAM, pero no explica cómo trata la deriva. Ajusta paredes y cajas paramétricas, no una malla libre.
+- **ARKit:** [actualiza la malla continuamente y la aplana](https://developer.apple.com/documentation/arkit/visualizing-and-interacting-with-a-reconstructed-scene) donde detecta planos. No publica cómo evita la segunda capa.
+
+## Por qué sale bien la tela (deducción)
+- Con 0,5 m² de superficie, 50 000 triángulos dan lados de unos 5 mm, y 2048² da como mejor caso 0,35 mm por texel.
+- **Pliegues grandes: malla. Arrugas finas: normales y color. Trama: casi solo color.**
+- «Full» [hornea el detalle en los mapas](https://developer.apple.com/videos/play/wwdc2021/10076/), según Apple. Que `.reduced` parta de una malla más densa es probable, pero no está publicado.
+- **Pista:** nuestro `TexturedViewer` usa iluminación `.constant`, que ignora las normales. Si la tela se vio bien ahí, el mérito es de la foto y la malla.
+
+## Comparación
+
+| Apple | Nosotros | Diferencia |
+|---|---|---|
+| Elige por nitidez y exposición | `KeyframeRecorder.blur` solo cuenta el **giro** | Ignoramos desplazamiento y distancia. Ejemplo: 10 cm/s, 1/60 s, a 30 cm y focal 3000 px = 17 px de borrón |
+| Evalúa la toma | No revisamos la foto que devuelve `captureHighResolutionFrame` | `SharpnessMeter` solo se usa con vídeo |
+| Dial, tres pasadas, avisos | Sectores en «Solo fotos»; consejos en LiDAR | En «Guiado» no mostramos sus avisos ni ofrecemos girar el objeto |
+| HEIC con profundidad y nube LiDAR | JPEG 0,92; LiDAR aparte solo si se guardan datos | Usamos el LiDAR en directo |
+| Mapa de normales | No existe en `textura.rs` ni en `glb.rs` | GLB sin iluminar, USDZ emisivo |
+| 2048², <50 000 triángulos | Atlas de 4096 y más malla | Ahí no perdemos |
+| Segunda capa: no publicado | Ajuste de poses y nueva fusión **al terminar** (4,2 → 1,4 % según CAMBIOS) | Falta en directo; ya es tarea del encargo «cierre» |
+
+## Seis cambios, por beneficio/esfuerzo
+1. **Borrón real.** En `KeyframeRecorder.blur/shouldCapture`, sumar velocidad × exposición × focal / distancia (`centerDepth`), con la focal de la foto final y no la del vídeo. En «Solo fotos», sin LiDAR, estimar la distancia. *Medir:* borrón previsto frente a anchura de bordes en grabaciones (ya guardan la exposición), y % de fotos nítidas.
+2. **Revisar cada foto recibida.** En `captureHighRes` y `PhotoScanSession`, pasar `SharpnessMeter` y repetir si es peor que sus vecinas. Extender `limitExposure(1/125)` a objetos cuando haya luz. *Medir:* nitidez mediana y texto legible; vigilar el ruido.
+3. **No perder el resultado de Apple.** En `ObjectCaptureFlow.reconstruct` y `PhotogrammetryReconstructor.adopt`: las fotos están en `images/`, pero `adopt` las busca en `dataset/images`. «Abrir» da así una malla **gris**, sin fotos ni textura. Hay que convertir los HEIC a JPEG girado (como `PhotoImport.upright`) y usar `Pose.intrinsics` en iOS 26. Después, nuestra `esc_densa` y la textura podrían aprovechar las fotos de Apple. *Medir:* mismo objeto en tres versiones: Apple, Apple + nuestro motor y captura propia.
+4. **Completar «Guiado».** Mostrar `feedback`, guiar tres pasadas y ofrecer `beginNewScanPassAfterFlip()` solo en objetos rígidos (una tela, no). El comentario de `isOverCaptureEnabled` es erróneo: las fotos extra [no se usan en el iPhone](https://developer.apple.com/documentation/realitykit/objectcapturesession/configuration-swift.struct/isovercaptureenabled), solo en Mac. *Medir:* huecos y área sin foto.
+5. **Visor con luz.** Interruptor en `TexturedViewer` para ver malla sola, color y normales. *Medir:* aclara de dónde sale el detalle de esa tela. Barato; conviene hacerlo antes del 6.
+6. **Mapa de normales.** Hornear la malla completa sobre la aligerada, en el mismo atlas (`textura.rs`), y exportarlo en `glb.rs`. *Medir:* error angular frente a la malla completa y peso del archivo. Riesgo: la foto ya lleva sombras y se iluminaría dos veces, así que debe ser opcional.
+
+**Prueba decisiva:** la misma tela, con la misma luz, capturada con «Guiado» y con nuestro modo, y ambos juegos de fotos procesados por los dos motores. Eso separa el mérito de la captura del mérito de la reconstrucción.

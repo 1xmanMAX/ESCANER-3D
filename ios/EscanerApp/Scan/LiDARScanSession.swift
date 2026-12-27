@@ -155,7 +155,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         if firstRun, let worldMap { config.initialWorldMap = worldMap }
         arSession.run(config, options: firstRun ? [.resetTracking, .removeExistingAnchors] : [])
         if firstRun { CameraLock.unlock(); exposureLocked = false }
-        if !photos.isScan, photos != .quick { CameraLock.limitExposure(1 / 125) }
+        if photos != .quick, photos.isScan ? recorder != nil : true { CameraLock.limitExposure(photos.isScan ? 1 / 100 : 1 / 125) }
         isScanning = true
     }
 
@@ -306,7 +306,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             self.report.fused(correction: scanner.correction, camera: frame.camera.transform)
             let found = self.markers.observe(frame, correction: scanner.correction).map { _ in self.markers.solve().count }
             var added = false
-            if let rec = self.recorder, !self.highResPending, rec.shouldCapture(frame, speed: turn) {
+            if let rec = self.recorder, !self.highResPending, rec.shouldCapture(frame, speed: turn, depth: self.centerDepth(frame)) {
                 self.recording?.photo(frame)
                 if self.highResAvailable {
                     self.highResPending = true
