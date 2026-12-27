@@ -1,5 +1,20 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 01:13 UTC · Foto 3D por capas: el fondo, como un mural
+
+Idea de la sesión principal, y resuelve casi todas las roturas. La figura conserva su relieve; el del fondo se cambia por una superficie suave que lo sigue (mediana de alrededor, en 1/z). El color de lo que se rellena se busca antes,
+con las distancias de verdad. Sin cambios en la cabecera; es `Ajustes::fondo` (0 = mural, 1 = el relieve medido).
+
+- **Probado con 0 / 0,1 / 0,25 / 0,5 / 1** en dos arcos de MuSHRoom a ±10°; los extremos bajos, además en TUM y el maniquí. Con 1, huecos y astillas junto a cada mueble; con 0,25 quedan pocas; **con 0, casi ninguna**. Elegido: 0.
+- **Lo que cuesta:** los muebles del fondo ya no se mueven entre sí, y una columna alta se curva un poco. Con un plano en vez de una superficie suave salía recta, pero se inclinaba la escena y en TUM se doblaban los andamios.
+- **Las cifras empeoran, como se esperaba:** el fondo ya no está donde estaría de verdad. SSIM girado: maniquí 0,947 → 0,917; fondo de TUM 0,587 → 0,523 (la malla con mural de la 0.13 daba 0,905 y 0,513). Decidido a la vista. No he
+  hecho la medida tras alinear.
+- **Fallo corregido de paso:** dentro de un triángulo grande e inclinado la foto se corría décimas de píxel. Vista inicial de TUM: 35,3 → 35,9 dB; maniquí, 47,6.
+- **Peso:** 1,0 MB a 2048 px y 0,3–0,4 con MuSHRoom. Casi siempre dos o tres capas. 40 fotos de 12 Mpx: 32 s, 1,0 GB.
+- **Agujeros en lo negro:** sin profundidad, la cercanía se completa desde su contorno; con el mural ya no se nota.
+
+**Lo que queda:** dos objetos dentro de la misma máscara (las dos sillas de MuSHRoom) se estiran uno hacia el otro, igual que un brazo delante del cuerpo.
+
 ## 2026-12-27 00:49 UTC · Foto 3D por capas: los cantos van al borde de la foto
 
 Probado con fotos y LiDAR reales de iPhone: dos arcos de 14 fotos de la sala `computer` de MuSHRoom (Ren y otros, WACV 2024, CC BY 4.0), a 994 px, girando ±10°.

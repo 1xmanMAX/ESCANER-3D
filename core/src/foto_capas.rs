@@ -21,11 +21,13 @@ pub struct Ajustes {
     pub lado: usize,
     /// Lo que se añade alrededor, en partes de su lado.
     pub margen: f32,
+    /// Cuánto relieve propio conserva el fondo: 1 = el medido, 0 = un mural liso. La figura conserva siempre el suyo.
+    pub fondo: f32,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { central: None, lado: 2048, margen: 0.15 }
+        Self { central: None, lado: 2048, margen: 0.15, fondo: 0.0 }
     }
 }
 
@@ -381,6 +383,15 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     let todo = vec![false; gw * gh];
     let Some(casan) = encajes(d, c, &base, &falta, &ancho, celda, k, pose, w, h, &|x| sigue(0.3 + 0.2 * x))? else { return Ok(None) };
     let Some((fondo, visto)) = completa(d, c, &base, &falta, &todo, &casan, &ancho, celda, k, pose, w, h, &|x| sigue(0.5 + 0.25 * x))? else { return Ok(None) };
+    // El fondo, casi como un mural: lo que separa figura y fondo se conserva; lo que se abriría entre un mueble y la pared, se reduce. Los colores ya se han
+    // buscado con las distancias de verdad.
+    let mural = mural(&cb, gw, gh);
+    let real = |i: usize, c: f32| mural[i] + (c - mural[i]) / a.fondo.max(0.02);
+    let cb: Vec<f32> = (0..gw * gh).map(|i| {
+        let v = (mural[i] + (cb[i] - mural[i]) * a.fondo.max(0.02)).max(1.0 / LEJOS);
+        // Siempre por detrás de la figura.
+        if fuera[i] <= 1.0 { v.min(cf[i] * 0.97) } else { v }
+    }).collect();
     // Detrás de los muebles: la superficie del fondo sigue unos centímetros por debajo de ellos. Y los muebles, unas celdas por fuera de su borde, donde
     // la transparencia los recorta por el contorno de la foto y no por las celdas.
     let (bajo, crece) = prolonga(&cb, corta, gw, gh, gw.max(gh) / 16);
@@ -394,7 +405,8 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
         let falta: Vec<bool> = (0..w * h).map(|i| { let c = i / w / celda * gw + i % w / celda; (crece[c] || sube[c]) && muebles[i] > 0.02 }).collect();
         // Lo de encima no sirve ni como borde ni como color.
         let ajeno: Vec<bool> = (0..gw * gh).map(|i| !crece[i] && vecinas(i, gw, gh).any(|j| crece[j] && cb[i] > bajo[j] + corta)).collect();
-        let Some((c, _)) = completa(d, c, &fondo, &falta, &ajeno, &casan, &bajo, celda, k, pose, w, h, &|x| sigue(0.75 + 0.2 * x))? else { return Ok(None) };
+        let de_verdad: Vec<f32> = bajo.iter().enumerate().map(|(i, c)| real(i, *c).clamp(1.0 / LEJOS, 10.0)).collect();
+        let Some((c, _)) = completa(d, c, &fondo, &falta, &ajeno, &casan, &de_verdad, celda, k, pose, w, h, &|x| sigue(0.75 + 0.2 * x))? else { return Ok(None) };
         Some((c, muebles))
     } else { None };
 
@@ -460,7 +472,7 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
 #[allow(clippy::too_many_arguments)]
 fn relieve(c: &mut Capa, d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, cw: usize, ch: usize, corta: f32, k: &Intrinsics, pose: Mat4, hay: impl Fn(usize) -> bool, liso: f32) {
     let mut de = vec![[u32::MAX; 4]; (cw + 1) * (ch + 1)];
-    let lado = if liso > 0.0 { bloques_lisos(d, gw, gh, x0, y0, cw, ch, corta, liso, &hay) } else { vec![1; cw * ch] };
+    let lado = if liso > 0.0 { bloques_lisos(d, gw, gh, x0, y0, cw, ch, c.w as f32 / cw as f32, corta, liso, &hay) } else { vec![1; cw * ch] };
     // Esquinas que usa algún bloque: si caen en el lado de otro mayor, este también pasa por ellas, y no quedan rendijas.
     let mut usada = vec![false; (cw + 1) * (ch + 1)];
     for n in (0..cw * ch).filter(|&n| lado[n] > 0 && hay((y0 + n / cw) * gw + x0 + n % cw)) {
@@ -507,7 +519,7 @@ fn relieve(c: &mut Capa, d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, 
 /// Celdas que se pueden pintar juntas, en cuadrados de hasta 16: sin saltos dentro ni alrededor, y sin apartarse más de `liso` de un plano. Los vértices que
 /// quedan no se mueven: vista de frente, la foto sigue exacta. Devuelve el lado del cuadrado en su primera celda y 0 en las demás.
 #[allow(clippy::too_many_arguments)]
-fn bloques_lisos(d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, cw: usize, ch: usize, corta: f32, liso: f32, hay: &impl Fn(usize) -> bool) -> Vec<u8> {
+fn bloques_lisos(d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, cw: usize, ch: usize, celda: f32, corta: f32, liso: f32, hay: &impl Fn(usize) -> bool) -> Vec<u8> {
     let mut l = vec![1u8; cw * ch];
     let esquina = |x: usize, y: usize| -> f32 {
         let (mut s, mut n) = (0.0, 0.0);
@@ -525,6 +537,9 @@ fn bloques_lisos(d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, cw: usiz
                 }));
                 if !junto { continue }
                 let e = [esquina(x, y), esquina(x + t, y), esquina(x, y + t), esquina(x + t, y + t)];
+                // La foto se reparte por el triángulo, no por la vista: si está inclinado, por dentro se corre L·Δ/4 píxeles. Que no se note.
+                let (lo, hi) = e.iter().fold((f32::MAX, 0f32), |m, v| (m.0.min(*v), m.1.max(*v)));
+                if t as f32 * celda * (hi / lo.max(1e-6) - 1.0) * 0.25 > 0.12 { continue }
                 // Los dos triángulos, como los pinta `relieve`: la diagonal une la segunda y la tercera.
                 let plano = |a: usize, b: usize| { let (u, v) = (a as f32 / t as f32, b as f32 / t as f32); if u + v <= 1.0 { e[0] + (e[1] - e[0]) * u + (e[2] - e[0]) * v } else { e[3] + (e[2] - e[3]) * (1.0 - u) + (e[1] - e[3]) * (1.0 - v) } };
                 if !(0..=t).all(|b| (0..=t).all(|a| (esquina(x + a, y + b) - plano(a, b)).abs() <= liso)) { continue }
@@ -634,6 +649,25 @@ fn dos_lados(d: &[f32], corta: f32, w: usize, h: usize) -> Vec<f32> {
         let cerca_de = |alto: bool| v().filter(|v| if alto { v.0 >= hi - q } else { v.0 <= lo + q }).min_by_key(|v| v.1).map_or(d[i], |v| v.0);
         if d[i] - lo > hi - d[i] { cerca_de(true) } else { cerca_de(false) }
     }).collect()
+}
+
+/// Superficie suave que sigue al fondo por encima de sus muebles: la mediana de alrededor, muy suavizada. En cercanía, donde un plano sigue siendo un plano.
+fn mural(d: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let p = (w.max(h) / 60).max(1);
+    let (a, b) = (w.div_ceil(p), h.div_ceil(p));
+    let q: Vec<f32> = (0..a * b).map(|i| { let mut v: Vec<f32> = (0..p * p).filter_map(|k| { let (x, y) = (i % a * p + k % p, i / a * p + k / p); (x < w && y < h).then(|| d[y * w + x]) }).collect(); v.sort_by(f32::total_cmp); v[v.len() / 2] }).collect();
+    let r = (a.max(b) / 8).max(1) as isize;
+    // Alrededor de cada punto, simétrico también en los bordes: si no, el suelo se torcería cerca del marco.
+    let m: Vec<[f32; 1]> = (0..a * b).into_par_iter().map(|i| {
+        let (x, y) = ((i % a) as isize, (i / a) as isize);
+        let (rx, ry) = (r.min(x).min(a as isize - 1 - x), r.min(y).min(b as isize - 1 - y));
+        let mut v: Vec<f32> = (-ry..=ry).flat_map(|j| (-rx..=rx).map(move |i| (i, j))).map(|(i, j)| q[((y + j) * a as isize + x + i) as usize]).collect();
+        v.sort_by(f32::total_cmp);
+        [v[v.len() / 2]]
+    }).collect();
+    let peso = vec![0.02; a * b];
+    let m = suave(&m, &peso, None, a, b, 60);
+    (0..w * h).into_par_iter().map(|i| lee_en(&m, a, b, ((i % w) as f32 + 0.5) / p as f32, ((i / w) as f32 + 0.5) / p as f32)[0]).collect()
 }
 
 /// Lo que se ensancha lo que tapa en las otras fotos, en partes de su lado.
@@ -1516,6 +1550,18 @@ mod tests {
         // Lo alargado pasa por debajo de lo de delante, y solo los pasos pedidos.
         let (v, es) = prolonga(&(0..200).map(|i| if i % 20 < 10 { 0.5 } else { 1.0 }).collect::<Vec<_>>(), 0.05, 20, 10, 4);
         assert!((0..200).all(|i| es[i] == (10..14).contains(&(i % 20)) && (!es[i] || v[i] == 0.5)));
+    }
+
+    #[test]
+    fn el_mural_sigue_la_cuesta_y_no_los_muebles() {
+        // Una pared en cuesta con un mueble delante que ocupa la décima parte.
+        let (w, h) = (240, 180);
+        let cuesta = |i: usize| 0.3 + 0.2 * (i / w) as f32 / h as f32;
+        let d: Vec<f32> = (0..w * h).map(|i| if (100..125).contains(&(i % w)) && (60..85).contains(&(i / w)) { 0.9 } else { cuesta(i) }).collect();
+        let m = mural(&d, w, h);
+        let peor = (0..w * h).map(|i| (m[i] - cuesta(i)).abs()).fold(0.0, f32::max);
+        let salto = (0..w * h).map(|i| vecinas(i, w, h).map(|j| (m[i] - m[j]).abs()).fold(0.0, f32::max)).fold(0.0, f32::max);
+        assert!(salto < 0.01 && peor < 0.03, "{peor} {salto}");
     }
 
     #[test]
