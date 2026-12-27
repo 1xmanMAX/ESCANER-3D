@@ -104,6 +104,8 @@ pub struct Ajustes {
     /// No rellenar con la guía justo delante o detrás de lo que las fotos ya han medido, hasta esta distancia (m; 0 = rellenar igual). Sin esto, con 20 fotos,
     /// salía una segunda piel en parte del objeto. Solo cuenta cuando mandan las fotos.
     pub una_piel: f32,
+    /// Llevar la guía al volumen por distancia a su superficie, y no fundiéndola otra vez foto a foto.
+    pub por_distancia: bool,
     /// Y respetar los escalones de verdad: la guía se queda si las fotos la confirman a esta distancia (m; 0 = no se mira).
     pub escalones: f32,
     /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
@@ -112,7 +114,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, seguir: 0.0, ajusta_poses: true, repite: 0, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: Some(Fusion::OBJETO), dudoso: 0.0, una_piel: 0.012, escalones: 0.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, seguir: 0.0, ajusta_poses: true, repite: 0, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: Some(Fusion::OBJETO), dudoso: 0.0, una_piel: 0.012, por_distancia: false, escalones: 0.0, huecos: 0.0 }
     }
 }
 
@@ -814,12 +816,18 @@ fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         relleno::solo_lo_que_queda(&mut testigos, &quedan, vol.params.truncation);
         let limpia = relleno::sin_lo_contradicho(&g, &testigos);
         let repetidos = if a.una_piel > 0.0 { relleno::repetidos(&limpia, &quedan, a.una_piel, if a.escalones > 0.0 { &testigos } else { &[] }, a.escalones) } else { vec![] };
-        let mut otro = TsdfVolume::new(vol.params);
-        otro.options = FusionOptions::object();
-        for (t, f) in testigos.iter().zip(fotos) {
-            let d = relleno::profundidad(t, &limpia, &repetidos, &dentro);
-            otro.integrate(&DepthFrame { depth: &d, width: t.w, height: t.h, stride: t.w, confidence: None, min_confidence: 0, intrinsics: t.k, cam_to_world: f.cam_a_mundo, color: None });
-        }
+        let otro = if a.por_distancia {
+            relleno::olvida_lo_suelto(&mut vol, &quedan);
+            relleno::campo(&limpia, &repetidos, &testigos, vol.params, &dentro)
+        } else {
+            let mut otro = TsdfVolume::new(vol.params);
+            otro.options = FusionOptions::object();
+            for (t, f) in testigos.iter().zip(fotos) {
+                let d = relleno::profundidad(t, &limpia, &repetidos, &dentro);
+                otro.integrate(&DepthFrame { depth: &d, width: t.w, height: t.h, stride: t.w, confidence: None, min_confidence: 0, intrinsics: t.k, cam_to_world: f.cam_a_mundo, color: None });
+            }
+            otro
+        };
         relleno::completa(&mut vol, &otro, &testigos, a.peso_min);
     }
     let m = crate::surface_nets::extract_mesh(&vol, a.peso_min);
