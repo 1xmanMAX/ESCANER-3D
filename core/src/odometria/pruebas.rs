@@ -142,3 +142,61 @@ fn la_grabacion_se_repite_igual() {
     assert!(l.sigue().unwrap().is_none());
     std::fs::remove_file(f).unwrap();
 }
+
+/// Un escaneo de ARKit de esa sala, escrito como lo guarda la app: 20 fotos girando, con la deriva y el error de escala del LiDAR que se pidan.
+fn guarda_escaneo(dir: &std::path::Path, deriva: f32, escala: f32) {
+    let (m, n) = (Vec3::new(-1.5, -1.3, -1.8), Vec3::new(1.5, 1.1, 1.6));
+    for d in ["images", "sparse/0", "lidar"] { std::fs::create_dir_all(dir.join(d)).unwrap() }
+    let k = Intrinsics { fx: 520.0, fy: 520.0, cx: 320.0, cy: 240.0 };
+    let (mut c, mut t) = (String::new(), String::new());
+    for i in 0..20 {
+        let a = i as f32 * 0.38;
+        let (r, p) = (mira(a), Vec3::new(0.7 * a.sin(), 0.05 * (i % 3) as f32, 0.7 * a.cos()));
+        let gris: Vec<u8> = (0..640 * 480).into_par_iter().map(|i| {
+            let (_, q, cara) = sala(p, r * k.unproject((i % 640) as f32 + 0.5, (i / 640) as f32 + 0.5, 1.0), m, n);
+            let (a, b) = match cara / 2 { 0 => (q.y, q.z), 1 => (q.x, q.z), _ => (q.x, q.y) };
+            dibujo(a, b, cara as f32 * 1.7).clamp(0.0, 255.0) as u8
+        }).collect();
+        jpeg_encoder::Encoder::new_file(dir.join(format!("images/{i:05}.jpg")), 95).unwrap().encode(&gris, 640, 480, jpeg_encoder::ColorType::Luma).unwrap();
+        let kz = k.scaled(0.4, 0.4);
+        let mut b: Vec<u8> = (0..256 * 192).flat_map(|i| (sala(p, r * kz.unproject((i % 256) as f32 + 0.5, (i / 256) as f32 + 0.5, 1.0), m, n).0 * escala).to_le_bytes()).collect();
+        b.extend(vec![2u8; 256 * 192]);
+        std::fs::write(dir.join(format!("lidar/{i:05}.jpg.lidar")), b).unwrap();
+        // ARKit se va yendo poco a poco.
+        let f = i as f32 / 19.0;
+        let w = Mat4::from_rotation_translation(Quat::from_rotation_y(0.4 * deriva * f) * r, p + Vec3::new(1.0, 0.0, -0.6) * deriva * f).inverse();
+        let (q, v) = (Quat::from_mat4(&w), w.w_axis);
+        c += &format!("{} PINHOLE 640 480 520 520 320 240\n", i + 1);
+        t += &format!("{} {} {} {} {} {} {} {} {} {i:05}.jpg\n\n", i + 1, q.w, q.x, q.y, q.z, v.x, v.y, v.z, i + 1);
+    }
+    std::fs::write(dir.join("sparse/0/cameras.txt"), c).unwrap();
+    std::fs::write(dir.join("sparse/0/images.txt"), t).unwrap();
+}
+
+#[test]
+fn un_escaneo_con_deriva_y_lidar_largo_se_corrige() {
+    let dir = std::env::temp_dir().join(format!("esc_escaneo_{}", std::process::id()));
+    let ruta = std::ffi::CString::new(dir.to_str().unwrap()).unwrap();
+    let corre = || unsafe {
+        let (mut m, mut i) = (std::ptr::null_mut(), escaneo::EscRehaceInforme::default());
+        let r = escaneo::esc_rehace(ruta.as_ptr(), 0.01, 0, None, std::ptr::null_mut(), &mut m, &mut i, std::ptr::null_mut(), 0);
+        let hay = !m.is_null();
+        crate::ffi::esc_mesh_free(m);
+        (r, i, hay)
+    };
+    let lista = || std::fs::read_to_string(dir.join("dataset/sparse/0/images.txt")).unwrap();
+    guarda_escaneo(&dir.join("dataset"), 0.08, 1.03);
+    let arkit = lista();
+    let (r, i, hay) = corre();
+    assert!(r == 0 && hay, "devuelve {r}: casa {} → {}, dobles {} → {}", i.casa_antes, i.casa_despues, i.dobles_antes, i.dobles_despues);
+    assert!((i.escala - 1.0 / 1.03).abs() < 0.012, "escala {}", i.escala);
+    assert!(i.casa_despues < 0.006 && i.casa_despues < 0.3 * i.casa_antes, "casa {} → {}", i.casa_antes, i.casa_despues);
+    // Las fotos quedan con las poses nuevas, y las de ARKit, guardadas.
+    assert!(lista() != arkit && std::fs::read_to_string(dir.join("dataset").join(escaneo::DE_ARKIT)).unwrap() == arkit);
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Uno que ya está bien no se toca.
+    guarda_escaneo(&dir.join("dataset"), 0.0, 1.0);
+    let (r, i, hay) = corre();
+    assert!(r == 2 && !hay && !dir.join("dataset").join(escaneo::DE_ARKIT).exists(), "devuelve {r}: casa {} → {}, dobles {} → {}", i.casa_antes, i.casa_despues, i.dobles_antes, i.dobles_despues);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

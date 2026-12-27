@@ -3,6 +3,7 @@
 #ifndef ESCANER_ODOMETRIA_H
 #define ESCANER_ODOMETRIA_H
 #include "escaner_core.h"
+#include "textura.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -69,6 +70,27 @@ int32_t esc_odo_poses(const EscOdometria *o, EscOdoPose *sale, uint32_t cabe);
 int32_t esc_odo_terminar(EscOdometria *o);
 // Para depurar: desde ahora guarda en `ruta` todo lo que entra (unos 150 MB por minuto), y se puede repetir en el ordenador. 0, o -1.
 int32_t esc_odo_grabar(EscOdometria *o, const char *ruta);
+
+// ───────────── Rehacer un escaneo hecho con ARKit ─────────────
+
+typedef struct {
+    uint32_t fotos, fotogramas;           // fotos clave usadas, y mapas del LiDAR fundidos (contando los suyos)
+    float escala;                         // por cuánto se ha multiplicado la profundidad: el LiDAR suele medir de más, de 0 a 5 % según la escena
+    float casa_antes, casa_despues;       // m: distancia típica entre lo que miden unas fotos y otras del mismo sitio
+    float dobles_antes, dobles_despues;   // parte de la superficie con otra capa a menos de 15 cm (paredes dobles), con los mismos datos
+    float movidas_mm, movida_mas_mm;      // corrección de las cámaras: media y la mayor
+    float giro_grados, giro_mas_grados;
+} EscRehaceInforme;
+
+// Corrige las poses de ARKit y la escala del LiDAR, y vuelve a fundir. Unos segundos. Bloqueante: fuera del hilo principal.
+//   carpeta   la del escaneo. Con datos-1.escrec… se rehace con todos los fotogramas grabados; sin ellos, solo con las fotos clave de dataset/ que tengan su
+//             dataset/lidar/<foto>.lidar (menos cobertura). Hacen falta 4 fotos
+//   voxel     m; 0 = 5 mm.   objeto   1 = objeto, 0 = habitación (como en el escaneo)
+//   malla     la nueva, en el marco del escaneo y en gris (esc_mesh_free)
+// 0 = mejor: usar `malla`; dataset/sparse/0/images.txt queda corregido y el de ARKit, en images_arkit.txt. 1 = cancelado. 2 = no mejora: no se toca nada y `malla` es
+// NULL. -1 = no se ha podido (`error`), sin tocar nada. `informe`, también con 2.
+int32_t esc_rehace(const char *carpeta, float voxel, uint8_t objeto, EscTexturaProgreso progreso, void *usuario, EscMesh **malla,
+                   EscRehaceInforme *informe, char *error, size_t cabe);
 
 #ifdef __cplusplus
 }

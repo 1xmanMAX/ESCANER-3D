@@ -28,8 +28,14 @@ impl Testigo {
             v.sort_by(f32::total_cmp);
             if v.len() >= 4 { v[v.len() / 2] } else { 0.0 }
         }).collect();
-        let guia = ve_malla(guia, &cam, &k, a, b).into_iter().map(|g| g.0).collect();
-        Self { w: a, h: b, k, cam, medido, guia }
+        let mut t = Self { w: a, h: b, k, cam, medido, guia: vec![] };
+        t.mira(guia);
+        t
+    }
+
+    /// Cambia de guía.
+    pub fn mira(&mut self, guia: &Mesh) {
+        self.guia = ve_malla(guia, &self.cam, &self.k, self.w, self.h).into_iter().map(|g| g.0).collect();
     }
 }
 
@@ -113,5 +119,143 @@ pub fn completa(vol: &mut TsdfVolume, guia: &TsdfVolume, t: &[Testigo], minimo: 
             o.weight[v] = (minimo * WEIGHT_SCALE).ceil() as u16;
         }
         vol.stamps[i] = vol.changes;
+    }
+}
+
+/// Hasta aquí, dos superficies que miran al mismo lado son la misma.
+const MISMA: f32 = 0.05;
+/// Lo que puede fallar el LiDAR por sí solo.
+const ERROR: f32 = 0.015;
+/// Parte de los alrededores que las fotos han de medir para mandar sobre el LiDAR.
+const MANDAN: f32 = 0.6;
+
+/// Celdas de lado fijo con lo que cae en cada una.
+struct Rejilla {
+    lado: f32,
+    c: rustc_hash::FxHashMap<glam::IVec3, Vec<u32>>,
+}
+
+impl Rejilla {
+    fn nueva(p: &[Vec3], lado: f32) -> Self {
+        let mut c = rustc_hash::FxHashMap::<glam::IVec3, Vec<u32>>::default();
+        for (i, p) in p.iter().enumerate() { c.entry((*p / lado).floor().as_ivec3()).or_default().push(i as u32) }
+        Self { lado, c }
+    }
+    fn en(&self, p: Vec3) -> &[u32] {
+        self.c.get(&(p / self.lado).floor().as_ivec3()).map_or(&[], |v| v)
+    }
+}
+
+/// Una sola superficie donde hay dos. Las fotos y el LiDAR casan a unos milímetros, o a unos centímetros en una habitación: juntos tal cual salen paredes dobles.
+///
+/// Donde las fotos miden casi todo, mandan. Donde miden a trozos manda la guía: el trozo que se aparta más de lo que falla el LiDAR se borra de `vol`, y
+/// el que casa se queda, doblando la guía de su alrededor para que empalme. Devuelve la guía ya doblada, y si las fotos mandan en el conjunto (`umbral`: lo que
+/// tienen que medir frente a la superficie de la guía).
+pub fn una_sola(vol: &mut TsdfVolume, guia: &Mesh, fotos: &Mesh, umbral: f32, dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> (Mesh, bool) {
+    let mut g = guia.clone();
+    g.recompute_normals();
+    let pos: Vec<Vec3> = g.positions.iter().map(|p| Vec3::from(*p)).collect();
+    let nor: Vec<Vec3> = g.normals.iter().map(|n| Vec3::from(*n)).collect();
+    // Un punto de las fotos cada 4 mm.
+    let mut vistos = rustc_hash::FxHashSet::default();
+    let mut f = fotos.clone();
+    f.recompute_normals();
+    let (fp, fn_): (Vec<Vec3>, Vec<Vec3>) = f.positions.iter().zip(&f.normals).map(|(p, n)| (Vec3::from(*p), Vec3::from(*n)))
+        .filter(|(p, _)| vistos.insert((*p / 0.004).floor().as_ivec3())).unzip();
+    const CELDA: f32 = 0.012;
+    let rf = Rejilla::nueva(&fp, CELDA);
+    // Cuánto se apartan las fotos de cada punto de la guía, a lo largo de su normal.
+    let aparta: Vec<Option<f32>> = (0..pos.len()).into_par_iter().map(|i| {
+        let k = (MISMA / 0.008) as i32;
+        let mut mejor: Option<f32> = None;
+        for s in (-k..=k).map(|s| s as f32 * 0.008) {
+            for &j in rf.en(pos[i] + nor[i] * s) {
+                let d = fp[j as usize] - pos[i];
+                let h = d.dot(nor[i]);
+                if fn_[j as usize].dot(nor[i]) > 0.5 && (d - nor[i] * h).length() < 0.01 && h.abs() < MISMA && mejor.is_none_or(|m| h.abs() < m.abs()) { mejor = Some(h) }
+            }
+        }
+        mejor
+    }).collect();
+    // Qué parte de lo de alrededor (unos 7 cm, mismo lado) han medido.
+    let rg = Rejilla::nueva(&pos, 0.05);
+    let miden: Vec<f32> = (0..pos.len()).into_par_iter().map(|i| {
+        let (mut n, mut si) = (0, 0);
+        for c in 0..27 {
+            let o = glam::IVec3::new(c % 3 - 1, c / 3 % 3 - 1, c / 9 - 1).as_vec3() * 0.05;
+            for &j in rg.en(pos[i] + o) {
+                if nor[j as usize].dot(nor[i]) > 0.5 && pos[j as usize].distance_squared(pos[i]) < 0.07 * 0.07 {
+                    n += 1;
+                    si += aparta[j as usize].is_some() as u32;
+                }
+            }
+        }
+        si as f32 / n.max(1) as f32
+    }).collect();
+    // De un objeto bien rodeado las fotos miden casi toda la superficie, y el malo suele ser el LiDAR: mandan en todas partes. De una habitación, una parte pequeña.
+    let area = |m: &Mesh| m.indices.par_chunks_exact(3).map(|t| {
+        let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(m.positions[t[i] as usize]));
+        if dentro((a + b + c) / 3.0) { (b - a).cross(c - a).length() as f64 * 0.5 } else { 0.0 }
+    }).sum::<f64>();
+    let total = area(&f) / area(&g).max(1e-9);
+    let mandan = total >= umbral as f64;
+    let miden: Vec<f32> = if mandan { vec![1.0; pos.len()] } else { miden };
+    let vale = |i: usize| aparta[i].filter(|a| miden[i] >= MANDAN || a.abs() <= ERROR);
+    // Los trozos que no valen se borran de lo fundido.
+    let malos: Vec<Vec3> = fp.par_iter().zip(&fn_).filter(|(p, n)| {
+        let mut cerca = (f32::MAX, 0);
+        for c in 0..27 {
+            let o = glam::IVec3::new(c % 3 - 1, c / 3 % 3 - 1, c / 9 - 1).as_vec3() * 0.05;
+            for &j in rg.en(**p + o) {
+                let j = j as usize;
+                let d = pos[j].distance_squared(**p);
+                if d < cerca.0 && nor[j].dot(**n) > 0.5 { cerca = (d, j) }
+            }
+        }
+        let j = cerca.1;
+        cerca.0 < f32::MAX && miden[j] < MANDAN && (ERROR..MISMA).contains(&(**p - pos[j]).dot(nor[j]).abs())
+    }).map(|(p, _)| *p).collect();
+    borra(vol, &malos);
+    // Y lo que vale tira de la guía, cada vez menos según se aleja por la superficie.
+    let mut vecinos: Vec<Vec<u32>> = vec![vec![]; pos.len()];
+    for t in g.indices.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            vecinos[a as usize].push(b);
+            vecinos[b as usize].push(a);
+        }
+    }
+    let fijo: Vec<Option<f32>> = (0..pos.len()).map(vale).collect();
+    let mut tira: Vec<f32> = fijo.iter().map(|f| f.unwrap_or(0.0)).collect();
+    // Difusión con fuga: en lo no medido, la media de los vecinos menos un poco. Con aristas de 5–8 mm, a unos 10 cm queda la mitad.
+    for _ in 0..150 {
+        tira = (0..pos.len()).into_par_iter().map(|i| {
+            let v = &vecinos[i];
+            if v.is_empty() { return tira[i] }
+            let m = v.iter().map(|j| if nor[*j as usize].dot(nor[i]) > 0.5 { tira[*j as usize] } else { 0.0 }).sum::<f32>() / v.len() as f32;
+            match fijo[i] { Some(f) => 0.7 * f + 0.3 * m, None => m * 0.998 }
+        }).collect();
+    }
+    for (p, (n, t)) in g.positions.iter_mut().zip(nor.iter().zip(&tira)) { *p = (Vec3::from(*p) + *n * *t).to_array() }
+    g.recompute_normals();
+    (g, mandan)
+}
+
+/// Olvida lo fundido alrededor de esos puntos, a todo lo ancho de la banda.
+fn borra(vol: &mut TsdfVolume, puntos: &[Vec3]) {
+    let lado = vol.params.voxel_size;
+    let k = (vol.params.truncation / lado).ceil() as i32 + 1;
+    let zonas: rustc_hash::FxHashSet<glam::IVec3> = puntos.iter().map(|p| (*p / lado).floor().as_ivec3()).collect();
+    let quita: rustc_hash::FxHashSet<glam::IVec3> = zonas.par_iter().fold(rustc_hash::FxHashSet::default, |mut s, c| {
+        for z in -k..=k { for y in -k..=k { for x in -k..=k {
+            if x * x + y * y + z * z <= k * k { s.insert(*c + glam::IVec3::new(x, y, z)); }
+        } } }
+        s
+    }).reduce(rustc_hash::FxHashSet::default, |mut a, b| { a.extend(b); a });
+    for v in quita {
+        if let Some(&i) = vol.index.get(&(v >> 3)) {
+            let l = v & (BLOCK - 1);
+            let j = crate::tsdf::local_index(l.x, l.y, l.z);
+            vol.blocks[i as usize].weight[j] = 0;
+        }
     }
 }

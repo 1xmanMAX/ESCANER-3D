@@ -58,6 +58,8 @@ pub struct Ajustes {
     pub pesos: [f32; 3],
     /// Poner la guía donde las fotos no miden.
     pub rellena: bool,
+    /// Superficie que han de medir las fotos, frente a la de la guía, para rehacer la malla con ellas. Con menos (una habitación), la guía se conserva y solo se mueve.
+    pub mandan: f32,
     pub peso_min: f32,
     /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
     pub huecos: f32,
@@ -65,7 +67,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, peso_min: 1.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, huecos: 0.0 }
     }
 }
 
@@ -600,10 +602,28 @@ pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         }
     }
     if let Some(g) = guia.filter(|_| a.rellena) {
-        let (solas, _) = crate::edit::remove_loose_parts(&crate::surface_nets::extract_mesh(&vol, a.peso_min), 0.0, 200);
-        relleno::solo_lo_que_queda(&mut testigos, &solas, vol.params.truncation);
-        let limpia = relleno::sin_lo_contradicho(g, &testigos);
         let dentro = |p: Vec3| a.caja.is_none_or(|(lo, hi)| p.cmpge(lo).all() && p.cmple(hi).all());
+        let solas = |vol: &TsdfVolume| crate::edit::remove_loose_parts(&crate::surface_nets::extract_mesh(vol, a.peso_min), 0.0, 200).0;
+        // Primero, quién manda en cada sitio; después, qué contradice lo que ha quedado de las fotos.
+        let quedan = solas(&vol);
+        let (g, quedan) = {
+            let (g, mandan) = relleno::una_sola(&mut vol, g, &quedan, a.mandan, &dentro);
+            if !mandan {
+                // Una habitación: las fotos miden poco de ella. Rehacer la malla del LiDAR solo la estropea (capas dobles y bordes): se queda la suya, movida
+                // donde las fotos la han medido y dentro de lo que el LiDAR puede fallar.
+                let mut m = g;
+                let en: Vec<bool> = m.positions.iter().map(|p| dentro(Vec3::from(*p))).collect();
+                m.indices = m.indices.chunks_exact(3).filter(|t| t.iter().all(|i| en[*i as usize])).flatten().copied().collect();
+                m.colors.resize(m.positions.len(), [180; 3]);
+                // Sus piezas sueltas son cosa de quien la hizo: aquí solo se van los vértices que ya no usa nadie.
+                return Some(crate::edit::remove_loose_parts(&m, 0.0, 0).0);
+            }
+            let q = solas(&vol);
+            testigos.par_iter_mut().for_each(|t| t.mira(&g));
+            (g, q)
+        };
+        relleno::solo_lo_que_queda(&mut testigos, &quedan, vol.params.truncation);
+        let limpia = relleno::sin_lo_contradicho(&g, &testigos);
         let mut otro = TsdfVolume::new(vol.params);
         otro.options = FusionOptions::object();
         for (t, f) in testigos.iter().zip(fotos) {
@@ -647,19 +667,7 @@ pub fn contrasta_en_caja(fotos: &[Vista], m: &[Mapa], vec: &[Vec<usize>], i: usi
 const POSES: &str = "sparse/0/images_densa.txt";
 
 fn escribe_poses(dir: &Path, nombres: &[String], fotos: &[Vista]) -> Result<(), String> {
-    let texto = std::fs::read_to_string(dir.join("sparse/0/images.txt")).map_err(|e| format!("images.txt: {e}"))?;
-    let mut t = String::from("# Poses corregidas por esc_densa, las de la malla que entrega\n");
-    for l in texto.lines().filter(|l| !l.starts_with('#')) {
-        let c: Vec<&str> = l.split_whitespace().collect();
-        if c.len() < 10 { continue }
-        let nombre = c[9..].join(" ");
-        let Some(i) = nombres.iter().position(|n| *n == nombre) else { continue };
-        let m = fotos[i].cam_a_mundo.inverse();
-        let (q, p) = (glam::Quat::from_mat4(&m).normalize(), m.w_axis);
-        t += &format!("{} {} {} {} {} {} {} {} {}\n\n", c[0], q.w, q.x, q.y, q.z, p.x, p.y, p.z, c[8..].join(" "));
-    }
-    let tmp = dir.join("sparse/0/images_densa.tmp");
-    std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, dir.join(POSES))).map_err(|e| format!("images_densa.txt: {e}"))
+    crate::colmap::escribe_poses(dir, POSES, nombres, &fotos.iter().map(|f| f.cam_a_mundo).collect::<Vec<_>>())
 }
 
 /// Fotos como mucho.

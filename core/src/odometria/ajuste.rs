@@ -41,7 +41,7 @@ impl Odometria {
         (ojo + dir * p.z, dir, ojo, Mat3::from_mat4(m))
     }
 
-    fn recoloca(&mut self) {
+    pub(super) fn recoloca(&mut self) {
         let n: Vec<_> = (0..self.puntos.len()).into_par_iter().map(|i| self.coloca(i)).collect();
         for (p, (q, _, ojo, ejes)) in self.puntos.iter_mut().zip(n) {
             p.n = ejes * (p.ejes.transpose() * p.n);
@@ -94,13 +94,13 @@ impl Odometria {
         for i in n..self.claves.len() { self.funde(i) }
     }
 
-    fn afina_todo(&mut self, rondas: usize) -> String {
+    pub(super) fn afina_todo(&mut self, rondas: usize) -> String {
         self.recoloca();
         let mut dicho = format!("{} claves, {} puntos", self.claves.len(), self.puntos.len());
         for ronda in 0..rondas {
             let c = self.ajusta(8);
             dicho += &format!(" | {} medidas, error {:.2} → {:.2}", c.0, c.1, c.2);
-            if ronda + 1 < rondas { dicho += &format!(", {} reencuentros", self.reencuentra()) }
+            if ronda + 1 < rondas { dicho += &format!(", {} reencuentros", self.reencuentra(if self.a.aparte == 0 && self.poses.is_empty() { 1 } else { 6 })) }
         }
         dicho + &format!(" | lentes {:.4?}", self.lente.map(|l| [l.f, l.k1, l.k2]))
     }
@@ -219,12 +219,12 @@ impl Odometria {
     }
 
     /// Busca en cada clave los puntos que no se le buscaron en su momento.
-    fn reencuentra(&mut self) -> usize {
+    pub(super) fn reencuentra(&mut self, lejos: usize) -> usize {
         let yo = &*self;
         let nuevas: Vec<Vec<Obs>> = yo.claves.par_iter().enumerate().map(|(j, c)| {
             let mut ya = vec![false; yo.puntos.len()];
             c.obs.iter().for_each(|o| ya[o.i] = true);
-            let vale = |i: usize, p: &super::Punto| p.clave != j && !ya[i] && p.clave.abs_diff(j) > 5;
+            let vale = |i: usize, p: &super::Punto| p.clave != j && !ya[i] && p.clave.abs_diff(j) >= lejos;
             let t = Tapa { z: std::borrow::Cow::Borrowed(&c.z), w: c.zw, k: c.k };
             yo.busca(&c.vistas, Self::cuerpo(c), &t, &vale, 120)
         }).collect();
@@ -302,7 +302,7 @@ impl Odometria {
             let nn = 6 * (n + 1);
             let mut h = Bloques::nuevos(n + 1);
             for (u, l) in yo.lente.iter().flat_map(|l| [l.f, l.k1, l.k2]).enumerate() {
-                let w = 1.0 / [0.01f64, 0.05, 0.03][u % 3].powi(2);
+                let w = 1.0 / (yo.a.s_lente[u % 3] as f64).powi(2);
                 h.en(n, n)[u][u] += w;
                 b_lente[u] = -w * l as f64;
                 coste += w * (l as f64).powi(2);
@@ -330,7 +330,7 @@ impl Odometria {
                 let e = c.r * (if e.w < 0.0 { -e } else { e }).to_scaled_axis();
                 let d0 = a.r * (ini[k - 1].0.inverse() * (ini[k].1 - ini[k - 1].1));
                 let ep = c.p - a.p - d0;
-                let (wr, wp) = (1.0 / (c.s_giro as f64 + 1e-4).powi(2), 1.0 / (0.02 + 0.1 * d0.length() as f64).powi(2));
+                let (wr, wp) = (1.0 / (c.s_giro as f64 + 1e-4).powi(2), 1.0 / ((yo.a.s_paso.0 + yo.a.s_paso.1 * d0.length()) as f64).powi(2));
                 for u in 0..3 {
                     let mut j = [0.0; 6];
                     j[u] = 1.0;

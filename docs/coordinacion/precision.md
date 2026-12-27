@@ -1,5 +1,69 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-27 02:20 UTC · El LiDAR del iPhone mide de más, y corregirlo quita paredes dobles
+
+**Con verdad exacta** (MobileBrick, `arkit_depth` frente a `gt_depth`, mediana, píxeles de confianza alta): bridge +3,4 %, cabin +2,0 %, jeep +0,4 %, camera 0,0 %, audi −0,3 %. Depende de la escena, y quizá del aparato: en cuatro
+habitaciones con iPad Pro, la escala deducida es 1,00 ± 0,007. Con ese error,
+la misma pared vista de cerca y de lejos sale en dos sitios: en una sala real basta encoger la profundidad un 3 %, sin mover ninguna cámara, para que las fotos casen a 1,65 cm en vez de a 3,6.
+
+**`esc_rehace`** (`core/src/odometria/escaneo.rs`): para un escaneo normal ya hecho con ARKit. Busca puntos comunes entre las fotos clave, ajusta poses, deduce la escala del LiDAR (el metro lo pone ARKit), reparte la
+corrección entre todos los mapas grabados en `datos-*.escrec` y vuelve a fundir. Sin grabación, solo con las fotos clave y su `.lidar`. Solo entrega si mejora.
+
+**Cuatro habitaciones enteras, ARKit real** (ARKitScenes, iPad Pro, 60 s, 5 mapas y unas 2 fotos por segundo, vóxel de 1 cm). 4–6 s aquí:
+
+| | 48458732 | 45663149 | 47331262 | 42446137 | media |
+|---|---|---|---|---|---|
+| Superficie doble | 3,3 → 1,2 % | 6,6 → 1,5 % | 2,1 → 1,7 % | 4,8 → 1,3 % | **4,2 → 1,4 %** |
+| Fotos entre sí, cm | 1,83 → 1,05 | 2,82 → 1,79 | 1,83 → 1,08 | 2,08 → 1,13 | 2,14 → 1,26 |
+| Área, m² | 70,8 → 73,7 | 79,0 → 78,6 | 64,9 → 65,4 | 78,9 → 77,2 | |
+
+- **La escala, sin ver la verdad:** × 0,970 en bridge (la exacta, 0,967) y × 0,983 en cabin (0,980); en audi, camera y jeep, 1,008, 1,004 y 1,001 (1,003, 1,000 y 0,996).
+- Malla del LiDAR de cabin, partiendo de poses exactas: a 5 mm, de 56 a 70 %. bridge, de 0 a 28 %. camera pierde (82 → 75 %, aunque la forma mejora de 3,9 a 2,4 mm) y audi queda casi igual (84 → 83 %).
+- **Seis escaneos reales de iPhone con ARKit** (cinco escritorios y una sala de MuSHRoom), solo con 10–60 fotos clave, contra la malla que tenían; 1–2 s:
+
+| | mm_13 | mm_196 | sala | mm_200 | mm_430 | mm_23 |
+|---|---|---|---|---|---|---|
+| Fotos entre sí, cm | 5,62 → 0,38 | 1,19 → 0,61 | 3,60 → 1,31 | 1,19 → 1,23 | 0,65 → 0,61 | 2,39 → 1,49 |
+| Superficie doble, % | 12,1 → 2,2 | 17,6 → 0,9 | 1,7 → 0,7 | 4,5 → 1,2 | 2,8 → 1,1 | 3,3 → 1,3 |
+| `esc_rehace` decide | cambia | cambia | cambia | se queda | se queda | cambia |
+
+- **En contra:** en la sala, las poses de COLMAP dan la razón a ARKit por poco (1,18 cm frente a 1,31 tras corregir; 0,41° frente a 0,54°). Lo que mejora sin duda es que las superficies casen, no cada cámara.
+- **Límite:** sin probar con un escaneo hecho por la app ni en un iPhone. Sin grabación, la malla sale solo de las fotos clave: menos cobertura que la original.
+
+## 2026-12-27 01:40 UTC · Posición sin ARKit, mejor que ARKit; y las paredes dobles de densa, fuera
+
+### Odometría (`core/src/odometria/`, `include/odometria.h`)
+Giroscopio, profundidad del LiDAR y puntos de las dos cámaras en un mismo sistema por fotograma; ajuste de todas las fotos clave en segundo plano, que calibra las dos lentes y cierra vueltas.
+Medido con sensores **reales** de iPad Pro: los `.mov` de ARKitScenes raw llevan dentro, sin documentar, el `CMDeviceMotion` y la calibración entre cámaras (solo para medir; nada en el repositorio).
+
+Juez: profundidad de dos momentos que ven lo mismo, distancia punto a plano, mediana. ARKit no sirve de verdad: en un vídeo salta a 81 m/s. El juez no es del todo independiente, porque el ajuste usa esa profundidad.
+
+| | ARKit | Esta |
+|---|---|---|
+| Cuatro vídeos reservados, momentos a más de 10 s (una pasada, 4d8ba73) | 3,03 cm | **1,06 cm** |
+| Volver a mirar lo mismo tras girar ≥ 300° sin moverse más de 60 cm (83 parejas de 4 vídeos, b933b00) | 2,46 cm | **0,72 cm** |
+
+- Con verdad exacta, simulado: 400° en el sitio, menos de 1 cm y 0,2°; un pasillo de 8 m, menos de 8 cm.
+- Lo que más ha contado: la ultra gran angular de ARKitScenes trae distorsión sin corregir (hasta 2,6 px). Con las lentes calibradas, el error en directo baja de 2,8 a 1,6 cm (cuatro vídeos de ajuste).
+- `userAcceleration` viene con el signo contrario al movimiento.
+- Sin medir: tiempo, memoria y precisión en un iPhone. Aquí, 6–8 ms por fotograma.
+
+### Densa: una sola superficie (`relleno::una_sola`)
+**Causa de las paredes dobles:** volver a fundir la malla del LiDAR. Aun sin ninguna foto, en una sala real pasa de 1,4 a 4,7 % de superficie con otra capa e inventa 1 m². Ahora, si las fotos miden menos del 60 % de lo que
+tiene la guía (dentro de la caja), la malla del LiDAR se conserva y las fotos solo la mueven, hasta 1,5 cm, donde miden. Si miden más, como antes.
+
+| Superficie con otra capa a 1,5–15 cm (`capas.py`) | LiDAR | densa, antes | densa, ahora |
+|---|---|---|---|
+| Sala real (MuSHRoom, 60 fotos) | 1,4 % | 11,7 % | **1,5 %** |
+| Cinco escritorios reales con iPhone, misma caja, media | 12,2 % | 28,3 % | **13,2 %** |
+
+- Objetos bien rodeados (audi, bridge, camera), a 2 mm: 85, 86 y 75 %, igual que antes.
+- **Lo que queda en los escritorios es del propio LiDAR**: 20 y 27 % en dos de ellos, por la deriva de ARKit. Siguiente paso: corregir las poses de un escaneo normal con este mismo ajuste y volver a fundir.
+- Al ajustar esto he visto que `densa` se caía con una guía sin colores: corregido.
+
+### Comparación final, a medias
+Tres de doce reservados (boat, aston, beetles), con lo congelado en 5e63aa0. Media a 2 mm: LiDAR 37,7 %, DA3 57,0 %, C 67,3 %, E 71,5 %. No se saca ninguna conclusión hasta tener los doce.
+
 ## 2026-12-26 20:30 UTC · Motores C y E CONGELADOS; el LiDAR rellena de verdad; pantallas planas con las caras del LiDAR
 
 **Cadena C congelada** (`pruebas/escaneo_virtual/motor_ce.sh`): malla del LiDAR de guía **sin alinear antes las fotos**, 10 vecinas, vóxel de 1 mm, banda de 6 mm, relleno nuevo.

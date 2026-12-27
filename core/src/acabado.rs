@@ -75,11 +75,15 @@ pub(crate) fn lee_vistas_a(dataset: &Path, lado: usize) -> Result<Vec<Vista>, St
 
 pub(crate) fn lee_vista(dataset: &Path, p: &crate::colmap::Photo, lado: usize) -> Result<Vista, String> {
     let i = lee_jpeg(&dataset.join("images").join(&p.name))?;
+    Ok(vista_de(&i, p.intrinsics.scaled(i.w as f32 / p.width as f32, i.h as f32 / p.height as f32), p.cam_to_world, lado))
+}
+
+/// `k`: a la resolución de `i`.
+pub(crate) fn vista_de(i: &crate::textura::Imagen, k: Intrinsics, cam_a_mundo: Mat4, lado: usize) -> Vista {
     let gris: Vec<u8> = i.rgb.chunks_exact(3).map(|c| ((c[0] as u32 * 77 + c[1] as u32 * 150 + c[2] as u32 * 29) >> 8) as u8).collect();
-    let k = p.intrinsics.scaled(i.w as f32 / p.width as f32, i.h as f32 / p.height as f32);
     let paso = pasos(i.w, i.h, lado);
     let (gris, w, h) = reduce(&gris, i.w, i.h, paso);
-    Ok(Vista { w, h, gris, k: k.scaled(1.0 / paso as f32, 1.0 / paso as f32), cam_a_mundo: p.cam_to_world })
+    Vista { w, h, gris, k: k.scaled(1.0 / paso as f32, 1.0 / paso as f32), cam_a_mundo }
 }
 
 /// Lado mayor de las fotos en la última vuelta.

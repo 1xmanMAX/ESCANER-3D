@@ -50,6 +50,22 @@ pub fn read_photos_from(dataset: &Path, images: &str) -> Result<Vec<Photo>, Stri
     if out.is_empty() { Err("el dataset no tiene cámaras PINHOLE".into()) } else { Ok(out) }
 }
 
+/// Escribe `nombre` (dentro de `dataset`) como images.txt, con otras poses (principal, OpenCV → mundo) y solo esas fotos.
+pub fn escribe_poses(dataset: &Path, nombre: &str, fotos: &[String], poses: &[Mat4]) -> Result<(), String> {
+    let texto = std::fs::read_to_string(dataset.join("sparse/0/images.txt")).map_err(|e| format!("images.txt: {e}"))?;
+    let mut t = String::from("# Poses corregidas\n");
+    for l in texto.lines().filter(|l| !l.starts_with('#')) {
+        let c: Vec<&str> = l.split_whitespace().collect();
+        if c.len() < 10 { continue }
+        let Some(i) = fotos.iter().position(|n| *n == c[9..].join(" ")) else { continue };
+        let m = poses[i].inverse();
+        let (q, p) = (glam::Quat::from_mat4(&m).normalize(), m.w_axis);
+        t += &format!("{} {} {} {} {} {} {} {} {}\n\n", c[0], q.w, q.x, q.y, q.z, p.x, p.y, p.z, c[8..].join(" "));
+    }
+    let tmp = dataset.join(format!("{nombre}.tmp"));
+    std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, dataset.join(nombre))).map_err(|e| format!("{nombre}: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
