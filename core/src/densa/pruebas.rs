@@ -389,11 +389,11 @@ fn la_guia_repetida_no_cuenta_y_la_de_al_lado_si() {
         Mesh { positions, indices, ..Default::default() }
     };
     let (fotos, guia) = (plano(20, 0.006, false), plano(40, 0.0, false));
-    let r = relleno::repetidos(&guia, &fotos, 0.012);
+    let r = relleno::repetidos(&guia, &fotos, 0.012, &[], 0.0);
     let en = |lo: f32, hi: f32| r.iter().zip(&guia.positions).filter(|(_, p)| p[0] > lo && p[0] < hi && p[1] > 0.01 && p[1] < 0.09).map(|(r, _)| *r).collect::<Vec<_>>();
     assert!(en(0.01, 0.09).iter().all(|r| *r), "detrás de lo medido, repetida");
     assert!(en(0.11, 0.19).iter().all(|r| !*r), "a un lado, hace falta");
     // Más lejos que el alcance, o mirando al revés (la otra cara de una pieza fina): se queda.
-    assert!(relleno::repetidos(&guia, &plano(20, 0.02, false), 0.012).iter().all(|r| !*r));
-    assert!(relleno::repetidos(&guia, &plano(20, 0.006, true), 0.012).iter().all(|r| !*r));
+    assert!(relleno::repetidos(&guia, &plano(20, 0.02, false), 0.012, &[], 0.0).iter().all(|r| !*r));
+    assert!(relleno::repetidos(&guia, &plano(20, 0.006, true), 0.012, &[], 0.0).iter().all(|r| !*r));
 }
