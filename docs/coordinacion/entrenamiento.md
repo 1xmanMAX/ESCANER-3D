@@ -1,5 +1,22 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 09:40 UTC · Solo con fotos, la forma iguala a la de las poses de referencia. El afinado no cambia la forma
+
+Tanda 52082809507 (Mac), fotos originales de MobileBrick, `esc_coloca_fotos` con afinado + `densa`. **Tamaño libre:** el modelo se encaja con la pieza también en tamaño, igual para los dos. Superficie a menos de 2 mm (%) · forma (mm):
+
+| | 30 fotos, nuestra | 30, poses de referencia | 45–56 fotos, nuestra | 45–56, de referencia |
+|---|---|---|---|---|
+| audi | 85 · 0,57 | 86 · 0,70 | 88 · 0,61 | 88 · 0,73 |
+| camera | 56 · 0,70 | 57 · 0,72 | 72 · 0,84 | 72 · 0,83 |
+| bridge | 95 · 0,73 | 94 · 0,80 | 96 · 0,74 | 95 · 0,80 |
+| cabin | 79 · 0,59 | 80 · 0,60 | 84 · 0,68 | 84 · 0,68 |
+| **Media** | **78,9 · 0,65** | **79,3 · 0,71** | **84,9 · 0,72** | **84,9 · 0,76** |
+
+- **El hueco de bridge era del tamaño, no de la forma:** 77–79 % con el tamaño que dan las cámaras de los autores, 95–96 % con el libre. En la app el tamaño lo pondrá la distancia que dé el usuario: si la da mal en un 1,5 %, en 25 cm son casi 4 mm.
+- **El afinado no mejora la forma.** Con el tamaño fijo, como en la tanda anterior: 73,9 → 73,6 % con 30 fotos y 79,7 → 79,5 con todas. `densa` ya corrige las poses por su cuenta. Tampoco empeora nada.
+  Donde más bajaba el error de cámara (la caja blanca de Skoltech) la forma no está medida.
+- **Tiempo de colocar en ese Mac, afinado incluido:** 8–21 s con 30 fotos y 15–37 s con todas. Antes, 14–47 y 38–95 s, sin afinar.
+
 ## 2026-12-27 09:10 UTC · Solo con fotos y sin poses: solución propia en Rust (`core/src/colocar`), con afinado subpíxel. ZIPP no la mejora
 
 **Qué es.** `esc_coloca_fotos` (cabecera `colocar.h`): SIFT, parejas comprobadas con cinco puntos, foto a foto con tres puntos, ajuste de haces y afinado de los puntos con las propias fotos. Escribe `sparse/0` para `densa`.
@@ -30,8 +47,8 @@ Con 30 fotos no hace falta red. La sala «computer» con 12–30 fotos muy separ
 | caja blanca | 2,27 | **0,94** | 2,58 | 2,60 |
 | fiambrera | 0,38 | **0,29** | 0,42 | 0,42 |
 | coladores | 0,99 | 0,71 | 0,70 | **0,65** |
-| rallador | 0,54 | **0,31** | 0,95 | en marcha |
-| **Media** | 0,96 | **0,61** | 1,14 | |
+| rallador | 0,54 | **0,31** | 0,95 | 1,07 |
+| **Media** | 0,96 | **0,61** | 1,14 | 1,17 |
 
 - El afinado baja el error un 36 % en 0,4–5,5 s. **ZIPP empeora cuatro de cinco**, solo gana en los coladores, y tarda unos 2 minutos aquí.
 - **No es ZIPP tal cual:** su red y su búsqueda, pero con nuestro ajuste, la focal fija, 16 vecinas y la profundidad de partida sacada de los puntos, no de VGGT-Ω (exige pedir acceso). El original podría ir mejor.
