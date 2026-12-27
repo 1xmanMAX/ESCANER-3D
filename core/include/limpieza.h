@@ -24,6 +24,9 @@ int32_t esc_modelo_recorta(const char *esc3d, const EscMesh *queda, float margen
 // orden). `salida` puede ser el mismo archivo. 0 = bien, -1 = no se ha podido (`error` dice por qué) y el archivo sigue como estaba.
 int32_t esc_modelo_mueve(const char *esc3d, const EscMesh *antes, const EscMesh *ahora, const char *salida, char *error, size_t cabe);
 
+// Cambia el tamaño del modelo con fotos, para darle el de verdad cuando se sabe una distancia. `salida` puede ser el mismo archivo. 0 = bien, -1 = no se ha podido.
+int32_t esc_modelo_escala(const char *esc3d, float escala, const char *salida, char *error, size_t cabe);
+
 // Malla sin los triángulos marcados. NULL si no queda ninguno.
 EscMesh *esc_mesh_quita(const EscMesh *m, const uint8_t *marcas);
 

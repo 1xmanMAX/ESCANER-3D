@@ -236,6 +236,11 @@ final class ScanMesh {
         return (lo, hi)
     }
 
+    func scaled(by k: Float) -> ScanMesh? {
+        let p = positions.map { $0 * k }
+        return esc_mesh_new(p, Array(colors), UInt32(vertexCount), Array(indices), UInt32(triangleCount)).map { ScanMesh(handle: $0) }
+    }
+
     func distance(to q: SIMD3<Float>) -> Float {
         var best = Float.infinity
         let p = positions

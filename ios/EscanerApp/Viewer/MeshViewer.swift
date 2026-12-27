@@ -135,7 +135,10 @@ struct MeshResultView: View {
         .buttonStyle(.plain)
         .navigationDestination(item: $destination) { d in
             switch d {
-            case .tools: Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) }
+            case .tools: Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder, resized: { k, old, new in
+                edits.append(MeshEdit(kind: .scale(k), before: old, after: new))
+                beforeRefining = nil // era del otro tamaño
+            }) }
             case .editor: Lazy { MeshEditorView(mesh: mesh, focus: FinalVersion.focus(result.folder)) { new, steps in
                 edits += steps
                 replace(new)

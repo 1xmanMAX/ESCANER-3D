@@ -5,7 +5,7 @@ import simd
 
 /// Un cambio de la malla, para repetirlo en el modelo con fotos cuando ya no quedan las fotos.
 struct MeshEdit {
-    enum Kind { case cut, clean, close }
+    enum Kind { case cut, clean, close, scale(Float) }
     let kind: Kind
     let before: ScanMesh, after: ScanMesh
 
@@ -19,12 +19,18 @@ struct MeshEdit {
             let code = work.path.withCString { p in
                 switch e.kind {
                 case .cut: esc_modelo_recorta(p, e.after.handle, 0.015, p, nil, nil, 0)
+                case .scale(let k): esc_modelo_escala(p, k, p, nil, 0)
                 case .clean: esc_modelo_mueve(p, e.before.handle, e.after.handle, p, nil, 0)
                 case .close: esc_modelo_cierra(p, e.before.handle, e.after.handle, p, nil, 0)
                 }
             }
-            // Sin alisar o con un agujero abierto, el modelo sigue valiendo; con lo borrado, no.
-            if code != 0, e.kind == .cut { return false }
+            // Sin alisar o con un agujero abierto, el modelo sigue valiendo; con lo borrado o con otro tamaño, no.
+            if code != 0 {
+                switch e.kind {
+                case .cut, .scale: return false
+                case .clean, .close: break
+                }
+            }
         }
         return (try? fm.replaceItemAt(model, withItemAt: work)) != nil
     }

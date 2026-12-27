@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.18.0 (en preparación)
+
+- **Tamaño real en «Solo fotos»:** en Medir, toca los dos extremos de algo que hayas medido y escribe cuánto mide. El modelo entero pasa a su tamaño.
+- **Cerrar agujeros** (Editar): la app propone los que puede cerrar siguiendo la superficie, de 5 a 20 cm; se tocan para ponerlos o quitarlos, y se puede deshacer.
+- **Poner las fotos sobre el modelo**, con la mitad de memoria y un tercio menos de tiempo en escaneos grandes, y sin aclarar las habitaciones oscuras.
+- **Corregir la posición al terminar**, más rápido: las fotos se leen en paralelo.
+
 ## 0.17.0 (2026-12-27)
 
 - **Un solo formato para compartir:** «Compartir» envía siempre un `.html` que se ve en cualquier navegador y que la propia app vuelve a abrir (Biblioteca › Abrir un archivo

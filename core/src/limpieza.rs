@@ -250,6 +250,14 @@ pub fn mueve_esc3d(entrada: &Path, antes: &Mesh, ahora: &Mesh, salida: &Path) ->
     guarda(salida, &t.esc3d(&jpg))
 }
 
+/// `esc_modelo_escala`.
+pub fn escala_esc3d(entrada: &Path, escala: f32, salida: &Path) -> Result<(), String> {
+    if !(escala.is_finite() && escala > 1e-4 && escala < 1e4) { return Err("escala no válida".into()) }
+    let (mut t, jpg) = MallaTexturizada::lee_esc3d(&std::fs::read(entrada).map_err(|e| e.to_string())?).ok_or("el modelo con fotos no se puede leer")?;
+    t.posiciones.iter_mut().flatten().for_each(|x| *x *= escala);
+    guarda(salida, &t.esc3d(&jpg))
+}
+
 /// Entero o nada: si falla a medias, el archivo de antes sigue como estaba.
 fn guarda(salida: &Path, b: &[u8]) -> Result<(), String> {
     let tmp = salida.with_extension("parte");
@@ -1188,6 +1196,16 @@ pub unsafe extern "C" fn esc_modelo_mueve(esc3d: *const c_char, antes: *const Es
     if esc3d.is_null() || salida.is_null() { return falla("faltan datos") }
     let (Ok(e), Ok(s), Some(a), Some(b)) = (unsafe { CStr::from_ptr(esc3d) }.to_str(), unsafe { CStr::from_ptr(salida) }.to_str(), unsafe { lee(antes) }, unsafe { lee(ahora) }) else { return falla("faltan datos") };
     mueve_esc3d(Path::new(e), &a, &b, Path::new(s)).map_or_else(|e| falla(&e), |_| 0)
+}
+
+/// # Safety
+/// Rutas UTF-8 acabadas en 0; `error`, con sitio para `cabe`, o NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_modelo_escala(esc3d: *const c_char, escala: f32, salida: *const c_char, error: *mut c_char, cabe: usize) -> i32 {
+    let falla = |t: &str| unsafe { avisa(error, cabe, t) };
+    if esc3d.is_null() || salida.is_null() { return falla("faltan datos") }
+    let (Ok(e), Ok(s)) = (unsafe { CStr::from_ptr(esc3d) }.to_str(), unsafe { CStr::from_ptr(salida) }.to_str()) else { return falla("faltan datos") };
+    escala_esc3d(Path::new(e), escala, Path::new(s)).map_or_else(|e| falla(&e), |_| 0)
 }
 
 /// # Safety
