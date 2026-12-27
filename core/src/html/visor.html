@@ -219,7 +219,7 @@ async function abreRecorrido(){
 async function abreEscena(){
   const b=dato("d0"),v=new DataView(b.buffer),u=i=>v.getUint32(i,true),fl=i=>v.getFloat32(i,true);
   if(String.fromCharCode(...b.subarray(0,7))!=="ESCENA1")throw Error("no es una escena");
-  const n=u(8),np=u(12),nc=u(16),lejos=fl(20),larga=Math.min(fl(24),.75),s0=fl(28),ds=fl(32),d=infla(b.subarray(40),u(36)),q=new DataView(d.buffer),f=i=>q.getFloat32(i,true);
+  const n=u(8),np=u(12),nc=u(16),lejos=fl(20),s0=fl(28),ds=fl(32),d=infla(b.subarray(40),u(36)),q=new DataView(d.buffer),f=i=>q.getFloat32(i,true);
   const P=[];for(let i=0;i<np;i++)P.push(Array.from({length:5},(_,k)=>f(i*20+k*4)));
   // A dos texturas: centro y color; giro y tamaño, tal como viajan.
   const W=2048,H=Math.ceil(n/W),A=new Uint32Array(W*H*4),B=new Uint32Array(W*H*2),Af=new Float32Array(A.buffer),pos=new Float32Array(n*3),cajas=np*20+nc*36,g=cajas+Math.ceil(n/256)*24;
@@ -280,11 +280,13 @@ float g=min(3.,sqrt(2.*log(max(1.01,c.a*255.))));l=(vec2(gl_VertexID&1,gl_Vertex
     corre(dx,dy){para();meta.s=tope(meta.s+dy/innerHeight*12/np,0,1);donde.value=meta.s*1000},
     nitidez(){const t=performance.now(),d=t-antes;antes=t;clearTimeout(quieto);if(d<1500&&!this.parado){media+=(tope(d,4,300)-media)*.15;if(media>36&&nivel>.45){nivel*=.8;media=20}}
       const k=this.parado?1:nivel;this.parado=false;if(nivel<1&&k<1)quieto=setTimeout(()=>{this.parado=true;pide()},220);return k},
+    // Lo que abarca de alto, en grados: lo mismo que la app (SplatViewer.swift).
+    alto:(w,h)=>w<h?68:50,
     camara(){const p=punto(vista.s),lon=p[3]+vista.a,lat=tope(p[4]+vista.b,-1.45,1.45);return{ojo:p.slice(0,3),d:dir(lon,lat)}},
     pinta(w,h){
       if(solo){const t=performance.now();meta.s=Math.min(1,meta.s+Math.min(t-solo,100)/1000*4/np);solo=t;donde.value=meta.s*1000;if(meta.s>=1)para();pide()}
       if(!dedos.size)dentro(meta,0);
-      const{ojo,d}=this.camara(),M=mira(ojo,ojo.map((v,i)=>v+d[i])),F=Math.max(w,h)/2/(larga*vista.z);reordena([...ojo,...d]);
+      const{ojo,d}=this.camara(),M=mira(ojo,ojo.map((v,i)=>v+d[i])),F=h/2/Math.tan(this.alto(w,h)*Math.PI/360)/vista.z;reordena([...ojo,...d]);
       this.dibuja(M,F,F,w,h)},
     dibuja(M,fx,fy,w,h){gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.useProgram(S.p);gl.uniformMatrix4fv(S.u("m"),false,M);gl.uniform2f(S.u("foco"),fx,fy);gl.uniform2f(S.u("pan"),w,h);gl.uniform3f(S.u("esc"),s0,ds,cerca);gl.uniform1i(S.u("a"),0);gl.uniform1i(S.u("b"),1);
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,tB);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tA);gl.bindVertexArray(va);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,cuantas);gl.bindVertexArray(null);gl.disable(gl.BLEND)},

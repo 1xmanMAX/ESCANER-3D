@@ -23,6 +23,11 @@ async function abre(b, opciones, antes) {
   const { p, c, errores, ms } = await abre(b), e = await p.evaluate(() => escena.estado());
   mira(!errores.length, `abre desde el disco en ${ms} ms, sin pedir nada fuera: ${e.n} gaussianas, ${e.np} pasos ${errores.join(' | ')}`);
   mira(e.hilo, 'ordena en otro hilo');
+  // Lo que abarca, medido en lo que se manda a la GPU.
+  const abarca = () => p.evaluate(() => { const d = escena.dibuja, h = {}; escena.dibuja = (M, fx, fy, w, alto) => { h.g = 2 * Math.atan(alto / 2 / fy) * 180 / Math.PI; d(M, fx, fy, w, alto) }; escena.pinta(lienzo.width, lienzo.height); escena.dibuja = d; return h.g });
+  mira(cerca(await abarca(), 68, .01), 'en vertical abarca 68° de alto, como la app');
+  const v0 = p.viewportSize(); await p.setViewportSize({ width: v0.height, height: v0.width }); await p.waitForFunction(() => lienzo.width > lienzo.height);
+  mira(cerca(await abarca(), 50, .01), 'y apaisado, 50°'); await p.setViewportSize(v0); await p.waitForFunction(() => lienzo.width < lienzo.height);
   // El deslizador mueve la cámara por el recorrido.
   const ojo = () => p.evaluate(() => escena.camara());
   const espera = () => p.waitForFunction(() => Object.keys(meta).every(k => Math.abs(meta[k] - vista[k]) < 1e-3), null, { timeout: 60000 });
