@@ -1,5 +1,17 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 01:51 UTC · Foto 3D: cosas distintas dentro de la figura
+
+**`EscCapasAjustes` tiene otro campo al final: `partes`** (1 = objetos, 0 = persona). En Swift hay que añadirlo a la llamada, o no compila.
+
+- **Trozos sueltos cortados por el marco → al fondo.** Solo si en la máscara no tocan al sujeto. Vale para personas y objetos. En TUM hay uno pequeño: la vista inicial pasa de 35,9 a 36,3 dB. No tengo
+  ningún caso con un trozo grande.
+- **`partes = 1`: cada cosa en su capa** si hay más de 25 cm de aire en casi toda su frontera. En MuSHRoom, las dos sillas dejan de estirarse una hacia la otra. Quedan unas hilachas junto al respaldo.
+- **Por la distancia no se distingue una persona de dos objetos.** En TUM, el brazo y la pierna adelantados quedan a 0,3–0,5 m del cuerpo; las sillas, a 0,3–0,4 entre sí. Con la primera regla que probé, el brazo y la pierna se
+  iban al fondo. Por eso lo del marco no mira la distancia, y partir es una opción: en la persona dejaba una franja gris junto a la manga.
+- **Filo blanco de la segunda silla:** con `partes = 1` se ve menos; la máscara no la he tocado.
+- **Con `partes = 0`, igual que antes**, salvo los trozos sueltos.
+
 ## 2026-12-27 01:18 UTC · Foto 3D: gaussianas en vez de malla, sin optimizar, no mejoran
 
 **Cambia `EscCapasAjustes`:** campo nuevo al final, `relieve_fondo` (negativo = 0, el mural). En Swift hay que añadirlo a la llamada de `PanoramaMaker.swift`, o no compila.

@@ -23,11 +23,13 @@ pub struct Ajustes {
     pub margen: f32,
     /// Cuánto relieve propio conserva el fondo: 1 = el medido, 0 = un mural liso. La figura conserva siempre el suyo.
     pub fondo: f32,
+    /// Partir la figura en capas donde haya aire entre sus partes: para objetos. En una persona dejaría un relleno liso junto al brazo.
+    pub partes: bool,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { central: None, lado: 2048, margen: 0.15, fondo: 0.0 }
+        Self { central: None, lado: 2048, margen: 0.15, fondo: 0.0, partes: false }
     }
 }
 
@@ -336,6 +338,20 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
         _ => return Err("falta la profundidad: ni la hay de la foto ni hay malla".into()),
     };
     let ve = mediana(&ve, gw, gh);
+    // Un trozo de la máscara cortado por el marco y suelto del sujeto es fondo: como figura saldría roto. Solo si no lo toca en la foto: por la distancia no se
+    // puede saber, porque una mano o una rodilla adelantadas están tan lejos del cuerpo como una silla de otra.
+    let (mut alfa, mut ag) = (alfa, ag);
+    let sueltos = trozos(&ag, gw, gh);
+    if sueltos.len() > 1 {
+        let marco = |i: usize| { let (x, y) = (i % gw * celda, i / gw * celda); x < mar + 2 * celda || y < mar + 2 * celda || x + 3 * celda > mar + fw || y + 3 * celda > mar + fh };
+        let mut q = vec![false; gw * gh];
+        sueltos[1..].iter().filter(|t| t.iter().filter(|i| marco(**i)).count() >= 3).flatten().for_each(|i| q[*i] = true);
+        if q.contains(&true) {
+            alfa.par_iter_mut().enumerate().for_each(|(i, a)| if q[i / w / celda * gw + i % w / celda] { *a = 0.0 });
+            ag = reduce(&alfa.iter().map(|a| [*a]).collect::<Vec<_>>(), w, h, gw, gh);
+        }
+    }
+    let (pieza, piezas) = if a.partes { separa_piezas(&ag, &ve, gw, gh) } else { (vec![NINGUNA; gw * gh], vec![]) };
     // Parecido entre vecinas: el relieve salta donde salta el color.
     let lazo: Vec<[f32; 2]> = (0..gw * gh).map(|i| {
         let g = |j: usize| { let d: f32 = (0..3).map(|k| (foto_g[i][k] - foto_g[j][k]).powi(2)).sum(); (-d / (2.0 * 18.0f32.powi(2))).exp().max(0.02) };
@@ -351,7 +367,13 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     // De la figura solo vale lo que está a su distancia: por el pelo y entre los dedos el LiDAR ve el fondo.
     let (lo, hi) = (firmes[firmes.len() / 50].max(medio * 0.6), firmes[firmes.len() - 1 - firmes.len() / 100].min(medio * 2.2));
     let pf: Vec<f32> = (0..gw * gh).map(|i| if ag[i][0] < 0.5 || ve[i] < lo * 0.97 || ve[i] > hi * 1.03 { 0.0 } else if dentro[i] > sucio { 1.0 } else { 0.03 }).collect();
-    let cf: Vec<f32> = suave(&ve.iter().map(|v| [*v]).collect::<Vec<_>>(), &pf, Some(&lazo), gw, gh, 60).into_iter().map(|v| v[0]).collect();
+    // Cada pieza, con sus medidas: entre dos a distinta distancia no hay goma.
+    let suyo = |p: usize| -> Vec<f32> {
+        let q: Vec<f32> = if piezas.len() < 2 { pf.clone() } else { (0..gw * gh).map(|i| if pieza[i] == p as u8 && (ve[i] / piezas[p] - 1.0).abs() < 0.6 { pf[i] } else { 0.0 }).collect() };
+        suave(&ve.iter().map(|v| [*v]).collect::<Vec<_>>(), &q, Some(&lazo), gw, gh, 60).into_iter().map(|v| v[0]).collect()
+    };
+    let relieves: Vec<Vec<f32>> = (0..piezas.len().max(1)).map(suyo).collect();
+    let cf: Vec<f32> = (0..gw * gh).map(|i| relieves[if pieza[i] == NINGUNA { 0 } else { pieza[i] as usize }][i]).collect();
     // Fondo: lo que se ve fuera de la figura, y por detrás lo que vieron las demás.
     let limpia = d.malla.map(|m| sin_figura(m, d));
     let detras = limpia.as_ref().map(|m| mediana(&cerca(profundidad(m, kg, pose, gw, gh)), gw, gh));
@@ -458,11 +480,52 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     }
     let giro = cabe(&q, kf, pose, pose.transform_point3(Vec3::Z / medio), fw, fh);
     capas.push(q);
-    let mut fig = Capa { nombre: "figura.jpg".into(), en: (x0, y0), w: cw, h: ch, rgba, transparente: true, ..Default::default() };
     let hay = distancia(|i| ag[i][0] > 0.0, gw, gh);
-    relieve(&mut fig, &cf, gw, gh, x0 / celda, y0 / celda, cw / celda, ch / celda, f32::MAX, &kg, pose, |i| hay[i] <= 1.5, 0.0);
-    aligera(&mut fig, k, pose, medio, 30_000);
-    capas.push(fig);
+    // De atrás a delante.
+    let mut orden: Vec<usize> = (0..piezas.len().max(1)).collect();
+    orden.sort_by(|a, b| piezas.get(*a).unwrap_or(&0.0).total_cmp(piezas.get(*b).unwrap_or(&0.0)));
+    // Transparencia de lo que está en esa pieza o más cerca, llevada al borde de la foto.
+    let r = (w.max(h) / 1000).max(1);
+    let (ra, rb) = (w / r, h / r);
+    let guia = if orden.len() > 1 { reduce(&base, w, h, ra, rb) } else { vec![] };
+    let desde: Vec<Vec<f32>> = (0..=orden.len()).map(|n| {
+        if n == 0 { return vec![] }
+        let m: Vec<[f32; 1]> = (0..gw * gh).map(|i| [orden[n..].iter().any(|p| pieza[i] == *p as u8) as u8 as f32]).collect();
+        if n == orden.len() { return vec![0.0; cw * ch] }
+        let e = r as f32 / celda as f32;
+        let m: Vec<f32> = (0..ra * rb).into_par_iter().map(|i| lee_en(&m, gw, gh, ((i % ra) as f32 + 0.5) * e, ((i / ra) as f32 + 0.5) * e)[0]).collect();
+        let g: Vec<[f32; 1]> = contorno(&m, &guia, ra, rb, (2.0 / e).round().max(2.0) as usize).into_iter().map(|g| [g]).collect();
+        (0..cw * ch).into_par_iter().map(|i| { let j = corte(i); lee_en(&g, ra, rb, ((j % w) as f32 + 0.5) / r as f32, ((j / w) as f32 + 0.5) / r as f32)[0] }).collect()
+    }).collect();
+    for (n, &p) in orden.iter().enumerate() {
+        let mut fig = Capa { nombre: if n == 0 { "figura.jpg".into() } else { format!("figura{n}.jpg") }, en: (x0, y0), w: cw, h: ch, rgba: rgba.clone(), transparente: true, ..Default::default() };
+        let contorno_f = distancia(|i| ag[i][0] < 0.98, gw, gh);
+        let mut cubre: Vec<bool> = hay.iter().map(|h| *h <= 1.5).collect();
+        if orden.len() > 1 {
+            let suya = distancia(|i| pieza[i] == p as u8, gw, gh);
+            // Un poco por detrás de lo que la tapa, con el color de su orilla.
+            let largo = gw.max(gh) as f32 / 85.0;
+            let peso: Vec<f32> = (0..cw * ch).map(|i| { let j = corte(i); (alfa[j] > 0.98 && desde[n + 1][i] < 0.02 && pieza[j / w / celda * gw + j % w / celda] == p as u8) as u8 as f32 }).collect();
+            let relleno = suave(&rgba.chunks_exact(4).map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect::<Vec<_>>(), &peso, None, cw, ch, 4);
+            fig.rgba.par_chunks_exact_mut(4).enumerate().for_each(|(i, c)| {
+                let j = corte(i);
+                let delante = desde[n + 1][i];
+                let yo = if n == 0 { 1.0 } else { desde[n][i] };
+                let d = suya[j / w / celda * gw + j % w / celda];
+                // Fuera de su sitio solo sigue por detrás de otra; en el contorno de esa otra contra el fondo, no.
+                let a = if d > largo || (delante > 0.2 && contorno_f[j / w / celda * gw + j % w / celda] <= 2.0) || (d > 1.0 && delante < 0.5) { 0.0 } else { yo };
+                let l = [c[0] as f32, c[1] as f32, c[2] as f32];
+                // Solo bajo la otra: junto a su borde, el color es el de la foto.
+                let m = mezcla(l, relleno[i], ((delante - 0.5) * 2.0).clamp(0.0, 1.0));
+                (0..3).for_each(|k| c[k] = m[k] as u8);
+                c[3] = (c[3] as f32 * a).round() as u8;
+            });
+            cubre.iter_mut().zip(&suya).for_each(|(c, s)| *c &= *s <= largo + 1.0);
+        }
+        relieve(&mut fig, &relieves[p], gw, gh, x0 / celda, y0 / celda, cw / celda, ch / celda, f32::MAX, &kg, pose, |i| cubre[i], 0.0);
+        aligera(&mut fig, k, pose, medio, 30_000);
+        capas.push(fig);
+    }
     let sujeto = pose.transform_point3(Vec3::Z / medio);
     if !sigue(1.0) { return Ok(None) }
     Ok(Some(Foto { central: c, k: kf, w: fw, h: fh, margen: mar, cam_a_mundo: pose, sujeto, giro, visto, casan: casan.iter().flatten().count(), capas }))
@@ -668,6 +731,107 @@ fn mural(d: &[f32], w: usize, h: usize) -> Vec<f32> {
     let peso = vec![0.02; a * b];
     let m = suave(&m, &peso, None, a, b, 60);
     (0..w * h).into_par_iter().map(|i| lee_en(&m, a, b, ((i % w) as f32 + 0.5) / p as f32, ((i / w) as f32 + 0.5) / p as f32)[0]).collect()
+}
+
+const NINGUNA: u8 = u8::MAX;
+/// Metros de aire entre dos cosas para que no sean la misma.
+const AIRE: f32 = 0.25;
+
+/// Trozos sueltos de la máscara, el sujeto primero: grande y centrado.
+fn trozos(ag: &[[f32; 1]], w: usize, h: usize) -> Vec<Vec<usize>> {
+    let (mut visto, mut pila, mut out): (Vec<bool>, Vec<usize>, Vec<Vec<usize>>) = (vec![false; w * h], vec![], vec![]);
+    for i in 0..w * h {
+        // Con muy poco basta para tocarse.
+        if visto[i] || ag[i][0] <= 0.02 { continue }
+        visto[i] = true;
+        pila.push(i);
+        let mut t = vec![];
+        while let Some(j) = pila.pop() {
+            t.push(j);
+            for q in vecinas(j, w, h) { if !visto[q] && ag[q][0] > 0.02 { visto[q] = true; pila.push(q) } }
+        }
+        out.push(t);
+    }
+    ordena(&mut out, w, h);
+    out
+}
+
+fn ordena(t: &mut [Vec<usize>], w: usize, h: usize) {
+    let nota = |t: &Vec<usize>| t.iter().map(|i| { let (x, y) = ((i % w) as f32 / w as f32 - 0.5, (i / w) as f32 / h as f32 - 0.5); (-(x * x + y * y) * 6.0).exp() }).sum::<f32>();
+    t.sort_by(|a, b| nota(b).total_cmp(&nota(a)));
+}
+
+/// Parte la figura donde la distancia salta de golpe: dos sillas, alguien detrás de otro. Un brazo pegado al cuerpo sigue unido por el hombro. Devuelve la pieza
+/// de cada celda (0 = la principal) y su cercanía.
+fn separa_piezas(ag: &[[f32; 1]], ve: &[f32], w: usize, h: usize) -> (Vec<u8>, Vec<f32>) {
+    let mut d: Vec<f32> = (0..w * h).map(|i| if ag[i][0] > 0.5 { ve[i] } else { 0.0 }).collect();
+    let total = ag.iter().filter(|a| a[0] > 0.5).count();
+    let mut p = vec![NINGUNA; w * h];
+    let (mut grandes, mut pila, mut visto): (Vec<Vec<usize>>, Vec<usize>, Vec<bool>) = (vec![], vec![], vec![false; w * h]);
+    // Las celdas a media distancia, entre dos superficies, harían de puente.
+    let borde: Vec<bool> = (0..w * h).map(|i| d[i] > 0.0 && { let v = |f: fn(f32, f32) -> f32, e: f32| vecinas(i, w, h).map(|j| d[j]).filter(|v| *v > 0.0).fold(e, f); v(f32::max, d[i]) > 1.15 * v(f32::min, d[i]) }).collect();
+    borde.iter().zip(&mut d).for_each(|(b, d)| if *b { *d = 0.0 });
+    for i in 0..w * h {
+        if visto[i] || d[i] <= 0.0 { continue }
+        visto[i] = true;
+        pila.push(i);
+        let mut t = vec![];
+        while let Some(j) = pila.pop() {
+            t.push(j);
+            for q in vecinas(j, w, h) { if !visto[q] && d[q] > 0.0 && (d[q] / d[j]).max(d[j] / d[q]) < 1.08 { visto[q] = true; pila.push(q) } }
+        }
+        if t.len() * 25 > total && t.len() > 150 { grandes.push(t) }
+    }
+    if grandes.is_empty() { return (p, vec![]) }
+    // Solo son cosas distintas si hay aire entre ellas en casi toda su frontera. Un brazo o una pierna saltan en la vista, pero tocan el cuerpo en algún sitio:
+    // partirlos ahí dejaría a la vista un relleno liso.
+    let mut de_quien = vec![NINGUNA as usize; w * h];
+    grandes.iter().enumerate().for_each(|(n, t)| t.iter().for_each(|i| de_quien[*i] = n));
+    let cerca = mas_cercano(|i| de_quien[i] != NINGUNA as usize, w, h);
+    let mut huecos: std::collections::BTreeMap<(usize, usize), Vec<f32>> = Default::default();
+    for i in 0..w * h {
+        if ag[i][0] <= 0.5 { continue }
+        for j in [i + 1, i + w] {
+            if j >= w * h || (j == i + 1 && j % w == 0) || ag[j][0] <= 0.5 { continue }
+            let (a, b) = (cerca[i] as usize, cerca[j] as usize);
+            if de_quien[a] != de_quien[b] { huecos.entry((de_quien[a].min(de_quien[b]), de_quien[a].max(de_quien[b]))).or_default().push((1.0 / ve[a] - 1.0 / ve[b]).abs()) }
+        }
+    }
+    let mut jefe: Vec<usize> = (0..grandes.len()).collect();
+    for ((a, b), mut v) in huecos {
+        v.sort_by(f32::total_cmp);
+        if v[v.len() / 5] < AIRE { let (x, y) = (jefe[a], jefe[b]); jefe.iter_mut().for_each(|j| if *j == y { *j = x }) }
+    }
+    let mut juntas: Vec<Vec<usize>> = vec![vec![]; grandes.len()];
+    grandes.into_iter().enumerate().for_each(|(n, t)| juntas[jefe[n]].extend(t));
+    juntas.retain(|t| !t.is_empty());
+    let mut grandes = juntas;
+    ordena(&mut grandes, w, h);
+    let c: Vec<f32> = grandes.iter().map(|t| { let mut v: Vec<f32> = t.iter().map(|i| ve[*i]).collect(); v.sort_by(f32::total_cmp); v[v.len() / 2] }).collect();
+    grandes.iter().enumerate().for_each(|(n, t)| t.iter().for_each(|i| p[*i] = n as u8));
+    // Lo que queda, de la más cercana en la foto.
+    let de = mas_cercano(|i| p[i] != NINGUNA, w, h);
+    let q = (0..w * h).map(|i| if ag[i][0] > 0.0 && de[i] != u32::MAX { p[de[i] as usize] } else { NINGUNA }).collect();
+    (q, c)
+}
+
+/// Qué celda marcada es la más cercana a cada una (`u32::MAX` = no hay): dos pasadas propagando la de las vecinas.
+fn mas_cercano(si: impl Fn(usize) -> bool, w: usize, h: usize) -> Vec<u32> {
+    let mut v: Vec<u32> = (0..w * h).map(|i| if si(i) { i as u32 } else { u32::MAX }).collect();
+    let d = |i: usize, j: u32| if j == u32::MAX { u64::MAX } else { ((i % w).abs_diff(j as usize % w).pow(2) + (i / w).abs_diff(j as usize / w).pow(2)) as u64 };
+    for vuelta in 0..2 {
+        for n in 0..w * h {
+            let i = if vuelta == 0 { n } else { w * h - 1 - n };
+            for (a, b) in [(-1, 0), (-1, -1), (0, -1), (1, -1)] {
+                let (a, b) = if vuelta == 0 { (a, b) } else { (-a, -b) };
+                let (x, y) = ((i % w) as isize + a, (i / w) as isize + b);
+                if x < 0 || y < 0 || x >= w as isize || y >= h as isize { continue }
+                let j = v[y as usize * w + x as usize];
+                if d(i, j) < d(i, v[i]) { v[i] = j }
+            }
+        }
+    }
+    v
 }
 
 /// Lo que se ensancha lo que tapa en las otras fotos, en partes de su lado.
@@ -1302,6 +1466,7 @@ pub struct EscCapasAjustes {
     lado: u32,
     margen: f32,
     relieve_fondo: f32,
+    partes: u32,
 }
 
 #[repr(C)]
@@ -1411,6 +1576,7 @@ pub unsafe extern "C" fn esc_foto_capas(
         if q.lado > 0 { a.lado = (q.lado as usize).clamp(256, 8192) }
         if q.margen >= 0.0 { a.margen = q.margen.min(1.0) }
         if q.relieve_fondo >= 0.0 { a.fondo = q.relieve_fondo.min(1.0) }
+        a.partes = q.partes != 0;
     }
     let m = if malla.is_null() { None } else { unsafe { crate::planos::leer(malla) }.map(|mut m| { m.recompute_normals(); m }) };
     let sigue = |x: f32| progreso.is_none_or(|f| unsafe { f(x, usuario) } != 0);
@@ -1564,6 +1730,25 @@ mod tests {
         let peor = (0..w * h).map(|i| (m[i] - cuesta(i)).abs()).fold(0.0, f32::max);
         let salto = (0..w * h).map(|i| vecinas(i, w, h).map(|j| (m[i] - m[j]).abs()).fold(0.0, f32::max)).fold(0.0, f32::max);
         assert!(salto < 0.01 && peor < 0.03, "{peor} {salto}");
+    }
+
+    #[test]
+    fn separa_dos_objetos_y_no_un_brazo() {
+        let (w, h) = (100, 80);
+        let ag: Vec<[f32; 1]> = (0..w * h).map(|i| [((10..90).contains(&(i % w)) && (10..70).contains(&(i / w))) as u8 as f32]).collect();
+        // Media figura a 1 m y media a 1,5.
+        let (p, c) = separa_piezas(&ag, &(0..w * h).map(|i| if i % w < 60 { 1.0 } else { 0.66 }).collect::<Vec<_>>(), w, h);
+        assert_eq!(c, vec![1.0, 0.66]);
+        assert!((0..w * h).all(|i| if ag[i][0] > 0.0 { p[i] == (i % w >= 60) as u8 } else { p[i] == NINGUNA }));
+        // La mitad de la derecha, 25 cm detrás, pero tocando por abajo: un cuerpo.
+        let toca = |i: usize| if i % w < 60 { 1.0 } else if i / w > 50 { 0.95 } else { 0.8 };
+        // En la máscara, lo suelto va aparte y el sujeto primero.
+        let dos: Vec<[f32; 1]> = (0..w * h).map(|i| [(ag[i][0] > 0.0 && !(20..24).contains(&(i % w))) as u8 as f32]).collect();
+        assert!(trozos(&ag, w, h).len() == 1 && trozos(&dos, w, h).iter().map(Vec::len).collect::<Vec<_>>() == vec![66 * 60, 10 * 60]);
+        assert_eq!(separa_piezas(&ag, &(0..w * h).map(toca).collect::<Vec<_>>(), w, h).1.len(), 1);
+        // Un brazo que sale poco a poco del cuerpo hasta 20 cm por delante: la misma pieza.
+        let brazo = |i: usize| if (40..50).contains(&(i / w)) { 1.0 + 0.25 * ((i % w) as f32 / 80.0).min(1.0) } else { 1.0 };
+        assert_eq!(separa_piezas(&ag, &(0..w * h).map(brazo).collect::<Vec<_>>(), w, h).1.len(), 1);
     }
 
     #[test]
