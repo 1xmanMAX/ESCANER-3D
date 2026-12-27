@@ -19,7 +19,7 @@ fn main() {
     let fotos = read_photos(base).unwrap();
     let imgs: Vec<Imagen> = fotos.par_iter().map(|f| lee_jpeg(&base.join("images").join(&f.name)).unwrap()).collect();
     let t = std::time::Instant::now();
-    let (rig, c) = alinea(&fotos, &|i| Ok(imgs[i].clone()), &malla).unwrap();
+    let (rig, c) = alinea(&fotos, &|i| Ok(imgs[i].clone()), &malla, &|_| true).unwrap();
     println!("ajuste de las dos cámaras: {c:?}\n{:?}; {:.0} s", rig.lentes, t.elapsed().as_secs_f32());
     let rectas: Vec<(Photo, Imagen)> = fotos.iter().zip(&imgs).enumerate().map(|(i, (f, g))| endereza(f, g.clone(), &rig, i)).collect();
     // Apartadas: una de cada ocho de cada cámara.
