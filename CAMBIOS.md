@@ -6,6 +6,8 @@
   instalar nada: se gira, se acerca y, en un recorrido, se avanza con flechas. Usa WebGL 2, propio y sin bibliotecas; WebGPU no funciona al abrir un archivo del disco.
 - **Recorrido 360 con fotos de verdad y completo:** aparecen 20 puntos que cubren toda la esfera; al apuntar a cada uno y parar, el iPhone hace a la vez una foto con la
   principal y otra con la gran angular, con todo su procesado y enfocando cada vez, en lugar de usar fotogramas de vídeo. Si falta alguno, avisa. Sale a 8192 píxeles.
+- **Guardar solo la versión final** («Más»): deja el modelo con fotos y una malla ligera para medir, y borra fotos, volumen y grabación. En tres escaneos reales, de unos 200 MB a
+  1–2 MB. Antes comprueba que el modelo está entero; pide confirmación.
 - **Recorrido 360 en la mitad de tiempo y memoria.**
 - Foto 3D: donde un objeto sigue por detrás de otro, el borde se difumina en vez de acabar en escalera.
 

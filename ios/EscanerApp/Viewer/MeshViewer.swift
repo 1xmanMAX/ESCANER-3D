@@ -89,6 +89,9 @@ struct MeshResultView: View {
     @State private var gone = false
     @State private var showReport = false
     @State private var showOptions = false
+    @State private var finalizing = false
+    @State private var finalProblem = ""
+    @State private var savings = 0
     @State private var chrome = true
     private enum Destination: Hashable { case tools, splat, georeference }
     @State private var destination: Destination?
@@ -138,6 +141,7 @@ struct MeshResultView: View {
                     if hasDataset, !improving { qualitySection }
                     Section("Avanzado") { advancedRows }
                     Section("Otros formatos") { formatRows }
+                    if case .ready = texture.state, texturedVersion == version, !improving, project == nil { finalSection }
                 }
                 .navigationTitle("Más opciones")
                 .navigationBarTitleDisplayMode(.inline)
@@ -206,13 +210,39 @@ struct MeshResultView: View {
     /// Fotogrametría sin poses propias: el color es el que trae el modelo de Apple, mientras no se edite la malla.
     private var appleModel: URL? {
         let f = ScanFolder(url: result.folder)
-        return version == 0 && !f.hasDataset ? f.usdz : nil
+        return version == 0 && !f.hasDataset ? f.photoModel ?? f.usdz : nil
     }
 
     /// Para la biblioteca.
     private func drawThumbnail() {
         let (m, folder) = (mesh, result.folder)
         Task.detached(priority: .utility) { autoreleasepool { _ = Thumbnail.make(folder, mesh: m) } }
+    }
+
+    /// Quedarse solo con el resultado.
+    private var finalSection: some View {
+        Section {
+            Button { finalizing = true } label: { Label("Guardar solo la versión final", systemImage: "archivebox") }
+                .task { savings = await Task.detached { [folder = result.folder] in FinalVersion.savings(folder) }.value }
+            if !finalProblem.isEmpty { Text(finalProblem).font(.caption).foregroundStyle(.red) }
+        } footer: { if savings > 0 { Text("Libera \(ByteCountFormatter.string(fromByteCount: Int64(savings), countStyle: .file)).") } }
+        .confirmationDialog("¿Guardar solo la versión final?", isPresented: $finalizing, titleVisibility: .visible) {
+            Button("Borrar lo demás", role: .destructive) { keepFinal() }
+        } message: { Text("Podrás verlo, medirlo y compartirlo igual. No podrás volver a mejorarlo, añadirle datos ni crear una escena con sus fotos.") }
+    }
+
+    private func keepFinal() {
+        let (full, small, folder) = (mesh, output, result.folder)
+        Task {
+            let problem = await Task.detached { FinalVersion.keepOnly(folder, full: full, light: small) }.value
+            finalProblem = problem ?? ""
+            guard problem == nil else { return }
+            ScanReport.note(folder, "Guardada solo la versión final")
+            showOptions = false
+            // Lo que se ve ya sale del archivo final.
+            (version, light, look) = (0, nil, .photos)
+            mesh = small
+        }
     }
 
     // MARK: - Botones
