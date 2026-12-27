@@ -24,6 +24,7 @@ fn main() {
             "nuevo" => a.si_mandan = (f() > 0.0).then_some(escaner_core::densa::Fusion::OBJETO),
             "dudoso" => a.dudoso = f(),
             "repite" => a.repite = f() as u8,
+            "piel" => a.una_piel = f(),
             "falta" => a.falta = f(),
             "pprevio" => a.peso_previo = f(),
             "pliso" => a.peso_liso = f(),

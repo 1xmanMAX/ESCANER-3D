@@ -76,12 +76,38 @@ pub fn sin_lo_contradicho(guia: &Mesh, t: &[Testigo]) -> Mesh {
     m
 }
 
-/// Profundidad de la guía ya limpia en esa foto, solo dentro de la caja.
-pub fn profundidad(t: &Testigo, limpia: &Mesh, dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> Vec<f32> {
+/// Vértices de la guía que ya tienen delante o detrás, a lo largo de su normal y a menos de `alcance`, superficie medida por las fotos que mira al mismo lado.
+/// Rellenar con ellos solo pondría una segunda piel; los que quedan a un lado de lo medido no cuentan.
+pub fn repetidos(guia: &Mesh, fotos: &Mesh, alcance: f32) -> Vec<bool> {
+    const AL_LADO: f32 = 0.004;
+    let mut f = fotos.clone();
+    f.recompute_normals();
+    let fp: Vec<Vec3> = f.positions.iter().map(|p| Vec3::from(*p)).collect();
+    let r = Rejilla::nueva(&fp, 0.006);
+    let mut g = guia.clone();
+    g.recompute_normals();
+    g.positions.par_iter().zip(&g.normals).map(|(p, n)| {
+        let (p, n) = (Vec3::from(*p), Vec3::from(*n));
+        let k = (alcance / 0.004).ceil() as i32;
+        (-k..=k).any(|s| {
+            let c = p + n * (s as f32 * 0.004);
+            (0..8).any(|e| r.en(c + Vec3::new((e & 1) as f32, (e >> 1 & 1) as f32, (e >> 2) as f32) * 0.006 - 0.003).iter().any(|j| {
+                let d = fp[*j as usize] - p;
+                let h = d.dot(n);
+                h.abs() < alcance && (d - n * h).length() < AL_LADO && Vec3::from(f.normals[*j as usize]).dot(n) > 0.5
+            }))
+        })
+    }).collect()
+}
+
+/// Profundidad de la guía ya limpia en esa foto, solo dentro de la caja. Las caras con los tres vértices `repetidos` tapan lo de detrás, pero no ponen nada.
+pub fn profundidad(t: &Testigo, limpia: &Mesh, repetidos: &[bool], dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> Vec<f32> {
     let rt = t.cam.r.transpose();
+    let mudas = Mesh { positions: limpia.positions.clone(), indices: if repetidos.is_empty() { vec![] } else { limpia.indices.chunks_exact(3).filter(|t| t.iter().all(|v| repetidos[*v as usize])).flatten().copied().collect() }, ..Default::default() };
+    let muda: Vec<f32> = ve_malla(&mudas, &t.cam, &t.k, t.w, t.h).into_iter().map(|z| z.0).collect();
     ve_malla(limpia, &t.cam, &t.k, t.w, t.h).into_par_iter().enumerate().map(|(i, (z, _))| {
         let q = Vec2::new((i % t.w) as f32 + 0.5, (i / t.w) as f32 + 0.5);
-        if z > 0.0 && dentro(rt * (rayo(&t.k, q) * z - t.cam.t)) { z } else { 0.0 }
+        if z > 0.0 && !(muda[i] > 0.0 && muda[i] <= z + 1e-4) && dentro(rt * (rayo(&t.k, q) * z - t.cam.t)) { z } else { 0.0 }
     }).collect()
 }
 
