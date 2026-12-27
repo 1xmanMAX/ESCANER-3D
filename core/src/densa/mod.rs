@@ -500,7 +500,7 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                 let prepara = &prepara;
                 let n = fijas.len();
                 s.spawn(move || for i in 0..n { if da.send(prepara(i)).is_err() { break } });
-                for (i, nuevo) in nuevos.iter_mut().enumerate() {
+                for nuevo in &mut nuevos {
                     let Ok(t) = toma.recv() else { return false };
                     hecho += coste(e);
                     let Some(t) = t else { *nuevo = Mapa::vacio(e.w, e.h, a); continue };
