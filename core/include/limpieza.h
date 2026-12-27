@@ -43,7 +43,7 @@ typedef struct {
 int32_t esc_mesh_sobrantes(const EscMesh *m, const float *foco, uint32_t *trozo, EscSobra *salida, uint32_t cabe);
 
 // Marca lo que se borraría al tocar `punto` (sobre la malla): el trozo de alrededor, hasta donde se estrecha o cambia de superficie.
-//   tamano   cuánto puede crecer: 0 = lo que se ha tocado, 1 = todo lo que está unido. Para que un deslizador lo amplíe sin volver a tocar.
+//   tamano   cuánto puede crecer: 0 = un palmo, 0,4 = para empezar, 1 = todo lo que está unido. Para que un deslizador lo amplíe sin volver a tocar.
 //   suma     1 = añade a lo que ya hay en `marcas`; 0 = empieza de cero.
 // Devuelve los triángulos marcados, o -1 si no hay malla a menos de 5 cm.
 int32_t esc_mesh_trozo(const EscMesh *m, const float punto[3], float tamano, uint8_t suma, uint8_t *marcas);

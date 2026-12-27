@@ -660,36 +660,65 @@ pub fn sobrantes(m: &Mesh, foco: Option<Vec3>) -> (Vec<u32>, Vec<EscSobra>) {
     (t, v.into_iter().map(|v| v.0).collect())
 }
 
-/// Lo que se borra al tocar. `None` si no hay malla cerca.
+/// Lo que se borra al tocar. `None` si no hay malla cerca. Llega hasta donde la superficie se estrecha o dobla, y no más allá de un alcance que crece con
+/// `tamano`: así un deslizador lo amplía poco a poco, y solo hace falta mirar lo de alrededor.
 pub fn trozo(m: &Mesh, p: Vec3, tamano: f32) -> Option<Vec<bool>> {
-    let f = Fina::nueva(m);
-    let i = (0..f.de.len()).into_par_iter().map(|i| {
-        let t = &m.indices[3 * f.de[i] as usize..3 * f.de[i] as usize + 3];
-        // Primero por el centro; el de la malla, exacto.
-        let d = f.centro[i].distance(p);
+    let nt = m.indices.len() / 3;
+    let lejos = |t: &[u32]| {
         let q = [0, 1, 2].map(|k| punto(m, t[k]));
         let b = baricentro(p, q[0], q[1], q[2]);
-        ((q[0] * b[0] + q[1] * b[1] + q[2] * b[2]).distance(p), d, i)
-    }).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))?;
-    if i.0 > 0.05 { return None }
-    let i = i.2;
+        (q[0] * b[0] + q[1] * b[1] + q[2] * b[2]).distance(p)
+    };
+    let d: Vec<f32> = m.indices.par_chunks_exact(3).map(lejos).collect();
+    let (tocado, cerca) = d.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1))?;
+    if *cerca > 0.05 { return None }
     let t = tamano.clamp(0.0, 1.0);
     if t >= 0.999 {
-        let mut va = vec![false; f.de.len()];
-        let mut pila = vec![i as u32];
-        va[i] = true;
-        while let Some(a) = pila.pop() { for &b in &f.vecinas[a as usize] { if b != u32::MAX && !va[b as usize] { va[b as usize] = true; pila.push(b) } } }
-        return Some(f.a_la_malla(&va.iter().map(|v| *v as u32).collect::<Vec<_>>(), m.indices.len() / 3).into_iter().map(|v| v == 1).collect());
+        // Todo lo unido, con los vértices repetidos en el mismo sitio como uno solo.
+        let mut sitio: FxHashMap<IVec3, u32> = Default::default();
+        let ix: Vec<u32> = m.indices.iter().map(|i| { let q = (punto(m, *i) * 1e4).round().as_ivec3(); let n = sitio.len() as u32; *sitio.entry(q).or_insert(n) }).collect();
+        let v = crate::atlas::vecinas(&ix);
+        let mut va = vec![false; nt];
+        let mut pila = vec![tocado as u32];
+        va[tocado] = true;
+        while let Some(a) = pila.pop() { for &b in &v[a as usize] { if b != u32::MAX && !va[b as usize] { va[b as usize] = true; pila.push(b) } } }
+        return Some(va);
     }
+    let (lo, hi) = m.positions.iter().fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min((*p).into()), b.1.max((*p).into())));
+    let mide = (hi - lo).length().max(1e-3);
+    let corto = (0.08 * mide).min(0.25);
+    let alcance = corto * (mide / corto).powf(t);
+    // Un poco más de lo que se alcanza, para que el corte no parezca un borde.
+    let de: Vec<u32> = (0..nt as u32).filter(|i| d[*i as usize] < 1.25 * alcance + corto).collect();
+    let mut trozo = Mesh { indices: de.iter().flat_map(|i| m.indices[3 * *i as usize..3 * *i as usize + 3].iter().copied()).collect(), ..Default::default() };
+    let mut nuevo: FxHashMap<u32, u32> = Default::default();
+    for i in &mut trozo.indices { let n = nuevo.len() as u32; let k = *nuevo.entry(*i).or_insert(n); if k == n { trozo.positions.push(m.positions[*i as usize]) } *i = k }
+    let f = Fina::nueva(&trozo);
+    let i = (0..f.de.len()).into_par_iter().filter(|i| de[f.de[*i] as usize] as usize == tocado).min_by(|a, b| f.centro[*a].distance_squared(p).total_cmp(&f.centro[*b].distance_squared(p)))?;
     let n = f.suaves(6);
-    // De 30 grados a más de 180 (ninguno), y el cuello, de estricto a nada.
-    let coseno = (30.0 + 160.0 * t).min(180.0).to_radians().cos();
-    let d = f.anchura(&|a, b| t < 0.93 && n[a].dot(n[b]) < coseno.max(-0.999) || cantos(&f, &n, a, b, coseno));
-    let z = f.cuencas(&d, 0.5 * (1.0 - t));
-    let yo = z[i];
-    // La orilla de un canto es de los dos lados: se queda en el suyo por orientación.
-    let va: Vec<u32> = z.iter().map(|q| (*q == yo) as u32).collect();
-    Some(f.a_la_malla(&va, m.indices.len() / 3).into_iter().map(|v| v == 1).collect())
+    let coseno = (35.0 + 50.0 * t).to_radians().cos();
+    let ancho = f.anchura(&|a, b| cantos(&f, &n, a, b, coseno));
+    let z = f.cuencas(&ancho, 0.4 * (1.0 - t));
+    // Distancia por la superficie desde el dedo, sin salir de su zona.
+    let mut va = vec![f32::MAX; f.de.len()];
+    let mut cola = std::collections::BinaryHeap::new();
+    let clave = |d: f32| std::cmp::Reverse((d * 1e6) as u64);
+    va[i] = 0.0;
+    cola.push((clave(0.0), i as u32));
+    while let Some((c, a)) = cola.pop() {
+        let a = a as usize;
+        if c != clave(va[a]) { continue }
+        for &b in &f.vecinas[a] {
+            if b == u32::MAX || z[b as usize] != z[i] { continue }
+            let e = va[a] + f.centro[a].distance(f.centro[b as usize]);
+            if e < va[b as usize] && e <= alcance { va[b as usize] = e; cola.push((clave(e), b)) }
+        }
+    }
+    let mut out = vec![false; nt];
+    for (k, v) in f.a_la_malla(&va.iter().map(|v| (*v < f32::MAX) as u32).collect::<Vec<_>>(), de.len()).into_iter().enumerate() { out[de[k] as usize] = v == 1 }
+    // Lo tocado, siempre: que el dedo haga algo.
+    out[tocado] = true;
+    Some(out)
 }
 
 /// ¿Hay un canto entre dos vecinos? Las normales suavizadas lo reparten entre varias caras: se compara a un par de pasos de distancia.
@@ -919,12 +948,15 @@ mod tests {
         let (m, [a, b, _]) = cuarto(0.05);
         let marca = |p: [f32; 3], t: f32| trozo(&m, p.into(), t).unwrap();
         // En la pared del fondo: solo ella, no la del cuarto.
-        let v = marca([1.5, 1.2, -3.0], 0.0);
+        let v = marca([1.5, 1.2, -3.0], 0.8);
         let pared = 60 * 60 * 2..60 * 60 * 2 + 60 * 48 * 2;
         assert!(v[pared.clone()].iter().filter(|v| **v).count() > pared.len() * 9 / 10, "{}", v[pared.clone()].iter().filter(|v| **v).count());
         assert!((0..m.indices.len() / 3).filter(|i| v[*i] && !pared.contains(i)).count() < 200);
+        // Crece poco a poco.
+        let n: Vec<usize> = [0.0, 0.25, 0.5, 0.75].iter().map(|t| marca([1.5, 1.2, -3.0], *t).iter().filter(|v| **v).count()).collect();
+        assert!(n[0] > 10 && n.windows(2).all(|n| n[1] > n[0]), "{n:?}");
         // En la otra habitación: no se lleva el cuarto. Y con todo, lo unido.
-        let v = marca([5.5, 0.5, -1.0], 0.3);
+        let v = marca([5.5, 0.5, -1.0], 0.5);
         assert!(v[..a].iter().all(|v| !v) && v[a..b].iter().any(|v| *v));
         let v = marca([5.5, 0.5, -1.0], 1.0);
         assert!(v[a..b].iter().filter(|v| **v).count() > (b - a) * 9 / 10);
