@@ -1,5 +1,50 @@
 # Cambios
 
+## 0.19.0 (2026-12-27)
+
+- **Solo fotos con menos de 30 fotos: más completo.** La app mide dos veces, la segunda con las cámaras ya corregidas. En seis objetos nuevos, elegidos por sorteo, con 20 fotos la superficie a menos
+  de 2 mm sube del 54 al 68 % de media y ganan los seis. Tarda alrededor de un 20 % más.
+- **Lo que sigue saliendo mal:** con LiDAR y unas 20 fotos todavía puede quedar superficie doble en algunos objetos (dos de esos seis, un 28 y un 35 %). Con unas 60 fotos hay menos.
+- **Tamaño de los espacios:** el LiDAR solo se corrige si las dos mitades del recorrido ven, cada una por su cuenta, el mismo error.
+- **Comparar todas las fotos entre sí:** en una habitación avisa de que suele dar peor forma que el LiDAR solo. En tres habitaciones reales, la superficie a menos de 1 cm bajó entre 2 y 14 puntos.
+
+## 0.18.2 (2026-12-27)
+
+- **Medidas de los espacios:** la 0.18 cambiaba el tamaño del modelo aunque dedujera que el LiDAR medía de más o de menos solo medio punto. Una corrección tan pequeña no se distingue del
+  ruido, así que ahora solo se corrige a partir de un 2 %. En siete habitaciones reales lo deducido se quedó siempre por debajo de un 1 %. El informe apunta lo deducido y lo aplicado.
+
+## 0.18.1 (2026-12-27)
+
+- **Escaneos largos de un espacio:** corregir el recorrido gasta la mitad de memoria (de 1,7 a menos de 1 GB en uno de 6 minutos, en el ordenador). El informe apunta cuánto
+  tarda y cuánto ocupa en tu iPhone.
+- **COLMAP en «Probar otros motores»:** el programa abierto de referencia, compilado para el iPhone, coloca las fotos y nuestro motor mide la forma. En un Mac, con 24 fotos, tarda
+  unos 2 minutos frente a los 15 segundos del nuestro.
+- **Escena con calidad de foto:** si el iPhone no tiene lo que hace falta, lo dice en vez de cerrarse.
+
+## 0.18.0 (2026-12-27)
+
+- **Objetos mucho más completos con pocas fotos:** se tiraban puntos que las fotos habían medido bien, y mandaba el LiDAR, que es menos fino. En seis objetos reales con 20 fotos, la
+  superficie a menos de 2 mm sube del 63 al 77 % de media, y el error baja de 2,1 a 1,2 mm. Con 60 fotos, del 85 al 86 %. Vale también para «Solo fotos».
+  En doce objetos que no se usaron para ajustar nada: con 20 fotos, del 37 al 48 % con LiDAR y del 24 al 38 % solo con fotos; con 60, del 56 al 57 % y del 52 al 56 %.
+- **Objetos sin segunda piel:** el LiDAR ya no rellena a unos milímetros de lo que han medido las fotos. En los mismos seis objetos, la superficie doble
+  baja del 13 al 7 %. En dos de ellos se pierde algo de lo más fino. En los doce objetos nuevos, con 20 fotos no baja (14 %); con 60, del 10 al 8 %.
+- **Sin segunda capa al volver a una zona, mientras escaneas un espacio:** la app reconoce que ha vuelto, corrige todo el recorrido en segundo plano y rehace solo lo que se ha
+  movido. En cinco lugares reales que no se usaron para ajustarlo, la superficie doble al terminar baja del 13 al 3 % de media, y
+  la que se ve al volver a una zona, del 15 al 6 %.
+  El LiDAR suele medir algo de más: se deduce cuánto y se corrige.
+  «Añadir más datos» recuerda el recorrido, para que lo nuevo no salga en otra capa.
+- **Paredes, techos y mesas sin escalones:** al enderezar una pared, la parte corregida se une con la de al lado poco a poco, en vez de con un corte. En pruebas con la forma exacta,
+  los escalones bajan a un tercio y el error también baja.
+- **Bordes limpios en los espacios:** donde acaba lo escaneado ya no quedan flecos ni dientes de sierra.
+- **Solo fotos:** las fotos que no encajan con sus vecinas, por ejemplo entre mesas iguales, se detectan y se recolocan o se dejan fuera.
+- **Tamaño real en «Solo fotos»:** en Medir, toca los dos extremos de algo que hayas medido y escribe cuánto mide. El modelo entero pasa a su tamaño.
+- **Solo fotos:** si el motor de Apple falla con un objeto, se prueba también con el nuestro. Para una habitación se avisa: hoy, sin LiDAR, sale casi vacía.
+- **Espacio con las dos cámaras** (Crear › Otras formas), a prueba: la principal y la gran angular fotografían a la vez mientras escanea el LiDAR, sin ARKit. En dos salas de
+  prueba, la superficie que se queda sin foto baja del 26 al 8 % y del 24 al 4 %; la forma sale igual que con el escaneo normal.
+- **Cerrar agujeros** (Editar): la app propone los que puede cerrar siguiendo la superficie, de 5 a 20 cm; se tocan para ponerlos o quitarlos, y se puede deshacer.
+- **Poner las fotos sobre el modelo**, con la mitad de memoria y un tercio menos de tiempo en escaneos grandes, y sin aclarar las habitaciones oscuras.
+- **Corregir la posición al terminar**, más rápido: las fotos se leen en paralelo.
+
 ## 0.17.0 (2026-12-27)
 
 - **Un solo formato para compartir:** «Compartir» envía siempre un `.html` que se ve en cualquier navegador y que la propia app vuelve a abrir (Biblioteca › Abrir un archivo

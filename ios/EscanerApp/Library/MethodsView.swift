@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Adónde lleva cada tarjeta de «Crear».
 private enum CreateOption: Hashable {
-    case object, space, photo3D, tour, projects
+    case object, space, photo3D, tour, projects, dual
     case other(ScanMode)
 }
 
@@ -12,6 +12,7 @@ struct MethodsView: View {
     /// Modos que este dispositivo no admite. Se consulta después de dibujar: cargar RoomPlan y Object Capture cuesta.
     @State private var unavailable: Set<ScanMode> = []
     @State private var showOthers = false
+    @State private var dualOK = false
     private static let hasLiDAR = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
 
     var body: some View {
@@ -28,6 +29,11 @@ struct MethodsView: View {
                 card(.tour, "Recorrido 360", "Camina por un pasillo o una casa y luego recórrelo mirando a todas partes, como en Street View.", "pano.fill", .orange, enabled: Self.hasLiDAR)
                 DisclosureGroup(isExpanded: $showOthers) {
                     VStack(spacing: 0) {
+                        NavigationLink(value: CreateOption.dual) {
+                            MethodRow(title: "Espacio con las dos cámaras", detail: "A prueba. La gran angular llega a rincones que la principal no ve, para que quede menos superficie sin foto.", symbol: "camera.on.rectangle")
+                        }
+                        .disabled(!dualOK)
+                        .opacity(dualOK ? 1 : 0.4)
                         ForEach([ScanMode.lidar, .quick, .guided, .room]) { row($0) }
                         NavigationLink(value: CreateOption.projects) {
                             MethodRow(title: "Proyecto por partes", detail: "Edificios o sitios grandes: varias zonas y varios días en un mismo modelo.", symbol: "building.2")
@@ -47,6 +53,7 @@ struct MethodsView: View {
         .navigationTitle("Crear")
         .task {
             try? await Task.sleep(for: .milliseconds(300))
+            dualOK = DualCamera.isSupported
             for mode in ScanMode.allCases where !mode.isAvailable { unavailable.insert(mode); await Task.yield() }
         }
         .navigationDestination(for: CreateOption.self) { option in
@@ -55,6 +62,7 @@ struct MethodsView: View {
             case .space: LiDARScanView(recordKeyframes: true, object: false)
             case .photo3D: Lazy { Photo3DCaptureView() }
             case .tour: Lazy { TourCaptureView() }
+            case .dual: Lazy { DualScanView() }
             case .projects: Lazy { ProjectListView() }
             case .other(let mode): destination(mode)
             }

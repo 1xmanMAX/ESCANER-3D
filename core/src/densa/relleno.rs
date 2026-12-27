@@ -76,13 +76,138 @@ pub fn sin_lo_contradicho(guia: &Mesh, t: &[Testigo]) -> Mesh {
     m
 }
 
-/// Profundidad de la guía ya limpia en esa foto, solo dentro de la caja.
-pub fn profundidad(t: &Testigo, limpia: &Mesh, dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> Vec<f32> {
+/// Vértices de la guía que ya tienen delante o detrás, a lo largo de su normal y a menos de `alcance`, superficie medida por las fotos que mira al mismo lado.
+/// Rellenar con ellos solo pondría una segunda piel; los que quedan a un lado de lo medido no cuentan. Con `testigos`, tampoco los que las propias fotos han
+/// medido ahí (a `justo` metros, más de las que dicen otra cosa): eso es un escalón de verdad. Si no dicen nada, no basta.
+pub fn repetidos(guia: &Mesh, fotos: &Mesh, alcance: f32, testigos: &[Testigo], justo: f32) -> Vec<bool> {
+    const AL_LADO: f32 = 0.004;
+    let mut f = fotos.clone();
+    f.recompute_normals();
+    let fp: Vec<Vec3> = f.positions.iter().map(|p| Vec3::from(*p)).collect();
+    let r = Rejilla::nueva(&fp, 0.006);
+    let mut g = guia.clone();
+    g.recompute_normals();
+    g.positions.par_iter().zip(&g.normals).map(|(p, n)| {
+        let (p, n) = (Vec3::from(*p), Vec3::from(*n));
+        let k = (alcance / 0.004).ceil() as i32;
+        let sin_confirmar = || {
+            let (mut si, mut no) = (0, 0);
+            for t in testigos {
+                let c = t.cam.r * p + t.cam.t;
+                if c.z < 0.05 || (t.cam.ojo - p).dot(n) <= 0.2 * (t.cam.ojo - p).length() { continue }
+                let q = pon(&t.k, c);
+                if q.x < 0.0 || q.y < 0.0 || q.x >= t.w as f32 || q.y >= t.h as f32 { continue }
+                let d = t.medido[q.y as usize * t.w + q.x as usize];
+                if d > 0.0 { if (c.z - d).abs() <= justo { si += 1 } else { no += 1 } }
+            }
+            si <= no
+        };
+        (-k..=k).any(|s| {
+            let c = p + n * (s as f32 * 0.004);
+            (0..8).any(|e| r.en(c + Vec3::new((e & 1) as f32, (e >> 1 & 1) as f32, (e >> 2) as f32) * 0.006 - 0.003).iter().any(|j| {
+                let d = fp[*j as usize] - p;
+                let h = d.dot(n);
+                h.abs() < alcance && (d - n * h).length() < AL_LADO && Vec3::from(f.normals[*j as usize]).dot(n) > 0.5
+            }))
+        }) && (testigos.is_empty() || sin_confirmar())
+    }).collect()
+}
+
+/// Profundidad de la guía ya limpia en esa foto, solo dentro de la caja. Las caras con los tres vértices `repetidos` tapan lo de detrás, pero no ponen nada.
+pub fn profundidad(t: &Testigo, limpia: &Mesh, repetidos: &[bool], dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> Vec<f32> {
     let rt = t.cam.r.transpose();
+    let mudas = Mesh { positions: limpia.positions.clone(), indices: if repetidos.is_empty() { vec![] } else { limpia.indices.chunks_exact(3).filter(|t| t.iter().all(|v| repetidos[*v as usize])).flatten().copied().collect() }, ..Default::default() };
+    let muda: Vec<f32> = ve_malla(&mudas, &t.cam, &t.k, t.w, t.h).into_iter().map(|z| z.0).collect();
     ve_malla(limpia, &t.cam, &t.k, t.w, t.h).into_par_iter().enumerate().map(|(i, (z, _))| {
         let q = Vec2::new((i % t.w) as f32 + 0.5, (i / t.w) as f32 + 0.5);
-        if z > 0.0 && dentro(rt * (rayo(&t.k, q) * z - t.cam.t)) { z } else { 0.0 }
+        if z > 0.0 && !(muda[i] > 0.0 && muda[i] <= z + 1e-4) && dentro(rt * (rayo(&t.k, q) * z - t.cam.t)) { z } else { 0.0 }
     }).collect()
+}
+
+/// Olvida lo fundido lejos de la superficie que ha quedado de las fotos: los trozos sueltos ya descartados se pegarían a la guía al rellenar, como otra piel.
+pub fn olvida_lo_suelto(vol: &mut TsdfVolume, quedan: &Mesh) {
+    let (lado, celda) = (vol.params.voxel_size, vol.params.truncation);
+    let hay: rustc_hash::FxHashSet<glam::IVec3> = quedan.positions.iter().map(|p| (Vec3::from(*p) / celda).floor().as_ivec3()).collect();
+    let coords = &vol.coords;
+    vol.blocks.par_iter_mut().zip(coords).for_each(|(b, c)| for v in 0..BLOCK_VOXELS {
+        if b.weight[v] == 0 { continue }
+        let l = glam::IVec3::new(v as i32 % BLOCK, v as i32 / BLOCK % BLOCK, v as i32 / (BLOCK * BLOCK));
+        let q = (((*c * BLOCK + l).as_vec3() + 0.5) * lado / celda).floor().as_ivec3();
+        if !(0..27).any(|k| hay.contains(&(q + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)))) { b.weight[v] = 0 }
+    });
+}
+
+/// La guía ya limpia, llevada al volumen por la distancia de cada vóxel a su superficie, sin pasar por mapas de profundidad: volver a fundirla foto a foto sacaba dos y
+/// tres pieles donde solo había una. Cuentan las caras que ve alguna foto, que están dentro y que no repiten lo medido.
+pub fn campo(limpia: &Mesh, repetidos: &[bool], t: &[Testigo], params: crate::tsdf::TsdfParams, dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> TsdfVolume {
+    let (lado, corte) = (params.voxel_size, params.truncation);
+    // Con tres vóxeles a cada lado basta para sacar la superficie.
+    let banda = (3.0 * lado).min(corte);
+    let mut g = limpia.clone();
+    g.recompute_normals();
+    let (p, n): (Vec<Vec3>, Vec<Vec3>) = (g.positions.iter().map(|p| Vec3::from(*p)).collect(), g.normals.iter().map(|n| Vec3::from(*n)).collect());
+    let vale: Vec<bool> = p.par_iter().map(|p| dentro(*p) && t.iter().any(|t| ve(t, *p).is_some())).collect();
+    let caras: Vec<[usize; 3]> = g.indices.chunks_exact(3).map(|c| [c[0] as usize, c[1] as usize, c[2] as usize])
+        .filter(|c| c.iter().all(|v| vale[*v]) && !(!repetidos.is_empty() && c.iter().all(|v| repetidos[*v]))).collect();
+    // Qué caras tocan cada bloque.
+    let ancho = BLOCK as f32 * lado;
+    let mut por_bloque = rustc_hash::FxHashMap::<glam::IVec3, Vec<u32>>::default();
+    for (i, c) in caras.iter().enumerate() {
+        let (lo, hi) = c.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(p[*v]), hi.max(p[*v])));
+        let (a, b) = (((lo - banda) / ancho).floor().as_ivec3(), ((hi + banda) / ancho).floor().as_ivec3());
+        for z in a.z..=b.z { for y in a.y..=b.y { for x in a.x..=b.x { por_bloque.entry(glam::IVec3::new(x, y, z)).or_default().push(i as u32) } } }
+    }
+    let mut orden: Vec<_> = por_bloque.into_iter().collect();
+    orden.sort_unstable_by_key(|(c, _)| (c.z, c.y, c.x));
+    let hechos: Vec<(glam::IVec3, Vec<(usize, i16)>)> = orden.par_iter().map(|(b, lista)| {
+        let v = (0..BLOCK_VOXELS).filter_map(|v| {
+            let l = glam::IVec3::new(v as i32 % BLOCK, v as i32 / BLOCK % BLOCK, v as i32 / (BLOCK * BLOCK));
+            let x = ((*b * BLOCK + l).as_vec3() + 0.5) * lado;
+            let mut mejor = (banda, 0.0f32);
+            for i in lista {
+                let c = caras[*i as usize];
+                let w = mas_cerca(x, c.map(|v| p[v]));
+                let d = x - (p[c[0]] * w.x + p[c[1]] * w.y + p[c[2]] * w.z);
+                let e = d.length();
+                if e >= mejor.0 { continue }
+                let h = d.dot((n[c[0]] * w.x + n[c[1]] * w.y + n[c[2]] * w.z).normalize_or_zero());
+                // Más allá del borde de la malla no hay superficie que prolongar.
+                if e > 0.7 * lado && h.abs() < 0.5 * e { continue }
+                mejor = (e, h);
+            }
+            (mejor.0 < banda).then(|| (v, ((mejor.0.copysign(mejor.1) / corte).clamp(-1.0, 1.0) * i16::MAX as f32) as i16))
+        }).collect();
+        (*b, v)
+    }).collect();
+    let mut vol = TsdfVolume::new(params);
+    for (b, v) in hechos {
+        if v.is_empty() { continue }
+        let i = vol.reserva(b);
+        for (k, d) in v { (vol.blocks[i].tsdf[k], vol.blocks[i].weight[k]) = (d, WEIGHT_SCALE as u16) }
+    }
+    vol
+}
+
+/// Punto de un triángulo más cercano a `x`, en coordenadas baricéntricas (Ericson, Real-Time Collision Detection, 5.1.5).
+fn mas_cerca(x: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
+    let (ab, ac, ax) = (b - a, c - a, x - a);
+    let (d1, d2) = (ab.dot(ax), ac.dot(ax));
+    if d1 <= 0.0 && d2 <= 0.0 { return Vec3::X }
+    let bx = x - b;
+    let (d3, d4) = (ab.dot(bx), ac.dot(bx));
+    if d3 >= 0.0 && d4 <= d3 { return Vec3::Y }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 { let v = d1 / (d1 - d3); return Vec3::new(1.0 - v, v, 0.0) }
+    let cx = x - c;
+    let (d5, d6) = (ab.dot(cx), ac.dot(cx));
+    if d6 >= 0.0 && d5 <= d6 { return Vec3::Z }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 { let w = d2 / (d2 - d6); return Vec3::new(1.0 - w, 0.0, w) }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 { let w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return Vec3::new(0.0, 1.0 - w, w) }
+    let s = va + vb + vc;
+    if s.abs() < 1e-20 { return Vec3::X }
+    Vec3::new(va / s, vb / s, vc / s)
 }
 
 /// Donde lo fundido de las fotos no llega a `minimo`, completa con lo de la guía hasta ese peso. Pero no donde la mayoría de las fotos ya sabe que hay
@@ -148,10 +273,11 @@ impl Rejilla {
 
 /// Una sola superficie donde hay dos. Las fotos y el LiDAR casan a unos milímetros, o a unos centímetros en una habitación: juntos tal cual salen paredes dobles.
 ///
+/// `por_zonas`: aunque manden en el conjunto, se mira en cada sitio si alrededor han medido bastante.
 /// Donde las fotos miden casi todo, mandan. Donde miden a trozos manda la guía: el trozo que se aparta más de lo que falla el LiDAR se borra de `vol`, y
-/// el que casa se queda, doblando la guía de su alrededor para que empalme. Devuelve la guía ya doblada, y si las fotos mandan en el conjunto (`umbral`: lo que
-/// tienen que medir frente a la superficie de la guía).
-pub fn una_sola(vol: &mut TsdfVolume, guia: &Mesh, fotos: &Mesh, umbral: f32, dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> (Mesh, bool) {
+/// el que casa se queda, doblando la guía de su alrededor para que empalme. Devuelve la guía ya doblada, si las fotos mandan en el conjunto (`umbral`: lo que
+/// tienen que medir frente a la superficie de la guía) y cuánto miden.
+pub fn una_sola(vol: &mut TsdfVolume, guia: &Mesh, fotos: &Mesh, umbral: f32, por_zonas: bool, dentro: &(dyn Fn(Vec3) -> bool + Sync)) -> (Mesh, bool, f32) {
     let mut g = guia.clone();
     g.recompute_normals();
     let pos: Vec<Vec3> = g.positions.iter().map(|p| Vec3::from(*p)).collect();
@@ -199,7 +325,7 @@ pub fn una_sola(vol: &mut TsdfVolume, guia: &Mesh, fotos: &Mesh, umbral: f32, de
     }).sum::<f64>();
     let total = area(&f) / area(&g).max(1e-9);
     let mandan = total >= umbral as f64;
-    let miden: Vec<f32> = if mandan { vec![1.0; pos.len()] } else { miden };
+    let miden: Vec<f32> = if mandan && !por_zonas { vec![1.0; pos.len()] } else { miden };
     let vale = |i: usize| aparta[i].filter(|a| miden[i] >= MANDAN || a.abs() <= ERROR);
     // Los trozos que no valen se borran de lo fundido.
     let malos: Vec<Vec3> = fp.par_iter().zip(&fn_).filter(|(p, n)| {
@@ -237,7 +363,7 @@ pub fn una_sola(vol: &mut TsdfVolume, guia: &Mesh, fotos: &Mesh, umbral: f32, de
     }
     for (p, (n, t)) in g.positions.iter_mut().zip(nor.iter().zip(&tira)) { *p = (Vec3::from(*p) + *n * *t).to_array() }
     g.recompute_normals();
-    (g, mandan)
+    (g, mandan, total as f32)
 }
 
 /// Olvida lo fundido alrededor de esos puntos, a todo lo ancho de la banda.

@@ -20,6 +20,22 @@ use gpu::{Gpu, Par};
 use rayon::prelude::*;
 use std::path::Path;
 
+/// Qué se cree al fundir: coste máximo, peso de un punto según cuántas vecinas lo confirman, peso que hace falta para que haya superficie, y coste desde el que
+/// un punto cuenta como el menos confirmado (0 = no se mira).
+#[derive(Clone, Copy, Debug)]
+pub struct Fusion {
+    pub coste_max: f32,
+    pub pesos: [f32; 3],
+    pub peso_min: f32,
+    pub dudoso: f32,
+}
+
+impl Fusion {
+    /// Creer más a las fotos. El coste ya sube cuando la vecina no ha medido ahí, y luego se exige otra vez que las vecinas coincidan: con 0,6 se tiraba
+    /// mucho bien medido. Lo que entra de más pesa poco: llena huecos sin mover lo que ya estaba bien. Medidas, en docs/coordinacion/densa.md.
+    pub const OBJETO: Self = Self { coste_max: 0.8, pesos: [0.2, 0.75, 1.0], peso_min: 0.2, dudoso: 0.6 };
+}
+
 #[derive(Clone, Debug)]
 pub struct Ajustes {
     /// Lado mayor de las fotos en la última escala.
@@ -35,6 +51,10 @@ pub struct Ajustes {
     pub peso_geo: f32,
     /// Corregir las poses con las propias fotos después de cada escala, menos la última.
     pub ajusta_poses: bool,
+    /// Volver a medir con las poses ya corregidas: 1, las escalas anteriores a la última; 2, también la última (casi el doble de tiempo).
+    pub repite: u8,
+    /// Sin guía y con menos fotos que estas, `repite` es al menos 1: con pocas fotos, las poses de la primera pasada fallan más y se deja mucho sin medir.
+    pub repite_hasta: usize,
     /// Y con ellas la focal, un solo factor para todas. En objetos reales la de los datos fallaba más de un 1 %, y el tamaño de la malla con ella.
     pub ajusta_focal: bool,
     pub peso_previo: f32,
@@ -61,13 +81,26 @@ pub struct Ajustes {
     /// Superficie que han de medir las fotos, frente a la de la guía, para rehacer la malla con ellas. Con menos (una habitación), la guía se conserva y solo se mueve.
     pub mandan: f32,
     pub peso_min: f32,
+    /// Con qué fundir si así las fotos mandan, o si no hay guía. Si no mandan (una habitación), se funde con `coste_max`, `pesos` y `peso_min`.
+    pub si_mandan: Option<Fusion>,
+    /// Con más coste que esto, un punto cuenta como el menos confirmado (0 = no se mira).
+    pub dudoso: f32,
+    /// No rellenar con la guía justo delante o detrás de lo que las fotos ya han medido, hasta esta distancia (m; 0 = rellenar igual). Sin esto, con 20 fotos,
+    /// salía una segunda piel en parte del objeto. Solo cuenta cuando mandan las fotos.
+    pub una_piel: f32,
+    /// Llevar la guía al volumen por distancia a su superficie, y no fundiéndola otra vez foto a foto.
+    pub por_distancia: bool,
+    /// Fiarse de las fotos para doblar la guía solo donde lo de alrededor está bien medido, aunque en el conjunto manden ellas.
+    pub por_zonas: bool,
+    /// Y respetar los escalones de verdad: la guía se queda si las fotos la confirman a esta distancia (m; 0 = no se mira).
+    pub escalones: f32,
     /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
     pub huecos: f32,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, repite: 0, repite_hasta: 30, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: Some(Fusion::OBJETO), dudoso: 0.0, una_piel: 0.012, por_distancia: false, por_zonas: false, escalones: 0.0, huecos: 0.0 }
     }
 }
 
@@ -157,13 +190,22 @@ const DE_GUIA: u8 = 202;
 const NADA: u8 = 255;
 
 impl Mapa {
-    fn nuevo(w: usize, h: usize, planos: &[[f32; 4]], costes: &[f32], a: &Ajustes) -> Self {
-        Self {
-            w, h, rango: (a.cerca, a.lejos),
-            z: planos.par_iter().map(|p| a16(p[3], (a.cerca, a.lejos))).collect(),
-            n: planos.par_iter().map(|p| a_octaedro(Vec3::new(p[0], p[1], p[2]))).collect(),
-            c: costes.par_iter().map(|c| if *c < 9.0 { (c.min(1.0) * 200.0).round() as u8 } else { NADA }).collect(),
-        }
+    fn nuevo(w: usize, h: usize, a: &Ajustes) -> Self {
+        let n = w * h;
+        Self { w, h, rango: (a.cerca, a.lejos), z: Vec::with_capacity(n), n: Vec::with_capacity(n), c: Vec::with_capacity(n) }
+    }
+    /// Añade los píxeles siguientes.
+    fn sigue(&mut self, planos: &[[f32; 4]], costes: &[f32]) {
+        let r = self.rango;
+        self.z.par_extend(planos.par_iter().map(|p| a16(p[3], r)));
+        self.n.par_extend(planos.par_iter().map(|p| a_octaedro(Vec3::new(p[0], p[1], p[2]))));
+        self.c.par_extend(costes.par_iter().map(|c| if *c < 9.0 { (c.min(1.0) * 200.0).round() as u8 } else { NADA }));
+    }
+    #[cfg(test)]
+    fn entero(w: usize, h: usize, planos: &[[f32; 4]], costes: &[f32], a: &Ajustes) -> Self {
+        let mut m = Self::nuevo(w, h, a);
+        m.sigue(planos, costes);
+        m
     }
     fn vacio(w: usize, h: usize, a: &Ajustes) -> Self {
         Self { w, h, z: vec![0; w * h], n: vec![[0; 2]; w * h], c: vec![NADA; w * h], rango: (a.cerca, a.lejos) }
@@ -189,6 +231,10 @@ impl Mapa {
 
 /// Para guardarlos y repetir solo la fusión (examples/densa.rs).
 impl Mapa {
+    /// De quién es la medida de un píxel: 0 nadie, 1 las fotos, 2 el plano de una zona lisa, 3 la guía.
+    pub fn de(&self, p: usize) -> u8 {
+        match self.c[p] { DE_LISA => 2, DE_GUIA => 3, NADA => 0, _ => 1 }
+    }
     pub fn escribe(&self) -> Vec<u8> {
         let mut b = bytemuck::cast_slice(&[self.w as f32, self.h as f32, self.rango.0, self.rango.1]).to_vec();
         b.extend_from_slice(bytemuck::cast_slice(&self.z));
@@ -335,9 +381,17 @@ fn a16(z: f32, (cerca, lejos): (f32, f32)) -> u16 {
     if z <= 0.0 { 0 } else { 1 + (((1.0 / z - 1.0 / lejos) / (1.0 / cerca - 1.0 / lejos)).clamp(0.0, 1.0) * 65534.0).round() as u16 }
 }
 
+/// Lo que la GPU necesita para medir una foto.
+struct Trabajo {
+    rel: Vec<Relativa>,
+    previo: Option<Vec<[f32; 4]>>,
+    par: Par,
+}
+
 /// Profundidad de cada foto de `cuales` (todas si está vacío; las demás solo se calculan a las escalas anteriores).
 /// `guia`: una malla (la del LiDAR) por donde empezar; ata poco. `por_foto`: una guía para cada foto, o vacío. `sigue(avance)` puede cancelar.
 pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_foto: &[Guia], cuales: &[usize], a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Vec<Mapa>, Vec<Vec<usize>>)> {
+    let repite = if guia.is_none() && por_foto.is_empty() && fotos.len() < a.repite_hasta { a.repite.max(1) } else { a.repite };
     let mut cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
     let mut es = escalas(fotos, a.menor);
     let mut mapas: Vec<Mapa> = vec![];
@@ -347,9 +401,16 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
     let mut hecho = 0.0;
     // Fotos (en gris) y ruido de la escala de `mapas`.
     let mut antes = 0;
+    // Cada escala y, si se pide, otra vez con las poses corregidas.
+    let mut pasos: Vec<(usize, bool)> = vec![];
     for ne in 0..es.len() {
+        pasos.push((ne, false));
+        if a.ajusta_poses && es.len() > 1 && (repite > 1 || repite == 1 && ne + 1 < es.len()) { pasos.push((ne, true)) }
+    }
+    let total = total + pasos.iter().filter(|p| p.1).map(|p| coste(&es[p.0])).sum::<f32>() * fotos.len() as f32;
+    for (ne, otra) in pasos {
         let e = &es[ne];
-        for ronda in 0..if ne == 0 { 1 + a.geometricas } else { 1 } {
+        for ronda in if otra { 9..10 } else if ne == 0 { 0..1 + a.geometricas } else { 0..1 } {
             let vec_antes = vec.clone();
             if !mapas.is_empty() {
                 vec = vecinas(&cams, e, Some(&mapas), a);
@@ -359,19 +420,19 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
             let capas = gpu.capas(e.w, e.h, &gris, mapas.first().map(|m| (m.w, m.h, &z16[..])));
             let ultima = ne + 1 == es.len();
             let mut nuevos = vec![Mapa::default(); fotos.len()];
-            for i in 0..fotos.len() {
-                hecho += coste(e);
+            let (fijas, viejos): (&[Vista], &[Mapa]) = (fotos, &mapas);
+            // Lo de la CPU de una foto: con quién se compara y por dónde se empieza.
+            let prepara = |i: usize| -> Option<Trabajo> {
                 if (ultima && !cuales.is_empty() && !cuales.contains(&i)) || vec[i].len() < 2 {
-                    nuevos[i] = Mapa::vacio(e.w, e.h, a);
-                    continue;
+                    return None;
                 }
                 let mut rel: Vec<Relativa> = vec[i].iter().map(|j| relativa(&cams, e, i, *j)).collect();
                 rel.push(relativa(&cams, e, i, i));
                 let k = e.k[i];
-                let previo: Option<Vec<[f32; 4]>> = match mapas.get(i) {
+                let previo: Option<Vec<[f32; 4]>> = match viejos.get(i) {
                     Some(m) => {
-                        let si = a.caja.map(|c| if ne > 0 { dentro(m, &fotos[i], c) } else { cruza(m.w, m.h, &fotos[i].k.scaled(m.w as f32 / fotos[i].w as f32, m.h as f32 / fotos[i].h as f32), &fotos[i], c) });
-                        let pr = propone(fotos, &mapas, &vec_antes, i, &es[antes].gris[i], es[antes].ruido[i], por_foto.get(i), a);
+                        let si = a.caja.map(|c| if ne > 0 { dentro(m, &fijas[i], c) } else { cruza(m.w, m.h, &fijas[i].k.scaled(m.w as f32 / fijas[i].w as f32, m.h as f32 / fijas[i].h as f32), &fijas[i], c) });
+                        let pr = propone(fijas, viejos, &vec_antes, i, &es[antes].gris[i], es[antes].ruido[i], por_foto.get(i), a);
                         Some((0..m.w * m.h).into_par_iter().map(|p| {
                             let (z, n, _) = pr.get(p).copied().unwrap_or((0.0, Vec3::NEG_Z, NADA));
                             if si.as_ref().is_some_and(|s| !s[p]) { return [0.0, 0.0, -1.0, -1.0] }
@@ -382,35 +443,50 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                     }
                     None if guia.is_some() || !por_foto.is_empty() => {
                         let g = match por_foto.get(i) { Some(g) => g.a(e.w, e.h, &k), None => ve_malla(guia.unwrap(), &cams[i], &k, e.w, e.h) };
-                        let si = a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fotos[i], c));
+                        let si = a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fijas[i], c));
                         Some(g.iter().enumerate().map(|(p, (z, n))| if si.as_ref().is_some_and(|s| !s[p]) { [0.0, 0.0, -1.0, -1.0] } else { [n.x, n.y, n.z, *z] }).collect())
                     }
-                    None => a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fotos[i], c).iter().map(|s| [0.0, 0.0, -1.0, if *s { 0.0 } else { -1.0 }]).collect()),
+                    None => a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fijas[i], c).iter().map(|s| [0.0, 0.0, -1.0, if *s { 0.0 } else { -1.0 }]).collect()),
                 };
                 // Entre qué profundidades está la caja vista desde aquí.
                 let (cerca1, lejos1) = a.caja.map_or((a.cerca, a.lejos), |(lo, hi)| {
                     let z = (0..8).map(|n| (cams[i].r * Vec3::select(glam::BVec3::new(n & 1 > 0, n & 2 > 0, n & 4 > 0), hi, lo) + cams[i].t).z);
                     (z.clone().fold(f32::MAX, f32::min).max(a.cerca), z.fold(0.0, f32::max).clamp(a.cerca * 1.1, a.lejos))
                 });
-                let (pw, ph) = mapas.get(i).map_or(if previo.is_some() { (e.w as u32, e.h as u32) } else { (1, 1) }, |m| (m.w as u32, m.h as u32));
+                let (pw, ph) = viejos.get(i).map_or(if previo.is_some() { (e.w as u32, e.h as u32) } else { (1, 1) }, |m| (m.w as u32, m.h as u32));
                 // La misma escala otra vez: se sigue desde donde estaba, sin atarse a ello.
                 let nueva = ronda == 0;
                 let par = Par {
-                    w: e.w as u32, h: e.h as u32, nv: vec[i].len() as u32, y0: 0, color: 0, vuelta: 0, modo: previo.is_some() as u32 + if !mapas.is_empty() { 2 } else if por_foto.is_empty() { 4 } else { 0 }, semilla: (i + 97 * ronda + 991 * ne) as u32,
-                    cerca: a.cerca, lejos: a.lejos, paso: if mapas.is_empty() { 0.05 } else if nueva { 0.01 } else { 0.015 }, ruido: e.ruido[i], k: [k.fx, k.fy, k.cx, k.cy],
+                    w: e.w as u32, h: e.h as u32, nv: vec[i].len() as u32, y0: 0, color: 0, vuelta: 0, modo: previo.is_some() as u32 + if !viejos.is_empty() { 2 } else if por_foto.is_empty() { 4 } else { 0 }, semilla: (i + 97 * ronda + 991 * ne) as u32,
+                    cerca: a.cerca, lejos: a.lejos, paso: if viejos.is_empty() { 0.05 } else if nueva { 0.01 } else { 0.015 }, ruido: e.ruido[i], k: [k.fx, k.fy, k.cx, k.cy],
                     pw, ph, peso_previo: if nueva { a.peso_previo } else { 0.0 }, peso_geo: a.peso_geo, mejores: a.mejores as u32, dw: pw, dh: ph, libre: 0.01, peso_liso: a.peso_liso, cerca1, lejos1, nada: 0.0,
                 };
-                let (p, c) = gpu.mide(&capas, &rel, previo.as_deref(), par, if mapas.is_empty() { a.vueltas.0 } else { a.vueltas.1 });
-                nuevos[i] = Mapa::nuevo(e.w, e.h, &p, &c, a);
-                if !sigue(hecho / total) {
-                    return None;
+                Some(Trabajo { rel, previo, par })
+            };
+            let banco = gpu.banco(&capas, mapas.first().map_or(e.w * e.h, |m| m.w * m.h), a.vecinas + 1);
+            let vueltas = if mapas.is_empty() { a.vueltas.0 } else { a.vueltas.1 };
+            // Mientras la GPU mide una foto, la CPU deja lista la siguiente (y solo esa: son muchos datos).
+            let sigue_todo = std::thread::scope(|s| {
+                let (da, toma) = std::sync::mpsc::sync_channel(0);
+                let prepara = &prepara;
+                let n = fijas.len();
+                s.spawn(move || for i in 0..n { if da.send(prepara(i)).is_err() { break } });
+                for nuevo in &mut nuevos {
+                    let Ok(t) = toma.recv() else { return false };
+                    hecho += coste(e);
+                    let Some(t) = t else { *nuevo = Mapa::vacio(e.w, e.h, a); continue };
+                    *nuevo = Mapa::nuevo(e.w, e.h, a);
+                    gpu.mide(&capas, &banco, &t.rel, t.previo.as_deref(), t.par, vueltas, &mut |p, c| nuevo.sigue(p, c));
+                    if !sigue(hecho / total) { return false }
                 }
-            }
+                true
+            });
+            if !sigue_todo { return None }
             mapas = nuevos;
             antes = ne;
         }
         // Después de cada escala menos la última: con más resolución, más precisas.
-        if (ne == 0 || ne + 1 < es.len()) && a.ajusta_poses && let Some(inf) = poses::corrige(fotos, &mapas, &vec, &es[ne..], a) {
+        if (ne == 0 || ne + 1 < es.len() || repite > 1 && !otra) && a.ajusta_poses && let Some(inf) = poses::corrige(fotos, &mapas, &vec, &es[ne..], a) {
             es.iter_mut().flat_map(|e| &mut e.k).for_each(|k| (k.fx, k.fy) = (k.fx * inf.focal, k.fy * inf.focal));
             cams = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
         }
@@ -443,6 +519,11 @@ fn ve_malla(m: &Mesh, c: &Camara, k: &Intrinsics, w: usize, h: usize) -> Vec<(f3
         });
     }
     out
+}
+
+/// Para medir: profundidad de una malla vista desde una foto, a otra resolución. 0 = nada.
+pub fn mira_malla(m: &Mesh, f: &Vista, w: usize, h: usize) -> Vec<f32> {
+    ve_malla(m, &Camara::nueva(f.cam_a_mundo), &f.k.scaled(w as f32 / f.w as f32, h as f32 / f.h as f32), w, h).into_iter().map(|p| p.0).collect()
 }
 
 /// Píxeles cuyo rayo cruza la caja.
@@ -583,16 +664,34 @@ impl Fondo {
 /// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco o, si la hay, la guía entera, menos lo
 /// que las fotos contradicen.
 pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
+    funde_y_dice(fotos, mapas, vec, guia, a, sigue).map(|m| m.0)
+}
+
+/// Y además, la superficie que han medido las fotos frente a la de la guía (sin guía, infinito).
+pub fn funde_y_dice(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Mesh, f32)> {
+    if let Some(f) = a.si_mandan {
+        let b = Ajustes { coste_max: f.coste_max, pesos: f.pesos, peso_min: f.peso_min, dudoso: f.dudoso, ..a.clone() };
+        let (m, mandan, miden) = funde_con(fotos, mapas, vec, guia, &b, &|x| sigue(0.5 * x))?;
+        if mandan { return Some((m, miden)) }
+        return funde_con(fotos, mapas, vec, guia, a, &|x| sigue(0.5 + 0.5 * x)).map(|m| (m.0, miden));
+    }
+    funde_con(fotos, mapas, vec, guia, a, sigue).map(|m| (m.0, m.2))
+}
+
+/// La malla, si han mandado las fotos y cuánto han medido.
+fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Mesh, bool, f32)> {
     use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(a.banda), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
     vol.options = FusionOptions { confidence_weight: a.pesos, ..FusionOptions::object() };
     let (mut testigos, mut detras) = (vec![], vec![]);
+    let mut miden = f32::INFINITY;
     for (i, (f, m)) in fotos.iter().zip(mapas).enumerate() {
         if !sigue(i as f32 / fotos.len() as f32) { return None }
         if a.huecos > 0.0 { detras.push(Fondo::nuevo(f, m, &acuerdos(fotos, mapas, vec, i, a))) }
         let z = contrasta_en_caja(fotos, mapas, vec, i, a);
         let k = f.k.scaled(m.w as f32 / f.w as f32, m.h as f32 / f.h as f32);
-        let conf: Vec<u8> = z.iter().map(|z| z.1.clamp(2, 4) - 2).collect();
+        // Lo que pasa solo por haber subido el corte de coste, con el peso más bajo: llena donde no hay otra cosa y apenas mueve lo ya bien medido.
+        let conf: Vec<u8> = z.iter().zip(&m.c).map(|(z, c)| if a.dudoso > 0.0 && *c < DE_LISA && *c as f32 > 200.0 * a.dudoso { 0 } else { z.1.clamp(2, 4) - 2 }).collect();
         let d: Vec<f32> = z.iter().map(|z| if z.1 >= 2 { z.0 } else { 0.0 }).collect();
         vol.integrate(&DepthFrame { depth: &d, width: m.w, height: m.h, stride: m.w, confidence: Some((&conf, m.w)), min_confidence: 0, intrinsics: k, cam_to_world: f.cam_a_mundo, color: None });
         if let Some(g) = guia {
@@ -607,7 +706,8 @@ pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         // Primero, quién manda en cada sitio; después, qué contradice lo que ha quedado de las fotos.
         let quedan = solas(&vol);
         let (g, quedan) = {
-            let (g, mandan) = relleno::una_sola(&mut vol, g, &quedan, a.mandan, &dentro);
+            let (g, mandan, cuanto) = relleno::una_sola(&mut vol, g, &quedan, a.mandan, a.por_zonas, &dentro);
+            miden = cuanto;
             if !mandan {
                 // Una habitación: las fotos miden poco de ella. Rehacer la malla del LiDAR solo la estropea (capas dobles y bordes): se queda la suya, movida
                 // donde las fotos la han medido y dentro de lo que el LiDAR puede fallar.
@@ -616,7 +716,7 @@ pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
                 m.indices = m.indices.chunks_exact(3).filter(|t| t.iter().all(|i| en[*i as usize])).flatten().copied().collect();
                 m.colors.resize(m.positions.len(), [180; 3]);
                 // Sus piezas sueltas son cosa de quien la hizo: aquí solo se van los vértices que ya no usa nadie.
-                return Some(crate::edit::remove_loose_parts(&m, 0.0, 0).0);
+                return Some((crate::edit::remove_loose_parts(&m, 0.0, 0).0, false, miden));
             }
             let q = solas(&vol);
             testigos.par_iter_mut().for_each(|t| t.mira(&g));
@@ -624,12 +724,19 @@ pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         };
         relleno::solo_lo_que_queda(&mut testigos, &quedan, vol.params.truncation);
         let limpia = relleno::sin_lo_contradicho(&g, &testigos);
-        let mut otro = TsdfVolume::new(vol.params);
-        otro.options = FusionOptions::object();
-        for (t, f) in testigos.iter().zip(fotos) {
-            let d = relleno::profundidad(t, &limpia, &dentro);
-            otro.integrate(&DepthFrame { depth: &d, width: t.w, height: t.h, stride: t.w, confidence: None, min_confidence: 0, intrinsics: t.k, cam_to_world: f.cam_a_mundo, color: None });
-        }
+        let repetidos = if a.una_piel > 0.0 { relleno::repetidos(&limpia, &quedan, a.una_piel, if a.escalones > 0.0 { &testigos } else { &[] }, a.escalones) } else { vec![] };
+        let otro = if a.por_distancia {
+            relleno::olvida_lo_suelto(&mut vol, &quedan);
+            relleno::campo(&limpia, &repetidos, &testigos, vol.params, &dentro)
+        } else {
+            let mut otro = TsdfVolume::new(vol.params);
+            otro.options = FusionOptions::object();
+            for (t, f) in testigos.iter().zip(fotos) {
+                let d = relleno::profundidad(t, &limpia, &repetidos, &dentro);
+                otro.integrate(&DepthFrame { depth: &d, width: t.w, height: t.h, stride: t.w, confidence: None, min_confidence: 0, intrinsics: t.k, cam_to_world: f.cam_a_mundo, color: None });
+            }
+            otro
+        };
         relleno::completa(&mut vol, &otro, &testigos, a.peso_min);
     }
     let m = crate::surface_nets::extract_mesh(&vol, a.peso_min);
@@ -638,7 +745,7 @@ pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         crate::huecos::cierra(&mut m, a.huecos, &|p, n| Fondo::abierto(&detras, p, n, 2.0 * a.voxel));
     }
     m.taubin_smooth(2, 0.5, -0.53);
-    Some(m)
+    Some((m, true, miden))
 }
 
 fn en_caja(a: &Ajustes, f: &Vista, k: &Intrinsics, x: usize, y: usize, z: f32) -> bool {

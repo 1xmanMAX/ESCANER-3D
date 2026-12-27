@@ -97,7 +97,7 @@ enum Experiment: String, CaseIterable, Identifiable {
     var state: String {
         switch self {
         case .improve: "Simulado, tal como funciona en la app: un casco pasa de 2,4 a 1,5 mm de error, y un escritorio con portátil, de 3,7 a 2,6 mm. Sin probar en un iPhone."
-        case .dense: "Con fotos y LiDAR reales de un coche de LEGO: 0,84 mm de error, frente a 1,52 del LiDAR; y el 83 % de la superficie a menos de 2 mm, frente al 50 %. Un solo objeto real medido por ahora. Sin probar en un iPhone."
+        case .dense: "En doce objetos de LEGO reales que no se usaron para ajustarlo, con LiDAR: el 57 % de la superficie a menos de 2 mm con 60 fotos y el 48 % con 20. En habitaciones empeora la forma, así que ahí no se usa solo."
         case .multiview: "Simulado, en un escritorio con portátil: 3,20 mm de error con el LiDAR; 1,44 con la red mediana y afinado; 1,10 con la grande. Funciona en un Mac; el tiempo en tu iPhone está por ver."
         case .elements: "Simulado: junto con «Volver a medir», un escritorio pasa del 51 al 75 % de superficie con menos de 2 mm de error, y la pantalla del portátil queda plana y completa. Sin probar en un iPhone."
         case .thinParts: "Simulado: un balde pasa del 21 al 7 % de huecos. Combina bien con «Reconocer objetos», pero no con «Volver a medir con IA y fotos», que da mejor resultado sin esto. Actívalo antes de escanear."

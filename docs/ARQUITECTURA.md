@@ -267,7 +267,7 @@ hilos y podía cerrar la app a mitad de entrenamiento.
 
 ## Comprobar el LiDAR (`plane_check.rs`, `LiDARCheckView.swift`)
 
-En ARKitScenes el LiDAR del iPad lee unos 2 cm corto frente al láser; no se sabe si el iPhone también. La pantalla
+En ARKitScenes el LiDAR del iPad parece leer unos 2 cm corto, pero casi seguro es la colocación del láser; del iPhone no se sabe. La pantalla
 «Comprobar el LiDAR con una cinta métrica» ajusta un plano a la pared y compara. Con 3 medidas o más que coincidan
 (± 1 cm) ofrece corregirlo sumando ese desplazamiento a los escaneos siguientes, por separado para LiDAR y red.
 De esa medida depende: activar la guía de Brush, combinar PromptDA con el LiDAR y la exactitud absoluta de todo.
@@ -283,8 +283,8 @@ Modelo propio de profundidad. **Diseño actual**: PromptDA-S entera, corregida c
 TSDF (`combine_log`), más una corrección aprendida que empieza en cero. El primer diseño quitaba la cabeza de PromptDA y
 perdía sus bordes. Sin entrenar da 12,8 mm de error medio en habitaciones simuladas (PromptDA 17,9; LiDAR 18,7).
 
-Con 36 fotos reales de ARKitScenes, combinar baja el error medio del LiDAR de 16,2 a 14,8 mm **si el LiDAR no lee corto**; si
-lee corto como el de ese iPad, empeora a PromptDA (18,0 → 27,8 mm). Por eso no se usa todavía en la app.
+Con 36 fotos reales de ARKitScenes, combinar baja el error medio del LiDAR de 16,2 a 14,8 mm. La cifra
+que la dejó fuera (18,0 → 27,8 mm) dependía de dónde está colocada la cámara del láser y no vale; no se usa porque la ganancia es pequeña.
 
 Incluye simulador de LiDAR ajustado con datos reales, datos, pérdidas, entrenamiento, `lanzar_gpu.sh` (sin probar en una GPU) y
 exportación a Core ML. La app lo usa en lugar de PromptDA si encuentra `EscDepth_756x1008` entre sus modelos. **Sin entrenar.**

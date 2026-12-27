@@ -18,6 +18,8 @@ final class KeyframeRecorder {
     let folder: URL
     let imagesFolder: URL
     private(set) var keyframes: [Keyframe] = []
+    /// Pose de ARKit y hora de cada una: si después se corrige el recorrido, se vuelven a colocar.
+    private var origins: [(pose: simd_float4x4, time: TimeInterval)] = []
     private var lastPose: simd_float4x4?
     private let ci = CIContext(options: [.useSoftwareRenderer: false])
     private let writeQueue = DispatchQueue(label: "escaner.keyframes", qos: .userInitiated, autoreleaseFrequency: .workItem)
@@ -103,6 +105,7 @@ final class KeyframeRecorder {
             fx: k.columns.0.x, fy: k.columns.1.y, cx: k.columns.2.x, cy: k.columns.2.y,
             width: Int(res.width), height: Int(res.height)))
 
+        origins.append((pose, frame.timestamp))
         // Los fotogramas de alta resolución no traen profundidad: usar la del último normal.
         if ScanSettings.shared.saveTrainingData, let raw = Self.lidar(frame) ?? lastLidar {
             let dir = folder.appending(path: "lidar", directoryHint: .isDirectory)
@@ -129,6 +132,15 @@ final class KeyframeRecorder {
             minRotation = min(0.6, minRotation * 1.3)
         }
         return true
+    }
+
+    /// Vuelve a colocar todas las fotos. `place`: de la pose de ARKit a su sitio en el modelo (OpenCV); nil = se queda donde está.
+    func move(_ place: (simd_float4x4, TimeInterval) -> simd_float4x4?) {
+        for (i, o) in origins.enumerated() where i < keyframes.count {
+            guard let m = place(o.pose, o.time) else { continue }
+            let k = keyframes[i]
+            keyframes[i] = Keyframe(name: k.name, camToWorld: m, fx: k.fx, fy: k.fy, cx: k.cx, cy: k.cy, width: k.width, height: k.height)
+        }
     }
 
     /// Escribe el dataset COLMAP (sparse/0). La semilla LiDAR va aparte como `init.ply`.

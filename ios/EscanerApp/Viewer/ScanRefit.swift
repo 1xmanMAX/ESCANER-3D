@@ -13,7 +13,8 @@ enum ScanRefit {
 
     /// Hay con qué, y no se ha hecho ya.
     static func possible(_ folder: URL) -> Bool {
-        !ScanRecording.parts(folder).isEmpty && ScanFolder(url: folder).hasDataset && !FileManager.default.fileExists(atPath: mark(folder).path)
+        // Si ya se corrigió todo el recorrido mientras se escaneaba, no: tomaría esas posiciones por las de ARKit y las corregiría dos veces.
+        !FileManager.default.fileExists(atPath: RustScanner.closingFile(folder).path) && !ScanRecording.parts(folder).isEmpty && ScanFolder(url: folder).hasDataset && !FileManager.default.fileExists(atPath: mark(folder).path)
     }
 
     /// Volver a las posiciones de ARKit, que son las del volumen guardado y las de la malla sin mejorar.

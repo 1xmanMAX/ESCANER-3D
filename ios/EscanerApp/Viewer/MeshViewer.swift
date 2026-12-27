@@ -135,8 +135,11 @@ struct MeshResultView: View {
         .buttonStyle(.plain)
         .navigationDestination(item: $destination) { d in
             switch d {
-            case .tools: Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) }
-            case .editor: Lazy { MeshEditorView(mesh: mesh, focus: FinalVersion.focus(result.folder)) { new, steps in
+            case .tools: Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder, resized: { k, old, new in
+                edits.append(MeshEdit(kind: .scale(k), before: old, after: new))
+                beforeRefining = nil // era del otro tamaño
+            }) }
+            case .editor: Lazy { MeshEditorView(mesh: mesh, focus: FinalVersion.focus(result.folder), object: ScanFolder(url: result.folder).isObject) { new, steps in
                 edits += steps
                 replace(new)
             } }
@@ -325,7 +328,7 @@ struct MeshResultView: View {
                 }
                 if !improved, !bestSteps.isEmpty {
                     Button { improve(bestSteps) } label: { Label("Mejorar la calidad", systemImage: "wand.and.stars") }
-    Text("Corrige la posición de lo escaneado y afina la forma con las fotos. Se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+    Text(ScanFolder(url: result.folder).isObject ? "Corrige la posición de lo escaneado y afina la forma con las fotos. Se puede deshacer." : "Corrige la posición de lo escaneado. Se puede deshacer.").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -359,6 +362,9 @@ struct MeshResultView: View {
             Button { improve(bestSteps) } label: { Label("Repetir la mejora", systemImage: "arrow.clockwise") }
         }
         Button { improve([.dense]) } label: { Label("Comparar todas las fotos entre sí", systemImage: "camera.metering.matrix") }
+        if !ScanFolder(url: result.folder).isObject {
+            Text("En una habitación suele dar peor forma que el LiDAR solo, y tarda. Es para objetos.").font(.caption).foregroundStyle(.secondary)
+        }
         if ScanSettings.shared.multiview, MultiviewNetwork.best() != nil {
             Button { improve([.multiview]) } label: { Label("Rehacer con la IA multivista", systemImage: "sparkles.rectangle.stack") }
         }

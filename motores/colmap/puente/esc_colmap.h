@@ -14,6 +14,7 @@ typedef struct {
     float focal;              // en píxeles, ya corregida
     uint32_t focal_supuesta;  // 1: ninguna foto traía su focal
     float s_puntos, s_parejas, s_colocar;
+    uint32_t rasgos, parejas, buenas;  // puntos SIFT de todas las fotos, los que casan entre dos fotos y los que además cumplen su geometría
 } EscColmapInforme;
 
 enum { ESC_COLMAP_INCREMENTAL = 0, ESC_COLMAP_GLOBAL = 1 };  // el de siempre, foto a foto; o GLOMAP, todas a la vez (va dentro de COLMAP desde la versión 4)

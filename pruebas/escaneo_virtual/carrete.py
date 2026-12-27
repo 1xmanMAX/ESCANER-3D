@@ -1,7 +1,8 @@
 """Fotos del carrete → modelo, de principio a fin: colocar (core/src/colocar) y densa, sin poses ni LiDAR. Objetos reales de MobileBrick con sus fotos originales de 1920×1440.
   python carrete.py <carpeta> <objeto> --coloca examples/coloca --densa examples/densa [--fotos 12,30,60] [--apple ./apple_foto]
 Las fotos se dan derechas, sin EXIF y con la focal un 3 % larga. Se compara con densa desde las poses de sus autores (el tope). El tamaño y el sitio, que con fotos no se saben, se toman de la verdad encajando las
-cámaras: se juzga solo la FORMA, con comun.py. --apple: PhotogrammetrySession, sus poses con densa y su propio modelo; solo en un Mac que lo admita."""
+cámaras: se juzga solo la FORMA, con comun.py. «Tamaño libre» lo encaja además con la pieza: el de las cámaras hereda la focal
+de ARKit, que en estos datos sale un 1,5 % más corta que la que piden las fotos, y en 25 cm eso ya son casi 4 mm. --apple: PhotogrammetrySession, sus poses con densa y su propio modelo; solo en un Mac que lo admita."""
 import argparse, json, shutil, subprocess, sys, time
 from pathlib import Path
 
@@ -36,11 +37,11 @@ m = trimesh.load(D / "mesh/gt_mesh.ply", process=False); suelo = float(np.asarra
 ns = [f.stem for f in sorted((D / "pose").glob("*.txt")) if np.isfinite(np.loadtxt(f)).all()]
 
 
-def densa(W, nombre):
+def densa(W, nombre, T):
     if a.sin_densa: return
     t = time.time(); r = subprocess.run([a.densa, str(W), str(W / "sale"), caja, f"lado={a.lado}", "vecinas=10", "voxel=0.001"], capture_output=True, text=True); f = W / "sale/malla.ply"
     if r.returncode or not f.exists(): print(f"  {nombre}: densa FALLA {r.stderr[-300:]}", flush=True); return
-    print(f"  densa {time.time() - t:.0f} s", flush=True); mide_(f, nombre); [x.unlink() for x in (W / "sale").glob("*.f32")]
+    print(f"  densa {time.time() - t:.0f} s", flush=True); mide_(f, nombre); c = np.full((len(ns), 3), np.nan); c[cual] = T[:, :3, 3]; np.save(W / "c.npy", c); mide_(f, nombre + ", tamaño libre", W / "c.npy"); [x.unlink() for x in (W / "sale").glob("*.f32")]
 
 
 def mide_(f, nombre, camaras=None): r = subprocess.run([sys.executable, "-W", "ignore", str(AQUI.with_name("comun.py")), str(V), str(f), "--nombre", nombre, *(["--camaras", str(camaras)] if camaras else [])], capture_output=True, text=True); print(r.stdout.strip() or f"  {nombre}: sin medir ({r.stderr[-200:]})", flush=True)
@@ -53,7 +54,7 @@ for n in map(int, a.fotos.split(",")):
     G = G @ giro
     for v in ("propio", "verdad", *(["apple"] if a.apple else [])):
         (W / v / "images").mkdir(parents=True); [Image.fromarray(np.rot90(np.asarray(Image.open(D / f"image/{x}.jpg").convert("RGB")), q)).save(W / v / "images" / y, quality=95) for x, y in zip(us, nombres)]
-        if v == "verdad": escribe(W / v, nombres, G, ks, (w, h)); densa(W / v, f"{n} fotos, poses de verdad"); continue
+        if v == "verdad": escribe(W / v, nombres, G, ks, (w, h)); densa(W / v, f"{n} fotos, poses de verdad", G); continue
         f = np.median([k[0] for k in ks])
         if v == "propio": r = subprocess.run([a.coloca, "carpeta=1", str(W / v), f"{f * 1.03}"], capture_output=True, text=True); print(f"{ob} {n}:", r.stdout.strip(), r.stderr[-300:], flush=True); mal = r.returncode
         else:
@@ -62,6 +63,6 @@ for n in map(int, a.fotos.split(",")):
         if mal: continue
         T, k = lee_sparse(W / v, nombres); r, M = mide(T, G); print(f"{ob} {n} {v}: puestas {r['puestas']} de {len(us)}  AUC5 {r['auc5']:.1f}  AUC10 {r['auc10']:.1f}  centro {r['centro_mm']:.2f} mm  focal {100 * (k[0] / f - 1):+.1f} %", flush=True)
         if r["puestas"] < 4: continue
-        escribe(W / v, nombres, M, [k] * len(us), (w, h)); densa(W / v, f"{n} fotos, {v}")
+        escribe(W / v, nombres, M, [k] * len(us), (w, h)); densa(W / v, f"{n} fotos, {v}", M)
 
         if v == "apple" and (W / v / "modelo.obj").exists(): c = np.full((len(ns), 3), np.nan); c[cual] = T[:, :3, 3]; np.save(W / "c.npy", c); mide_(W / v / "modelo.obj", f"{n} fotos, modelo de Apple", W / "c.npy")

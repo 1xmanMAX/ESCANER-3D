@@ -17,6 +17,10 @@ from PIL import Image
 URL = "https://www.robots.ox.ac.uk/~victor/data/MobileBrick/MobileBrick_Mar23.zip"
 MIRAR = "audi camera bridge jeep motorcycle cabin".split()  # se pueden mirar y usar para ajustar
 RESERVADOS = "aston beetles big_ben boat castle colosseum convertible ferrari london_bus porsche satellite space_shuttle".split()  # solo para comprobar al final; no elegir nada con ellos
+# Para comprobar la 0.19, una sola pasada: sorteados el 27-12 entre las 135 de train/ sin mirarlas. random.Random(20261227).shuffle sobre la lista ordenada, sin las cinco que podía dar «train:N» (t[5::27]), y los
+# seis primeros que no comparten ninguna pieza (los números del nombre).
+NUEVOS = "1995_8577 2471_0013_0342 8911 1855_0293 2492_2619 9145_2104".split()
+RAIZ = lambda ob: "train" if ob[0].isdigit() else "test"  # las de train/ se llaman con números
 W, H = 1008, 756
 
 
@@ -81,7 +85,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("carpeta"); ap.add_argument("--objetos", default="mirar"); ap.add_argument("--deriva", type=float, default=0); ap.add_argument("--giro", type=float, default=0); a = ap.parse_args(); C = Path(a.carpeta); z = None
     ob = {"mirar": [f"test/{x}" for x in MIRAR], "reservados": [f"test/{x}" for x in RESERVADOS]}.get(a.objetos)
     if ob is None and a.objetos.startswith("train:"): z = zipfile.ZipFile(io.BufferedReader(Remoto(URL), 1 << 20)); t = sorted({x.split("/")[1] for x in z.namelist() if x.startswith("train/") and x.count("/") > 1}); ob = [f"train/{x}" for x in t[5 :: 27][: int(a.objetos[6:])]]
-    for o in ob or [x if "/" in x else f"test/{x}" for x in a.objetos.split(",")]:
+    for o in ob or [x if "/" in x else f"{RAIZ(x)}/{x}" for x in a.objetos.split(",")]:
         D = C / "original" / o
         if not (D / "mesh/gt_mesh.ply").exists():
             z = z or zipfile.ZipFile(io.BufferedReader(Remoto(URL), 1 << 20)); fs = sorted((i for i in z.infolist() if i.filename.startswith(o + "/")), key=lambda i: i.header_offset); assert fs, f"no existe {o}"
