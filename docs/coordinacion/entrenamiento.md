@@ -1,5 +1,177 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 01:20 UTC · Monitores negros en una sola foto: si el LiDAR no da nada, la red de la app pone el fondo; MoGe-2 S aguanta. LingBot-Depth, a la espera del usuario
+
+`pruebas/escaneo_virtual/monitores.py`. Cinco monitores reales de MuSHRoom (CC BY 4.0), 26 fotos. Media entre monitores:
+
+| | Distancia al plano, mediana (mm) | p90 (mm) | A más de 3 cm (%) |
+|---|---|---|---|
+| LiDAR de la foto | 6,8 | 29 | 3 |
+| PromptDA_S | 15,2 | 31 | 17 |
+| MoGe-2 S + LiDAR suave | 11,2 | 24 | 8 |
+| **PromptDA_S + plano del LiDAR en la máscara de la pantalla** | **6,0** | **10** | **1** |
+| *Con la pantalla entera a 0:* LiDAR relleno | 726 | 1483 | 97 |
+| *ídem:* PromptDA_S | 621 | 1113 | 98 |
+| *ídem:* **MoGe-2 S** | **30** | 53 | 44 |
+
+- **Si el LiDAR falta en toda la pantalla, PromptDA la manda al fondo, a unos 60 cm.** Eso rompería la foto 3D. MoGe-2 S, que ve la foto sin depender de ese hueco, se queda a 3 cm.
+- **Si queda algo de LiDAR en la pantalla, basta un plano** en la máscara que ya da RF-DETR: sin red nueva, y ninguna otra opción se acerca más.
+- **Avisos.** 1) El plano de referencia sale del LiDAR de muchas fotos: favorece al LiDAR, y un error común a todas no se ve. 2) MuSHRoom no da confianza y Polycam ya entrega el LiDAR relleno: **no enseña cuántos huecos hay de verdad**, el caso
+  «a 0» lo he forzado yo. Para saberlo hacen falta grabaciones `.escrec` del iPhone del usuario. 3) El borde no se puede juzgar aquí: todos salen a 5–6 px, que es lo que falla el contorno puesto a mano.
+- **LingBot-Depth no está medido.** El modo automático denegó ese repositorio y no lo rodeo por Hugging Face; el permiso lo tiene que dar el usuario. El banco admite sus mapas con `--extra`.
+
+## 2026-12-27 00:55 UTC · Foto 3D: BiRefNet_lite corta con menos de la mitad de error y cabe por poco, SOLO en CPU
+
+**Propuesta:** BiRefNet_lite (MIT, código y pesos) a 1024 px y 8 bits, en la foto central, con `.cpuOnly`; Vision en las demás. Después, `con_mascara` o `capas` de `bordes_personas.py` sobre PromptDA.
+
+**1) Cadena completa**, 39 personas simuladas (SynthHuman en salas de ARKitScenes), media:
+
+| | Corte: px fuera | Pelo mal puesto (%) | Partes finas que se conservan (%) | Relieve (mm) |
+|---|---|---|---|---|
+| PromptDA sola | 1,60 | 26 | 30 | 9,4 |
+| **+ BiRefNet_lite 1024** | **0,68** | **15** | **61** | 9,3 |
+| … y escala por capas | 0,66 | 15 | 62 | 8,1 |
+| + máscara exacta (tope) | 0,18 | 3 | 93 | 9,3 |
+
+Mejora en las 39. Medida con la red en ONNX, sin comprimir.
+
+**2) Core ML** (`ml/birefnet/`, tanda 52030995871, Mac de Actions, 30 personas):
+
+| | Paquete | Corte: px fuera | Píxeles del mismo lado que PyTorch | Memoria máxima | Tiempo por foto | Carga y primera |
+|---|---|---|---|---|---|---|
+| 1024, 16 bits | 95 MB | 0,86 | 99,99 % | 1,4 GB | 4,4 s | 13 s |
+| **1024, 8 bits** | **50 MB** | 0,94 | 99,92 % | 1,4 GB | 5,3 s | 15 s |
+| 512, 8 bits | 49 MB | 1,51 | 99,92 % | 1,0 GB | 1,5 s | 11 s |
+
+- La memoria es la del proceso entero, Python incluido. En la tanda de 30 fotos seguidas llegó a 1,6 GB; en la app será una sola.
+- **La GPU y el Neural Engine NO están medidos.** Los cuatro modos dan la misma memoria, la misma diferencia y tiempos parecidos: lo más probable es que esa máquina virtual lo ejecute todo en CPU. Quien la convirtió cuenta que CPU+GPU
+  le cerraba el programa por memoria. **Por eso, `.cpuOnly`.**
+- **Falta el iPhone.** Lo que cuenta iOS para cerrar una app no es exactamente esta medida. Pedir antes `os_proc_available_memory()`, y con menos de 2 GB libres usar Vision; soltar el modelo al acabar.
+
+**3) Solo el recorte**, 29 personas: 1024, 0,83 px; 512 con segunda pasada en la caja de la persona, 1,10 (mediana 0,76); MODNet (Apache-2.0), 1,21; 512, 1,39. Afinarlo con la foto (filtro guiado, recorte cerrado) no ayuda a BiRefNet.
+Vision, en otra tanda de 120: 1,65 persona, 2,50 instancias, 1,44 objeto; se repite con las mismas fotos para todos.
+
+**4) Objetos**, 48 fotos reales de MobileBrick: IoU 91 % a 1024 y 90 % a 512 con segunda pasada. A 512 no vio el coche en 2 fotos en las que sale pequeño.
+
+**Avisos:** personas sintéticas y de 512 px de alto, ampliadas en parte de las pruebas. En fotos reales de 12 MP no está medido.
+
+**Para compilar** (en `ml/build_models.sh`, en su propio entorno; pesos con revisión y SHA-256 fijados, nada en el repositorio):
+```bash
+python3 -m venv "$WORK/venv-recorte"; . "$WORK/venv-recorte/bin/activate"
+pip install -q numpy==2.2.6 torch==2.7.1 torchvision==0.22.1 coremltools==9.0 transformers==4.48.1 timm==1.0.28 kornia==0.8.3 einops==0.8.2 safetensors==0.8.0 huggingface-hub==0.36.2 pillow --extra-index-url https://download.pytorch.org/whl/cpu
+[ -d "$WORK/birefnet" ] || git clone https://github.com/miracle2k/birefnet-lite-coreml "$WORK/birefnet"
+git -C "$WORK/birefnet" checkout -q 1f259fa70b937ce878102540c82d4881a37569d7
+python "$ROOT/ml/birefnet/convert_coreml.py" --piezas "$WORK/birefnet" --out "$ROOT/ios/Models/Recorte.mlpackage"
+```
+Entrada `image` (RGB 1024×1024, la foto entera estirada); salida `alpha` (1×1×1024×1024, 0–1), que se estira de vuelta. En la app, citar BiRefNet, miracle2k e imperatormk (MIT los tres).
+
+## 2026-12-26 23:50 UTC · RECTIFICACIÓN: con las máscaras reales de Vision, el corte no baja a 0,2 px
+
+Tanda 52022750402 (Mac), 120 personas de SynthHuman, foto de 1.024 de alto. La mejora de la entrada de las 23:20 era con máscara exacta y **no se alcanza con Vision tal cual**:
+
+| Vision | Corte: px fuera, media (mediana) | Pelo mal puesto (%) | Partes finas que se conservan (%) | Tiempo en ese Mac (ms) |
+|---|---|---|---|---|
+| Persona, `accurate` | 1,65 (1,09) | 22 | 55 | 1267 |
+| Instancias de persona | 2,50 (2,23) | 29 | 25 | 246 |
+| Objeto en primer plano | 1,44 (1,22) | 23 | 38 | 366 |
+
+- PromptDA sola daba 1,60 px, en otras fotos: la máscara de Vision apenas afinaría el contorno.
+- **Avisos:** fotos de 512 de alto ampliadas al doble; y la máscara se guardó pasando por Core Image, que pudo cambiar la escala de grises y mover el corte en 0,5. Corregido en el guion, **falta repetirla**.
+- **En curso:** MODNet (Apache-2.0), BiRefNet_lite (MIT) y afinar el recorte con la foto (filtro guiado y recorte cerrado): `recorte_redes.py`.
+
+## 2026-12-26 23:32 UTC · FINAL, motor B completo (los doce reservados)
+
+`motor_b.py` congelado en `72606e8`, deriva de 3 mm y 0,18°, 60 fotos como mucho. **Una sola ejecución, sin fallos ni repeticiones**, y afinado en los doce. Medido con `comun.py` sin haber visto ninguna cifra de los demás motores.
+Los datos se han borrado después de cada objeto.
+
+| | Forma (mm) | A 5 mm (%) | A 2 mm (%) |
+|---|---|---|---|
+| aston | 2,51 | 73 | 49 |
+| beetles | 3,07 | 80 | 47 |
+| big_ben | 2,81 | 67 | 37 |
+| boat | 2,63 | 75 | 36 |
+| castle | 61,18 | 49 | 20 |
+| colosseum | 3,09 | 47 | 20 |
+| convertible | 3,83 | 54 | 27 |
+| ferrari | 1,75 | 77 | 51 |
+| london_bus | 15,32 | 22 | 8 |
+| porsche | 3,88 | 66 | 40 |
+| satellite | 3,97 | 64 | 34 |
+| space_shuttle | 4,81 | 57 | 28 |
+| **Media de once (sin `castle`), la que decide** | 4,33 | 62,0 | 34,3 |
+| Media de doce | 9,07 | 61,0 | 33,1 |
+
+- Falla en `castle` (61 mm) y `london_bus` (15 mm), dos de los tres donde la sesión de malla ya había visto fallar al LiDAR por centímetros. PromptDA hereda los errores del LiDAR.
+- En los seis de mirar daba 45 % a 2 mm: aquí baja.
+
+## 2026-12-26 23:20 UTC · Bordes de la foto 3D: la red de la app cortada por la máscara va nueve veces más ajustada. Falta la máscara de verdad
+
+`pruebas/escaneo_virtual/bordes_personas.py`. **Simulado:** 39 personas de SynthHuman pegadas en salas de ARKitScenes con el tamaño que les toca, LiDAR simulado, foto de 1008×756. Pedí 60 y las otras 21 no cabían en su sala.
+**«Recorte exacto» es la máscara perfecta: un tope.** Con la de Vision será peor; se mide en la tanda 52022750402.
+
+| Media de 39 | Corte: px fuera del contorno | «Goma» (%) | Pelo mal puesto (%) | Partes finas que se conservan (%) | Relieve (mm) |
+|---|---|---|---|---|---|
+| LiDAR | 2,87 | 30 | 28 | 47 | 14,0 |
+| PromptDA (la de la app) | 1,60 | 8 | 26 | 30 | 9,4 |
+| MoGe-2 S + LiDAR | 1,54 | 7 | 19 | 68 | 32,9 |
+| LiDAR + recorte exacto | 0,60 | 21 | 6 | 91 | 13,3 |
+| **PromptDA + recorte exacto** | **0,18** | 6 | 3 | 93 | 9,3 |
+| … y escala por capas | 0,16 | 5 | 2 | 93 | **8,0** |
+| MoGe-2 S por capas | 0,22 | 3 | 2 | 92 | 11,2 |
+
+«Goma»: píxeles junto al borde que quedan flotando entre persona y fondo. Partes finas: menos de 11 px de ancho (solo 11 fotos las tienen; pelo, 28).
+
+**Muebles** (saltos del láser, 24 fotos, sin máscara; píxeles en el lado equivocado / goma): LiDAR 32 / 51 %, **PromptDA 25 / 27**, MoGe-2 S + LiDAR 27 / 33. Entre foto y láser hay un desajuste de unos píxeles: solo vale para comparar.
+
+- **Lo que manda es la máscara, no la red.** Con ella, las dos redes quedan casi igual en el borde. **Propongo PromptDA, que ya va en la app**, cortada con `con_mascara` o `capas`.
+- MoGe-2 S no compensa: sola conserva más del doble de dedos, pero da peor relieve y peores muebles, son 72 MB más y sus pesos son CC BY-NC-SA 4.0.
+- El corte por máscara mejora las 39 fotos, no solo la media.
+- **Para el pelo, dos capas:** persona con la máscara suave como transparencia, y fondo rellenado por detrás.
+- **Descartado sin probar:** Depth Pro 2 (Apple, 51 MB en Core ML): su licencia es solo para investigación y excluye el desarrollo de productos.
+- **Datos:** SynthHuman (DAViD, ICCV 2025), CDLA-Permissive-2.0; ARKitScenes, solo investigación. Nada en el repositorio.
+
+## 2026-12-26 23:15 UTC · Emparejado para la 360: con pose inicial buena, buscar parches gana a XFeat. No reentreno
+
+`pruebas/escaneo_virtual/emparejado.py`. 30 fotos reales de ARKitScenes; las dos vistas salen de la misma foto por un giro puro, con 1,7 veces menos aumento, otra exposición, otro ruido, desenfoque y JPEG.
+Celdas de 48 px con acierto (mediana a menos de 1,5 px) / con fallo (más de 4 px), en %:
+
+| Error de la pose inicial | Método | Pared lisa | Normal | Con dibujo |
+|---|---|---|---|---|
+| ±3 px | **Parches** | **30** / 0,1 | **82** / 0,1 | **71** / 0,2 |
+| | XFeat | 5 / 1,0 | 28 / 2,2 | 58 / 2,0 |
+| | XFeat denso | 6 / 0,2 | 27 / 0,4 | 40 / 0,4 |
+| ±25 px | **Parches** | **26** / 1,4 | **75** / 1,7 | **65** / 2,2 |
+| | XFeat | 5 / 2,5 | 26 / 5,4 | 56 / 5,5 |
+| | XFeat denso | 6 / 0,3 | 27 / 1,1 | 40 / 1,3 |
+
+- Con el margen a 3 px XFeat sube, pero sigue por detrás (10, 39 y 64 % en su mejor versión; parches, 30, 83 y 71 %).
+- **Avisos:** es un caso amable, sobre todo para los parches. Las dos vistas comparten el grano de la foto original, así que el 30 % en pared lisa está inflado; no hay paralaje, distorsión de lente ni luz distinta de verdad.
+  El error inicial es solo un desplazamiento, sin giro. No se ha probado LightGlue, que serviría sin pose inicial, ni nada en un iPhone.
+- **Por qué no reentreno:** XFeat falla por poca precisión y por no encontrar puntos en lo liso, y con el giróscopio ya se sabe dónde buscar. Lo que falta en una pared sin dibujo no lo inventa una red.
+- XFeat es Apache-2.0. No hace falta meterlo.
+
+## 2026-12-26 22:18 UTC · Motor B (PromptDA + afinar) CONGELADO en `72606e8`, antes de abrir ningún reservado
+
+La tanda final (A, C, D, E y solo fotos) no lleva B, y las reglas de las 16:31 sí. Lo ejecuto yo aquí sobre los mismos doce, con la misma deriva y las mismas 60 fotos como mucho, sin mirar antes los demás resultados.
+
+- **Qué es:** `motor_b.py`. PromptDA con los pesos para objetos de la app y el LiDAR de cada foto de pista; quitar lo que el LiDAR no respalda, vóxel de 5 mm, alinear y acabado. Núcleo de `5e63aa0`, medida `comun.py`. Sin ajustar nada:
+  son los pasos de la app, tal cual.
+- **Aviso:** se congela con la tanda final ya lanzada. No he visto ninguna de sus cifras, y sí un adelanto sobre los seis de mirar (C 83,0 y E 82,6 % en cuatro).
+
+En los seis de mirar, una ejecución:
+
+| | Forma (mm) | A 5 mm (%) | A 2 mm (%) |
+|---|---|---|---|
+| audi | 1,12 | 85 | 62 |
+| bridge | sin objeto | 0 | 0 |
+| camera | 1,91 | 87 | 65 |
+| jeep | 1,24 | 91 | 66 |
+| motorcycle | 2,23 | 67 | 32 |
+| cabin | 2,37 | 69 | 44 |
+| **Media** | 1,78 (5 objetos) | 66 | **45** |
+
+Mejor que el LiDAR (35 % a 2 mm), lejos de D (73 %) y de C (85 %). En `bridge` hereda el fallo del LiDAR.
+
 ## 2026-12-26 20:26 UTC · `elementos`: en modo Objeto, las cinco pantallas reales salen planas con 1, 4 y 16 tomas
 
 Cambio pequeño en `core/src/elementos.rs` (sin tocar la API de C). Precisión me ha cedido el archivo. **Listo para integrar cuando precisión lo revise.**

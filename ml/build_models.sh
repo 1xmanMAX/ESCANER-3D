@@ -36,6 +36,13 @@ pip install -q "rfdetr==1.5.2" "torch==2.7.1" "torchvision==0.22.1" "coremltools
 # Descarga los pesos en la carpeta actual.
 (cd "$WORK" && python "$ROOT/ml/elementos/convert_coreml.py" --out "$ROOT/ios/Models/Elementos.mlpackage")
 
+# BiRefNet_lite (MIT): contorno fino de la foto principal de una foto 3D. Conversión de miracle2k (MIT), con todo fijado por versión.
+python3 -m venv "$WORK/venv-recorte"; . "$WORK/venv-recorte/bin/activate"
+pip install -q numpy==2.2.6 torch==2.7.1 torchvision==0.22.1 coremltools==9.0 transformers==4.48.1 timm==1.0.28 kornia==0.8.3 einops==0.8.2 safetensors==0.8.0 huggingface-hub==0.36.2 pillow --extra-index-url https://download.pytorch.org/whl/cpu
+[ -d "$WORK/birefnet" ] || git clone -q https://github.com/miracle2k/birefnet-lite-coreml "$WORK/birefnet"
+git -C "$WORK/birefnet" checkout -q 1f259fa70b937ce878102540c82d4881a37569d7
+python "$ROOT/ml/birefnet/convert_coreml.py" --piezas "$WORK/birefnet" --out "$ROOT/ios/Models/Recorte.mlpackage"
+
 # Depth Anything 3: mira varias fotos a la vez. LARGE-1.1 es CC BY-NC 4.0 (uso personal, no comercial); BASE, Apache-2.0. DA3="" para no incluirlas.
 python3 -m venv "$WORK/venv-da3"
 . "$WORK/venv-da3/bin/activate"

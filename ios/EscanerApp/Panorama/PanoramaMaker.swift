@@ -90,7 +90,10 @@ enum Relief {
     private(set) var failure: String?
     private var job: PhotoTexture.Progress?
 
-    func cancel() { job?.cancelled = true }
+    /// Pantallas y tapas: el LiDAR no mide bien lo negro, y sin su plano se rompen al girar.
+    private let elements = ElementCorrector()
+
+    func cancel() { job?.cancelled = true; elements.cancel() }
 
     /// true si ha quedado listo para verse.
     func make(_ kind: Kind, mesh: ScanMesh, folder: URL) async -> Bool {
@@ -99,10 +102,17 @@ enum Relief {
         (failure, progress, stage) = (nil, 0, kind == .tour ? "Colocando las fotos…" : "Separando lo de delante del fondo…")
         UIApplication.shared.isIdleTimerDisabled = true
         defer { UIApplication.shared.isIdleTimerDisabled = false }
+        var mesh = mesh
+        if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil {
+            stage = "Buscando pantallas…"
+            if let flat = await elements.correct(mesh, folder: folder) { mesh = flat }
+            if job.cancelled { return false }
+        }
+        let shape = mesh
         let say: @Sendable (String, Double) -> Void = { text, value in Task { @MainActor [weak self] in self?.stage = text; self?.progress = value } }
         let error = await Task.detached(priority: .userInitiated) { () -> String? in
-            if kind == .tour { return Self.tour(mesh, folder, job, say) }
-            return await Self.photo(mesh, folder, job, say)
+            if kind == .tour { return Self.tour(shape, folder, job, say) }
+            return await Self.photo(shape, folder, job, say)
         }.value
         if let error { failure = error.isEmpty ? nil : error }
         return error == nil
@@ -157,6 +167,9 @@ enum Relief {
         // Qué es lo de delante, foto a foto. Sin ello también sale, solo con las distancias del LiDAR.
         _ = try? await ObjectMasker.generateMasks(images: images, masks: dataset.appending(path: "masks")) { v in say("Separando lo de delante del fondo…", v * 0.2) }
         if job.cancelled { return "" }
+        say("Afinando el contorno…", 0.2)
+        let main = FineCutout.refine(dataset: dataset)
+        if job.cancelled { return "" }
         track(job, "Colocando las fotos…", 0.2, 0.35, say)
         align(folder, job)
         if job.cancelled { return "" }
@@ -166,7 +179,7 @@ enum Relief {
         defer { try? FileManager.default.removeItem(at: new) }
         try? FileManager.default.removeItem(at: new)
         try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
-        var settings = EscCapasAjustes(central: -1, lado: os_proc_available_memory() > 2_500_000_000 ? 2048 : 1440, margen: -1), error = [CChar](repeating: 0, count: 512)
+        var settings = EscCapasAjustes(central: main ?? -1, lado: os_proc_available_memory() > 2_500_000_000 ? 2048 : 1440, margen: -1), error = [CChar](repeating: 0, count: 512)
         let code = withExtendedLifetime((mesh, job)) {
             dataset.path.withCString { d in new.path.withCString { o in
                 esc_foto_capas(d, mesh.handle, &settings, o, step, Unmanaged.passUnretained(job).toOpaque(), &error, error.count)

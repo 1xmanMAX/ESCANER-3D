@@ -169,3 +169,13 @@ Mover solo el centro sin afinar poses · más ajuste del relieve por foto o de `
 
 Apple: foros [769604](https://developer.apple.com/forums/thread/769604), [812818](https://developer.apple.com/forums/thread/812818), [831657](https://developer.apple.com/forums/thread/831657), [741815](https://developer.apple.com/forums/thread/741815); [WWDC22 110429](https://developer.apple.com/videos/play/wwdc2022-110429); [extrinsicMatrix](https://developer.apple.com/documentation/avfoundation/avcapturedevice/extrinsicmatrix(from:to:)); [especificaciones iPhone 18 Pro](https://www.apple.com/ca/iphone-18-pro/specs/).
 Artículos: [Brown-Lowe](https://www.cs.ubc.ca/~lowe/papers/07brown.pdf), [Casual 3D](https://research.facebook.com/file/557486445501911/casual3d_siggasia_2017.pdf), [Instant 3D](https://research.facebook.com/file/1572092709849149/Instant-3D-Photography.pdf), [One Shot 3D](https://arxiv.org/abs/2008.12298), [Hybrid Zoom](https://arxiv.org/abs/2401.01461), [Neural Light Spheres](https://arxiv.org/abs/2409.17924), [AnyStitch](https://arxiv.org/abs/2611.37898), [LighthouseGS](https://arxiv.org/abs/2507.06109), [PocketGS](https://arxiv.org/abs/2601.17354), [SHARP](https://arxiv.org/abs/2512.10685).
+
+## 2026-12-27 · Quién lo hace mejor, y qué se aprende
+
+| Proyecto | Qué resuelve | Licencia | Qué tomamos |
+|---|---|---|---|
+| [SHARP](https://github.com/apple/ml-sharp) (Apple, arXiv 2512.10685) | Foto 3D desde una sola foto | Código, propia de Apple; pesos, solo investigación: no van en la app | La idea: una gaussiana por píxel en dos capas, y profundidad que respeta los bordes. Con una foto de MuSHRoom deja enteros a ±10° los monitores negros que nosotros rompemos |
+| [SplatGen](https://github.com/SidoPillai/SplatGen) | SHARP en Core ML, en un Mac (5–8 s) | MIT (el modelo, no) | Orden de dibujo y recorte al cuadro de la foto |
+| [LingBot-Depth](https://github.com/robbyant/lingbot-depth) | Completar la profundidad en lo negro, cristal y brillante | Apache-2.0 | Por medir |
+| [Neural Light Spheres](https://light.princeton.edu/publication/neuls) (arXiv 2409.17924) | 360 con el móvil en la mano y cosas cerca | Por comprobar | Ajustar a la vez poses, distancia y color por parada |
+| [UDIS2](https://github.com/nie-lang/UDIS2) (arXiv 2302.08207) | Unir fotos con paralaje | Apache-2.0 | Costuras aprendidas |

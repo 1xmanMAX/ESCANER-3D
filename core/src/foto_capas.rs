@@ -290,8 +290,7 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     let lugar = |i: usize| d.fotos[i].cam_to_world.w_axis.truncate();
     let c = match a.central {
         Some(c) if con.contains(&c) => c,
-        Some(_) => return Err("la foto elegida no tiene máscara de la figura".into()),
-        None => {
+        _ => {
             let m = con.iter().map(|&i| lugar(i)).sum::<Vec3>() / con.len().max(1) as f32;
             con.iter().copied().min_by(|&a, &b| lugar(a).distance(m).total_cmp(&lugar(b).distance(m))).ok_or("no se distingue la figura en ninguna foto")?
         }
