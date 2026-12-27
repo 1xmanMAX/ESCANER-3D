@@ -489,7 +489,7 @@ pub fn centro(fotos: &[Photo]) -> Vec3 {
 const W: usize = 1024;
 const H: usize = 512;
 /// Candidatas por celda.
-const K: usize = 8;
+const K: usize = 6;
 const SIN: u16 = u16::MAX;
 
 /// Lo que ve una foto, en la rejilla.
@@ -497,26 +497,64 @@ struct Capa {
     /// Distancia al centro (m), completada donde no llega.
     d: Vec<f32>,
     vale: Vec<bool>,
-    color: Vec<[f32; 3]>,
+    color: Vec<[u8; 3]>,
+    /// Cuánto se corre cada celda para casar con la foto de al lado (celdas a lo ancho y a lo alto). Vacío = nada.
+    corre: Vec<[f32; 1]>,
+    corre_y: Vec<[f32; 1]>,
+}
+
+impl Capa {
+    /// Dirección y distancia de lo que esta foto pone en un punto de la rejilla.
+    #[inline]
+    fn mira(&self, x: f32, y: f32) -> (Vec3, f32) {
+        let (x, y) = if self.corre.is_empty() { (x, y) } else { (x + lee_1(&self.corre, x, y), y + lee_1(&self.corre_y, x, y)) };
+        (dir(x, y, W as f32, H as f32), lee_d(&self.d, x, y))
+    }
 }
 
 fn dir(x: f32, y: f32, w: f32, h: f32) -> Vec3 { Zona::ENTERA.direccion(x / w, y / h) }
 
-fn capa(v: &Vista, f: &Photo, img: &Imagen, p: &Punto) -> Capa {
+/// Desenfoque de `s` celdas (medidas en ángulo: hacia los polos, más celdas a lo ancho). Tres medias móviles por eje.
+fn suaviza(v: &mut [[f32; 1]], s: f32) {
+    if s <= 0.0 { return }
+    let radio = |s: f32| ((((4.0 * s * s + 1.0).sqrt() - 1.0) / 2.0).round() as usize).clamp(1, W / 2 - 1);
+    v.par_chunks_mut(W).enumerate().for_each(|(y, f)| {
+        let r = radio(s / (PI * (y as f32 + 0.5) / H as f32).sin());
+        for _ in 0..3 {
+            let a: Vec<f64> = f.iter().map(|v| v[0] as f64).collect();
+            let mut t: f64 = (0..2 * r + 1).map(|k| a[(W + k - r) % W]).sum();
+            for x in 0..W { f[x][0] = (t / (2 * r + 1) as f64) as f32; t += a[(x + r + 1) % W] - a[(x + W - r) % W] }
+        }
+    });
+    let r = radio(s) as isize;
+    let borde = |y: isize| y.clamp(0, H as isize - 1) as usize * W;
+    for _ in 0..3 {
+        let a = v.to_vec();
+        let mut t = vec![0.0f64; W];
+        for k in -r..=r { let o = borde(k); (0..W).for_each(|x| t[x] += a[o + x][0] as f64) }
+        for y in 0..H as isize {
+            let (e, q) = (borde(y + r + 1), borde(y - r));
+            for x in 0..W { v[y as usize * W + x][0] = (t[x] / (2 * r + 1) as f64) as f32; t[x] += a[e + x][0] as f64 - a[q + x][0] as f64 }
+        }
+    }
+}
+
+fn capa(v: &Vista, f: &Photo, img: &Imagen, p: &Punto, suave: f32) -> Capa {
     let d = proyecta(v, p, None, W, H);
     let vale: Vec<bool> = d.iter().map(|d| d.is_finite()).collect();
     let mut q: Vec<[f32; 1]> = d.iter().map(|d| [if d.is_finite() { 1.0 / d } else { 0.0 }]).collect();
     let mut s: Vec<f32> = vale.iter().map(|v| *v as u8 as f32).collect();
     if vale.iter().any(|v| *v) { completa(&mut q, &mut s, W, H, true) }
+    suaviza(&mut q, suave);
     let d: Vec<f32> = q.iter().map(|q| 1.0 / q[0].max(0.01)).collect();
     // Al detalle de la rejilla: que comparar dos fotos no dependa de cuál es más nítida.
     let c = reduce(img, ((f.width as f32 * W as f32 / (2.0 * PI) / f.intrinsics.fx) as usize).clamp(32, img.w));
     let (a, k) = (f.cam_to_world.inverse(), f.intrinsics.scaled(c.w as f32 / f.width as f32, c.h as f32 / f.height as f32));
     let color = (0..W * H).map(|i| {
-        if !vale[i] { return [0.0; 3] }
-        k.project(a.transform_point3(p.centro + dir((i % W) as f32 + 0.5, (i / W) as f32 + 0.5, W as f32, H as f32) * d[i])).map_or([0.0; 3], |(x, y)| bilineal(&c, x, y))
+        if !vale[i] { return [0; 3] }
+        k.project(a.transform_point3(p.centro + dir((i % W) as f32 + 0.5, (i / W) as f32 + 0.5, W as f32, H as f32) * d[i])).map_or([0; 3], |(x, y)| bilineal(&c, x, y).map(|c| c as u8))
     }).collect();
-    Capa { d, vale, color }
+    Capa { d, vale, color, corre: Vec::new(), corre_y: Vec::new() }
 }
 
 /// Ganancia de cada foto y canal para que los solapes se vean igual. Mínimos cuadrados sobre logaritmos, con la media en 1.
@@ -526,7 +564,7 @@ fn iguala_capas(c: &[Capa]) -> Vec<[f32; 3]> {
         let mut v: [Vec<f32>; 3] = Default::default();
         for i in (0..W * H).step_by(7) {
             if !c[a].vale[i] || !c[b].vale[i] { continue }
-            let (p, q) = (c[a].color[i], c[b].color[i]);
+            let (p, q) = (c[a].color[i].map(f32::from), c[b].color[i].map(f32::from));
             // Ni quemado ni negro: ahí el cociente no dice nada.
             if (0..3).any(|k| p[k].max(q[k]) > 245.0 || p[k].min(q[k]) < 8.0) { continue }
             (0..3).for_each(|k| v[k].push((p[k] / q[k]).ln()));
@@ -567,8 +605,12 @@ pub struct Pesos {
     /// De cada paso de costura: fijo y por diferencia de color (de 0 a 1).
     pub fijo: f32,
     pub color: f32,
+    /// Suavizado del relieve de cada foto (celdas de 1024 por vuelta).
+    pub suave: f32,
+    /// Correr un poco las fotos junto a las costuras.
+    pub casar: bool,
 }
-impl Default for Pesos { fn default() -> Self { Self { giro: 2.0, nitidez: 0.25, borde: 0.3, fijo: 0.1, color: 12.0 } } }
+impl Default for Pesos { fn default() -> Self { Self { casar: true, suave: 5.0, giro: 2.0, nitidez: 0.25, borde: 0.3, fijo: 0.1, color: 12.0 } } }
 
 /// Foto de cada celda. Propagación de creencias (mínima suma) sobre las mejores candidatas.
 fn reparte_capas(p: &Punto, fotos: &[Photo], c: &[Capa], ganancia: &[[f32; 3]], ancho: usize, w: &Pesos) -> Vec<u16> {
@@ -602,7 +644,7 @@ fn reparte_capas(p: &Punto, fotos: &[Photo], c: &[Capa], ganancia: &[[f32; 3]], 
         v.iter().take(K).enumerate().for_each(|(k, v)| o[k] = (v.1, v.0));
         o
     }).collect();
-    let ve = |i: usize, f: u16| -> Option<[f32; 3]> { let c = &c[f as usize]; c.vale[i].then(|| [0, 1, 2].map(|k| c.color[i][k] * ganancia[f as usize][k])) };
+    let ve = |i: usize, f: u16| -> Option<[f32; 3]> { let c = &c[f as usize]; c.vale[i].then(|| [0, 1, 2].map(|k| c.color[i][k] as f32 * ganancia[f as usize][k])) };
     let vecina = |i: usize, e: usize| -> Option<usize> {
         let (x, y) = (i % W, i / W);
         match e { 0 => Some(y * W + (x + W - 1) % W), 1 => Some(y * W + (x + 1) % W), 2 => (y > 0).then(|| i - W), _ => (y + 1 < H).then(|| i + W) }
@@ -702,30 +744,29 @@ fn sube(a: &Trozo, x: usize, y: usize) -> Px {
 
 const BANDAS: usize = 6;
 
-/// Distancia en un punto de la rejilla: suave en una superficie, sin mezclar lo de delante con lo de detrás.
+/// Distancia en un punto de la rejilla. Sin saltos: una foto es continua, y romperla en cada contorno deja dientes.
+#[inline]
+fn lee_1(d: &[[f32; 1]], x: f32, y: f32) -> f32 { lee_d(d.as_flattened(), x, y) }
+
 #[inline]
 fn lee_d(d: &[f32], x: f32, y: f32) -> f32 {
     let (x, y) = (x - 0.5, y - 0.5);
     let (i, j) = (x.floor(), y.floor());
     let (tx, ty) = (x - i, y - j);
     let q = |a: isize, b: isize| d[(j as isize + b).clamp(0, H as isize - 1) as usize * W + (i as isize + a).rem_euclid(W as isize) as usize];
-    let c = q((tx > 0.5) as isize, (ty > 0.5) as isize);
-    let (mut s, mut n) = (0.0, 0.0);
-    for (a, b, p) in [(0, 0, (1.0 - tx) * (1.0 - ty)), (1, 0, tx * (1.0 - ty)), (0, 1, (1.0 - tx) * ty), (1, 1, tx * ty)] {
-        let v = q(a, b);
-        if (v / c - 1.0).abs() < 0.08 { s += p * v; n += p }
-    }
-    if n > 0.0 { s / n } else { c }
+    (q(0, 0) * (1.0 - tx) + q(1, 0) * tx) * (1.0 - ty) + (q(0, 1) * (1.0 - tx) + q(1, 1) * tx) * ty
 }
 
-fn mezcla(p: &Punto, fotos: &[Photo], imgs: &[Imagen], c: &[Capa], quien: &[u16], ganancia: &[[f32; 3]], ancho: usize, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Option<Vec<u8>> {
+#[allow(clippy::too_many_arguments)]
+fn mezcla(p: &Punto, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync), c: &[Capa], quien: &[u16], ganancia: &[[f32; 3]], ancho: usize, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Result<Option<Vec<u8>>, String> {
     let alto = ancho / 2;
     let celda = ancho as f32 / W as f32;
     let mut suma: Vec<Trozo> = (0..=BANDAS).map(|l| Trozo { w: ancho >> l, h: alto >> l, vuelta: true, v: vec![[0.0; 4]; (ancho >> l) * (alto >> l)] }).collect();
     let usadas: Vec<usize> = { let mut u: Vec<usize> = quien.iter().filter(|q| **q != SIN).map(|q| *q as usize).collect(); u.sort_unstable(); u.dedup(); u };
     let un = 1usize << BANDAS;
     for (n, &f) in usadas.iter().enumerate() {
-        if !sigue(n as f32 / usadas.len() as f32) { return None }
+        if !sigue(n as f32 / usadas.len() as f32) { return Ok(None) }
+        let img = &lee(f)?;
         // Suavizado de «esta foto pinta aquí»: la costura no sigue los escalones de la rejilla.
         let mia = |x: isize, y: isize| (quien[y.clamp(0, H as isize - 1) as usize * W + x.rem_euclid(W as isize) as usize] == f as u16) as u8 as f32;
         let m: Vec<f32> = (0..W * H).into_par_iter().map(|i| {
@@ -748,14 +789,14 @@ fn mezcla(p: &Punto, fotos: &[Photo], imgs: &[Imagen], c: &[Capa], quien: &[u16]
         let vuelta = x1 - x0 >= ancho as isize;
         if vuelta { (x0, x1) = (0, ancho as isize) }
         let (tw, th) = ((x1 - x0) as usize, y1 - y0);
-        let (foto, img, a, g) = (&fotos[f], &imgs[f], fotos[f].cam_to_world.inverse(), ganancia[f]);
+        let (foto, a, g) = (&fotos[f], fotos[f].cam_to_world.inverse(), ganancia[f]);
         let k = foto.intrinsics.scaled(img.w as f32 / foto.width as f32, img.h as f32 / foto.height as f32);
         let mut color = vec![[0.0f32; 3]; tw * th];
         let mut hay = vec![0.0f32; tw * th];
         color.par_chunks_mut(tw).zip(hay.par_chunks_mut(tw)).enumerate().for_each(|(y, (co, ha))| for x in 0..tw {
             let (px, py) = ((x as isize + x0).rem_euclid(ancho as isize) as f32 + 0.5, (y + y0) as f32 + 0.5);
-            let d = lee_d(&c[f].d, px / celda, py / celda);
-            let Some((u, v)) = k.project(a.transform_point3(p.centro + dir(px, py, ancho as f32, alto as f32) * d)) else { continue };
+            let (o, d) = c[f].mira(px / celda, py / celda);
+            let Some((u, v)) = k.project(a.transform_point3(p.centro + o * d)) else { continue };
             if u < 1.0 || v < 1.0 || u > img.w as f32 - 1.0 || v > img.h as f32 - 1.0 { continue }
             let t = bicubica(img, u, v);
             (0..3).for_each(|k| co[x][k] = t[k] * g[k]);
@@ -802,7 +843,7 @@ fn mezcla(p: &Punto, fotos: &[Photo], imgs: &[Imagen], c: &[Capa], quien: &[u16]
         s.v.par_iter_mut().enumerate().for_each(|(i, c)| { let b = sube(&r, i % w, i / w); (0..3).for_each(|k| c[k] += b[k]) });
         r = s;
     }
-    Some(r.v.par_iter().flat_map_iter(|c| [0, 1, 2].map(|k| c[k].round().clamp(0.0, 255.0) as u8)).collect())
+    Ok(Some(r.v.par_iter().flat_map_iter(|c| [0, 1, 2].map(|k| c[k].round().clamp(0.0, 255.0) as u8)).collect()))
 }
 
 // ───────────────────────────── Una parada ─────────────────────────────
@@ -813,45 +854,54 @@ pub struct Hecha { pub p: Panorama, pub centro: Vec3, pub cuentas: Cuentas, pub 
 pub fn parada(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync), malla: &Mesh, ancho: usize, pesos: &Pesos, ajustar: bool, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Result<Option<Hecha>, String> {
     if fotos.is_empty() { return Err("sin fotos".into()) }
     let ancho = (ancho >> BANDAS + 1 << BANDAS + 1).max(W);
-    let imgs: Vec<Imagen> = (0..fotos.len()).into_par_iter().map(lee).collect::<Result<_, _>>()?;
+    // Para decidir basta la mitad; enteras, de una en una al pintar: ochenta fotos no caben en el teléfono.
+    let imgs: Vec<Imagen> = (0..fotos.len()).into_par_iter().map(|i| lee(i).map(|i| if i.w > 1280 { reduce(&i, i.w / 2) } else { i })).collect::<Result<_, _>>()?;
     if !sigue(0.05) { return Ok(None) }
-    let t = std::time::Instant::now();
     let (rig, cuentas) = alinea(fotos, &imgs, malla);
-    let rig = if ajustar { rig } else { Rig { ..base_rig(fotos, &rig) } };
-    eprintln!("alinear {:.1} s", t.elapsed().as_secs_f32());
+    let rig = if ajustar { rig } else { sin_ajustar(fotos) };
     if !sigue(0.4) { return Ok(None) }
+    let originales = fotos;
     let (fotos, imgs): (Vec<Photo>, Vec<Imagen>) = fotos.iter().zip(imgs).enumerate().map(|(i, (f, img))| endereza(f, img, &rig, i)).unzip();
     let punto = Punto { centro: centro(&fotos), zona: Zona::ENTERA };
     let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: true };
-    let capas: Vec<Capa> = fotos.par_iter().zip(&imgs).map(|(f, img)| capa(&Vista::nueva(f, img, malla, None, &a), f, img, &punto)).collect();
+    let capas: Vec<Capa> = fotos.par_iter().zip(&imgs).map(|(f, img)| capa(&Vista::nueva(f, img, malla, None, &a), f, img, &punto, pesos.suave)).collect();
     let g = iguala_capas(&capas);
-    eprintln!("capas {:.1} s", t.elapsed().as_secs_f32());
     let quien = reparte_capas(&punto, &fotos, &capas, &g, ancho, pesos);
-    eprintln!("costuras {:.1} s", t.elapsed().as_secs_f32());
-    let costura = mide_costura(&punto, &fotos, &imgs, &capas, &quien);
-    let Some(rgb) = mezcla(&punto, &fotos, &imgs, &capas, &quien, &g, ancho, &|x| sigue(0.5 + 0.5 * x)) else { return Ok(None) };
-    eprintln!("mezcla {:.1} s", t.elapsed().as_secs_f32());
+    let mut capas = capas;
+    let mut imgs = imgs;
+    // Lo que no pinta ya no hace falta.
+    let mut usada = vec![false; fotos.len()];
+    quien.iter().filter(|q| **q != SIN).for_each(|q| usada[*q as usize] = true);
+    for (i, u) in usada.iter().enumerate() {
+        capas[i].color = Vec::new();
+        if !u { capas[i] = Capa { d: Vec::new(), vale: Vec::new(), color: Vec::new(), corre: Vec::new(), corre_y: Vec::new() }; imgs[i].rgb = Vec::new() }
+    }
+    let mira = |c: &[Capa], paso: f32| juntas(&punto, &fotos, &imgs, c, &quien, paso);
+    if pesos.casar { for (paso, s) in [(4.0, 14.0), (3.0, 8.0), (2.0, 5.0), (1.0, 4.0)] { let j = mira(&capas, paso * PX); casa_costuras(&mut capas, &j, s) } }
+    let costura = mide_costura(&mira(&capas, 3.0 * PX));
+    drop(imgs);
+    let Some(rgb) = mezcla(&punto, &fotos, &|f| Ok(endereza(&originales[f], lee(f)?, &rig, f).1), &capas, &quien, &g, ancho, &|x| sigue(0.5 + 0.5 * x))? else { return Ok(None) };
     let (pw, ph, prof) = distancias(malla, punto.centro, Zona::ENTERA, 8.0, 384);
     let (mut si, mut no) = (0.0, 0.0);
     for (i, q) in quien.iter().enumerate() { let s = (PI * ((i / W) as f32 + 0.5) / H as f32).sin(); if *q == SIN { no += s } else { si += s } }
     Ok(Some(Hecha { p: Panorama { w: ancho, h: ancho / 2, rgb, pw, ph, prof, visto: si / (si + no) }, centro: punto.centro, cuentas, rig, costura, quien }))
 }
 
-/// Las poses de partida, con la misma forma: para comparar.
-fn base_rig(fotos: &[Photo], r: &Rig) -> Rig {
-    let mut o = Rig { poses: Vec::new(), lentes: [Lente { f: 1.0, k1: 0.0, k2: 0.0 }; 2], paso: Pose { r: DMat3::IDENTITY, t: DVec3::ZERO }, de: (0..fotos.len()).map(|i| (i, 0)).collect() };
-    let _ = r;
-    o.poses = fotos.iter().map(|f| { let c = f.cam_to_world.as_dmat4(); Pose { r: DMat3::from_mat4(c), t: c.w_axis.truncate() } }).collect();
-    o
+/// Las poses de partida, para comparar.
+fn sin_ajustar(fotos: &[Photo]) -> Rig {
+    let poses = fotos.iter().map(|f| { let c = f.cam_to_world.as_dmat4(); Pose { r: DMat3::from_mat4(c), t: c.w_axis.truncate() } }).collect();
+    Rig { poses, lentes: [Lente { f: 1.0, k1: 0.0, k2: 0.0 }; 2], paso: Pose { r: DMat3::IDENTITY, t: DVec3::ZERO }, de: (0..fotos.len()).map(|i| (i, 0)).collect() }
 }
 
-/// Desajuste a los dos lados de las costuras, en píxeles de una esfera de 8192: mediana y 90 %. Un parche de cada foto, y cuánto hay que correr uno
-/// para que case con el otro. Es lo que se ve; no depende de cómo se mezcle.
-fn mide_costura(p: &Punto, fotos: &[Photo], imgs: &[Imagen], c: &[Capa], quien: &[u16]) -> [f32; 2] {
-    let paso = 2.0 * PI / 4096.0;
-    let mut v: Vec<f32> = (0..W * H).into_par_iter().filter_map(|i| {
+/// Paso de costura: celda, las dos fotos y cuánto hay que correr la segunda para que case con la primera (radianes: hacia longitudes menores y
+/// hacia arriba).
+struct Junta { x: usize, y: usize, a: u16, b: u16, d: [f32; 2] }
+
+/// Desajuste a los dos lados de las costuras, comparando un parche de cada foto cada `paso` radianes.
+fn juntas(p: &Punto, fotos: &[Photo], imgs: &[Imagen], c: &[Capa], quien: &[u16], paso: f32) -> Vec<Junta> {
+    (0..W * H).into_par_iter().filter_map(|i| {
         let (x, y) = (i % W, i / W);
-        if (i * 2654435761) >> 5 & 7 != 0 || !(H / 8..H * 7 / 8).contains(&y) { return None }
+        if (i * 2654435761) >> 5 & 3 != 0 || !(H / 10..H * 9 / 10).contains(&y) { return None }
         let j = y * W + (x + 1) % W;
         let j = if quien[i] != quien[j] { j } else { i + W };
         let (a, b) = (quien[i], quien[j]);
@@ -867,8 +917,7 @@ fn mide_costura(p: &Punto, fotos: &[Photo], imgs: &[Imagen], c: &[Capa], quien: 
             (0..(2 * r + 1) * (2 * r + 1)).map(|q| {
                 let q = (o + (der * (q % (2 * r + 1) - r) as f32 + arr * (q / (2 * r + 1) - r) as f32) * paso).normalize();
                 let (lon, lat) = angulos(q);
-                let (u, w) = ((lon / (2.0 * PI)).rem_euclid(1.0), 0.5 - lat / PI);
-                let d = lee_d(&c[f].d, u * W as f32, w * H as f32);
+                let (q, d) = c[f].mira(((lon - Zona::ENTERA.lon.0) / (2.0 * PI)).rem_euclid(1.0) * W as f32, (0.5 - lat / PI) * H as f32);
                 let (px, py) = k.project(m.transform_point3(p.centro + q * d))?;
                 if px < 1.0 || py < 1.0 || px > img.w as f32 - 1.0 || py > img.h as f32 - 1.0 { return None }
                 let c = bilineal(img, px, py);
@@ -881,16 +930,138 @@ fn mide_costura(p: &Punto, fotos: &[Photo], imgs: &[Imagen], c: &[Capa], quien: 
         let ma = ta.iter().sum::<f32>() / n;
         let va = ta.iter().map(|t| (t - ma).powi(2)).sum::<f32>();
         if va < 60.0 * n { return None }
-        let mut m = (0.0f32, 0isize, 0isize);
-        for dy in -B..=B { for dx in -B..=B {
+        let casa = |dx: isize, dy: isize| {
             let (mut s, mut ss, mut st) = (0.0, 0.0, 0.0);
             for q in 0..l * l { let t = tb[((q / l + B + dy) * (2 * (R + B) + 1) + q % l + B + dx) as usize]; s += t; ss += t * t; st += t * (ta[q as usize] - ma) }
-            let r = st / ((ss - s * s / n).max(1.0) * va).sqrt();
-            if r > m.0 { m = (r, dx, dy) }
-        } }
-        (m.0 > 0.75).then(|| ((m.1 * m.1 + m.2 * m.2) as f32).sqrt() * 2.0)
-    }).collect();
+            // En un borde recto casan todos los sitios a lo largo de él: el más cercano.
+            st / ((ss - s * s / n).max(1.0) * va).sqrt() - 0.0004 * (dx * dx + dy * dy) as f32
+        };
+        let mut m = (0.0f32, 0isize, 0isize);
+        for dy in -B..=B { for dx in -B..=B { let v = casa(dx, dy); if v > m.0 { m = (v, dx, dy) } } }
+        let (v, dx, dy) = m;
+        if v < 0.75 || dx.abs() == B || dy.abs() == B { return None }
+        let pico = |m: f32, q: f32| { let d = 2.0 * v - m - q; if d > 1e-4 { (0.5 * (q - m) / d).clamp(-0.5, 0.5) } else { 0.0 } };
+        Some(Junta { x, y, a, b, d: [(dx as f32 + pico(casa(dx - 1, dy), casa(dx + 1, dy))) * paso, (dy as f32 + pico(casa(dx, dy - 1), casa(dx, dy + 1))) * paso] })
+    }).collect()
+}
+
+const PX: f32 = 2.0 * PI / 8192.0;
+
+/// Mediana y 90 % del desajuste en las costuras, en píxeles de una esfera de 8192. Es lo que se ve; no depende de cómo se mezcle.
+fn mide_costura(j: &[Junta]) -> [f32; 2] {
+    let mut v: Vec<f32> = j.iter().map(|j| j.d[0].hypot(j.d[1]) / PX).collect();
     v.sort_by(f32::total_cmp);
     if v.is_empty() { return [f32::NAN; 2] }
     [v[v.len() / 2], v[v.len() * 9 / 10]]
+}
+
+/// Corre un poco cada foto junto a sus costuras para que case con la de al lado: la mitad cada una, y nada lejos de ellas.
+fn casa_costuras(c: &mut [Capa], juntas: &[Junta], s: f32) {
+    c.par_iter_mut().enumerate().for_each(|(f, c)| {
+        let (mut dx, mut dy, mut n) = (vec![[0.0f32; 1]; W * H], vec![[0.0f32; 1]; W * H], vec![[0.0f32; 1]; W * H]);
+        let mut hay = false;
+        for j in juntas {
+            let g = if j.a as usize == f { -0.5 } else if j.b as usize == f { 0.5 } else { continue };
+            let i = j.y * W + j.x;
+            let sen = (PI * (j.y as f32 + 0.5) / H as f32).sin().max(0.2);
+            dx[i][0] -= g * j.d[0] / sen * W as f32 / (2.0 * PI);
+            dy[i][0] -= g * j.d[1] * H as f32 / PI;
+            n[i][0] += 1.0;
+            hay = true;
+        }
+        if !hay { return }
+        for v in [&mut dx, &mut dy, &mut n] { suaviza(v, s) }
+        // Con una sola medida cerca, poco: puede estar equivocada.
+        let poco = 0.25 / (2.0 * PI * s * s);
+        if c.corre.is_empty() { (c.corre, c.corre_y) = (vec![[0.0]; W * H], vec![[0.0]; W * H]) }
+        for i in 0..W * H {
+            let q = 1.0 / (n[i][0] + poco);
+            c.corre[i][0] += dx[i][0] * q;
+            c.corre_y[i][0] += dy[i][0] * q;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::Intrinsics;
+
+    /// Habitación de 4×2,6×5 m con dibujo en todas sus caras.
+    fn color(o: Vec3, d: Vec3) -> [f32; 3] {
+        let (lo, hi) = (Vec3::new(-2.0, -1.4, -2.2), Vec3::new(2.0, 1.2, 2.8));
+        let t = (0..3).map(|k| if d[k] > 0.0 { (hi[k] - o[k]) / d[k] } else { (lo[k] - o[k]) / d[k] }).fold(f32::INFINITY, f32::min);
+        let p = o + d * t;
+        let mut s = 0.0;
+        for (f, a) in [(3.1, 30.0), (7.3, 25.0), (17.0, 20.0), (31.0, 14.0)] { s += a * ((p.x * f + 1.3 * (p.y * f * 0.7).sin()).sin() * (p.z * f * 1.1 + p.y * f * 0.9).cos()) }
+        [130.0 + s, 120.0 + s * 0.9, 110.0 + 0.6 * s]
+    }
+
+    fn cuarto() -> Mesh {
+        let c: Vec<[f32; 3]> = (0..8).map(|i| [if i & 1 == 0 { -2.0 } else { 2.0 }, if i & 2 == 0 { -1.4 } else { 1.2 }, if i & 4 == 0 { -2.2 } else { 2.8 }]).collect();
+        let q = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+        Mesh { positions: c, indices: q.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]).collect(), ..Default::default() }
+    }
+
+    /// Una vuelta con las dos cámaras. Devuelve las fotos con las poses verdaderas.
+    fn vuelta() -> Vec<(Photo, Imagen)> {
+        let paso = Mat4::from_translation(Vec3::new(0.012, 0.0, 0.0)) * Mat4::from_rotation_y(0.01);
+        (0..12).flat_map(|i| {
+            let a = i as f32 * PI / 6.0;
+            // Cámara: x a la derecha, y abajo, z adelante.
+            let z = Vec3::new(a.sin(), 0.08 * (a * 2.0).sin(), -a.cos()).normalize();
+            let x = z.cross(Vec3::Y).normalize();
+            let c = Mat4::from_cols(x.extend(0.0), z.cross(x).extend(0.0), z.extend(0.0), (z * 0.25).extend(1.0));
+            [(c, 400.0f32, format!("{i:05}.jpg")), (c * paso, 190.0, format!("u{i:05}.jpg"))]
+        }).map(|(c, f, name)| {
+            let (w, h) = (480usize, 400usize);
+            let k = Intrinsics { fx: f, fy: f, cx: w as f32 / 2.0, cy: h as f32 / 2.0 };
+            let rgb = (0..w * h).into_par_iter().flat_map_iter(|i| color(c.w_axis.truncate(), c.transform_vector3(k.unproject((i % w) as f32 + 0.5, (i / w) as f32 + 0.5, 1.0))).map(|c| c.clamp(0.0, 255.0) as u8)).collect();
+            (Photo { name, width: w as u32, height: h as u32, intrinsics: k, cam_to_world: c }, Imagen { w, h, rgb })
+        }).collect()
+    }
+
+    #[test]
+    fn la_lente_se_deshace() {
+        let (l, k) = (Lente { f: 1.03, k1: 0.04, k2: -0.01 }, [250.0, 251.0, 320.0, 240.0]);
+        for u in [DVec2::new(5.0, 9.0), DVec2::new(320.0, 240.0), DVec2::new(600.0, 100.0)] { assert!((proyecta_lente(&l, &k, rayo(&l, &k, u) * 2.0).unwrap() - u).length() < 1e-3) }
+    }
+
+    #[test]
+    fn poses_torcidas_vuelven_a_casar_y_la_esfera_se_parece() {
+        let (v, malla) = (vuelta(), cuarto());
+        let imgs: Vec<Imagen> = v.iter().map(|v| v.1.clone()).collect();
+        // Medio grado y un centímetro de error, distinto en cada toma.
+        let fotos: Vec<Photo> = v.iter().map(|(f, _)| {
+            let i: f32 = f.name.trim_start_matches('u')[..5].parse().unwrap();
+            let mut f = f.clone();
+            let t = f.cam_to_world.w_axis.truncate();
+            f.cam_to_world = Mat4::from_translation(t + 0.01 * Vec3::new((i * 1.7).sin(), (i * 2.9).cos(), (i * 0.7).sin())) * Mat4::from_quat(glam::Quat::from_scaled_axis(0.009 * Vec3::new((i * 2.3).cos(), (i * 1.1).sin(), (i * 3.7).cos()))) * Mat4::from_translation(-t) * f.cam_to_world;
+            f
+        }).collect();
+        let (_, c) = alinea(&fotos, &imgs, &malla);
+        assert!(c.aceptado && c.despues[0] < 3.0 && c.despues[0] < 0.25 * c.antes[0], "{c:?}");
+        let h = parada(&fotos, &|i| Ok(imgs[i].clone()), &malla, 1024, &Pesos::default(), true, &|_| true).unwrap().unwrap();
+        // A ±46° de altura caben como mucho siete décimas de la esfera, sin contar el borde de las fotos.
+        assert!(h.costura[0] < 4.0 && h.p.visto > 0.6, "{:?} {}", h.costura, h.p.visto);
+        // Lo que se vería desde el centro. Una vuelta de todo a la vez no se nota: se admite un corrimiento pequeño.
+        let error = |dx: isize| {
+            let (mut s, mut n) = (0.0, 0.0);
+            for y in 180..330 { for x in (0..1024).step_by(3) {
+                let q = color(h.centro, dir(x as f32 + 0.5, y as f32 + 0.5, 1024.0, 512.0));
+                let o = (y * 1024 + (x as isize + dx).rem_euclid(1024) as usize) * 3;
+                s += (h.p.rgb[o] as f32 - q[0]).abs();
+                n += 1.0;
+            } }
+            s / n
+        };
+        let e = (-3..=3).map(error).fold(f32::INFINITY, f32::min);
+        assert!(e < 9.0, "{e}");
+    }
+
+    #[test]
+    fn el_centro_es_el_eje_del_giro() {
+        let f: Vec<Photo> = vuelta().into_iter().map(|v| v.0).collect();
+        assert!(centro(&f).length() < 0.03, "{}", centro(&f));
+    }
 }

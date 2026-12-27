@@ -1,4 +1,4 @@
-//! Una parada con las dos cámaras: `esfera <dataset> <malla.ply> <salida.jpg> [ancho=5120 ajusta=1 solo=u|p giro=… nitidez=… borde=… fijo=… color=…]`.
+//! Una parada con las dos cámaras: `esfera <dataset> <malla.ply> <salida.jpg> [ancho=5120 ajusta=1 solo=u|p giro=… nitidez=… borde=… fijo=… color=… suave=…]`.
 use escaner_core::{colmap::read_photos, esfera::*, mesh::Mesh, panorama::escribe_jpeg, textura::lee_jpeg};
 use std::path::Path;
 
@@ -11,7 +11,7 @@ fn main() {
     if let Some(s) = t("solo") { fotos.retain(|f| f.name.starts_with('u') == (s == "u")) }
     let m = Mesh::read_ply(&a[1]).unwrap();
     let b = Pesos::default();
-    let p = Pesos { giro: f("giro", b.giro), nitidez: f("nitidez", b.nitidez), borde: f("borde", b.borde), fijo: f("fijo", b.fijo), color: f("color", b.color) };
+    let p = Pesos { giro: f("giro", b.giro), nitidez: f("nitidez", b.nitidez), borde: f("borde", b.borde), fijo: f("fijo", b.fijo), color: f("color", b.color), suave: f("suave", b.suave), casar: f("casar", 1.0) > 0.0 };
     let i = std::time::Instant::now();
     let h = parada(&fotos, &|i| lee_jpeg(&d.join("images").join(&fotos[i].name)), &m, f("ancho", 5120.0) as usize, &p, f("ajusta", 1.0) > 0.0, &|_| true).unwrap().unwrap();
     println!("{:?}\nlentes {:?}\npaso {:?} {:?}", h.cuentas, h.rig.lentes, h.rig.paso.t, glam::DQuat::from_mat3(&h.rig.paso.r).to_scaled_axis() * 57.3);

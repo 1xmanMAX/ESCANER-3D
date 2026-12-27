@@ -1,5 +1,38 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 00:14 UTC · `esfera.rs`: la panorámica con las dos cámaras. Ya parece una foto 360
+
+**Datos.** Dos tramos de ARKitScenes en los que alguien gira casi en el sitio (cámara a 22–25 cm del eje, 13 y 29 s), con principal a 1920×1440, ultra gran angular a 640×480 y LiDAR.
+`pruebas/panorama/arkitscenes_giro.py` los pasa al formato acordado. «Gris»: habitación pequeña, 39 fotos + 43. «Verde»: salón, 4 + 34. Licencia no comercial: solo para medir, nada al repositorio.
+
+| | Gris | Verde |
+|---|---|---|
+| Esfera con foto: motor anterior, solo principal → `esfera.rs`, las dos | 64 → **91 %** | 12 → **76 %** |
+| Puntos comunes apartados, mediana (px de una esfera de 8192) | 23 → **2,3** | 23 → **2,4** |
+| Desajuste en las costuras: poses de ARKit | 6,8 | 14,2 |
+| … con poses ajustadas | 3,1 | 4,2 |
+| … y casando las costuras (90 %) | **1,1** (7,9) | **1,6** (9,3) |
+| Tiempo y memoria máxima, 5120 px, 4 núcleos | 25 s, 1,0 GB | 13 s, 0,7 GB |
+
+**A la vista:** la tele, la puerta con la chaqueta, el sofá, el piano y las molduras salen enteros y sin dientes; la manilla de la puerta ya no sale doble. Quedan algún escalón mínimo y el grano de la ultra gran
+angular en lo oscuro (en estos datos es de 640 px; la de la app tendrá el triple de ancho).
+
+**Cómo:** (1) esquinas repartidas, buscadas con parche deformado cerca de donde las pone la pose; (2) ajuste conjunto de poses, focal y distorsión de cada cámara y paso entre ellas, con la profundidad de la malla
+como dato con error: lo que falla a lo largo de la línea epipolar pesa poco; (3) centro en el eje del giro; (4) cada foto con un relieve suave, sin saltos: es lo que quita los dientes; (5) una foto por zona, con
+las costuras por donde coinciden; (6) cada foto se corre un poco junto a la costura para casar con la vecina; (7) mezcla en 7 bandas. Las dos cámaras compiten juntas: gana la principal donde es más nítida.
+
+**En la app:** `esc_recorrido` no cambia de firma. Donde se ha mirado hacia al menos 9 de 12 lados a menos de 70 cm, usa `esfera.rs`; esas son las únicas paradas. Si no se ha girado en ningún sitio, el motor de antes.
+Con solo la principal también funciona (gris: 63 % de esfera). Hasta 48 fotos de cada cámara por parada.
+
+**Rectificación de mis descartes:** las costuras por color y las poses afinadas sí valen cuando las fotos se solapan. La principal tenía razón.
+
+**Sin comprobar o pendiente**
+- Objetos a 60–80 cm, el caso del usuario: en estos dos sitios lo más cercano es la puerta y la mesa, más lejos. Es lo primero que hay que mirar con una captura suya.
+- Fotos de las dos cámaras hechas a la vez: aquí van en instantes distintos, así que el paso fijo entre cámaras no está probado con datos reales, solo con una habitación simulada.
+- Tiempo y memoria en un iPhone; ultra gran angular a 1920; varias paradas; 8192 de ancho.
+- Con PSNR o LPIPS no lo he medido: solo desajuste en costuras y a ojo.
+- Lo que no ve nadie (cenit, y el suelo en «verde») sigue siendo un fundido.
+
 ## 2026-12-26 23:36 UTC · Recorrido 360: sin mordiscos en los monitores y con el suelo liso
 
 **Mordiscos.** Los trajo mi cambio anterior: con la malla vista desde la parada, los monitores salían enteros. Donde el LiDAR no ve lo negro, la foto hecha casi desde la parada se rompía por el salto de distancia y
