@@ -377,3 +377,23 @@ fn en_una_pared_hay_vecinas_aunque_no_se_haya_medido() {
         assert!(vecinas(&cams, e, z, Some(&pared), &a).iter().all(|v| v.len() >= 2));
     }
 }
+
+/// Donde las fotos ya han medido, la guía no pone otra piel unos milímetros detrás; a un lado, sí rellena.
+#[test]
+fn la_guia_repetida_no_cuenta_y_la_de_al_lado_si() {
+    // Dos planos que miran a +z: el de las fotos, de 10 cm, y la guía, 6 mm detrás y el doble de ancha.
+    let plano = |ancho: usize, z: f32, dado: bool| {
+        let n = ancho + 1;
+        let positions = (0..n * 21).map(|i| [(i % n) as f32 * 0.005, (i / n) as f32 * 0.005, z]).collect();
+        let indices = (0..ancho * 20).flat_map(|c| { let i = (c / ancho * n + c % ancho) as u32; let (b, d, e) = (i + 1, i + n as u32, i + n as u32 + 1); if dado { [i, d, b, b, d, e] } else { [i, b, d, b, e, d] } }).collect();
+        Mesh { positions, indices, ..Default::default() }
+    };
+    let (fotos, guia) = (plano(20, 0.006, false), plano(40, 0.0, false));
+    let r = relleno::repetidos(&guia, &fotos, 0.012);
+    let en = |lo: f32, hi: f32| r.iter().zip(&guia.positions).filter(|(_, p)| p[0] > lo && p[0] < hi && p[1] > 0.01 && p[1] < 0.09).map(|(r, _)| *r).collect::<Vec<_>>();
+    assert!(en(0.01, 0.09).iter().all(|r| *r), "detrás de lo medido, repetida");
+    assert!(en(0.11, 0.19).iter().all(|r| !*r), "a un lado, hace falta");
+    // Más lejos que el alcance, o mirando al revés (la otra cara de una pieza fina): se queda.
+    assert!(relleno::repetidos(&guia, &plano(20, 0.02, false), 0.012).iter().all(|r| !*r));
+    assert!(relleno::repetidos(&guia, &plano(20, 0.006, true), 0.012).iter().all(|r| !*r));
+}

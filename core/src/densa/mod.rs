@@ -101,7 +101,8 @@ pub struct Ajustes {
     pub si_mandan: Option<Fusion>,
     /// Con más coste que esto, un punto cuenta como el menos confirmado (0 = no se mira).
     pub dudoso: f32,
-    /// No rellenar con la guía justo delante o detrás de lo que las fotos ya han medido, hasta esta distancia (m; 0 = como antes).
+    /// No rellenar con la guía justo delante o detrás de lo que las fotos ya han medido, hasta esta distancia (m; 0 = rellenar igual). Sin esto, con 20 fotos,
+    /// salía una segunda piel en parte del objeto. Solo cuenta cuando mandan las fotos.
     pub una_piel: f32,
     /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
     pub huecos: f32,
@@ -109,7 +110,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, seguir: 0.0, ajusta_poses: true, repite: 0, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: Some(Fusion::OBJETO), dudoso: 0.0, una_piel: 0.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, seguir: 0.0, ajusta_poses: true, repite: 0, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: Some(Fusion::OBJETO), dudoso: 0.0, una_piel: 0.012, huecos: 0.0 }
     }
 }
 
