@@ -20,6 +20,20 @@ use gpu::{Gpu, Par};
 use rayon::prelude::*;
 use std::path::Path;
 
+/// Qué se cree al fundir: coste máximo, peso de un punto según cuántas vecinas lo confirman, y peso que hace falta para que haya superficie.
+#[derive(Clone, Copy, Debug)]
+pub struct Fusion {
+    pub coste_max: f32,
+    pub pesos: [f32; 3],
+    pub peso_min: f32,
+}
+
+impl Fusion {
+    /// Creer más a las fotos. El coste ya sube cuando la vecina no ha medido ahí, y luego se exige otra vez que las vecinas coincidan: con 0,6 se tiraba
+    /// mucho bien medido. Con 16 fotos, a menos de 2 mm, del 44 al 74 % (docs/coordinacion/densa.md).
+    pub const OBJETO: Self = Self { coste_max: 0.8, pesos: [0.5, 0.75, 1.0], peso_min: 0.5 };
+}
+
 #[derive(Clone, Debug)]
 pub struct Ajustes {
     /// Lado mayor de las fotos en la última escala.
@@ -77,13 +91,15 @@ pub struct Ajustes {
     /// Superficie que han de medir las fotos, frente a la de la guía, para rehacer la malla con ellas. Con menos (una habitación), la guía se conserva y solo se mueve.
     pub mandan: f32,
     pub peso_min: f32,
+    /// Con qué fundir si así las fotos mandan, o si no hay guía. Si no mandan (una habitación), se funde con `coste_max`, `pesos` y `peso_min`.
+    pub si_mandan: Option<Fusion>,
     /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
     pub huecos: f32,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, si_mandan: None, huecos: 0.0 }
     }
 }
 
@@ -715,6 +731,17 @@ impl Fondo {
 /// Malla con lo que miden las fotos; cuantas más vecinas están de acuerdo, más pesa. Donde no miden queda hueco o, si la hay, la guía entera, menos lo
 /// que las fotos contradicen.
 pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
+    if let Some(f) = a.si_mandan {
+        let b = Ajustes { coste_max: f.coste_max, pesos: f.pesos, peso_min: f.peso_min, ..a.clone() };
+        let (m, mandan) = funde_con(fotos, mapas, vec, guia, &b, &|x| sigue(0.5 * x))?;
+        if mandan { return Some(m) }
+        return funde_con(fotos, mapas, vec, guia, a, &|x| sigue(0.5 + 0.5 * x)).map(|m| m.0);
+    }
+    funde_con(fotos, mapas, vec, guia, a, sigue).map(|m| m.0)
+}
+
+/// La malla, y si han mandado las fotos.
+fn funde_con(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<(Mesh, bool)> {
     use crate::tsdf::{DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
     let mut vol = TsdfVolume::new(TsdfParams { voxel_size: a.voxel, truncation: (4.0 * a.voxel).max(a.banda), min_depth: 0.1, max_depth: 6.0, ..Default::default() });
     vol.options = FusionOptions { confidence_weight: a.pesos, ..FusionOptions::object() };
@@ -750,7 +777,7 @@ pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
                 m.indices = m.indices.chunks_exact(3).filter(|t| t.iter().all(|i| en[*i as usize])).flatten().copied().collect();
                 m.colors.resize(m.positions.len(), [180; 3]);
                 // Sus piezas sueltas son cosa de quien la hizo: aquí solo se van los vértices que ya no usa nadie.
-                return Some(crate::edit::remove_loose_parts(&m, 0.0, 0).0);
+                return Some((crate::edit::remove_loose_parts(&m, 0.0, 0).0, false));
             }
             let q = solas(&vol);
             testigos.par_iter_mut().for_each(|t| t.mira(&g));
@@ -772,7 +799,7 @@ pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&
         crate::huecos::cierra(&mut m, a.huecos, &|p, n| Fondo::abierto(&detras, p, n, 2.0 * a.voxel));
     }
     m.taubin_smooth(2, 0.5, -0.53);
-    Some(m)
+    Some((m, true))
 }
 
 fn en_caja(a: &Ajustes, f: &Vista, k: &Intrinsics, x: usize, y: usize, z: f32) -> bool {
