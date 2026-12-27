@@ -1,7 +1,7 @@
 import SceneKit
 import SwiftUI
 
-/// Foto 3D enmarcada: la figura en 3D y el fondo detrás. Se gira hasta donde se escaneó, y no más.
+/// Foto 3D a pantalla completa: la figura en 3D y el fondo detrás. Se gira hasta donde se escaneó, y no más.
 struct Photo3DScreen: View {
     let folder: URL
     @State private var motion = true
@@ -12,64 +12,65 @@ struct Photo3DScreen: View {
     @State private var remaking = false
     @State private var problem: String?
     @State private var clearing = false
+    @State private var broken = false
     /// Cambia al rehacerla o al liberar espacio.
     @State private var version = 0
     @State private var extra: (size: String, any: Bool) = ("", false)
 
+    @State private var chrome = true
+    /// Llenar la pantalla o ver la foto entera.
+    @State private var whole = false
     private var old: Bool { !LayeredPhotoStage.exists(folder) }
 
     var body: some View {
-        VStack(spacing: 18) {
-            Photo3DSceneView(folder: folder, motion: motion).id(version)
-                .aspectRatio(3 / 4, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 22))
-                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white, lineWidth: 10))
-                .shadow(radius: 14, y: 6)
-                .padding(.horizontal)
+        FullScreenViewer(title: ScanFolder(url: folder).name ?? "Foto 3D", dark: true, chrome: $chrome) {
+            GeometryReader { g in
+                Photo3DSceneView(folder: folder, motion: motion, broken: $broken).id(version)
+                    .frame(width: g.size.width, height: whole ? min(g.size.height, g.size.width * 4 / 3) : g.size.height)
+                    .frame(width: g.size.width, height: g.size.height)
+            }
+                .overlay { if broken { Text("No se pudo abrir la foto 3D").font(.headline).foregroundStyle(.white) } }
                 .accessibilityLabel("Foto 3D. Arrastra para verla desde otros ángulos.")
-            if remaking {
-                VStack(spacing: 8) {
-                    ProgressView(value: maker.progress)
-                    Text(maker.stage).font(.callout)
-                    Button("Cancelar") { maker.cancel() }.buttonStyle(.bordered)
+        } left: {
+            Button { motion.toggle() } label: { SideLabel("Mover", "gyroscope", selected: motion) }.accessibilityHint("Se gira moviendo el iPhone")
+            Button { whole.toggle() } label: { SideLabel(whole ? "Llenar" : "Entera", whole ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left") }
+        } right: {
+            if !remaking {
+                if let movie {
+                    ShareLink(item: movie) { SideLabel("Compartir", "square.and.arrow.up") }
+                } else {
+                    Button(action: film) { SideLabel(filming ? "Un momento" : "Vídeo", "video") }.disabled(filming)
                 }
-                .padding(.horizontal)
-            } else {
-                Text(motion ? "Mueve el iPhone o arrastra la foto" : "Arrastra la foto").font(.callout).foregroundStyle(.secondary)
-                HStack(spacing: 12) {
-                    Button { motion.toggle() } label: { Label(motion ? "Dejar quieta" : "Seguir al iPhone", systemImage: "gyroscope") }.buttonStyle(.bordered)
-                    if let movie {
-                        ShareLink(item: movie) { Label("Compartir el vídeo", systemImage: "square.and.arrow.up") }.buttonStyle(.borderedProminent)
-                    } else {
-                        Button {
-                            filming = true
-                            Task {
-                                movie = await Task.detached(priority: .userInitiated) { [folder] in await Photo3DMovie.make(folder) }.value
-                                (filming, failed) = (false, movie == nil)
-                            }
-                        } label: { if filming { ProgressView() } else { Label("Hacer un vídeo", systemImage: "video") } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(filming)
-                    }
-                }
-                if failed { Text("No se ha podido hacer el vídeo.").font(.caption).foregroundStyle(.red) }
-                if let problem { Text(problem).font(.caption).foregroundStyle(.red).padding(.horizontal) }
                 if old, ScanFolder(url: folder).hasDataset {
-                    Button { remake() } label: { Label("Rehacer con el método nuevo, mucho mejor", systemImage: "arrow.clockwise") }.buttonStyle(.bordered)
+                    Button { remake() } label: { SideLabel("Rehacer", "arrow.clockwise") }.accessibilityHint("Con el método nuevo, mucho mejor")
                 } else if !old, extra.any {
-                    Button { clearing = true } label: { Label("Liberar \(extra.size)", systemImage: "internaldrive") }.buttonStyle(.bordered)
+                    Button { clearing = true } label: { SideLabel("Liberar", "internaldrive") }.accessibilityHint("Libera \(extra.size)")
                 }
+                ShareLink(item: folder) { SideLabel("Archivos", "folder") }
+            }
+        } bottom: {
+            if remaking {
+                WorkBar(title: "Rehaciendo la foto 3D…", detail: maker.stage, value: maker.progress) { maker.cancel() }
+            } else if let text = problem ?? (failed ? "No se ha podido hacer el vídeo." : nil) {
+                Text(text).font(.footnote).foregroundStyle(.red).padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            } else if old, chrome, ScanFolder(url: folder).hasDataset {
+                Text("Hecha con el método antiguo. Pulsa «Rehacer»: sale mucho mejor.").font(.footnote).multilineTextAlignment(.center).padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
         }
-        .padding(.vertical)
-        .navigationTitle(ScanFolder(url: folder).name ?? "Foto 3D")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ShareLink(item: folder) { Label("Compartir todos los archivos", systemImage: "folder") } }
+        .buttonStyle(.plain)
         .confirmationDialog("¿Quedarse solo con la foto 3D?", isPresented: $clearing, titleVisibility: .visible) {
-            Button("Borrar las fotos de origen", role: .destructive) { clear() }
+            Button("Borrar las fotos de origen y liberar \(extra.size)", role: .destructive) { clear() }
         } message: { Text("La foto 3D se sigue viendo igual, pero ya no se podrá rehacer con métodos mejores.") }
         .task(id: version) { extra = await Task.detached { [folder] in Self.leftovers(folder) }.value }
         .onDisappear { maker.cancel() }
+    }
+
+    private func film() {
+        filming = true
+        Task {
+            movie = await Task.detached(priority: .userInitiated) { [folder] in await Photo3DMovie.make(folder) }.value
+            (filming, failed) = (false, movie == nil)
+        }
     }
 
     private func remake() {
@@ -153,6 +154,7 @@ final class Photo3DScene: PhotoStage {
 private struct Photo3DSceneView: UIViewRepresentable {
     let folder: URL
     let motion: Bool
+    @Binding var broken: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -161,7 +163,7 @@ private struct Photo3DSceneView: UIViewRepresentable {
         view.backgroundColor = .black
         view.antialiasingMode = .multisampling4X
         view.isPlaying = true
-        context.coordinator.attach(view, folder)
+        context.coordinator.attach(view, folder) { broken = $0 }
         return view
     }
 
@@ -187,11 +189,12 @@ private struct Photo3DSceneView: UIViewRepresentable {
             }
         }
 
-        func attach(_ view: SCNView, _ folder: URL) {
+        func attach(_ view: SCNView, _ folder: URL, _ failed: @escaping (Bool) -> Void) {
             self.view = view
             look.start()
             Task {
                 let made = await Task.detached(priority: .userInitiated) { PhotoStages.open(folder) }.value
+                failed(made == nil)
                 guard let made else { return }
                 stage = made
                 view.scene = made.scene

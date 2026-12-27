@@ -316,16 +316,18 @@ struct SplatViewerScreen: View {
     @State private var error: String?
     @State private var camera: SplatCamera?
     @State private var ready = false
+    @State private var chrome = true
     var body: some View {
-        ZStack { if ready { SplatMetalView(url: url, error: $error, camera: camera) } }
-            .onAppear {
-                camera = start ?? SplatCamera(dataset: url.deletingLastPathComponent().appending(path: "dataset"))
-                ready = true
-            }
-            .ignoresSafeArea(edges: .bottom)
-            .overlay { if let error { Text(error).padding().background(.thinMaterial, in: Capsule()) } }
-            .navigationTitle(url.deletingPathExtension().lastPathComponent)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ShareLink(item: url) }
+        FullScreenViewer(title: "Escena con calidad de foto", dark: true, chrome: $chrome) {
+            ZStack { if ready { SplatMetalView(url: url, error: $error, camera: camera) } }
+                .overlay { if let error { Text(error).padding().background(.thinMaterial, in: Capsule()) } }
+        } left: { EmptyView() } right: {
+            ShareLink(item: url) { SideLabel("Compartir", "square.and.arrow.up") }
+        } bottom: { EmptyView() }
+        .buttonStyle(.plain)
+        .onAppear {
+            camera = start ?? SplatCamera(dataset: url.deletingLastPathComponent().appending(path: "dataset"))
+            ready = true
+        }
     }
 }

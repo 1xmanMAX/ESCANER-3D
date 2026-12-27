@@ -60,6 +60,8 @@ struct SharedGLB: Transferable {
 /// Compartir un modelo, sea cual sea su formato.
 struct ShareModel: View {
     let url: URL
+    /// Botón de los lados del visor.
+    var side = false
     var body: some View {
         if url.pathExtension == CompactModel.fileExtension {
             ShareLink(item: SharedUSDZ(url: url), preview: SharePreview("Escaneo 3D")) { label("Compartir el modelo") }
@@ -67,5 +69,7 @@ struct ShareModel: View {
             ShareLink(item: url) { label("Compartir el modelo (\(ScanStorage.sizeText(url)))") }
         }
     }
-    private func label(_ text: String) -> some View { Label(text, systemImage: "square.and.arrow.up") }
+    @ViewBuilder private func label(_ text: String) -> some View {
+        if side { SideLabel("Compartir", "square.and.arrow.up") } else { Label(text, systemImage: "square.and.arrow.up") }
+    }
 }

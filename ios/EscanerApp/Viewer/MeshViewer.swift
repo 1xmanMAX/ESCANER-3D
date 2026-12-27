@@ -64,7 +64,7 @@ struct MeshResultView: View {
     @State private var mesh: ScanMesh
     @State private var version = 0
     @State private var exported: [URL] = []
-    private enum Look { case photos, mesh, points }
+    private enum Look: Hashable { case photos, mesh, points }
     @State private var look = Look.mesh
     @State private var texture = PhotoTexture()
     /// Versión aplanada y simplificada de `mesh`: la que se enseña y se exporta si está activada.
@@ -88,6 +88,10 @@ struct MeshResultView: View {
     /// Se ha salido de la pantalla: lo que acabe después no se guarda.
     @State private var gone = false
     @State private var showReport = false
+    @State private var showOptions = false
+    @State private var chrome = true
+    private enum Destination: Hashable { case tools, splat, georeference }
+    @State private var destination: Destination?
 
     init(result: ScanResult, project: ProjectController? = nil, isNew: Bool = false) {
         self.result = result
@@ -97,7 +101,7 @@ struct MeshResultView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        FullScreenViewer(title: ScanFolder(url: result.folder).name ?? "Resultado", chrome: $chrome) {
             if look == .photos, case .ready(let url) = texture.state {
                 TexturedViewer(url: url).id(version)
             } else if look == .photos, let url = appleModel {
@@ -105,28 +109,42 @@ struct MeshResultView: View {
             } else {
                 MeshViewer(mesh: look == .mesh ? output : mesh, points: look == .points).id("\(version)-\(look)-\(light == nil)")
             }
-            Picker("Vista", selection: $look) {
-                if case .ready = texture.state { Text("Con fotos").tag(Look.photos) } else if appleModel != nil { Text("Con fotos").tag(Look.photos) }
-                Text("Malla").tag(Look.mesh)
-                Text("Nube de puntos").tag(Look.points)
+        } left: {
+            if hasPhotos { lookButton(.photos, "Fotos", "photo") }
+            lookButton(.mesh, "Forma", "cube")
+            lookButton(.points, "Puntos", "circle.grid.3x3")
+        } right: {
+            shareButton
+            Button { destination = .tools } label: { SideLabel("Medir", "ruler") }.disabled(improving)
+            if hasDataset, !improving, !bestSteps.isEmpty, !ScanFolder(url: result.folder).improved {
+                Button { improve(bestSteps) } label: { SideLabel("Mejorar", "wand.and.stars") }
             }
-            .pickerStyle(.segmented)
-            .padding(8)
-            List {
-                statusSection
-                mainSection
-                if hasDataset, !improving { qualitySection }
-                Section {
-                    DisclosureGroup("Opciones avanzadas") { advancedRows }
-                    DisclosureGroup("Otros formatos") { formatRows }
-                }
-            }
-            .frame(maxHeight: 340)
+            Button { showReport = true } label: { SideLabel("Informe", "checklist", badge: ScanReport.load(result.folder)?.problems.count ?? 0) }
+            Button { showOptions = true } label: { SideLabel("Más", "ellipsis") }
+        } bottom: {
+            statusBar
         }
-        .navigationTitle(ScanFolder(url: result.folder).name ?? "Resultado")
-        .navigationBarTitleDisplayMode(.inline)
-        // Al cambiar de pestaña se pararía el trabajo.
-        .toolbar(improving ? .hidden : .automatic, for: .tabBar)
+        .buttonStyle(.plain)
+        .navigationDestination(item: $destination) { d in
+            switch d {
+            case .tools: Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) }
+            case .splat: Lazy { SplatTrainView(scanFolder: result.folder) }
+            case .georeference: Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) }
+            }
+        }
+        .sheet(isPresented: $showOptions) {
+            NavigationStack {
+                List {
+                    if hasDataset, !improving { qualitySection }
+                    Section("Avanzado") { advancedRows }
+                    Section("Otros formatos") { formatRows }
+                }
+                .navigationTitle("Más opciones")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { showOptions = false } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showReport) {
             // Encima, sin salir de aquí: así la mejora sigue mientras se lee.
             NavigationStack {
@@ -196,65 +214,50 @@ struct MeshResultView: View {
         Task.detached(priority: .utility) { autoreleasepool { _ = Thumbnail.make(folder, mesh: m) } }
     }
 
-    // MARK: - Lista
+    // MARK: - Botones
 
-    /// Lo que se está haciendo ahora.
-    @ViewBuilder private var statusSection: some View {
-        if improving {
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Mejorando la calidad…").font(.headline)
-                        Spacer()
-                        Button(stopped ? "Parando…" : "Cancelar") { stopImproving() }.buttonStyle(.borderless).disabled(stopped)
-                    }
-                    ProgressView(value: improvement).accessibilityLabel("Mejorando la calidad")
-                    if !stage.isEmpty { Text(stage).font(.caption).foregroundStyle(.secondary) }
-                    Label("Deja la app abierta: tarda unos minutos. Mientras tanto ya puedes girar el modelo.", systemImage: "hourglass").font(.callout)
-                }
-            }
-        } else {
-            switch texture.state {
-            case .running(let v):
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Poniendo las fotos sobre el modelo…").font(.headline)
-                        ProgressView(value: v).accessibilityLabel("Poniendo las fotos sobre el modelo")
-                        Label("Deja la app abierta.", systemImage: "hourglass").font(.callout)
-                    }
-                }
-            case .failed(let message):
-                Section {
-                    Text("No se pudieron poner las fotos: \(message)").font(.callout).foregroundStyle(.red)
-                    Button("Reintentar") { texture.start(mesh: mesh, folder: result.folder) }
-                }
-            default: EmptyView()
+    private var hasPhotos: Bool { if case .ready = texture.state { return true } else { return appleModel != nil } }
+
+    private func lookButton(_ l: Look, _ text: String, _ symbol: String) -> some View {
+        Button { look = l } label: { SideLabel(text, symbol, selected: look == l) }
+    }
+
+    @ViewBuilder private var shareButton: some View {
+        if case .ready(let url) = texture.state {
+            ShareModel(url: url, side: true)
+        } else if let url = appleModel {
+            ShareModel(url: url, side: true)
+        } else if !hasDataset {
+            if let url = exported.first, url.pathExtension == "usdz" {
+                ShareModel(url: url, side: true)
+            } else {
+                Button(action: makeUSDZ) { SideLabel(sharing ? "Un momento" : "Preparar", "square.and.arrow.up") }.disabled(sharing)
             }
         }
     }
 
-    @ViewBuilder private var mainSection: some View {
-        Section {
-            if case .ready(let url) = texture.state {
-                ShareModel(url: url)
-            } else if let url = appleModel {
-                ShareModel(url: url)
-            } else if !hasDataset {
-                if let url = exported.first, url.pathExtension == "usdz" {
-                    ShareModel(url: url)
-                } else {
-                    usdzButton("Preparar para compartir")
-                }
+    /// Lo que se está haciendo ahora. No se esconde con los botones.
+    @ViewBuilder private var statusBar: some View {
+        if improving {
+            WorkBar(title: "Mejorando la calidad…", detail: stage, value: improvement, stopping: stopped) { stopImproving() }
+        } else if case .running(let v) = texture.state {
+            WorkBar(title: "Poniendo las fotos sobre el modelo…", value: v)
+        } else if case .failed(let message) = texture.state {
+            HStack {
+                Text("No se pudieron poner las fotos: \(message)").font(.caption).foregroundStyle(.red)
+                Button("Reintentar") { texture.start(mesh: mesh, folder: result.folder) }.buttonStyle(.bordered)
             }
-            NavigationLink { Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) } } label: {
-                Label("Medir y recortar", systemImage: "ruler")
-            }
-            .disabled(improving)
-            Button { showReport = true } label: {
-                let n = ScanReport.load(result.folder)?.problems.count ?? 0
-                Label { HStack { Text("Qué ha salido bien y mal"); if n > 0 { Badge("\(n) \(n == 1 ? "aviso" : "avisos")") } } } icon: { Image(systemName: "checklist") }
-            }
-        } footer: { if improving { Text("Medir, recortar y compartir con fotos, cuando acabe la mejora.") } }
+            .padding(12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        } else if !outcome.isEmpty, chrome {
+            Text(outcome).font(.footnote).multilineTextAlignment(.center).padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    /// Cierra las opciones y abre otra pantalla: así, al entrar en ella se suelta la memoria de esta.
+    private func open(_ d: Destination) {
+        showOptions = false
+        destination = d
     }
 
     @ViewBuilder private var qualitySection: some View {
@@ -263,7 +266,7 @@ struct MeshResultView: View {
             Section {
                 if !outcome.isEmpty { Text(outcome).font(.callout) }
                 if beforeRefining != nil || improved {
-                    Button(action: revert) { Label("Volver a la forma anterior", systemImage: "arrow.uturn.backward") }
+                    Button { showOptions = false; revert() } label: { Label("Volver a la forma anterior", systemImage: "arrow.uturn.backward") }
                 }
                 if !improved, !bestSteps.isEmpty {
                     Button { improve(bestSteps) } label: { Label("Mejorar la calidad", systemImage: "wand.and.stars") }
@@ -277,11 +280,11 @@ struct MeshResultView: View {
         if hasDataset {
             Group {
                 engineRows
-                NavigationLink { Lazy { SplatTrainView(scanFolder: result.folder) } } label: { Label("Crear escena con calidad de foto", systemImage: "sparkles") }
+                Button { open(.splat) } label: { Label("Crear escena con calidad de foto", systemImage: "sparkles") }
             }
             .disabled(improving)
         }
-        NavigationLink { Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) } } label: { Label("Situar con puntos de control", systemImage: "mappin.and.ellipse") }
+        Button { open(.georeference) } label: { Label("Situar con puntos de control", systemImage: "mappin.and.ellipse") }
             .disabled(improving)
         if !refiner.note.isEmpty { Text(refiner.note).font(.caption).foregroundStyle(.secondary) }
         if !elements.note.isEmpty {
@@ -320,7 +323,7 @@ struct MeshResultView: View {
             ShareLink("En nuestro formato, el que menos ocupa (\(ScanStorage.sizeText(url)))", item: url)
             Text(texture.note).font(.caption).foregroundStyle(.secondary)
         }
-        usdzButton("Modelo sin fotos (USDZ)")
+        Button(action: makeUSDZ) { HStack { Label("Modelo sin fotos (USDZ)", systemImage: "square.and.arrow.up"); if sharing { Spacer(); ProgressView() } } }.disabled(sharing)
         ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in
             Button(f.label) {
                 let url = result.folder.appending(path: "export_\(f.rawValue).\(f.ext)")
@@ -335,21 +338,18 @@ struct MeshResultView: View {
         ShareLink("Todos los datos: fotos, volumen… (\(folderSize))", item: result.folder)
     }
 
-    private func usdzButton(_ title: String) -> some View {
-        Button {
-            sharing = true
-            let (m, url) = (output, result.folder.appending(path: "modelo_3d.usdz"))
-            Task {
-                let ok = await Task.detached { () -> Bool in
-                    let scene = SCNScene()
-                    scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(m)))
-                    return scene.write(to: url, options: nil, delegate: nil, progressHandler: nil)
-                }.value
-                sharing = false
-                if ok { exported = [url] }
-            }
-        } label: { HStack { Label(title, systemImage: "square.and.arrow.up"); if sharing { Spacer(); ProgressView() } } }
-        .disabled(sharing)
+    private func makeUSDZ() {
+        sharing = true
+        let (m, url) = (output, result.folder.appending(path: "modelo_3d.usdz"))
+        Task {
+            let ok = await Task.detached { () -> Bool in
+                let scene = SCNScene()
+                scene.rootNode.addChildNode(SCNNode(geometry: MeshViewer.geometry(m)))
+                return scene.write(to: url, options: nil, delegate: nil, progressHandler: nil)
+            }.value
+            sharing = false
+            if ok { exported = [url] }
+        }
     }
 
     // MARK: - Mejora
@@ -383,6 +383,7 @@ struct MeshResultView: View {
     /// `rest`: esperar un momento a que el escaneo suelte la cámara y la memoria.
     private func improve(_ steps: [Step], rest: Bool = false) {
         guard !improving, !steps.isEmpty else { return }
+        showOptions = false
         (improving, stopped, outcome) = (true, false, "")
         stepRange = 0.0...1.0
         let before = mesh

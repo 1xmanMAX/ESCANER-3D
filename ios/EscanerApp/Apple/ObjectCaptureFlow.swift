@@ -23,6 +23,7 @@ struct ObjectCaptureFlowView: View {
     @State private var errorText: String?
     /// El mismo modelo como escaneo nuestro: medir, recortar, exportar…
     @State private var opened: ScanResult?
+    @State private var chrome = true
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -35,12 +36,11 @@ struct ObjectCaptureFlowView: View {
                     Text("Reconstruyendo en el iPhone… \(Int(progress * 100)) %")
                 }.padding()
             } else if let result {
-                TexturedViewer(url: result).ignoresSafeArea(edges: .bottom)
-                VStack(spacing: 16) {
-                    Label("Modelo listo", systemImage: "checkmark.circle.fill").font(.title2)
-                    if let ours { Button("Medir, recortar o exportar") { opened = ours }.buttonStyle(.borderedProminent) }
-                    ShareLink("Compartir USDZ (AR Quick Look)", item: result)
-                }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14)).padding()
+                FullScreenViewer(title: "Modelo listo", chrome: $chrome) { TexturedViewer(url: result) } left: { EmptyView() } right: {
+                    ShareModel(url: result, side: true)
+                    if let ours { Button { opened = ours } label: { SideLabel("Abrir", "ruler") }.accessibilityHint("Medir, recortar o exportar") }
+                } bottom: { EmptyView() }
+                .buttonStyle(.plain)
             }
             if let errorText { Text(errorText).foregroundStyle(.red).padding().background(.thinMaterial) }
         }
