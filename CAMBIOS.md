@@ -4,6 +4,9 @@
 
 - **Pasear por una escena:** al abrir la escena de un sitio, un deslizador lleva por donde pasó el iPhone y se mira alrededor con el dedo. Así no se sale de lo grabado, que es donde se ve bien. «Girar» vuelve
   a la vista de siempre; los objetos se abren girando.
+- **Compartir una escena como página web:** un solo `.html`, con el paseo dentro, que se abre en cualquier navegador y en la propia app. Una sala de 300.000 manchas pasa de 28 a 6 MB y se ve casi igual.
+- **La escena no se pierde:** la de un escaneo con LiDAR tiene su botón «Escena» en el resultado, y la hecha solo con fotos ya se guarda en la biblioteca.
+- **Crear una escena:** textos sin jerga, y dice cómo grabar para que salga bien.
 
 ## 0.19.0 (2026-12-27)
 

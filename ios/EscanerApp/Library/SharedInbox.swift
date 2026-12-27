@@ -25,7 +25,7 @@ enum SharedInbox {
                 var error = [CChar](repeating: 0, count: 256)
                 guard url.path.withCString({ h in tmp.path.withCString { esc_html_abre(h, $0, &error, error.count) } }) == 0 else { throw Bad(text: "No se puede abrir: \(String(cString: error)).") }
             }
-            let folder = ScanStorage.newScanFolder(prefix: ScanFolder(url: tmp).isTour ? "recorrido" : ScanFolder(url: tmp).isPhoto3D ? "foto3d" : "hibrido")
+            let folder = ScanStorage.newScanFolder(prefix: ScanFolder(url: tmp).isTour ? "recorrido" : ScanFolder(url: tmp).isPhoto3D ? "foto3d" : ScanFolder(url: tmp).splat != nil ? "escena" : "hibrido")
             for f in try fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
                 let to = folder.appending(path: f.lastPathComponent)
                 try? fm.removeItem(at: to)

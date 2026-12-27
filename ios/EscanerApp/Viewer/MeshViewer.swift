@@ -97,7 +97,7 @@ struct MeshResultView: View {
     @State private var finalProblem = ""
     @State private var savings = 0
     @State private var chrome = true
-    private enum Destination: Hashable { case tools, editor, splat, georeference }
+    private enum Destination: Hashable { case tools, editor, splat, scene, georeference }
     @State private var destination: Destination?
 
     init(result: ScanResult, project: ProjectController? = nil, isNew: Bool = false) {
@@ -120,6 +120,9 @@ struct MeshResultView: View {
             if hasPhotos { lookButton(.photos, "Fotos", "photo") }
             lookButton(.mesh, "Forma", "cube")
             lookButton(.points, "Puntos", "circle.grid.3x3")
+            if ScanFolder(url: result.folder).splat != nil {
+                Button { destination = .scene } label: { SideLabel("Escena", "sparkles") }.disabled(improving)
+            }
         } right: {
             shareButton
             Button { destination = .editor } label: { SideLabel("Editar", "wand.and.rays") }.disabled(improving).accessibilityHint("Quitar lo que sobra")
@@ -144,6 +147,7 @@ struct MeshResultView: View {
                 replace(new)
             } }
             case .splat: Lazy { SplatTrainView(scanFolder: result.folder) }
+            case .scene: if let s = ScanFolder(url: result.folder).splat { Lazy { SplatViewerScreen(url: s) } }
             case .georeference: Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) }
             }
         }

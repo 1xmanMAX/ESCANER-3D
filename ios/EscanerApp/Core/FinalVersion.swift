@@ -65,7 +65,9 @@ enum FinalVersion {
     private static let heavy = ["dataset", "tsdf.bin", "cierre.bin", "tsdf_rehecho.bin", "puntos.ply", "malla_editada.ply", "malla_arkit_clasificada.obj", "export_ply.ply"]
 
     private static func leftovers(_ folder: URL) -> [URL] {
-        (heavy.map { folder.appending(path: $0) } + ScanRecording.parts(folder)).filter { FileManager.default.fileExists(atPath: $0.path) }
+        // Las copias de mientras se entrenaba, solo si la escena está guardada en su sitio.
+        let copies = ScanFolder(url: folder).splat == nil ? [] : ["splat_entrenamiento"]
+        return ((heavy + copies).map { folder.appending(path: $0) } + ScanRecording.parts(folder)).filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     /// Bytes que se liberarían. Bloqueante.
@@ -87,6 +89,12 @@ enum FinalVersion {
             return "No se ha podido guardar la versión ligera: no se borra nada."
         }
         keepCameras(folder)
+        // Por dónde se pasó: sin eso, la escena no se podría pasear ni compartir.
+        let path = folder.appending(path: "camino.txt"), poses = folder.appending(path: "dataset/sparse/0/images.txt")
+        if ScanFolder(url: folder).splat != nil, fm.fileExists(atPath: poses.path) {
+            try? fm.removeItem(at: path)
+            guard (try? fm.copyItem(at: poses, to: path)) != nil else { return "No se ha podido guardar el recorrido de la escena: no se borra nada." }
+        }
         for url in leftovers(folder) { try? fm.removeItem(at: url) }
         return nil
     }

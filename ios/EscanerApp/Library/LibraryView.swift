@@ -17,7 +17,7 @@ struct ScanEntry: Identifiable, Hashable {
     private static let kinds: [(prefix: String, kind: String, symbol: String)] = [
         ("rapido", "Rápido", "bolt.fill"), ("lidar", "Solo LiDAR", "dot.radiowaves.right"), ("hibrido", "LiDAR + fotos", "square.3.layers.3d"),
         ("objectcapture", "Guiado", "viewfinder"), ("habitacion", "Habitación", "house"), ("fotos", "Solo fotos", "camera.fill"),
-        ("foto3d", "Foto 3D", "person.crop.rectangle.fill"), ("recorrido", "Recorrido 360", "pano.fill"), ("ia", "IA", "sparkles"),
+        ("foto3d", "Foto 3D", "person.crop.rectangle.fill"), ("recorrido", "Recorrido 360", "pano.fill"), ("escena", "Escena", "sparkles"), ("ia", "IA", "sparkles"),
     ]
 
     /// nil si la carpeta no tiene nada que enseñar (se abrió la cámara y no se escaneó). Lee el disco: fuera del hilo principal.
@@ -129,7 +129,11 @@ struct LibraryView: View {
         .onReceive(NotificationCenter.default.publisher(for: SharedInbox.arrived)) { _ in reload() }
         .alert("No se pudo abrir el archivo", isPresented: Binding(get: { bringProblem != nil }, set: { if !$0 { bringProblem = nil } })) {} message: { Text(bringProblem ?? "") }
         .navigationDestination(item: $opened) { MeshResultView(result: $0) }
-        .navigationDestination(item: $model) { ModelView(entry: $0) }
+        .navigationDestination(item: $model) { e in
+            let f = ScanFolder(url: e.url)
+            // Una escena recibida no tiene nada más que enseñar.
+            if let s = f.splat, f.model == nil, !f.hasDataset { SplatViewerScreen(url: s) } else { ModelView(entry: e) }
+        }
         .navigationDestination(item: $tour) { TourScreen(folder: $0.url) }
         .navigationDestination(item: $photo) { Photo3DScreen(folder: $0.url) }
         .onAppear { reload() }

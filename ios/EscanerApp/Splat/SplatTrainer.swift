@@ -150,6 +150,12 @@ final class SplatTrainer {
                     } } }
                     if r == 0 { result = pruned; stats = st }
                 }
+                // Siempre en el mismo sitio, también sin LiDAR: es donde la biblioteca busca la escena.
+                let kept = scanFolder.appending(path: "splat.ply")
+                if result != kept, preset != .quick {
+                    try? FileManager.default.removeItem(at: kept)
+                    if (try? FileManager.default.copyItem(at: result, to: kept)) != nil { result = kept }
+                }
                 if Self.fineMeshEnabled, let h = dataset.path.withCString({ d in result.path.withCString { p in esc_splat_mesh(d, p, voxel, 4) } }) {
                     let m = ScanMesh(handle: h)
                     try? m.export(to: scanFolder.appending(path: "malla_fina.ply"), format: .meshPLY)

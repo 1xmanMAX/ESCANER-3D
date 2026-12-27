@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// Un solo archivo .html que se abre en cualquier navegador, sin instalar nada y sin conexión (core/src/html.rs). Se prepara al compartirlo.
 struct SharedWeb: Transferable {
     enum Source {
-        /// Un `.esc3d`, un `.foto3d` o la carpeta de un recorrido.
+        /// Un `.esc3d`, un `.foto3d`, la carpeta de un recorrido o el `splat.ply` de una escena con su recorrido.
         case file(URL)
         /// Una malla sin fotos.
         case mesh(ScanMesh)

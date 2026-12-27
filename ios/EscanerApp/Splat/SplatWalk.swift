@@ -44,7 +44,9 @@ struct SplatWalk {
 
     /// Posición y dirección de cada foto, en el orden en que se hicieron.
     static func cameras(_ dataset: URL) -> [(eye: SIMD3<Float>, dir: SIMD3<Float>)] {
-        guard let text = try? String(contentsOf: dataset.appending(path: "sparse/0/images.txt"), encoding: .utf8) else { return [] }
+        // Sin dataset (recibida, o guardada solo la versión final) queda su copia.
+        guard let text = (try? String(contentsOf: dataset.appending(path: "sparse/0/images.txt"), encoding: .utf8))
+            ?? (try? String(contentsOf: dataset.deletingLastPathComponent().appending(path: "camino.txt"), encoding: .utf8)) else { return [] }
         var cams: [(name: String, eye: SIMD3<Float>, dir: SIMD3<Float>)] = []
         for line in text.split(separator: "\n") where !line.hasPrefix("#") {
             let f = line.split(separator: " ")

@@ -352,6 +352,7 @@ struct SplatViewerScreen: View {
     @State private var walk: SplatWalk?
     @State private var walking = false
     @State private var place = 0.0
+    private var title: String { ScanFolder(url: url.deletingLastPathComponent()).name ?? "Escena 3D" }
     @State private var chrome = true
     var body: some View {
         FullScreenViewer(title: "Escena con calidad de foto", dark: true, chrome: $chrome) {
@@ -363,7 +364,10 @@ struct SplatViewerScreen: View {
                 Button { walking = false } label: { SideLabel("Girar", "rotate.3d", selected: !walking) }
             }
         } right: {
-            ShareLink(item: url) { SideLabel("Compartir", "square.and.arrow.up") }
+            if walk != nil {
+                ShareLink(item: SharedWeb(source: .file(url), title: title), preview: SharePreview(title)) { SideLabel("Compartir", "square.and.arrow.up") }
+            }
+            ShareLink(item: url) { SideLabel("Archivo PLY", "doc") }
         } bottom: {
             if walking, chrome {
                 HStack(spacing: 12) {
