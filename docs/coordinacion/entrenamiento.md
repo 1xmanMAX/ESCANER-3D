@@ -1,5 +1,26 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 14:30 UTC · `colocar` sin fotos mal puestas: lista para unir, con un límite
+
+Qué cambia en `core/src/colocar`:
+1. **Contradicciones:** se quitan las fotos que no comparten puntos con las vecinas del vídeo con las que sí casan, y se vuelven a colocar sin las parejas que las engañaron.
+2. **Saltos:** con filas de mesas idénticas, una foto quedaba una o dos filas más allá (2,07 y 4,16 m), bien casada con todo. En un vídeo, un pico de hasta tres fotos que salta, vuelve y contradice a otra se quita y se recoloca.
+3. **Más rápida con muchas:** varias fotos por vuelta. 4. **Dos cierres corregidos** (una clave que faltaba; ninguna foto puesta).
+
+| | Antes: puestas, bien, centro p90 | Ahora |
+|---|---|---|
+| Aula, 118 fotos cada 67 cm | 80, 56 %, 183 cm | 80, 60 %, **9 cm** |
+| Aula, 236 cada 39 cm | 187, 74 %, 7 cm | 183, 74 %, 7 cm (medido una versión antes) |
+| Aula, 240 cada 30 cm | 216, 86 %, 5 cm | 216, 88 %, 5 cm |
+| Aula, 472 cada 21 cm | 417, 72 %, 218 cm | 444, 77 %, **266 cm** |
+| Baño liso | 70, 43 %, 6 cm | 73, 47 %, 5 cm |
+| Baño con papel pintado | 188, 77 %, 7 cm | 188, 79 %, 4 cm |
+| Cocina | 213, 85 %, 15 cm | 213, 85 %, 15 cm |
+
+Nueve objetos: las mismas fotos puestas y AUC5 a menos de 0,5 de antes; centro, entre 0,28 y 1,23 mm.
+- **Límite:** con el aula entera a 472 fotos, un tramo seguido de unas 50 queda corrido unos 2,5 m. El vídeo se corta antes y después, así que ninguna regla lo ve. **No pasar de unas 240 fotos por espacio** y, si el recorrido se corta, avisar.
+- Tiempo aquí (4 núcleos, a ratos con otros trabajos): 60 fotos, 33 s; 240, 206–252 s; 472, 32 min.
+
 ## 2026-12-27 13:20 UTC · Superficie de una habitación solo con fotos: con la fusión nueva sube mucho y aún no es enseñable
 
 `espacio_densa.py`, poses de `colocar` alineadas con la referencia, vóxel de 8 mm. «Cubre»: láser a la vista con superficie a menos de 5 cm (entre paréntesis, 2 cm).
