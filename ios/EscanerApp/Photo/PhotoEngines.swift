@@ -25,7 +25,7 @@ enum PhotoEngine: String, CaseIterable, Identifiable {
         case .own: "Coloca las fotos como COLMAP (puntos SIFT y ajuste de haces) y mide la forma con nuestra fotogrametría en la GPU. Todo código nuestro."
         case .apple: "El motor cerrado de Apple. En el iPhone solo da el detalle «reducido»."
         case .mixed: "Apple coloca las fotos y da una primera forma; nuestra fotogrametría la afina."
-        case .colmap: "El programa abierto de referencia coloca las fotos y nuestra fotogrametría mide la forma: así se ve quién las coloca mejor."
+        case .colmap: "El programa abierto de referencia coloca las fotos y nuestra fotogrametría mide la forma: así se ve quién las coloca mejor. Tarda bastante más y usa alrededor de 1 GB de memoria: mejor con 20 a 40 fotos."
         }
     }
 

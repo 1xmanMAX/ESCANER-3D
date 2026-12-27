@@ -1,6 +1,12 @@
 # Cambios
 
-## 0.18.0 (en preparación)
+## 0.18.1 (en preparación)
+
+- **COLMAP en «Probar otros motores»:** el programa abierto de referencia, compilado para el iPhone, coloca las fotos y nuestro motor mide la forma. En un Mac, con 24 fotos, tarda
+  unos 2 minutos frente a los 15 segundos del nuestro.
+- **Escena con calidad de foto:** si el iPhone no tiene lo que hace falta, lo dice en vez de cerrarse.
+
+## 0.18.0 (2026-12-27)
 
 - **Objetos mucho más completos con pocas fotos:** se tiraban puntos que las fotos habían medido bien, y mandaba el LiDAR, que es menos fino. En seis objetos reales con 20 fotos, la
   superficie a menos de 2 mm sube del 63 al 77 % de media, y el error baja de 2,1 a 1,2 mm. Con 60 fotos, del 85 al 86 %. Vale también para «Solo fotos».
