@@ -90,10 +90,12 @@ struct MeshResultView: View {
     @State private var showReport = false
     @State private var showOptions = false
     @State private var finalizing = false
+    /// Versión de la malla a la que corresponde el modelo con fotos guardado, cuando ya no hay fotos con las que rehacerlo.
+    @State private var trimmed = 0
     @State private var finalProblem = ""
     @State private var savings = 0
     @State private var chrome = true
-    private enum Destination: Hashable { case tools, splat, georeference }
+    private enum Destination: Hashable { case tools, editor, splat, georeference }
     @State private var destination: Destination?
 
     init(result: ScanResult, project: ProjectController? = nil, isNew: Bool = false) {
@@ -108,7 +110,7 @@ struct MeshResultView: View {
             if look == .photos, case .ready(let url) = texture.state {
                 TexturedViewer(url: url).id(version)
             } else if look == .photos, let url = appleModel {
-                TexturedViewer(url: url)
+                TexturedViewer(url: url).id(trimmed)
             } else {
                 MeshViewer(mesh: look == .mesh ? output : mesh, points: look == .points).id("\(version)-\(look)-\(light == nil)")
             }
@@ -118,6 +120,7 @@ struct MeshResultView: View {
             lookButton(.points, "Puntos", "circle.grid.3x3")
         } right: {
             shareButton
+            Button { destination = .editor } label: { SideLabel("Editar", "wand.and.rays") }.disabled(improving).accessibilityHint("Quitar lo que sobra y limpiar el ruido")
             Button { destination = .tools } label: { SideLabel("Medir", "ruler") }.disabled(improving)
             if hasDataset, !improving, !bestSteps.isEmpty, canRefit || !ScanFolder(url: result.folder).improved {
                 Button { improve(bestSteps) } label: { SideLabel("Mejorar", "wand.and.stars") }
@@ -131,6 +134,7 @@ struct MeshResultView: View {
         .navigationDestination(item: $destination) { d in
             switch d {
             case .tools: Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) }
+            case .editor: Lazy { MeshEditorView(mesh: mesh) { replace($0) } }
             case .splat: Lazy { SplatTrainView(scanFolder: result.folder) }
             case .georeference: Lazy { GeoreferenceView(mesh: mesh, folder: result.folder, project: project) }
             }
@@ -174,6 +178,7 @@ struct MeshResultView: View {
             gone = true
             stopImproving()
             texture.cancel()
+            if destination == nil { try? FileManager.default.removeItem(at: result.folder.appending(path: "modelo_antes.esc3d")) }
             UIApplication.shared.isIdleTimerDisabled = false
         }
         .onChange(of: texture.state) {
@@ -193,6 +198,16 @@ struct MeshResultView: View {
 
     /// Con fotos es como se aprecia el detalle: se hace solo. Tras cambiar la malla hay que repetirlo.
     private func dress() async {
+        if version != trimmed, !hasDataset, let model = ScanFolder(url: result.folder).photoModel, model.pathExtension == CompactModel.fileExtension {
+            let (m, v, original) = (mesh, version, result.folder.appending(path: "modelo_antes.esc3d"))
+            let ok = await Task.detached { () -> Bool in
+                // Siempre desde el modelo entero: así «Deshacer» también lo recupera.
+                if !FileManager.default.fileExists(atPath: original.path) { try? FileManager.default.copyItem(at: model, to: original) }
+                return original.path.withCString { a in model.path.withCString { esc_modelo_recorta(a, m.handle, 0.015, $0, nil, nil, 0) } } == 0
+            }.value
+            if ok { trimmed = v } else { outcome = "No se ha podido recortar el modelo con fotos: se queda el de antes." }
+            drawThumbnail()
+        }
         ScanRecording.tidy(result.folder) // la mejora ya la ha usado
         if appleModel != nil { look = .photos }
         if case .ready = texture.state, texturedVersion == version { look = .photos; return }
@@ -211,7 +226,10 @@ struct MeshResultView: View {
     /// Fotogrametría sin poses propias: el color es el que trae el modelo de Apple, mientras no se edite la malla.
     private var appleModel: URL? {
         let f = ScanFolder(url: result.folder)
-        return version == 0 && !f.hasDataset ? f.photoModel ?? f.usdz : nil
+        guard !f.hasDataset else { return nil }
+        // Con las fotos ya borradas, a cada cambio de la malla se recorta el modelo que quedó.
+        if let m = f.photoModel, m.pathExtension == CompactModel.fileExtension { return version == trimmed ? m : nil }
+        return version == 0 ? f.photoModel ?? f.usdz : nil
     }
 
     /// Para la biblioteca.

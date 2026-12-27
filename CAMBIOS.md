@@ -4,6 +4,8 @@
 
 - **Un solo formato para compartir:** «Compartir» envía siempre un `.html` que se ve en cualquier navegador y que la propia app vuelve a abrir (Biblioteca › Abrir un archivo
   compartido). USDZ, GLB, OBJ y los demás siguen en «Más».
+- **Editar** (botón nuevo en el resultado): la app busca lo que sobra (motas, trozos sueltos, lo visto por un hueco) y lo marca en naranja; también se puede tocar un trozo o
+  rodearlo con el dedo. «Limpiar» quita el ruido sin redondear los cantos. Todo se puede deshacer, y vale también cuando ya no quedan las fotos.
 - **Al terminar se borra lo pesado** de los escaneos nuevos (Ajustes › Espacio): al volver a la biblioteca queda la versión final, comprobada antes.
 - **Solo fotos, también con las del carrete:** se aprovecha la posición que calcula Apple para pasar nuestra fotogrametría y poner el color a resolución completa.
 - **Compartir como página web:** un solo archivo `.html` con el modelo, la Foto 3D o el recorrido 360 dentro. Se abre en cualquier navegador reciente, sin conexión y sin
