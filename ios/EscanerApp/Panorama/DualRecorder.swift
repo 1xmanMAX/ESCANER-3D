@@ -15,6 +15,8 @@ import UIKit
 final class DualRecorder {
     let folder: URL
     private(set) var frames = 0, photos = 0
+    /// Tamaño de las fotos de cada cámara.
+    private(set) var size = CGSize.zero, ultraSize = CGSize.zero
     private var shots = "n,t,t_ultra,fx,fy,cx,cy,ufx,ufy,ucx,ucy,foto\n", moves = "t,qx,qy,qz,qw,wx,wy,wz,gx,gy,gz,ax,ay,az\n"
     private let ci = CIContext(options: [.cacheIntermediates: false])
     private let writer = DispatchQueue(label: "escaner.dos-camaras.disco", qos: .utility, autoreleaseFrequency: .workItem)
@@ -49,6 +51,10 @@ final class DualRecorder {
         lastFrame = f.time
         let n = frames
         frames += 1
+        if n == 0 {
+            size = CGSize(width: CVPixelBufferGetWidth(f.wide), height: CVPixelBufferGetHeight(f.wide))
+            ultraSize = CGSize(width: CVPixelBufferGetWidth(f.ultra), height: CVPixelBufferGetHeight(f.ultra))
+        }
         var photo = false
         if let a = attitude, a.speed < 0.4 {
             let turned = lastPhoto.map { 2 * acos(min(1, abs(simd_dot($0.vector, a.q.vector)))) } ?? .infinity

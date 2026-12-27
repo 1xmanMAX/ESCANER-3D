@@ -16,6 +16,8 @@ import SwiftUI
     private(set) var turning = true
     /// Metros desde la última parada.
     private(set) var walked: Float = 0
+    /// Con la ultra gran angular, hacia arriba y hacia abajo bastan cuatro fotos: cada una vale por tres tramos.
+    @ObservationIgnored var ultra = false
     @ObservationIgnored private var center: SIMD3<Float>?
     @ObservationIgnored private var recent: [(time: TimeInterval, position: SIMD3<Float>)] = []
     @ObservationIgnored private var photos = 0
@@ -56,7 +58,7 @@ import SwiftUI
             if walked > 1.2 { turning = false; return }
             guard shot, walked < 0.7 else { return }
             let before = wanted
-            seen[row.rawValue].insert(sector)
+            for k in ultra && row != .level ? [-1, 0, 1] : [0] { seen[row.rawValue].insert((sector + k + Self.sectors) % Self.sectors) }
             if Row.allCases.allSatisfy(full) {
                 (turning, done) = (false, done + 1)
                 tap.notificationOccurred(.success)
@@ -70,6 +72,9 @@ import SwiftUI
 
 struct TourCaptureView: View {
     @State private var session: LiDARScanSession?
+    @State private var dual: DualTour?
+    /// Con una sola cámara y ARKit, si las dos dan problemas.
+    @State private var single = false
     @State private var guide = TourGuide()
     @State private var maker = PanoramaMaker()
     @State private var working = false
@@ -83,21 +88,13 @@ struct TourCaptureView: View {
         ZStack(alignment: .bottom) {
             if working || problem != nil {
                 PanoramaWorkView(maker: maker, problem: problem, title: "Preparando el recorrido")
+            } else if let dual {
+                UltraPreview(camera: dual.camera).ignoresSafeArea()
+                controls(dual.stopped ?? dual.warning, dual.photos) { finish(dual) }
             } else if let session {
                 ARPreview(session: session.arSession, showMesh: false).ignoresSafeArea()
-                VStack(spacing: 14) {
-                    if let text = session.stopReason ?? (session.trackingMessage.isEmpty ? nil : session.trackingMessage) {
-                        Text(text).font(.callout.bold()).padding(10).background(.yellow.opacity(0.9), in: Capsule()).foregroundStyle(.black)
-                    } else if session.advice == "Muévete más despacio" || session.advice.hasPrefix("Hay poca luz") {
-                        Text(session.advice).font(.callout.bold()).padding(10).background(.yellow.opacity(0.9), in: Capsule()).foregroundStyle(.black)
-                    }
-                    TourRing(guide: guide).frame(width: 170, height: 170)
-                    Text(guide.message).font(.headline).multilineTextAlignment(.center).padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                    Text("\(guide.done) \(guide.done == 1 ? "vuelta" : "vueltas") · \(session.keyframeCount) fotos").font(.caption.monospacedDigit()).padding(6).background(.thinMaterial, in: Capsule())
-                    Button("Terminar") { finish(session) }.buttonStyle(.borderedProminent).controlSize(.large).disabled(session.keyframeCount < 8)
-                }
-                .padding(.horizontal)
-                .padding(.bottom, 30)
+                let advice = session.advice == "Muévete más despacio" || session.advice.hasPrefix("Hay poca luz") ? session.advice : nil
+                controls(session.stopReason ?? (session.trackingMessage.isEmpty ? advice : session.trackingMessage), session.keyframeCount) { finish(session) }
             } else {
                 ProgressView("Abriendo la cámara…")
             }
@@ -105,9 +102,17 @@ struct TourCaptureView: View {
         .navigationTitle("Recorrido 360")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .task {
-            guard session == nil, !shown, problem == nil else { return }
+        .toolbar { if dual != nil, !working { Button("Una cámara") { dual?.close(); (dual, guide, single) = (nil, TourGuide(), true) } } }
+        .task(id: single) {
+            guard session == nil, dual == nil, !shown, problem == nil else { return }
             await Task.yield()
+            if !single, let made = await DualTour.open() {
+                if Task.isCancelled { made.close(); return }
+                guide.ultra = true
+                dual = made
+                made.start { [guide] in guide.update($0, time: $1, photos: $2) }
+                return
+            }
             let s = LiDARScanSession(voxelSize: 0.02, recordKeyframes: true, photos: .tour, folder: ScanStorage.newScanFolder(prefix: "recorrido"))
             session = s
             s.start()
@@ -117,8 +122,34 @@ struct TourCaptureView: View {
             }
         }
         .onChange(of: ready) { if shown, ready == nil { dismiss() } }
-        .onDisappear { session?.stop(); if ready == nil { maker.cancel() } }
+        .onDisappear { session?.stop(); if !working { dual?.close() }; if ready == nil { maker.cancel() } }
         .navigationDestination(item: $ready) { TourScreen(folder: $0) }
+    }
+
+    private func controls(_ warning: String?, _ photos: Int, _ end: @escaping () -> Void) -> some View {
+        VStack(spacing: 14) {
+            if let warning { Text(warning).font(.callout.bold()).multilineTextAlignment(.center).padding(10).background(.yellow.opacity(0.9), in: Capsule()).foregroundStyle(.black) }
+            TourRing(guide: guide).frame(width: 170, height: 170)
+            Text(guide.message).font(.headline).multilineTextAlignment(.center).padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            Text("\(guide.done) \(guide.done == 1 ? "vuelta" : "vueltas") · \(photos) fotos").font(.caption.monospacedDigit()).padding(6).background(.thinMaterial, in: Capsule())
+            Button("Terminar", action: end).buttonStyle(.borderedProminent).controlSize(.large).disabled(photos < 8)
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 30)
+    }
+
+    private func finish(_ d: DualTour) {
+        working = true
+        Task {
+            let result = await d.finish()
+            dual = nil
+            switch result {
+            case .failure(let e): problem = e.message
+            case .success(let mesh):
+                if await maker.make(.tour, mesh: mesh, folder: d.folder) { (shown, ready) = (true, d.folder) } else { problem = maker.failure ?? "Cancelado. Las fotos se han guardado en la biblioteca." }
+            }
+            working = false
+        }
     }
 
     private func finish(_ s: LiDARScanSession) {

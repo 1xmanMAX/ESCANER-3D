@@ -130,7 +130,9 @@ enum Relief {
     /// nil = bien; texto = por qué no (vacío si se ha cancelado).
     private nonisolated static func tour(_ mesh: ScanMesh, _ folder: URL, _ job: PhotoTexture.Progress, _ say: @escaping @Sendable (String, Double) -> Void) -> String? {
         track(job, "Colocando las fotos…", 0, 0.3, say)
-        align(folder, job)
+        // Con dos cámaras no: van fijas una a la otra, y el propio recorrido las ajusta juntas.
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "dataset/images").path)) ?? []
+        if !names.contains(where: { $0.hasPrefix("u") }) { align(folder, job) }
         if job.cancelled { return "" }
         track(job, "Preparando cada punto del recorrido…", 0.3, 1, say)
         let out = Tour.folder(folder)
