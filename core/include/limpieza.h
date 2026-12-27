@@ -35,6 +35,8 @@ enum {
     ESC_SOBRA_MOTA = 1,   // muy pequeño y suelto. Todas juntas, como mucho en dos trozos: las claras y las dudosas
     ESC_SOBRA_SUELTO = 2, // suelto, pero dentro de lo escaneado: puede ser un mueble mal unido
     ESC_SOBRA_LEJOS = 3,  // fuera de lo escaneado: lo que se vio por una puerta o una ventana, suelto o unido solo por un cuello
+    ESC_SOBRA_HILACHA = 4, // lengua o pellejo delgado que cuelga de algo. Siempre con `seguro` < 0,25, sin marcar: un asa o un cable a medio escanear son iguales. Van al
+                          // final, 40 como mucho, y solo con menos de 400.000 triángulos. En un escaneo de objeto aciertan poco: mejor no enseñarlas
 };
 typedef struct {
     uint32_t motivo;      // ESC_SOBRA_…
