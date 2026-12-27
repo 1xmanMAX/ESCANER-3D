@@ -13,7 +13,7 @@ final class SplatTrainer {
         var label: String {
             switch self {
             case .quick: "Rápido"
-            case .preview: "Vista previa (3k pasos, ~minutos)"
+            case .preview: "Vista previa (3k pasos, borrosa)"
             case .standard: "Estándar (7k pasos)"
             case .high: "Alta (15k pasos)"
             case .maximum: "Máxima (30k pasos, como 3DGS original)"

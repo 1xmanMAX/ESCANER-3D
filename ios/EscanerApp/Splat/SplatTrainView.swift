@@ -41,7 +41,7 @@ struct SplatTrainView: View {
                 }
                 if let masking { ProgressView("Generando máscaras…", value: masking) }
             } footer: {
-                Text("Entrena en el iPhone con Brush (GPU). Las poses vienen de ARKit y la semilla del LiDAR, así que no hace falta calcular la estructura desde cero. Mantén el iPhone conectado y sin bloquear.")
+                Text("Entrena en el iPhone con Brush (GPU). Las poses vienen de ARKit y la semilla del LiDAR, así que no hace falta calcular la estructura desde cero. Mantén el iPhone conectado y sin bloquear.\n\nSe ve bien desde donde se grabó: pasa despacio por todo lo que quieras enseñar. Es para mirar, no para medir.")
             }
             Section {
                 switch trainer.state {
