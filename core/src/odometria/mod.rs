@@ -224,8 +224,9 @@ pub struct Odometria {
     vol: TsdfVolume,
     puntos: Vec<Punto>,
     claves: Vec<Clave>,
-    /// Avance desde la clave anterior según otro (ARKit), en los ejes de esa. Vacío: el que hubiera al empezar cada ajuste.
-    pasos: Vec<Vec3>,
+    /// Avance desde la clave anterior según otro (ARKit), en los ejes de esa. Vacío: el que hubiera al empezar cada ajuste. Y lo que puede fallar de más
+    /// (m), si en medio hubo un salto.
+    pasos: Vec<(Vec3, f32)>,
     /// Giro desde la última clave.
     desde: (Quat, f32),
     pub poses: Vec<Pose>,

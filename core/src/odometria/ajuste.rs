@@ -355,9 +355,9 @@ impl Odometria {
                 let e = (a.r * c.giro).inverse() * c.r;
                 let e = c.r * (if e.w < 0.0 { -e } else { e }).to_scaled_axis();
                 // De fuera (`externa`), siempre el de origen: si se partiera del último resultado, tras muchos ajustes seguidos nada lo ataría.
-                let d0 = a.r * self.pasos.get(k).copied().unwrap_or_else(|| ini[k - 1].0.inverse() * (ini[k].1 - ini[k - 1].1));
+                let d0 = a.r * self.pasos.get(k).map(|p| p.0).unwrap_or_else(|| ini[k - 1].0.inverse() * (ini[k].1 - ini[k - 1].1));
                 let ep = c.p - a.p - d0;
-                let (wr, wp) = (1.0 / (c.s_giro as f64 + 1e-4).powi(2), 1.0 / ((yo.a.s_paso.0 + yo.a.s_paso.1 * d0.length()) as f64).powi(2));
+                let (wr, wp) = (1.0 / (c.s_giro as f64 + 1e-4).powi(2), 1.0 / ((yo.a.s_paso.0 + yo.pasos.get(k).map_or(0.0, |p| p.1) + yo.a.s_paso.1 * d0.length()) as f64).powi(2));
                 for u in 0..3 {
                     let mut j = [0.0; 6];
                     j[u] = 1.0;
