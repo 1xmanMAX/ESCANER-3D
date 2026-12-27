@@ -90,7 +90,10 @@ enum Relief {
     private(set) var failure: String?
     private var job: PhotoTexture.Progress?
 
-    func cancel() { job?.cancelled = true }
+    /// Pantallas y tapas: el LiDAR no mide bien lo negro, y sin su plano se rompen al girar.
+    private let elements = ElementCorrector()
+
+    func cancel() { job?.cancelled = true; elements.cancel() }
 
     /// true si ha quedado listo para verse.
     func make(_ kind: Kind, mesh: ScanMesh, folder: URL) async -> Bool {
@@ -99,10 +102,17 @@ enum Relief {
         (failure, progress, stage) = (nil, 0, kind == .tour ? "Colocando las fotos…" : "Separando lo de delante del fondo…")
         UIApplication.shared.isIdleTimerDisabled = true
         defer { UIApplication.shared.isIdleTimerDisabled = false }
+        var mesh = mesh
+        if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil {
+            stage = "Buscando pantallas…"
+            if let flat = await elements.correct(mesh, folder: folder) { mesh = flat }
+            if job.cancelled { return false }
+        }
+        let shape = mesh
         let say: @Sendable (String, Double) -> Void = { text, value in Task { @MainActor [weak self] in self?.stage = text; self?.progress = value } }
         let error = await Task.detached(priority: .userInitiated) { () -> String? in
-            if kind == .tour { return Self.tour(mesh, folder, job, say) }
-            return await Self.photo(mesh, folder, job, say)
+            if kind == .tour { return Self.tour(shape, folder, job, say) }
+            return await Self.photo(shape, folder, job, say)
         }.value
         if let error { failure = error.isEmpty ? nil : error }
         return error == nil

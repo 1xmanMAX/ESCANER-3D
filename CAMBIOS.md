@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.16.0 (en preparación)
+
+- **Pantallas negras en la Foto 3D y el 360:** se reconocen y se les pone su plano antes de pintar, porque el LiDAR no mide bien lo negro.
+
 ## 0.15.0 (en preparación)
 
 - **Todo se ve a pantalla completa, como una foto en el iPhone:** modelos, fotos 3D, recorridos 360 y escenas comparten el mismo visor. Al tocar, aparecen o se esconden
