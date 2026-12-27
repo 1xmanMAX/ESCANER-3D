@@ -278,9 +278,19 @@ fn pared(mide: Option<f32>) -> (Vec<Vista>, Vec<Mapa>, Vec<Vec<usize>>, Mesh, Aj
 }
 
 /// Parte de una rejilla de la pared, hasta `x` a cada lado, con malla a menos de 4 mm.
+/// La superficie, a puntos cada 3 mm como mucho: contar vértices depende de lo grandes que sean los triángulos.
+fn puntos(m: &Mesh) -> Vec<[f32; 3]> {
+    m.indices.chunks_exact(3).flat_map(|t| {
+        let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(m.positions[t[i] as usize]));
+        let n = ((b - a).length().max((c - a).length()).max((c - b).length()) / 0.003).ceil() as i32;
+        (0..=n).flat_map(move |i| (0..=n - i).map(move |j| (a + (b - a) * (i as f32 / n as f32) + (c - a) * (j as f32 / n as f32)).to_array())).collect::<Vec<_>>()
+    }).collect()
+}
+
 fn cubierto(m: &Mesh, z: f32, x: f32) -> f32 {
     let pts: Vec<Vec3> = (0..24 * 16).map(|i| Vec3::new(((i % 24) as f32 / 11.5 - 1.0) * x, (i / 24) as f32 * 0.02 + 0.05, z)).collect();
-    pts.iter().filter(|p| m.positions.iter().any(|q| (Vec3::from(*q) - **p).length() < 0.006 && (q[2] - z).abs() < 0.004)).count() as f32 / pts.len() as f32
+    let m = puntos(m);
+    pts.iter().filter(|p| m.iter().any(|q| (Vec3::from(*q) - **p).length() < 0.006 && (q[2] - z).abs() < 0.004)).count() as f32 / pts.len() as f32
 }
 
 /// Una pared negra y lisa: las fotos no miden nada. Tiene que salir la del LiDAR, entera, con solo tres fotos.
@@ -313,4 +323,40 @@ fn lo_que_las_fotos_contradicen_se_quita() {
 fn el_detalle_de_fabrica_cabe_en_un_telefono() {
     let v = |l: f32| voxel_para(Some((Vec3::ZERO, Vec3::X * l)));
     assert_eq!((v(0.3), v(0.6), v(1.2), v(2.7), voxel_para(None)), (0.001, 0.001, 0.002, 0.002, 0.002));
+}
+
+/// Las fotos miden la pared a `z` en franjas: `parte` de cada 16 cm. ¿Cuánta superficie sale doble y a qué distancia queda la que sale?
+fn a_franjas(z: f32, parte: f32) -> (f32, f32, f32) {
+    let (fotos, _, vec, guia, a) = pared(None);
+    let a = Ajustes { pesos: [1.0; 3], ..a };
+    let mapas: Vec<Mapa> = fotos.iter().map(|f| {
+        let x = f.cam_a_mundo.w_axis.x;
+        let hay = |u: usize| ((x + (u as f32 + 0.5 - 160.0) / 260.0 * (0.6 - z)) / 0.16).rem_euclid(1.0) < parte;
+        let p: Vec<[f32; 4]> = (0..W * H).map(|_| [0.0, 0.0, -1.0, 0.6 - z]).collect();
+        let c: Vec<f32> = (0..W * H).map(|i| if hay(i % W) { 0.1 } else { 2.0 }).collect();
+        Mapa::nuevo(W, H, &p, &c, &a)
+    }).collect();
+    let m = funde(&fotos, &mapas, &vec, Some(&guia), &a, &|_| true).unwrap();
+    // Por columnas de 1 cm en el centro de la pared: qué alturas hay.
+    let mut col = std::collections::HashMap::<(i32, i32), (f32, f32, f32, f32)>::new();
+    for p in puntos(&m).iter().filter(|p| p[0].abs() < 0.22 && (p[1] - 0.2).abs() < 0.13) {
+        let c = col.entry(((p[0] * 100.0).floor() as i32, (p[1] * 100.0).floor() as i32)).or_insert((f32::MAX, f32::MIN, 0.0, 0.0));
+        *c = (c.0.min(p[2]), c.1.max(p[2]), c.2 + p[2], c.3 + 1.0);
+    }
+    let n = col.len() as f32;
+    let doble = col.values().filter(|c| c.1 - c.0 > 0.015).count() as f32 / n;
+    (doble, n / (44.0 * 26.0), col.values().map(|c| c.2 / c.3).sum::<f32>() / n)
+}
+
+#[test]
+fn nunca_dos_paredes_donde_hay_una() {
+    // Trozos sueltos a 3 cm: más de lo que falla el LiDAR. Se queda el LiDAR.
+    let (doble, hay, z) = a_franjas(0.03, 0.3);
+    assert!(doble < 0.02 && hay > 0.97 && z.abs() < 0.004, "a 3 cm: doble {doble}, hay {hay}, en {z}");
+    // A 1 cm casan: una sola, y el LiDAR se arrima a ellas.
+    let (doble, hay, z) = a_franjas(0.01, 0.3);
+    assert!(doble < 0.02 && hay > 0.97 && z > 0.003, "a 1 cm: doble {doble}, hay {hay}, en {z}");
+    // Lo han medido casi todo: mandan las fotos.
+    let (doble, hay, z) = a_franjas(0.03, 0.9);
+    assert!(doble < 0.02 && hay > 0.97 && z > 0.027, "casi todo a 3 cm: doble {doble}, hay {hay}, en {z}");
 }

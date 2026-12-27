@@ -34,7 +34,7 @@ fn main() {
             "ia" => por = true,
             "lee" => lee = true,
             "guia" => guia = Some(escaner_core::mesh::Mesh::read_ply(n).unwrap()),
-            "relleno" => a.rellena = f() > 0.0,
+            "mandan" => a.mandan = f(), "relleno" => a.rellena = f() > 0.0,
             "banda" => a.banda = f(),
             "voxel" => a.voxel = f(),
             "desvio" => a.desvio = f(),

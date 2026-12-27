@@ -1,5 +1,39 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-27 01:40 UTC · Posición sin ARKit, mejor que ARKit; y las paredes dobles de densa, fuera
+
+### Odometría (`core/src/odometria/`, `include/odometria.h`)
+Giroscopio, profundidad del LiDAR y puntos de las dos cámaras en un mismo sistema por fotograma; ajuste de todas las fotos clave en segundo plano, que calibra las dos lentes y cierra vueltas.
+Medido con sensores **reales** de iPad Pro: los `.mov` de ARKitScenes raw llevan dentro, sin documentar, el `CMDeviceMotion` y la calibración entre cámaras (solo para medir; nada en el repositorio).
+
+Juez: profundidad de dos momentos que ven lo mismo, distancia punto a plano, mediana. ARKit no sirve de verdad: en un vídeo salta a 81 m/s. El juez no es del todo independiente, porque el ajuste usa esa profundidad.
+
+| | ARKit | Esta |
+|---|---|---|
+| Cuatro vídeos reservados, momentos a más de 10 s (una pasada, 4d8ba73) | 3,03 cm | **1,06 cm** |
+| Volver a mirar lo mismo tras girar ≥ 300° sin moverse más de 60 cm (83 parejas de 4 vídeos, b933b00) | 2,46 cm | **0,72 cm** |
+
+- Con verdad exacta, simulado: 400° en el sitio, menos de 1 cm y 0,2°; un pasillo de 8 m, menos de 8 cm.
+- Lo que más ha contado: la ultra gran angular de ARKitScenes trae distorsión sin corregir (hasta 2,6 px). Con las lentes calibradas, el error en directo baja de 2,8 a 1,6 cm (cuatro vídeos de ajuste).
+- `userAcceleration` viene con el signo contrario al movimiento.
+- Sin medir: tiempo, memoria y precisión en un iPhone. Aquí, 6–8 ms por fotograma.
+
+### Densa: una sola superficie (`relleno::una_sola`)
+**Causa de las paredes dobles:** volver a fundir la malla del LiDAR. Aun sin ninguna foto, en una sala real pasa de 1,4 a 4,7 % de superficie con otra capa e inventa 1 m². Ahora, si las fotos miden menos del 60 % de lo que
+tiene la guía (dentro de la caja), la malla del LiDAR se conserva y las fotos solo la mueven, hasta 1,5 cm, donde miden. Si miden más, como antes.
+
+| Superficie con otra capa a 1,5–15 cm (`capas.py`) | LiDAR | densa, antes | densa, ahora |
+|---|---|---|---|
+| Sala real (MuSHRoom, 60 fotos) | 1,4 % | 11,7 % | **1,5 %** |
+| Cinco escritorios reales con iPhone, misma caja, media | 12,2 % | 28,3 % | **13,2 %** |
+
+- Objetos bien rodeados (audi, bridge, camera), a 2 mm: 85, 86 y 75 %, igual que antes.
+- **Lo que queda en los escritorios es del propio LiDAR**: 20 y 27 % en dos de ellos, por la deriva de ARKit. Siguiente paso: corregir las poses de un escaneo normal con este mismo ajuste y volver a fundir.
+- Al ajustar esto he visto que `densa` se caía con una guía sin colores: corregido.
+
+### Comparación final, a medias
+Tres de doce reservados (boat, aston, beetles), con lo congelado en 5e63aa0. Media a 2 mm: LiDAR 37,7 %, DA3 57,0 %, C 67,3 %, E 71,5 %. No se saca ninguna conclusión hasta tener los doce.
+
 ## 2026-12-26 20:30 UTC · Motores C y E CONGELADOS; el LiDAR rellena de verdad; pantallas planas con las caras del LiDAR
 
 **Cadena C congelada** (`pruebas/escaneo_virtual/motor_ce.sh`): malla del LiDAR de guía **sin alinear antes las fotos**, 10 vecinas, vóxel de 1 mm, banda de 6 mm, relleno nuevo.
