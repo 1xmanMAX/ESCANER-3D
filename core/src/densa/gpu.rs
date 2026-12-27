@@ -15,6 +15,7 @@ pub struct Par {
     pub mejores: u32, pub dw: u32, pub dh: u32, pub libre: f32,
     pub peso_liso: f32, pub cerca1: f32, pub lejos1: f32, pub peso_guia: f32,
     pub sigma_guia: f32, pub textura: f32, pub creible: f32, pub falta: f32,
+    pub seguir: f32, pub nada: [f32; 3],
 }
 
 pub struct Gpu {
@@ -151,7 +152,7 @@ impl Gpu {
         for v in 0..vueltas {
             (0..2).for_each(|c| pasa(&self.propaga, capas.w.div_ceil(2), c, v));
         }
-        if par.peso_guia > 0.0 || par.modo & 8 != 0 { pasa(&self.acaba, capas.w, 0, 0) }
+        if par.peso_guia > 0.0 || par.modo & 8 != 0 || par.seguir > 0.0 { pasa(&self.acaba, capas.w, 0, 0) }
         let (n, cabe) = (capas.w as u64 * capas.h as u64, b.salida.size() / 20);
         for i in (0..n).step_by(cabe as usize) {
             let t = cabe.min(n - i);

@@ -10,6 +10,7 @@ struct Par {
     mejores: u32, dw: u32, dh: u32, libre: f32,
     peso_liso: f32, cerca1: f32, lejos1: f32, peso_guia: f32,
     sigma_guia: f32, textura: f32, creible: f32, falta: f32,
+    seguir: f32, na: f32, nb: f32, nc: f32,
 }
 // modo: 1 = hay plano previo (con profundidad negativa, ese píxel no se busca); 2 = hay profundidad de las vecinas;
 // 4 = se siguen probando planos al azar; 8 = las vecinas se eligen entre todas las hipótesis; 16 = propagación larga en lo liso. cerca1 y lejos1: donde más se busca.
@@ -152,7 +153,8 @@ fn con_previo(x: vec2<i32>, z: f32, fotos_solas: f32) -> f32 {
     return total;
 }
 
-fn liso() -> f32 { let r = par.textura * par.ruido; return par.peso_guia * exp(-pvar / (r * r)); }
+fn sin_dibujo() -> f32 { let r = par.textura * par.ruido; return exp(-pvar / (r * r)); }
+fn liso() -> f32 { return par.peso_guia * sin_dibujo(); }
 
 // Los planos propuestos para zonas lisas llegan con 4 sumado a la x de la normal: atan más.
 fn previo(x: vec2<i32>) -> vec4<f32> { return traido(x, previos[celda(x)]); }
@@ -262,6 +264,22 @@ fn lejos(x: vec2<i32>, lado: u32) -> i32 {
     return m;
 }
 
+// Premio, solo donde falta dibujo, al plano que sigue al de sus cuatro vecinos (los del otro color: no cambian en esta pasada). Idea y medida de la sesión de estudio.
+fn con_vecinos(x: vec2<i32>, z: f32, n: vec3<f32>, c: f32) -> f32 {
+    if (par.seguir <= 0.0 || c >= MAL) { return c; }
+    let ve = par.seguir * sin_dibujo(); if (ve < 0.005) { return c; }
+    let r = dot(n, rayo(medio(x))); var v = 1.0;
+    for (var l = 0; l < 4; l++) {
+        let o = x + array(vec2(0, -1), vec2(0, 1), vec2(-1, 0), vec2(1, 0))[l];
+        if (any(o < vec2(0)) || o.x >= i32(par.w) || o.y >= i32(par.h)) { continue; }
+        let q = planos[indice(o)]; if (q.w <= 0.0) { continue; }
+        let a = dot(n, rayo(medio(o))); if (a > -0.05) { continue; }
+        let d = (z * r / a - q.w) / (q.w * 0.02); let g = (1.0 - dot(n, q.xyz)) / 0.026;
+        v *= (1.0 - ve * exp(-0.5 * d * d)) * (1.0 - ve * exp(-g));
+    }
+    return c * v;
+}
+
 @compute @workgroup_size(8, 8)
 fn propaga(@builtin(global_invocation_id) g: vec3<u32>) {
     let y = i32(g.y + par.y0); let x = vec2(i32(g.x) * 2 + ((y + i32(par.color)) & 1), y);
@@ -269,7 +287,7 @@ fn propaga(@builtin(global_invocation_id) g: vec3<u32>) {
     let i = indice(x); if (planos[i].w < 0.0) { return; }
     siembra(x, 2u + par.vuelta * 2u + par.color); parche(x);
     let q = medio(x); let r = rayo(q); let u = normalize(r);
-    var e = planos[i]; var c = coste(x, e.w, e.xyz);
+    var e = planos[i]; var c = con_vecinos(x, e.w, e.xyz, coste(x, e.w, e.xyz));
     let juntas = (par.modo & 8u) != 0u; var n = 1u; var hip: array<vec4<f32>, 9>; hip[0] = e; tabla[0] = vista;
     let largo = (par.modo & 16u) != 0u && pvar < 4.0 * par.ruido * par.ruido;
     for (var l = 0u; l < select(8u, 12u, largo); l++) {
@@ -280,7 +298,7 @@ fn propaga(@builtin(global_invocation_id) g: vec3<u32>) {
         if (z < par.cerca || z > par.lejos) { continue; }
         let d = coste(x, z, o.xyz);
         if (juntas && l < 8u && d < MAL) { hip[n] = vec4(o.xyz, z); tabla[n] = vista; n++; }
-        if (d < c) { c = d; e = vec4(o.xyz, z); }
+        let dv = con_vecinos(x, z, o.xyz, d); if (dv < c) { c = dv; e = vec4(o.xyz, z); }
     }
     if (juntas) {
         elige(n);
@@ -300,9 +318,9 @@ fn propaga(@builtin(global_invocation_id) g: vec3<u32>) {
         if (k == 3u) { z = clamp(e.w * (1.0 + 0.15 * s * dos()), par.cerca, par.lejos); }
         if (k != 0u) { n = mueve(n, 0.6 * exp2(-f32(par.vuelta)) * select(1.0, 0.2, k == 3u)); }
         if (dot(n, u) > -0.12) { continue; }
-        let d = coste(x, z, n); if (d < c) { c = d; e = vec4(n, z); }
+        let d = con_vecinos(x, z, n, coste(x, z, n)); if (d < c) { c = d; e = vec4(n, z); }
     }
-    if ((par.modo & 4u) != 0u) { let z = suelta(); let n = mueve(-u, 0.7); let d = coste(x, z, n); if (d < c) { c = d; e = vec4(n, z); } }
+    if ((par.modo & 4u) != 0u) { let z = suelta(); let n = mueve(-u, 0.7); let d = con_vecinos(x, z, n, coste(x, z, n)); if (d < c) { c = d; e = vec4(n, z); } }
     planos[i] = e; costes[i] = c;
 }
 
@@ -313,7 +331,7 @@ fn acaba(@builtin(global_invocation_id) g: vec3<u32>) {
     if (u32(x.x) >= par.w || u32(x.y) >= par.h) { return; }
     let i = indice(x); if (planos[i].w < 0.0) { return; }
     var v = vec4(0.0); if (par.peso_guia > 0.0) { v = guia(x); }
-    if (v.w <= 0.0 && (par.modo & 8u) == 0u) { return; }
+    if (v.w <= 0.0 && (par.modo & 8u) == 0u && par.seguir <= 0.0) { return; }
     solo_fotos = v.w > 0.0; parche(x);
     let c = coste(x, planos[i].w, planos[i].xyz);
     costes[i] = select(c, 3.0, c > par.creible && v.w > 0.0 && abs(planos[i].w - v.w) < par.sigma_guia * v.w);
