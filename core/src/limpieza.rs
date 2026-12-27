@@ -305,6 +305,11 @@ impl Fina {
     fn nueva(m: &Mesh) -> Self {
         let area: f32 = m.indices.par_chunks_exact(3).map(|t| 0.5 * cruz(m, t).length()).sum();
         let lado = (area / FINOS * 2.3).sqrt().max(0.02);
+        Self::con_lado(m, &|_| lado)
+    }
+
+    /// `lado`: lo más largo que puede quedar un lado, según dónde esté su punto medio.
+    fn con_lado(m: &Mesh, lado: &dyn Fn(Vec3) -> f32) -> Self {
         // Vértices en el mismo sitio, uno solo: una malla con cantos partidos no está rota.
         let mut sitio: FxHashMap<IVec3, u32> = Default::default();
         let mut pos: Vec<Vec3> = vec![];
@@ -322,7 +327,7 @@ impl Fina {
                 // Con el índice del lado para desempatar igual en los dos triángulos.
                 let k = (0..3).max_by(|&a, &b| l[a].total_cmp(&l[b]).then_with(|| (t[a].min(t[(a + 1) % 3]), t[a].max(t[(a + 1) % 3])).cmp(&(t[b].min(t[(b + 1) % 3]), t[b].max(t[(b + 1) % 3]))))).unwrap();
                 let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
-                if l[k] <= lado * lado {
+                if l[k] <= lado((pos[a as usize] + pos[b as usize]) * 0.5).powi(2) {
                     de.push(j as u32);
                     tri.push(t);
                     continue;
@@ -989,6 +994,167 @@ pub fn cierra_esc3d(entrada: &Path, antes: &Mesh, ahora: &Mesh, salida: &Path) -
     guarda(salida, &t.esc3d(&jpg))
 }
 
+// ───────────────────────────── Borde ─────────────────────────────
+
+/// Lados del borde de la malla con los vértices repetidos unidos: por un canto partido no hay borde.
+fn lados_del_borde(u: &Unida) -> Vec<[u32; 2]> {
+    let plano: Vec<u32> = u.tri.iter().flatten().copied().collect();
+    let v = crate::atlas::vecinas(&plano);
+    u.tri.iter().zip(&v).flat_map(|(t, v)| (0..3).filter(|&k| v[k] == u32::MAX).map(|k| [t[k], t[(k + 1) % 3]])).collect()
+}
+
+/// Los flecos del borde: lenguas más estrechas que `ancho`, cortas, llanas y que siguen la superficie ancha de la que salen. Un cable, una pata o un asa vistos a
+/// medias también tienen borde a los dos lados, pero son largos, o redondos, o miran a otra parte que lo que los sujeta: no se tocan.
+pub fn flecos(m: &Mesh, ancho: f32) -> Vec<bool> {
+    let nt = m.indices.len() / 3;
+    let ancho = if ancho > 0.0 { ancho.clamp(0.002, 0.06) } else { 0.02 };
+    let u = Unida::nueva(m);
+    let b = lados_del_borde(&u);
+    if b.is_empty() { return vec![false; nt] }
+    // Fino solo junto al borde.
+    let celda = 2.0 * ancho;
+    let mut junto: rustc_hash::FxHashSet<IVec3> = Default::default();
+    for l in &b {
+        let (p, q) = (u.pos[l[0] as usize], u.pos[l[1] as usize]);
+        let n = (p.distance(q) / celda).ceil().max(1.0) as usize;
+        for i in 0..=n { let k = (p.lerp(q, i as f32 / n as f32) / celda).floor().as_ivec3(); for o in 0..27 { junto.insert(k + IVec3::new(o % 3 - 1, o / 3 % 3 - 1, o / 9 - 1)); } }
+    }
+    let cerca = |p: Vec3| junto.contains(&(p / celda).floor().as_ivec3());
+    // Solo lo que está junto al borde y una vuelta más: por donde se corta no hay borde de verdad, y lo de allí cuenta como ancho.
+    let mut toca: Vec<bool> = u.pos.par_iter().map(|p| cerca(*p)).collect();
+    let v: Vec<u32> = u.tri.iter().filter(|t| t.iter().any(|v| toca[*v as usize])).flatten().copied().collect();
+    v.into_iter().for_each(|v| toca[v as usize] = true);
+    let quedan: Vec<u32> = (0..nt as u32).filter(|t| u.tri[*t as usize].iter().any(|v| toca[*v as usize])).collect();
+    let sub = Mesh { positions: u.pos.iter().map(|p| p.to_array()).collect(), indices: quedan.iter().flat_map(|t| u.tri[*t as usize]).collect(), ..Default::default() };
+    let mut f = Fina::con_lado(&sub, &|p| if cerca(p) { ancho / 3.0 } else { 8.0 * ancho });
+    f.paso = ancho / 3.0;
+    let n = f.de.len();
+    let mut d = f.anchura(&|_, _| false);
+    d.par_iter_mut().zip(&f.centro).for_each(|(d, c)| if !cerca(*c) { *d = f32::MAX });
+    // Lo ancho, y lo que está a su alcance: con 1,5 una esquina recta de verdad se queda entera.
+    let mut lejos = vec![f32::MAX; n];
+    let mut cola = std::collections::BinaryHeap::new();
+    let clave = |d: f32| std::cmp::Reverse((d * 1e6) as u64);
+    for i in 0..n { if d[i] >= 0.5 * ancho { lejos[i] = 0.0; cola.push((clave(0.0), i as u32)) } }
+    let tope = 0.75 * ancho;
+    while let Some((k, i)) = cola.pop() {
+        let i = i as usize;
+        if k.0 > (lejos[i] * 1e6) as u64 { continue }
+        for &v in &f.vecinas[i] {
+            if v == u32::MAX { continue }
+            let e = lejos[i] + f.centro[i].distance(f.centro[v as usize]);
+            if e < lejos[v as usize] && e <= tope { lejos[v as usize] = e; cola.push((clave(e), v)) }
+        }
+    }
+    let n1 = f.suaves(3);
+    let mut visto = vec![false; n];
+    let mut fuera = vec![false; n];
+    for s in 0..n {
+        if visto[s] || lejos[s] != f32::MAX { continue }
+        let (mut g, mut i) = (vec![s as u32], 0);
+        visto[s] = true;
+        let mut base = Vec3::ZERO;
+        while i < g.len() {
+            for &v in &f.vecinas[g[i] as usize] {
+                if v == u32::MAX { continue }
+                if lejos[v as usize] == f32::MAX { if !visto[v as usize] { visto[v as usize] = true; g.push(v) } } else { base += n1[v as usize] * f.area[v as usize] }
+            }
+            i += 1;
+        }
+        // Suelto: no es un fleco de nada.
+        let Some(base) = base.try_normalize() else { continue };
+        let (mut lo, mut hi, mut nn, mut a) = (Vec3::MAX, Vec3::MIN, Vec3::ZERO, 0.0);
+        for &j in &g { let j = j as usize; (lo, hi) = (lo.min(f.centro[j]), hi.max(f.centro[j])); nn += f.normal[j] * f.area[j]; a += f.area[j] }
+        let llano = nn.length() / a.max(1e-12);
+        if (hi - lo).length() < 4.0 * ancho && llano > 0.8 && nn.normalize_or_zero().dot(base) > 0.75 { g.iter().for_each(|j| fuera[*j as usize] = true) }
+    }
+    // Un triángulo se va si casi todo él es fleco.
+    let mut s = vec![[0f32; 2]; nt];
+    for i in 0..n { let q = &mut s[quedan[f.de[i] as usize] as usize]; q[0] += f.area[i]; if fuera[i] { q[1] += f.area[i] } }
+    s.iter().map(|s| s[1] > 0.6 * s[0] && s[0] > 0.0).collect()
+}
+
+/// El borde, sin dientes: los mismos vértices y triángulos, movidos como mucho `tope`. Las esquinas de verdad se quedan. `None` si no hay borde.
+pub fn contorno(m: &Mesh, tope: f32) -> Option<Mesh> {
+    let tope = if tope > 0.0 { tope.min(0.03) } else { 0.008 };
+    let u = Unida::nueva(m);
+    let nv = u.pos.len();
+    // El borde de cada vértice, si es una línea limpia.
+    let mut al = vec![[u32::MAX; 2]; nv];
+    let mut veces = vec![0u8; nv];
+    for l in lados_del_borde(&u) { for (a, b) in [(l[0], l[1]), (l[1], l[0])] {
+        let k = veces[a as usize];
+        if k < 2 { al[a as usize][k as usize] = b }
+        veces[a as usize] = k.saturating_add(1);
+    } }
+    let vivos: Vec<u32> = (0..nv as u32).filter(|v| veces[*v as usize] == 2).collect();
+    if vivos.is_empty() { return None }
+    let sigue = |v: u32, de: u32| { let q = al[v as usize]; if veces[v as usize] != 2 { None } else if q[0] == de { Some(q[1]) } else { Some(q[0]) } };
+    // Esquina: a cada lado, tres topes más allá, el borde lleva una dirección clara, y las dos no siguen.
+    let quieto: Vec<bool> = (0..nv as u32).into_par_iter().map(|v| {
+        if veces[v as usize] != 2 { return true }
+        let p = u.pos[v as usize];
+        let brazo = |k: usize| {
+            let (mut a, mut b, mut l, mut s) = (v, al[v as usize][k], 0.0, vec![]);
+            for _ in 0..200 {
+                l += u.pos[a as usize].distance(u.pos[b as usize]);
+                s.push(u.pos[b as usize]);
+                if l >= 6.0 * tope { break }
+                let Some(c) = sigue(b, a) else { break };
+                (a, b) = (b, c);
+            }
+            let d = (*s.last().unwrap() - p).normalize_or_zero();
+            let recto = s.iter().map(|q| { let w = *q - p; (w - d * w.dot(d)).length() }).fold(0.0, f32::max);
+            (d, l >= 6.0 * tope && recto < 0.5 * tope)
+        };
+        let (a, b) = (brazo(0), brazo(1));
+        a.1 && b.1 && a.0.dot(b.0) > -0.8
+    }).collect();
+    let mut q = u.pos.clone();
+    let ata = |x: Vec3, v: usize| { let w = x - u.pos[v]; u.pos[v] + w * (tope / w.length().max(1e-9)).min(1.0) };
+    // Alisar y devolver (Taubin): el borde no se encoge.
+    for _ in 0..12 { for l in [0.6, -0.62] {
+        let p = q.clone();
+        for &v in &vivos {
+            let v = v as usize;
+            if quieto[v] { continue }
+            q[v] = ata(p[v] + ((p[al[v][0] as usize] + p[al[v][1] as usize]) * 0.5 - p[v]) * l, v);
+        }
+    } }
+    // Los de dentro siguen a los del borde: si no, sus triángulos se aplastarían.
+    let mut w: Vec<Vec3> = (0..nv).map(|v| q[v] - u.pos[v]).collect();
+    let mut hecho: Vec<bool> = u.borde.clone();
+    for baja in [0.6, 0.3] {
+        let nuevos: Vec<(usize, Vec3)> = (0..nv).into_par_iter().filter(|v| !hecho[*v]).filter_map(|v| {
+            let (s, n) = u.de_vertice(v as u32).iter().flat_map(|f| u.tri[*f as usize]).filter(|o| hecho[*o as usize]).fold((Vec3::ZERO, 0), |(s, n), o| (s + w[o as usize], n + 1));
+            (n > 0).then(|| (v, s / n as f32 * baja))
+        }).collect();
+        for (v, d) in nuevos { w[v] = d; hecho[v] = true }
+    }
+    // Ningún triángulo se da la vuelta: donde pasaría, atrás.
+    for _ in 0..8 {
+        let p: Vec<Vec3> = (0..nv).map(|v| u.pos[v] + w[v]).collect();
+        let mal: Vec<usize> = (0..u.tri.len()).into_par_iter().filter(|&f| {
+            let (a, b) = (u.cruz(&u.pos, f), u.cruz(&p, f));
+            u.tri[f].iter().any(|v| w[*v as usize] != Vec3::ZERO) && (b.dot(a) < 0.3 * a.length() * b.length() || b.length() < 0.03 * a.length())
+        }).collect();
+        if mal.is_empty() { break }
+        for f in mal { for v in u.tri[f] { w[v as usize] *= 0.4 } }
+    }
+    let mut r = m.clone();
+    r.positions.iter_mut().zip(&u.de).for_each(|(p, v)| *p = (Vec3::from(*p) + w[*v as usize]).to_array());
+    r.recompute_normals();
+    Some(r)
+}
+
+/// Flecos y contorno en una llamada, según el tamaño de vóxel con el que se fundió. `None` si no hay borde.
+pub fn repasa_borde(m: &Mesh, voxel: f32) -> Option<Mesh> {
+    let voxel = if voxel > 0.0 { voxel } else { 0.01 };
+    let f = flecos(m, 2.0 * voxel);
+    let q = f.iter().any(|x| *x).then(|| quita(m, &f.iter().map(|x| *x as u8).collect::<Vec<_>>()));
+    contorno(q.as_ref().unwrap_or(m), 0.8 * voxel).or(q)
+}
+
 // ───────────────────────────── Ruido ─────────────────────────────
 
 #[repr(C)]
@@ -1299,6 +1465,30 @@ pub unsafe extern "C" fn esc_huecos_free(de: *mut u32) {
 }
 
 /// # Safety
+/// `marcas` tiene un byte por triángulo.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_flecos(m: *const EscMesh, ancho: f32, marcas: *mut u8) -> i64 {
+    let Some(m) = (unsafe { lee(m) }).filter(|_| !marcas.is_null()) else { return -1 };
+    let f = flecos(&m, ancho);
+    f.iter().enumerate().for_each(|(i, x)| unsafe { marcas.add(i).write(*x as u8) });
+    f.iter().filter(|x| **x).count() as i64
+}
+
+/// # Safety
+/// `m` es una malla de este núcleo.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_repasa_borde(m: *const EscMesh, voxel: f32) -> *mut EscMesh {
+    unsafe { lee(m) }.and_then(|m| repasa_borde(&m, voxel)).map_or(std::ptr::null_mut(), |r| crate::planos::entregar(&r))
+}
+
+/// # Safety
+/// `m` es una malla de este núcleo.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_contorno(m: *const EscMesh, tope: f32) -> *mut EscMesh {
+    unsafe { lee(m) }.and_then(|m| contorno(&m, tope)).map_or(std::ptr::null_mut(), |r| crate::planos::entregar(&r))
+}
+
+/// # Safety
 /// `cuales` tiene `cuantos` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn esc_mesh_cierra(m: *const EscMesh, lado: f32, cuales: *const u8, cuantos: u32) -> *mut EscMesh {
@@ -1406,6 +1596,30 @@ mod tests {
     /// Quita los triángulos con el centro donde diga `f`.
     fn perfora(m: &Mesh, f: &dyn Fn(Vec3) -> bool) -> Mesh {
         quita(m, &m.indices.chunks_exact(3).map(|t| f(centro(m, t)) as u8).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn repasa_el_borde_sin_tocar_cables_ni_esquinas() {
+        // Una mesa de 60 × 40 cm con dientes de 8 mm en un lado, una lengua de 1 × 4 cm en otro; y un cable de 6 mm visto a medias, que sale de ella.
+        let mut m = Mesh::default();
+        chapa(&mut m, Vec3::ZERO, Vec3::X * 0.6, Vec3::Y * 0.4, 0.005);
+        m.positions.iter_mut().for_each(|p| if p[1] > 0.399 && p[0] > 0.02 && p[0] < 0.58 && (p[0] / 0.005).round() as i32 % 2 == 0 { p[1] += 0.008 });
+        let (mesa, vm) = (m.indices.len() / 3, m.positions.len());
+        chapa(&mut m, Vec3::new(0.3, 0.0, 0.0), Vec3::Y * -0.04, Vec3::X * 0.01, 0.005);
+        let lengua = m.indices.len() / 3;
+        let nv = m.positions.len() as u32;
+        for j in 0..60u32 { for i in 0..5u32 { let a = i as f32 / 4.0 * std::f32::consts::PI; m.positions.push([0.6 + 0.005 * j as f32, 0.2 - 0.003 * a.cos(), 0.003 * a.sin()]); m.colors.push([90; 3]) } }
+        for j in 0..59 { for i in 0..4 { let (a, b) = (nv + j * 5 + i, nv + j * 5 + i + 1); m.indices.extend([a, a + 5, b, b, a + 5, b + 5]) } }
+        m.recompute_normals();
+        let f = flecos(&m, 0.02);
+        let cuantos = |a: usize, b: usize| f[a..b].iter().filter(|x| **x).count() as f32 / (b - a) as f32;
+        assert!(cuantos(0, mesa) < 0.01 && cuantos(mesa, lengua) > 0.6 && cuantos(lengua, f.len()) == 0.0, "{} {} {}", cuantos(0, mesa), cuantos(mesa, lengua), cuantos(lengua, f.len()));
+        let r = contorno(&m, 0.01).unwrap();
+        assert!(r.indices == m.indices);
+        // Los dientes, casi fuera; las esquinas, en su sitio.
+        let borde = |m: &Mesh| { let y: Vec<f32> = m.positions[..vm].iter().filter(|p| p[1] > 0.394 && p[0] > 0.05 && p[0] < 0.55).map(|p| p[1]).filter(|y| *y > 0.3985).collect(); let c = y.iter().sum::<f32>() / y.len() as f32; (y.iter().map(|y| (y - c).powi(2)).sum::<f32>() / y.len() as f32).sqrt() };
+        assert!(borde(&r) < 0.4 * borde(&m), "{} {}", borde(&m), borde(&r));
+        for e in [Vec3::ZERO, Vec3::X * 0.6] { let i = m.positions.iter().position(|p| Vec3::from(*p).distance(e) < 1e-4).unwrap(); assert!(punto(&r, i as u32).distance(e) < 0.001) }
     }
 
     #[test]

@@ -1,5 +1,26 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 11:01 UTC · Repaso del borde: fuera flecos y dientes de sierra (`limpieza.h`)
+
+`esc_mesh_repasa_borde(m, voxel)` = `esc_mesh_flecos` (lenguas de menos de 2 vóxeles, cortas, llanas y pegadas a algo ancho) + `esc_mesh_quita` + `esc_mesh_contorno` (alisa el borde, 0,8 vóxeles como mucho, sin mover las esquinas). Va antes de aplanar y aligerar.
+
+Nueve capturas virtuales con forma exacta, cadena entera. «Fino»: partes de menos de 12 mm de grueso.
+
+| | Objeto a 5 mm | Fino a 5 / 10 mm | Escena a 10 mm | Error | Borde | Triángulos |
+|---|---|---|---|---|---|---|
+| Espacio, hoy | 59,74 % | 52,73 / 80,12 % | 93,73 % | 5,81 mm | 120 m | 36,7 mil |
+| Espacio, con repaso | 59,71 | 52,71 / 80,11 | 93,66 | 5,77 | **97** | 35,0 |
+| Objeto, hoy | 72,70 % | 67,54 / 86,01 % | 92,50 % | 5,51 mm | 362 m | 208 mil |
+| Objeto, con repaso | 72,68 | 67,35 / 85,82 | 92,33 | 5,46 | **285** | 199 |
+
+- **Lo que quita:** con 2 vóxeles, solo del 8 al 21 % está a menos de 5 mm de lo real.
+- **MobileBrick, LiDAR** (versión anterior, con un freno algo más estricto): cobertura ±0,1; fino a 5 mm, −0,7 con vóxel de 5 mm y +0,4 con 3 mm. Es del orden de lo que cambia al aligerar de otra manera.
+- **A ojo:** en la malla de ARKit de una sala de ARKitScenes, los dientes de 2–3 cm casi desaparecen. En MuSHRoom el contorno queda limpio. En la captura con cable, el cable sigue entero.
+- **`.esc3d`:** `esc_modelo_recorta` con margen 0,003 (con 0,015 quedan restos de lengua) y después `esc_modelo_mueve`: a 0,04 mm de la malla.
+- **Coste:** 0,6 s en las salas virtuales, 4 s en modo objeto, 21 s en la sala de MuSHRoom completa (5,2 millones de triángulos).
+- **Propuesta:** en `lightened` solo en modo espacio. En objetos, −0,2 en escena y en lo fino: propuesto en Editar.
+- **No arregla** las hilachas cerradas, como las de debajo de la mesa de MuSHRoom: son superficie sin borde.
+
 ## 2026-12-27 10:20 UTC · Limpiar antes de aligerar, en la cadena final: no entra
 
 Regla: solo entra lo que no empeore nada. Mejora la escena, pero lo pequeño pierde un poco de forma. La cadena final sigue como está. Sin código nuevo.

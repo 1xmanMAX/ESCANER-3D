@@ -85,6 +85,16 @@ EscMesh *esc_mesh_cierra(const EscMesh *m, float lado, const uint8_t *cuales, ui
 // `salida` puede ser el mismo archivo. 0 = bien, -1 = no se ha podido (`error` dice por qué) y el archivo sigue como estaba.
 int32_t esc_modelo_cierra(const char *esc3d, const EscMesh *antes, const EscMesh *ahora, const char *salida, char *error, size_t cabe);
 
+// El borde del escaneo, sin flecos ni dientes de sierra, antes de aplanar y aligerar. `voxel`: con el que se fundió (m); 0 = 1 cm. NULL si no hay borde: vale la de antes.
+// Es esc_mesh_flecos con 2 vóxeles, esc_mesh_quita y esc_mesh_contorno con 0,8 vóxeles.
+EscMesh *esc_mesh_repasa_borde(const EscMesh *m, float voxel);
+// Marca (1) los triángulos de las lenguas más estrechas que `ancho` (m; 0 = 2 cm), cortas y llanas, que salen de algo ancho. No marca lo largo, lo redondo ni lo que mira a
+// otra parte que lo que lo sujeta: cables, patas, asas. `marcas`: un byte por triángulo. Devuelve cuántos, o -1. Para el modelo con fotos: esc_modelo_recorta con margen 0,003.
+int64_t esc_mesh_flecos(const EscMesh *m, float ancho, uint8_t *marcas);
+// Alisa el borde moviendo cada vértice como mucho `tope` (m; 0 = 8 mm); las esquinas de verdad se quedan. Mismos vértices y triángulos en el mismo orden: para el modelo con
+// fotos, esc_modelo_mueve. NULL si no hay borde.
+EscMesh *esc_mesh_contorno(const EscMesh *m, float tope);
+
 // Quita ruido sin redondear cantos. Mismos vértices y triángulos, movidos; el color no cambia.
 //   fuerza   0 a 1; 0,5 = lo recomendado.
 typedef struct {
