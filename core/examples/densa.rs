@@ -28,6 +28,7 @@ fn main() {
             "escala" => escala = f(),
             "juntas" => a.juntas = f() > 0.0,
             "vguia" => a.vecinas_guia = f() > 0.0,
+            "tapadas" => a.tapadas = f() > 0.0,
             "largo" => a.largo = f() > 0.0,
             "encaja" => a.encaja_guia = f() > 0.0,
             "menor" => a.menor = f() as usize,

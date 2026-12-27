@@ -30,6 +30,8 @@ pub struct Ajustes {
     pub mejores: usize,
     /// Elegir las vecinas con las distancias de la guía mientras no se sepan otras.
     pub vecinas_guia: bool,
+    /// Y no contar como visto lo que la guía tapa.
+    pub tapadas: bool,
     /// Vueltas en la primera escala y en cada una de las siguientes.
     pub vueltas: (u32, u32),
     /// Rondas con consistencia geométrica en la primera escala.
@@ -79,7 +81,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, huecos: 0.0 }
     }
 }
 
@@ -306,6 +308,9 @@ fn vecinas(cams: &[Camara], e: &Escala, z: Option<&[Mapa]>, malla: Option<&Mesh>
         b += m * c.ojo;
     }
     let centro = if h.determinant() > 1e-3 * (cams.len() as f32).powi(3) { Some(h.inverse() * b) } else { None };
+    // Lo que ve cada cámara de la guía, en pequeño: para no comparar con una foto que tiene el sitio tapado.
+    const V: (usize, usize) = (80, 60);
+    let ven: Vec<Vec<(f32, Vec3)>> = malla.filter(|_| a.tapadas).map_or(vec![], |m| (0..cams.len()).into_par_iter().map(|j| ve_malla(m, &cams[j], &e.k[j].scaled(V.0 as f32 / e.w as f32, V.1 as f32 / e.h as f32), V.0, V.1)).collect());
     (0..cams.len()).into_par_iter().map(|i| {
         let c = &cams[i];
         let rt = c.r.transpose();
@@ -341,6 +346,10 @@ fn vecinas(cams: &[Camara], e: &Escala, z: Option<&[Mapa]>, malla: Option<&Mesh>
                 if x.z < 0.05 { continue }
                 let q = pon(&e.k[j], x);
                 if q.x < 8.0 || q.y < 8.0 || q.x > e.w as f32 - 8.0 || q.y > e.h as f32 - 8.0 { continue }
+                if let Some(v) = ven.get(j) {
+                    let d = v[(q.y * V.1 as f32 / e.h as f32) as usize * V.0 + (q.x * V.0 as f32 / e.w as f32) as usize].0;
+                    if d > 0.0 && x.z > 1.06 * d + 0.03 { continue }
+                }
                 let (da, db) = ((c.ojo - *p).normalize(), (o.ojo - *p).normalize());
                 let g = da.dot(db).clamp(-1.0, 1.0).acos().to_degrees();
                 let ang = if g < 10.0 { (g / 10.0).powi(2) } else { (-((g - 10.0) / 18.0).powi(2)).exp() };

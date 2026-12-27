@@ -39,7 +39,7 @@ def poses(D):
 seg = lambda p: float(p.stem.split("_")[1])
 
 
-def prepara(D, S, n, L, escaneo=None):
+def prepara(D, S, n, L, escaneo=None, largo=1.):
     """Fotos en formato COLMAP y malla del LiDAR. Los 256×192 del LiDAR y la foto tienen el mismo encuadre."""
     pose, t0, t1 = poses(D); fs = [p for p in sorted((D / "wide").glob("*.png"), key=seg) if t0 < seg(p) < t1 and (D / f"highres_depth/{p.name}").exists()]; T, el = [], []
     for p in fs:
@@ -60,7 +60,7 @@ def prepara(D, S, n, L, escaneo=None):
 
     for i, p in enumerate(el):
         Image.open(p).convert("RGB").save(S / f"images/{i:05}.jpg", quality=95); Image.open(D / f"highres_depth/{p.name}").save(S / f"laser_{i:03}.png"); q = ld[int(np.abs(lt - seg(p)).argmin())]
-        (S / f"lidar/{i:05}.jpg.lidar").write_bytes((np.asarray(Image.open(q)).astype("<f4") / 1000).tobytes() + np.asarray(Image.open(D / f"confidence/{q.name}")).astype(np.uint8).tobytes())
+        (S / f"lidar/{i:05}.jpg.lidar").write_bytes((np.asarray(Image.open(q)).astype("<f4") / 1000 * np.float32(largo)).tobytes() + np.asarray(Image.open(D / f"confidence/{q.name}")).astype(np.uint8).tobytes())
     colmap(T)
     if escaneo:  # como en la app: esc_rehace antes, que corrige las poses y vuelve a fundir el LiDAR; el resto del vídeo no se usa
         (S / "rehace").mkdir(exist_ok=True); (S / "rehace/dataset").unlink(missing_ok=True); (S / "rehace/dataset").symlink_to(S.resolve()); r = subprocess.run([escaneo, S / "rehace", S / "rehace_sale", "0.02", "0"], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-600:]
@@ -69,7 +69,7 @@ def prepara(D, S, n, L, escaneo=None):
         esc = float(r.stdout.split("profundidad ×")[1].split()[0]); dt = np.array([seg(p) for p in el]); De = P @ np.linalg.inv(np.array(T)); sl = Slerp(dt, Rotation.from_matrix(De[:, :3, :3]))
         def buena_pose(x): M = pose(x); c = np.clip(x, dt[0], dt[-1]); X = np.eye(4); X[:3, :3] = sl(c).as_matrix(); X[:3, 3] = [np.interp(c, dt, De[:, i, 3]) for i in range(3)]; return X @ M
         ls = [p for p in ld if max(dt[0] - 1, t0) < seg(p) < min(dt[-1] + 1, t1)][::6]; sirve = lambda p: ((np.asarray(Image.open(D / f"confidence/{p.name}")) >= 1) & (np.asarray(Image.open(p)) < 3900)).mean() > .05; ls = [p for p in ls if sirve(p)]; ks = np.load(S / "k.npy").mean(0) * 256 / 1920; gris = np.full((192, 256, 3), 180, np.uint8)
-        _, t, _ = scan(L, ((np.asarray(Image.open(p)).astype(np.float32) / 1000 * esc, np.asarray(Image.open(D / f"confidence/{p.name}")), gris, buena_pose(seg(p))) for p in ls), ks, .015, S / "lidar.ply"); print(f"  guía: {len(ls)} mapas del LiDAR, {len(t)} triángulos"); print(f"{S.name}: {len(el)} fotos en {seg(el[-1]) - seg(el[0]):.0f} s, {buena:.1f} compañeras de media", flush=True); return
+        _, t, _ = scan(L, ((np.asarray(Image.open(p)).astype(np.float32) / 1000 * esc * largo, np.asarray(Image.open(D / f"confidence/{p.name}")), gris, buena_pose(seg(p))) for p in ls), ks, .015, S / "lidar.ply"); print(f"  guía: {len(ls)} mapas del LiDAR, {len(t)} triángulos"); print(f"{S.name}: {len(el)} fotos en {seg(el[-1]) - seg(el[0]):.0f} s, {buena:.1f} compañeras de media", flush=True); return
     a, b = seg(el[0]) - 1, seg(el[-1]) + 1; ls = [p for p in sorted((D / "lowres_depth").glob("*.png"), key=seg) if max(a, t0) < seg(p) < min(b, t1)]; ls = ls[::max(6, len(ls) // 300)]; ks = np.load(S / "k.npy").mean(0) * 256 / 1920; gris = np.full((192, 256, 3), 180, np.uint8)
     frames = ((np.asarray(Image.open(p)).astype(np.float32) / 1000, np.asarray(Image.open(D / f"confidence/{p.name}")), gris, pose(seg(p))) for p in ls); _, t, _ = scan(L, frames, ks, .02, S / "lidar.ply")
     print(f"{S.name}: {len(el)} fotos en {seg(el[-1]) - seg(el[0]):.0f} s, {len(ls)} mapas del LiDAR, {len(t)} triángulos", flush=True)
@@ -95,10 +95,10 @@ def mide(S, W):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("carpeta"); ap.add_argument("--escenas", default="ajuste"); ap.add_argument("--nucleo", required=True); ap.add_argument("--densa", required=True); ap.add_argument("--variantes", default="antes:")
-    ap.add_argument("--fotos", type=int, default=20); ap.add_argument("--extra", default="lado=960,voxel=0.01,banda=0.04"); ap.add_argument("--escaneo", help="examples/escaneo; por defecto, junto a densa"); ap.add_argument("--arkit", action="store_true", help="con las poses de ARKit en crudo"); a = ap.parse_args(); a.objeto = False; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo); medias = {}
+    ap.add_argument("--fotos", type=int, default=20); ap.add_argument("--extra", default="lado=960,voxel=0.01,banda=0.04"); ap.add_argument("--lidar", type=float, default=1., help="multiplica lo que mide el LiDAR, antes de esc_rehace: 1.03 = un iPhone que mide de más"); ap.add_argument("--escaneo", help="examples/escaneo; por defecto, junto a densa"); ap.add_argument("--arkit", action="store_true", help="con las poses de ARKit en crudo"); a = ap.parse_args(); a.objeto = False; PESO, MOTAS, PLANO = .5, 150, -1; L = core(a.nucleo); medias = {}
     for v in {"ajuste": AJUSTE, "comprueba": COMPRUEBA}.get(a.escenas) or a.escenas.split(","):
-        S = Path(a.carpeta) / f"{v}_{a.fotos}"
-        if not (S / "lidar.ply").exists(): prepara(baja(Path(a.carpeta), v), S, a.fotos, L, None if a.arkit else str(Path(a.densa).with_name("escaneo")) if a.escaneo is None else a.escaneo)
+        S = Path(a.carpeta) / f"{v}_{a.fotos}{f'_l{a.lidar:g}' if a.lidar != 1 else str()}"
+        if not (S / "lidar.ply").exists(): prepara(baja(Path(a.carpeta), v), S, a.fotos, L, None if a.arkit else str(Path(a.densa).with_name("escaneo")) if a.escaneo is None else a.escaneo, a.lidar)
         for var in filter(None, a.variantes.split(";")):
             n, op = var.split(":"); W = S / ("w_" + n.replace(" ", "_")); t0 = time.time()
             r = subprocess.run([a.densa, S, W, "mide=1", f"guia={S / 'lidar.ply'}", *filter(None, a.extra.split(",")), *filter(None, op.split(","))], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
