@@ -80,9 +80,13 @@ def capas(d, M, l, c):
 
 
 def moge(M, foto, l, c, fichas):
-    """MoGe-2 y después su escala y desplazamiento con el LiDAR; el resto, lo suave del LiDAR."""
+    """MoGe-2 y después su escala y desplazamiento con el LiDAR."""
     import torch
-    with torch.no_grad(): z = M(torch.from_numpy(foto.copy()).permute(2, 0, 1)[None].float() / 255, fichas)["points"][0, ..., 2].numpy().astype(np.float32)
+    with torch.no_grad(): return con_escala(M(torch.from_numpy(foto.copy()).permute(2, 0, 1)[None].float() / 255, fichas)["points"][0, ..., 2].numpy().astype(np.float32), l, c)
+
+
+def con_escala(z, l, c):
+    """Una profundidad sin escala, llevada a la del LiDAR fiable con una escala y un desplazamiento; sin lo que no casa."""
     h, w = z.shape; q = np.asarray(Image.fromarray(z).resize((l.shape[1], l.shape[0]), Image.BOX)); m = (c == 2) & (l > 0) & ~cantos(l); x, y = q[m], l[m]; u = np.ones(len(x), bool)
     for _ in range(8):
         W_ = 1 / y[u]; A = np.stack([x[u], np.ones(u.sum())], 1) * W_[:, None]; s, t = np.linalg.lstsq(A, y[u] * W_, rcond=None)[0]; e = np.abs(s * x + t - y) / y; u = e < max(2.5 * np.median(e), .01)
