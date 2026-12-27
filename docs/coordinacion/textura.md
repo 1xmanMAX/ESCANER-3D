@@ -1,5 +1,27 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 01:50 UTC · `esfera.rs`: lo cercano y el fondo, cada uno con su relieve. Fuera la franja revuelta
+
+**Causa de los remolinos.** El relieve de cada foto se suavizaba entero. Junto a un contorno promediaba lo de delante con el fondo, salía una distancia que no existe y la foto se retorcía. La sesión principal propuso
+separar lo lejano de lo cercano, como en la foto 3D. Aquí: lejos de los saltos, el suavizado de siempre; junto a ellos, cada superficie por su lado (diferencias de más de un 30 % no se mezclan).
+
+**Para que no vuelvan los dientes:** una mediana redonda limpia antes el contorno de la malla, y queda una transición mínima (1,5 celdas de 1024). Sin eso los bordes salen a mordiscos: probado.
+
+**A la vista, frente a ba7b100**
+- caso: desaparece la franja revuelta a la derecha del monitor central. El fondo entre las mesas y las sillas de detrás, rectos; el vaso, derecho.
+- Parada de la columna: el monitor pierde la muesca de arriba.
+- gris: un borde algo irregular en la esquina superior derecha de la tele, que antes no tenía.
+- verde, computer (giro) y kokko: iguales.
+
+**Costura, 90 % (px de 8192), antes → ahora:** caso 15,3 → 15,1; gris 6,8 → 7,4; verde 7,1 → 8,5; computer 9,5 → 9,5; kokko 8,7 → 9,7; columna 12,6 → 12,6. Sube un poco en tres; no se ve en las imágenes.
+
+**Coste:** el mismo con el ejemplo suelto (gris 30 → 29 s). El recorrido completo de gris ha medido 38 s y 1,11 GB; el tiempo varía entre pasadas. La primera versión costaba 52 s; ahora lo caro se hace solo junto a los saltos.
+
+**De la lista de la principal**
+1. Silla de delante: sigue deformada, y con la mancha naranja al lado.
+2. Curva del monitor central: queda algo en la esquina de arriba a la izquierda. El remolino naranja sobre el monitor de la derecha mengua, pero queda un resto. No he limitado el plano al contorno de color.
+3. Persianas: se quedan los escalones. No lo he tocado.
+
 ## 2026-12-27 01:33 UTC · Distancia con todas las fotos a la vez: ayuda a la silla, pero no compensa. Entra algo más barato
 
 A propuesta de la sesión principal (idea de Neural Light Spheres: usar todas las fotos que ven cada punto). No he tomado código ni he leído el artículo; lo probado es un estéreo clásico de varias vistas, propio.

@@ -541,6 +541,80 @@ fn suaviza(v: &mut [[f32; 1]], s: f32) {
     }
 }
 
+/// Celdas a menos de dos desenfoques de un salto de distancia y a la vista de la foto.
+fn saltos(q: &[[f32; 1]], vale: &[bool], s: f32) -> Vec<bool> {
+    const B: usize = 8;
+    let (bw, bh) = (W / B, H / B);
+    let mut m = vec![(f32::MAX, 0.0f32, false); bw * bh];
+    for i in 0..W * H { let b = &mut m[i / W / B * bw + i % W / B]; b.0 = b.0.min(q[i][0]); b.1 = b.1.max(q[i][0]); b.2 |= vale[i] }
+    let r = (2.0 * s / B as f32).ceil() as isize;
+    let cerca: Vec<bool> = (0..bw * bh).map(|i| {
+        let (x, y) = ((i % bw) as isize, (i / bw) as isize);
+        // Hacia los polos hay que mirar más columnas.
+        let rx = ((r as f32 / (PI * (y as f32 + 0.5) / bh as f32).sin()).ceil() as isize).min(8);
+        let (mut lo, mut hi, mut hay) = (f32::MAX, 0.0f32, false);
+        for b in -r..=r { for a in -rx..=rx {
+            let b = &m[(y + b).clamp(0, bh as isize - 1) as usize * bw + (x + a).rem_euclid(bw as isize) as usize];
+            (lo, hi, hay) = (lo.min(b.0), hi.max(b.1), hay || b.2);
+        } }
+        hay && hi > 1.25 * lo
+    }).collect();
+    (0..W * H).map(|i| cerca[i / W / B * bw + i % W / B]).collect()
+}
+
+/// Mediana junto a los saltos: el contorno de la malla va a mordiscos.
+fn mediana(q: &mut [[f32; 1]], r: isize, junto: &[bool]) {
+    let a = q.to_vec();
+    for (i, o) in q.iter_mut().enumerate() {
+        if !junto[i] { continue }
+        let (x, y) = ((i % W) as isize, (i / W) as isize);
+        let ancho = (1.0 / (PI * (y as f32 + 0.5) / H as f32).sin()).min(6.0);
+        let lee = |d: isize, b: isize| a[(y + b).clamp(0, H as isize - 1) as usize * W + (x + (d as f32 * ancho).round() as isize).rem_euclid(W as isize) as usize][0];
+        let (mut lo, mut hi) = (f32::MAX, 0.0f32);
+        for (d, b) in [(0, 0), (r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, r), (r, -r), (-r, -r)] { let v = lee(d, b); lo = lo.min(v); hi = hi.max(v) }
+        if hi < 1.15 * lo { continue }
+        // En redondo: una ventana cuadrada deja esquinas.
+        let mut v = [0.0f32; 169];
+        let mut n = 0;
+        for b in -r..=r { for d in -r..=r { if b * b + d * d <= r * r + 1 { v[n] = lee(d, b); n += 1 } } }
+        o[0] = *v[..n].select_nth_unstable_by(n / 2, f32::total_cmp).1;
+    }
+}
+
+/// Suaviza cada superficie por su lado: promediar lo de delante con el fondo da una distancia que no existe, y la foto se retuerce junto al contorno.
+fn alisa(q: &[[f32; 1]], vale: &[bool], s: f32, junto: &[bool], salida: &mut [[f32; 1]]) {
+    /// Diferencia relativa que ya es otra superficie.
+    const CORTE: f32 = 0.3;
+    let mut a = q.to_vec();
+    for _ in 0..2 {
+        for i in 0..W * H {
+            if !junto[i] { continue }
+            let (x, y) = ((i % W) as isize, (i / W) as isize);
+            let ancho = (1.0 / (PI * (y as f32 + 0.5) / H as f32).sin()).min(8.0);
+            let c = a[i][0];
+            let (mut t, mut n) = (c * 0.05, 0.05);
+            for b in -4..=4isize {
+                let yy = y + (b as f32 * s * 0.5).round() as isize;
+                if yy < 0 || yy >= H as isize { continue }
+                for d in -4..=4isize {
+                    let j = yy as usize * W + (x + (d as f32 * s * 0.5 * ancho).round() as isize).rem_euclid(W as isize) as usize;
+                    let v = a[j][0];
+                    let r = (v - c) / (CORTE * c.max(v));
+                    if r.abs() > 2.0 { continue }
+                    let p = PESO[(b * b + d * d) as usize] / (1.0 + r * r).powi(2) * if vale[j] { 1.0 } else { 0.02 };
+                    t += p * v;
+                    n += p;
+                }
+            }
+            salida[i][0] = t / n;
+        }
+        a.iter_mut().zip(junto).zip(&*salida).for_each(|((a, j), o)| if *j { *a = *o });
+    }
+}
+
+/// exp(−r²/8) para r² de 0 a 32.
+static PESO: std::sync::LazyLock<[f32; 33]> = std::sync::LazyLock::new(|| std::array::from_fn(|r| (-(r as f32) * 0.125).exp()));
+
 fn capa(v: &Vista, f: &Photo, img: &Imagen, p: &Punto, w: &Pesos) -> Capa {
     let d = proyecta(v, p, None, W, H);
     let vale: Vec<bool> = d.iter().map(|d| d.is_finite()).collect();
@@ -556,11 +630,18 @@ fn capa(v: &Vista, f: &Photo, img: &Imagen, p: &Punto, w: &Pesos) -> Capa {
     }).collect() };
     // Donde la foto no llega, casi no cuenta.
     let fia: Vec<f32> = vale.iter().map(|v| if *v { 1.0 } else { 0.02 }).collect();
+    // Con un suavizado corriente donde la superficie es una; junto a los saltos, cada superficie por su lado.
+    let mut crudo = q.clone();
     let mut n: Vec<[f32; 1]> = fia.iter().map(|f| [*f]).collect();
     q.iter_mut().zip(&fia).for_each(|(q, f)| q[0] *= f);
     suaviza(&mut q, w.suave);
     suaviza(&mut n, w.suave);
     q.iter_mut().zip(&n).for_each(|(q, n)| q[0] /= n[0].max(1e-6));
+    let junto = saltos(&crudo, &vale, w.suave);
+    for _ in 0..2 { mediana(&mut crudo, 5, &junto) }
+    alisa(&crudo, &vale, w.suave, &junto, &mut q);
+    // Una transición mínima, que quita los escalones de la rejilla.
+    suaviza(&mut q, 1.5);
     let color = pinta(&q);
     let d: Vec<f32> = q.iter().map(|q| 1.0 / q[0].max(0.01)).collect();
     // Dónde el relieve pliega o estira la foto: lo que ocupa cada celda en ella, frente a lo que ocuparía si estuviera toda a la misma distancia.
@@ -769,10 +850,10 @@ fn sube(a: &Trozo, x: usize, y: usize) -> Px {
 
 const BANDAS: usize = 6;
 
-/// Distancia en un punto de la rejilla. Sin saltos: una foto es continua, y romperla en cada contorno deja dientes.
 #[inline]
 fn lee_1(d: &[[f32; 1]], x: f32, y: f32) -> f32 { lee_d(d.as_flattened(), x, y) }
 
+/// Distancia en un punto de la rejilla. Sin saltos: una foto es continua, y romperla en cada contorno deja dientes.
 #[inline]
 fn lee_d(d: &[f32], x: f32, y: f32) -> f32 {
     let (x, y) = (x - 0.5, y - 0.5);
