@@ -9,6 +9,7 @@ Pedido por la principal para la 0.19. `escena.py --hueco auto:15`, vista previa,
 - **Donde no se pasó** (tramo): se puede mover libre si en 3 de 4 pierde ≤ 2 dB y su LPIPS es ≤ 0,40. Si no, la cámara del visor debe quedarse cerca del recorrido.
 - **Memoria** (pico del proceso, con la GPU por software: suma las dos): cómoda hasta 3 GB, dudosa de 3 a 5, no cabe por encima. Son umbrales míos; el límite real del iPhone 18 Pro Max no lo he medido.
 - **Cambio a las 19:58, antes de ver ninguna nota:** 240 fotos seguidas (0:240) en las cuatro, no 120, y tramo apartado `auto:30`. La app saca hasta 240 de un vídeo; con la mitad, `colocar` solo ponía 70–75 de 120 en `coffee_room`, frente a 207 de 240.
+- **Añadido a las 21:58, antes de medirla:** calidad alta en una sala, `coffee_room`, la peor de las cuatro. Mismas fotos, poses y tamaño (640); preajustes 1 (7.000 pasos, tope 800.000) y 2 (15.000, 1,5 millones). Compensa si por el recorrido baja el LPIPS 0,08 o más **y** se nota a simple vista.
 - **Las fotos se miran** también, y manda lo que se vea si contradice al número.
 
 ## 2026-12-27 19:40 UTC · Habitaciones: las fotos encima del LiDAR no mejoran la forma. Resultado final
