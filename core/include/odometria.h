@@ -49,7 +49,8 @@ typedef struct {
                             // derecha de la imagen, y hacia arriba, z hacia atrás. El mundo empieza en la primera cámara
     int32_t estado;
     float apoyo;            // 0–1: cuánto se fía
-    uint32_t version;       // sube cuando se corrigen las poses ya dadas (al cerrar una vuelta): entonces, volver a pedirlas con esc_odo_poses
+    uint32_t version;       // sube cuando se corrigen las poses ya dadas (cada pocos segundos, en segundo plano): entonces, volver a pedirlas con esc_odo_poses. En ese
+                            // fotograma la cámara da un saltito, de milímetros a pocos centímetros
 } EscOdoPose;
 
 // `principal_a_ultra`: 4×4 por columnas, en metros: lleva un punto de los ejes de la principal a los de la ultra gran angular, en los de Apple (x a la

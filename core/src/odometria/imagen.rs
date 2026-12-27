@@ -1,7 +1,7 @@
 //! Imágenes en gris a varias escalas, esquinas y encaje de un parche en otra foto.
 
 use crate::camera::Intrinsics;
-use glam::{Mat2, Vec2};
+use glam::{Mat2, Vec2, Vec3};
 
 pub struct Nivel {
     pub w: usize,
@@ -31,6 +31,8 @@ pub struct Piramide {
 }
 
 pub const NIVELES: usize = 4;
+/// Lo mínimo que ha de marcarse una esquina.
+const ESQUINA: f32 = 300.0;
 /// Medio lado del parche.
 const R: i32 = 4;
 const LADO: usize = 2 * R as usize;
@@ -83,7 +85,7 @@ impl Piramide {
         let mut out: Vec<(f32, Vec2)> = vec![];
         for cy in 0..h / c {
             for cx in 0..w / c {
-                let mut mejor = (1500.0, Vec2::ZERO);
+                let mut mejor = (ESQUINA, Vec2::ZERO);
                 for y in (cy * c).max(8)..((cy + 1) * c).min(h - 8) {
                     for x in (cx * c).max(8)..((cx + 1) * c).min(w - 8) {
                         let [xx, xy, yy] = t[y * w + x];
@@ -94,7 +96,7 @@ impl Piramide {
                         }
                     }
                 }
-                if mejor.0 > 1500.0 { out.push(mejor) }
+                if mejor.0 > ESQUINA { out.push(mejor) }
             }
         }
         out.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -174,4 +176,52 @@ pub fn encaja(modelo: &Piramide, q: Vec2, foto: &Piramide, p: Vec2, a: Mat2) -> 
         }
     }
     (parecido > 0.75).then_some((p, parecido))
+}
+
+/// Lo que la lente se aparta de los intrínsecos: escala de la focal y distorsión radial (Brown), en radios de la imagen a distancia 1. Todo ceros = nada.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lente {
+    pub f: f32,
+    pub k1: f32,
+    pub k2: f32,
+}
+
+impl Lente {
+    pub fn ve(&self, k: &Intrinsics, p: Vec3) -> Option<(f32, f32)> {
+        self.ve_y_como(k, p).map(|x| (x.0.x, x.0.y))
+    }
+
+    /// Dónde se ve `p` (ejes de la cámara) y cuánto cambian las dos coordenadas al moverlo.
+    pub fn ve_y_como(&self, k: &Intrinsics, p: Vec3) -> Option<(Vec2, Vec3, Vec3)> {
+        if p.z < 0.05 { return None }
+        let (x, y) = (p.x / p.z, p.y / p.z);
+        let r = x * x + y * y;
+        // Donde el polinomio deja de crecer, la lente ya no es eso.
+        if r > 4.0 || 1.0 + r * (3.0 * self.k1 + 5.0 * r * self.k2) < 0.15 { return None }
+        let d = 1.0 + r * (self.k1 + r * self.k2);
+        let e = 2.0 * (self.k1 + 2.0 * r * self.k2);
+        let (fx, fy) = (k.fx * (1.0 + self.f), k.fy * (1.0 + self.f));
+        let (a, b, c) = (d + x * x * e, x * y * e, d + y * y * e);
+        Some((
+            Vec2::new(fx * x * d + k.cx, fy * y * d + k.cy),
+            Vec3::new(a, b, -(a * x + b * y)) * (fx / p.z),
+            Vec3::new(b, c, -(b * x + c * y)) * (fy / p.z),
+        ))
+    }
+
+    /// Rayo de un píxel, a distancia 1 a lo largo del eje. En las esquinas a las que no llega el polinomio no vale: `ve` no devuelve el mismo píxel.
+    pub fn rayo(&self, k: &Intrinsics, u: f32, v: f32) -> Vec3 {
+        let (x0, y0) = ((u - k.cx) / (k.fx * (1.0 + self.f)), (v - k.cy) / (k.fy * (1.0 + self.f)));
+        // El radio sin distorsión, por Newton; donde el polinomio deja de crecer ya no vale, y se queda ahí.
+        let q = x0.hypot(y0);
+        let mut r = q;
+        for _ in 0..8 {
+            let r2 = r * r;
+            let e = r * (1.0 + r2 * (self.k1 + r2 * self.k2)) - q;
+            r = (r - e / (1.0 + r2 * (3.0 * self.k1 + 5.0 * r2 * self.k2)).max(0.2)).clamp(0.0, 2.0);
+        }
+        let g = if q > 1e-6 { r / q } else { 1.0 };
+        let (x, y) = (x0 * g, y0 * g);
+        Vec3::new(x, y, 1.0)
+    }
 }
