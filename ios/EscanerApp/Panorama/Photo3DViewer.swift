@@ -38,7 +38,7 @@ struct Photo3DScreen: View {
             if !remaking {
                 if !old {
                     let name = ScanFolder(url: folder).name ?? "Foto 3D"
-                    ShareLink(item: SharedWeb(source: .file(LayeredPhotoStage.file(folder)), title: name), preview: SharePreview(name)) { SideLabel("Compartir", "globe") }
+                    ShareLink(item: SharedWeb(source: .file(LayeredPhotoStage.file(folder)), title: name), preview: SharePreview(name)) { SideLabel("Compartir", "square.and.arrow.up") }
                         .accessibilityHint("Como página web: se abre en cualquier sitio")
                 }
                 if let movie {

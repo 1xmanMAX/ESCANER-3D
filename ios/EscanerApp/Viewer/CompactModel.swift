@@ -57,19 +57,15 @@ struct SharedGLB: Transferable {
     }
 }
 
-/// Compartir un modelo, sea cual sea su formato.
+/// Compartir un modelo. Siempre en el mismo formato: un .html que se ve en cualquier navegador y que esta app vuelve a abrir. Los demás están en «Más».
 struct ShareModel: View {
     let url: URL
     var title = "Escaneo 3D"
     /// Botón de los lados del visor.
     var side = false
     var body: some View {
-        if url.pathExtension == CompactModel.fileExtension {
-            Menu {
-                ShareLink(item: SharedWeb(source: .file(url), title: title), preview: SharePreview(title)) { Label("Página web: se abre en cualquier sitio", systemImage: "globe") }
-                ShareLink(item: SharedUSDZ(url: url), preview: SharePreview(title)) { Label("Modelo para iPhone y Mac (USDZ)", systemImage: "arkit") }
-                ShareLink(item: SharedGLB(url: url), preview: SharePreview(title)) { Label("Modelo para Android o Blender (GLB)", systemImage: "cube") }
-            } label: { label("Compartir el modelo") }
+        if SharedWeb.supports(url) {
+            ShareLink(item: SharedWeb(source: .file(url), title: title), preview: SharePreview(title)) { label("Compartir") }
         } else {
             ShareLink(item: url) { label("Compartir el modelo (\(ScanStorage.sizeText(url)))") }
         }

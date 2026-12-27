@@ -2,6 +2,10 @@
 
 ## 0.17.0 (en preparación)
 
+- **Un solo formato para compartir:** «Compartir» envía siempre un `.html` que se ve en cualquier navegador y que la propia app vuelve a abrir (Biblioteca › Abrir un archivo
+  compartido). USDZ, GLB, OBJ y los demás siguen en «Más».
+- **Al terminar se borra lo pesado** de los escaneos nuevos (Ajustes › Espacio): al volver a la biblioteca queda la versión final, comprobada antes.
+- **Solo fotos, también con las del carrete:** se aprovecha la posición que calcula Apple para pasar nuestra fotogrametría y poner el color a resolución completa.
 - **Compartir como página web:** un solo archivo `.html` con el modelo, la Foto 3D o el recorrido 360 dentro. Se abre en cualquier navegador reciente, sin conexión y sin
   instalar nada: se gira, se acerca y, en un recorrido, se avanza con flechas. Usa WebGL 2, propio y sin bibliotecas; WebGPU no funciona al abrir un archivo del disco.
 - **Recorrido 360 con fotos de verdad y completo:** aparecen 20 puntos que cubren toda la esfera; al apuntar a cada uno y parar, el iPhone hace a la vez una foto con la

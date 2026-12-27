@@ -1,5 +1,6 @@
 import EscanerCore
 import Foundation
+import ImageIO
 import ModelIO
 import RealityKit
 import simd
@@ -84,6 +85,15 @@ enum PhotogrammetryReconstructor {
                 }
             }
         }
+        if !arkit, out.poses.count >= 12 {
+            // Fotos traídas: Apple dice desde dónde se hizo cada una, en el marco de su modelo. Con eso sirven para la fotogrametría propia y para el color.
+            let photos = keyframes(out.poses, dataset.appending(path: "images"))
+            let options = [SIMD3<Float>.zero, shift].map { s in (s, seen((box.0 + box.1) / 2 + s, photos)) }
+            if let best = options.max(by: { $0.1 < $1.1 }), best.1 > 0.6, (try? KeyframeRecorder.write(photos, to: dataset)) != nil {
+                geometry.apply { $0 + best.0 }
+                placed = true
+            }
+        }
         // Con unas poses que no encajan, las fotos caerían fuera de sitio: se enseña el color que pone Apple.
         if !placed { try? FileManager.default.removeItem(at: dataset.appending(path: "sparse")) }
         guard let raw = geometry.mesh() else { throw Failure.noMesh }
@@ -95,6 +105,20 @@ enum PhotogrammetryReconstructor {
         try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)
         if ScanFolder(url: folder).hasDataset { try? mesh.export(to: dataset.appending(path: "init.ply"), format: .gaussianPLY) }
         return (mesh, note)
+    }
+
+    /// Poses de Apple (cámara con y hacia arriba, mirando a −z) con la focal que dice cada foto.
+    private static func keyframes(_ poses: [String: PhotogrammetrySession.Pose], _ images: URL) -> [KeyframeRecorder.Keyframe] {
+        poses.sorted { $0.key < $1.key }.compactMap { name, pose in
+            guard let source = CGImageSourceCreateWithURL(images.appending(path: name) as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let w = p[kCGImagePropertyPixelWidth] as? Int, let h = p[kCGImagePropertyPixelHeight] as? Int else { return nil }
+            let exif = p[kCGImagePropertyExifDictionary] as? [CFString: Any]
+            // Equivalente a 35 mm: el lado largo de la foto son 36 mm. Sin dato, la cámara principal de un iPhone.
+            let f = Float((exif?[kCGImagePropertyExifFocalLenIn35mmFilm] as? NSNumber)?.doubleValue ?? 26) / 36 * Float(max(w, h))
+            var m = simd_float4x4(pose.rotation)
+            m.columns.3 = SIMD4(pose.translation, 1)
+            return .init(name: name, camToWorld: Pose.arkitToOpenCV(m), fx: f, fy: f, cx: Float(w) / 2, cy: Float(h) / 2, width: w, height: h)
+        }
     }
 
     /// Parte de las fotos que ven `p` dentro del encuadre.

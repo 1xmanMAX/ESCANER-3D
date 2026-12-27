@@ -50,5 +50,19 @@ targets:
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         UIRequiredDeviceCapabilities: [arkit, metal]
         UIFileSharingEnabled: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Escaneo compartido
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.html, com.escaner3d.esc3d, com.escaner3d.foto3d]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.escaner3d.esc3d
+            UTTypeDescription: Modelo de Escáner 3D
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification: { public.filename-extension: [esc3d] }
+          - UTTypeIdentifier: com.escaner3d.foto3d
+            UTTypeDescription: Foto 3D
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification: { public.filename-extension: [foto3d] }
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}

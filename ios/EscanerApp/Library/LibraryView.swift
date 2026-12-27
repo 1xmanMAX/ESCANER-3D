@@ -92,6 +92,8 @@ struct LibraryView: View {
     @State private var newName = ""
     @State private var deleting: ScanEntry?
 
+    @State private var bringing = false
+    @State private var bringProblem: String?
     private var visible: [ScanEntry] { (scans ?? []).filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.kind.localizedCaseInsensitiveContains(search) } }
 
     var body: some View {
@@ -119,12 +121,19 @@ struct LibraryView: View {
         }
         .navigationTitle("Biblioteca")
         .searchable(text: $search, prompt: "Buscar escaneos")
-        .toolbar { NavigationLink { Lazy { ProjectListView() } } label: { Label("Proyectos", systemImage: "building.2") } }
+        .toolbar {
+            Button { bringing = true } label: { Label("Abrir un archivo compartido", systemImage: "square.and.arrow.down") }
+            NavigationLink { Lazy { ProjectListView() } } label: { Label("Proyectos", systemImage: "building.2") }
+        }
+        .fileImporter(isPresented: $bringing, allowedContentTypes: SharedInbox.types) { r in if case .success(let url) = r { bring(url) } }
+        .onReceive(NotificationCenter.default.publisher(for: SharedInbox.arrived)) { _ in reload() }
+        .alert("No se pudo abrir el archivo", isPresented: Binding(get: { bringProblem != nil }, set: { if !$0 { bringProblem = nil } })) {} message: { Text(bringProblem ?? "") }
         .navigationDestination(item: $opened) { MeshResultView(result: $0) }
         .navigationDestination(item: $model) { ModelView(entry: $0) }
         .navigationDestination(item: $tour) { TourScreen(folder: $0.url) }
         .navigationDestination(item: $photo) { Photo3DScreen(folder: $0.url) }
         .onAppear { reload() }
+        .task { if await FinalVersion.runPending() { reload() } }
         .refreshable { reload() }
         .alert("No se pudo abrir el escaneo", isPresented: $failed) {} message: { Text("El archivo está dañado o no tiene superficie.") }
         .alert("Cambiar el nombre", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { s in
@@ -145,10 +154,17 @@ struct LibraryView: View {
         Button("Cambiar el nombre", systemImage: "pencil") { newName = s.name; renaming = s }
         let f = ScanFolder(url: s.url)
         if let m = f.model { ShareModel(url: m, title: s.name) }
-        if LayeredPhotoStage.exists(s.url) { ShareLink(item: SharedWeb(source: .file(LayeredPhotoStage.file(s.url)), title: s.name), preview: SharePreview(s.name)) { Label("Compartir como página web", systemImage: "globe") } }
+        if LayeredPhotoStage.exists(s.url) { ShareModel(url: LayeredPhotoStage.file(s.url), title: s.name) }
+        if f.isTour { ShareLink(item: SharedWeb(source: .file(Tour.folder(s.url)), title: s.name), preview: SharePreview(s.name)) { Label("Compartir", systemImage: "square.and.arrow.up") } }
         if !f.shareData.isEmpty { ShareLink(items: f.shareData) { Label("Enviar informe y datos", systemImage: "paperplane") } }
         ShareLink(item: s.url) { Label("Compartir todos los archivos", systemImage: "folder") }
         Button("Borrar", systemImage: "trash", role: .destructive) { deleting = s }
+    }
+
+    private func bring(_ url: URL) {
+        Task {
+            do { try await SharedInbox.take(url); reload() } catch { bringProblem = error.localizedDescription }
+        }
     }
 
     private func open(_ s: ScanEntry) {

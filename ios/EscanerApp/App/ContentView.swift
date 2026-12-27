@@ -7,6 +7,7 @@ import SwiftUI
 struct ContentView: View {
     enum Tab { case library, scan, settings }
     @State var tab = Tab.scan
+    @State private var openProblem: String?
 
     var body: some View {
         TabView(selection: $tab) {
@@ -14,6 +15,13 @@ struct ContentView: View {
             NavigationStack { MethodsView() }.tabItem { Label("Crear", systemImage: "plus.viewfinder") }.tag(Tab.scan)
             NavigationStack { SettingsView() }.tabItem { Label("Ajustes", systemImage: "gearshape") }.tag(Tab.settings)
         }
+        // Un escaneo que ha enviado alguien, abierto con esta app.
+        .onOpenURL { url in
+            guard url.isFileURL else { return }
+            tab = .library
+            Task { do { try await SharedInbox.take(url) } catch { openProblem = error.localizedDescription } }
+        }
+        .alert("No se pudo abrir el archivo", isPresented: Binding(get: { openProblem != nil }, set: { if !$0 { openProblem = nil } })) {} message: { Text(openProblem ?? "") }
     }
 }
 
@@ -23,6 +31,11 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Guardar solo la versión final", isOn: $settings.finalOnly)
+            } header: { Text("Espacio") } footer: {
+                Text("Al terminar y volver a la biblioteca, se borran las fotos y los datos de cada escaneo nuevo y queda el resultado, que pesa muy poco. Se sigue pudiendo ver, medir, editar y compartir, pero no volver a mejorar.")
+            }
             Section {
                 Toggle("Grabar datos para mejorar la app", isOn: $settings.recordData)
                 if let reports { ShareLink(item: reports) { Label("Enviar los informes de los escaneos", systemImage: "paperplane") } }
@@ -136,6 +149,10 @@ final class ScanSettings {
     var refinePoses: Bool {
         didSet { UserDefaults.standard.set(refinePoses, forKey: "refinePoses") }
     }
+    /// Al terminar, quedarse solo con el resultado (FinalVersion).
+    var finalOnly: Bool {
+        didSet { UserDefaults.standard.set(finalOnly, forKey: "finalOnly") }
+    }
     /// Grabar el sensor en bruto para poder repetir el escaneo fuera del iPhone.
     var recordData: Bool {
         didSet { UserDefaults.standard.set(recordData, forKey: "recordData") }
@@ -227,6 +244,7 @@ final class ScanSettings {
         saveTrainingData = UserDefaults.standard.bool(forKey: "saveTrainingData")
         objectMode = UserDefaults.standard.object(forKey: "objectMode") as? Bool ?? true
         refinePoses = UserDefaults.standard.object(forKey: "refinePoses") as? Bool ?? true
+        finalOnly = UserDefaults.standard.object(forKey: "finalOnly") as? Bool ?? true
         recordData = UserDefaults.standard.object(forKey: "recordData") as? Bool ?? true
         lightModels = UserDefaults.standard.object(forKey: "lightModels") as? Bool ?? true
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all

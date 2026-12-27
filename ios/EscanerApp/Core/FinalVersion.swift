@@ -3,6 +3,52 @@ import Foundation
 
 /// Quedarse solo con el resultado: el modelo con fotos y una malla ligera para medir. Lo demás (fotos, volumen, grabación del sensor) son cientos de megas.
 enum FinalVersion {
+    private static func mark(_ folder: URL) -> URL { folder.appending(path: "por_aligerar.txt") }
+
+    /// Al volver a la biblioteca se quedará solo la versión final. Hasta entonces se puede deshacer, mejorar o añadir datos.
+    @MainActor static func schedule(_ folder: URL) {
+        guard ScanSettings.shared.finalOnly, !ScanSettings.shared.saveTrainingData else { return }
+        try? Data("Al terminar\n".utf8).write(to: mark(folder))
+    }
+    static func unschedule(_ folder: URL) { try? FileManager.default.removeItem(at: mark(folder)) }
+
+    @MainActor private static var running = false
+    /// Aligera los escaneos ya terminados. true si ha cambiado algo.
+    @MainActor static func runPending() async -> Bool {
+        guard !running else { return false }
+        running = true
+        defer { running = false }
+        return await Task.detached(priority: .utility) { () -> Bool in
+            var changed = false
+            for folder in ScanStorage.allScans() where FileManager.default.fileExists(atPath: mark(folder).path) {
+                unschedule(folder)
+                let f = ScanFolder(url: folder)
+                if f.isTour || f.isPhoto3D {
+                    (leftovers(folder) + ["malla.ply", "crudo"].map { folder.appending(path: $0) }).forEach { try? FileManager.default.removeItem(at: $0) }
+                    changed = true
+                } else if let full = f.loadMesh() {
+                    let light = full.lightened(textured: true, object: f.isObject, elementsFixed: f.elementsFixed) ?? full
+                    let problem = keepOnly(folder, full: full, light: light)
+                    await ScanReport.note(folder, problem ?? "Guardada solo la versión final")
+                    changed = changed || problem == nil
+                }
+            }
+            return changed
+        }.value
+    }
+
+    /// Desde dónde se hicieron las fotos, para poder decir después qué se coló por un hueco: u32 n y, por foto, 12 f32 (posición, delante, arriba, fx/ancho, fy/alto, 0).
+    private static func keepCameras(_ folder: URL) {
+        guard let photos = KeyframeRecorder.read(folder.appending(path: "dataset")) else { return }
+        var out = withUnsafeBytes(of: UInt32(photos.count).littleEndian) { Data($0) }
+        for k in photos {
+            let m = k.camToWorld, v: [Float] = [m.columns.3.x, m.columns.3.y, m.columns.3.z, m.columns.2.x, m.columns.2.y, m.columns.2.z, -m.columns.1.x, -m.columns.1.y, -m.columns.1.z,
+                                                k.fx / Float(k.width), k.fy / Float(k.height), 0]
+            v.withUnsafeBytes { out.append(contentsOf: $0) }
+        }
+        try? out.write(to: folder.appending(path: "camaras.bin"))
+    }
+
     private static let heavy = ["dataset", "tsdf.bin", "tsdf_rehecho.bin", "puntos.ply", "malla_editada.ply", "malla_arkit_clasificada.obj", "export_ply.ply"]
 
     private static func leftovers(_ folder: URL) -> [URL] {
@@ -27,6 +73,7 @@ enum FinalVersion {
             try? fm.removeItem(at: new)
             return "No se ha podido guardar la versión ligera: no se borra nada."
         }
+        keepCameras(folder)
         for url in leftovers(folder) { try? fm.removeItem(at: url) }
         return nil
     }

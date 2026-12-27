@@ -114,7 +114,7 @@ enum Relief {
             if kind == .tour { return Self.tour(shape, folder, job, say) }
             return await Self.photo(shape, folder, job, say)
         }.value
-        if let error { failure = error.isEmpty ? nil : error }
+        if let error { failure = error.isEmpty ? nil : error } else { FinalVersion.schedule(folder) }
         return error == nil
     }
 

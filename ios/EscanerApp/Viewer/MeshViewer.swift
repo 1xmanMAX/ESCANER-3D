@@ -182,6 +182,7 @@ struct MeshResultView: View {
             switch texture.state {
             case .ready:
                 look = .photos
+                if isNew, project == nil { FinalVersion.schedule(result.folder) }
                 drawThumbnail()
                 ScanReport.note(result.folder, "Fotos sobre el modelo: \(texture.note)")
             case .failed(let m): ScanReport.note(result.folder, "Fotos sobre el modelo: ha fallado (\(m))")
@@ -233,6 +234,7 @@ struct MeshResultView: View {
 
     private func keepFinal() {
         let (full, small, folder) = (mesh, output, result.folder)
+        FinalVersion.unschedule(folder)
         Task {
             let problem = await Task.detached { FinalVersion.keepOnly(folder, full: full, light: small) }.value
             finalProblem = problem ?? ""
@@ -260,14 +262,7 @@ struct MeshResultView: View {
         } else if let url = appleModel {
             ShareModel(url: url, title: title, side: true)
         } else if !hasDataset {
-            if let url = exported.first, url.pathExtension == "usdz" {
-                ShareModel(url: url, title: title, side: true)
-            } else {
-                Menu {
-                    ShareLink(item: SharedWeb(source: .mesh(output), title: title), preview: SharePreview(title)) { Label("Página web: se abre en cualquier sitio", systemImage: "globe") }
-                    Button(action: makeUSDZ) { Label("Preparar para iPhone y Mac (USDZ)", systemImage: "arkit") }
-                } label: { SideLabel(sharing ? "Un momento" : "Compartir", "square.and.arrow.up") }.disabled(sharing)
-            }
+            ShareLink(item: SharedWeb(source: .mesh(output), title: title), preview: SharePreview(title)) { SideLabel("Compartir", "square.and.arrow.up") }
         }
     }
 
@@ -354,8 +349,8 @@ struct MeshResultView: View {
     @ViewBuilder private var formatRows: some View {
         Text("\(output.triangleCount) triángulos" + (light == nil ? "" : " (de \(mesh.triangleCount))") + (version > 0 ? " · editada" : "")).font(.caption).foregroundStyle(.secondary)
         if case .ready(let url) = texture.state {
-            ShareLink("Con fotos, para Android, web o Blender (GLB)", item: SharedGLB(url: url), preview: SharePreview("Escaneo 3D"))
-            ShareLink("En nuestro formato, el que menos ocupa (\(ScanStorage.sizeText(url)))", item: url)
+            ShareLink("Con fotos, para iPhone y Mac (USDZ)", item: SharedUSDZ(url: url), preview: SharePreview("Escaneo 3D"))
+            ShareLink("Con fotos, para Android o Blender (GLB)", item: SharedGLB(url: url), preview: SharePreview("Escaneo 3D"))
             Text(texture.note).font(.caption).foregroundStyle(.secondary)
         }
         Button(action: makeUSDZ) { HStack { Label("Modelo sin fotos (USDZ)", systemImage: "square.and.arrow.up"); if sharing { Spacer(); ProgressView() } } }.disabled(sharing)

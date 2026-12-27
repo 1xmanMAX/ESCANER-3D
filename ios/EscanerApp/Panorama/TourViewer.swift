@@ -24,13 +24,13 @@ struct TourScreen: View {
             Button { motion.toggle() } label: { SideLabel("Mover", "gyroscope", selected: motion) }.accessibilityHint("Se mira moviendo el iPhone")
         } right: {
             if let tour, tour.paradas.indices.contains(current) {
+                let name = ScanFolder(url: folder).name ?? "Recorrido 360"
+                ShareLink(item: SharedWeb(source: .file(Tour.folder(folder)), title: name), preview: SharePreview(name)) { SideLabel("Compartir", "square.and.arrow.up") }
                 Menu {
-                    let name = ScanFolder(url: folder).name ?? "Recorrido 360"
-                    ShareLink(item: SharedWeb(source: .file(Tour.folder(folder)), title: name), preview: SharePreview(name)) { Label("Página web: se abre en cualquier sitio", systemImage: "globe") }
-                    ShareLink("Compartir esta foto 360", item: Tour.folder(folder).appending(path: tour.paradas[current].archivo + ".jpg"))
-                    ShareLink("Compartir todas las fotos 360", items: tour.paradas.map { Tour.folder(folder).appending(path: $0.archivo + ".jpg") })
-                    ShareLink("Compartir todos los archivos", item: folder)
-                } label: { SideLabel("Compartir", "square.and.arrow.up") }
+                    ShareLink("Esta foto 360 (JPEG)", item: Tour.folder(folder).appending(path: tour.paradas[current].archivo + ".jpg"))
+                    ShareLink("Todas las fotos 360 (JPEG)", items: tour.paradas.map { Tour.folder(folder).appending(path: $0.archivo + ".jpg") })
+                    ShareLink("Todos los archivos", item: folder)
+                } label: { SideLabel("Más", "ellipsis") }
             }
         } bottom: {
             if let tour, tour.paradas.count > 1, chrome {
