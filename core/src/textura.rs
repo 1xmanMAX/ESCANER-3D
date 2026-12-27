@@ -339,13 +339,17 @@ fn con_reverso(malla: &Mesh, vistas: &[Vista], poses: &[Pose]) -> Option<Reverso
     Some(Reversos { malla: o, ven })
 }
 
+/// ¿Se fundió sin fotos? Entonces no trae colores, o todos iguales.
+fn sin_color(m: &Mesh) -> bool {
+    m.colors.len() != m.positions.len() || m.colors.iter().all(|c| *c == m.colors[0])
+}
+
 /// Colores de vértice con los de los reversos (desde `desde`) sacados de las fotos que los pintan y extendidos por la malla. Donde no
-/// llega ninguno, gris neutro del conjunto.
+/// llega ninguno, gris neutro del conjunto. Si la malla no trae color, todos: si no, lo que se queda sin foto sale negro.
 fn colores_del_reverso(m: &Mesh, desde: usize, fina: &Fina, et: &[u16], vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]]) -> Vec<[u8; 3]> {
-    let mut col = m.colors.clone();
-    if col.len() != m.positions.len() {
-        return col;
-    }
+    let sin = sin_color(m);
+    let desde = if sin { 0 } else { desde };
+    let mut col = if sin { vec![[0u8; 3]; m.positions.len()] } else { m.colors.clone() };
     let mut c: Vec<Option<Vec3>> = vec![None; m.positions.len()];
     let mut suma = vec![(Vec3::ZERO, 0f32); m.positions.len()];
     for (f, t) in fina.t.iter().enumerate().filter(|(f, _)| et[*f] != SIN && fina.t[*f].iter().any(|&i| i as usize >= desde)) {
@@ -1232,7 +1236,7 @@ fn texturiza_con(
     }
     let et = etiqueta(&cand, &fina, op.suavidad, &|| progreso(0.57)).ok_or("cancelado")?;
     // A un reverso sin foto no le vale el color de vértice, que es el de la cara de delante: toma el de sus vecinos ya pintados.
-    let con_colores = doble.as_ref().map(|d| Mesh { colors: colores_del_reverso(&d.malla, nv_original, &fina, &et, &vistas, &poses, &ganancia), ..d.malla.clone() });
+    let con_colores = (doble.is_some() || sin_color(malla)).then(|| Mesh { colors: colores_del_reverso(malla, nv_original, &fina, &et, &vistas, &poses, &ganancia), ..malla.clone() });
     let malla = con_colores.as_ref().unwrap_or(malla);
     let (ap, vars) = aportes(&fina, &et, &cand);
     let correccion = if op.nivelar {
