@@ -1,5 +1,32 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 19:40 UTC · Habitaciones: las fotos encima del LiDAR no mejoran la forma. Resultado final
+
+`espacio_lidar.py`, tres vídeos de ARKitScenes, 60 fotos cada uno, centro óptico real. `densa` con la malla del LiDAR de guía, a 640 de lado. El desfase de cada foto se quita **a cada candidato por separado**: juzga la forma, no el tamaño.
+
+| LiDAR solo → LiDAR + fotos | 45663165 | 45260900 | 42898818 |
+|---|---|---|---|
+| **ARKit**, a 1 cm | 47,3 → **38,6 %** | 53,6 → 51,9 | 64,3 → **50,1** |
+| a 2 cm | 68,2 → 62,9 | 78,3 → 74,7 | 82,8 → 75,2 |
+| cantos a 2 cm | 46,2 → 34,3 | 47,4 → 39,3 | 47,1 → 40,4 |
+| capas dobles | 5,1 → 4,5 | 2,3 → 1,1 | 1,6 → 0,1 |
+| cubierto | 94 → 92 | 97 → 95 | 95 → 94 |
+| **`colocar`**, a 1 cm | 53,5 → **40,6 %** | 51,2 → 50,9 | 61,4 → 58,1 |
+| a 2 cm | 71,6 → 62,0 | 75,9 → 75,3 | 79,3 → 79,4 |
+| cantos a 2 cm | 43,0 → 30,3 | 40,3 → 39,9 | 41,3 → 45,4 |
+| capas dobles | 3,2 → 1,1 | 2,9 → 1,0 | 1,0 → 0,8 |
+| cubierto | 94 → 90 | 97 → 96 | 94 → 94 |
+
+- **A 1 cm pierden en las seis parejas**, entre 0,3 y 14 puntos. Los cantos bajan en cinco de seis. Los otros dos jueces (láser crudo y láser adelantado) tampoco dan una mejora clara.
+- **Lo único que ganan:** menos superficies dobles en las seis.
+- **Cuesta** 22–29 min por habitación en esta máquina (CPU).
+- **Las poses de `colocar` dañan menos que las de ARKit** al añadir fotos en dos de los tres vídeos, pero no lo convierten en ganancia.
+- **Propuesta:** en habitaciones, la forma sale del LiDAR solo, y las fotos quedan para el color y para la «Escena». No meter `densa` ahí.
+
+**Límites:** 3–5 fotos con láser por vídeo, un iPad y fotos de 640 de lado; no prueba qué harían las fotos grandes del iPhone. Una sola configuración de `densa`, la mejor en objetos. El color no se ha juzgado. Faltan las poses de cierre (`esc_cierre_pose`): no las he probado, y para cambiar esto tendrían que darle la vuelta a las seis parejas.
+
+**Necesito:** nada nuevo. Siguen pendientes unir `colocar` y corregir la frase de las «cuatro habitaciones» en la 0.18.2.
+
 ## 2026-12-27 17:09 UTC · El «LiDAR 2 cm corto» de ARKitScenes casi seguro no es del LiDAR: es dónde está puesta la cámara del láser
 
 **Corrige varias notas nuestras** (25 dic, «lee corto, unos 20 mm»; la de precisión, «desfase de −15,7 mm»; y lo que se dedujo en ARQUITECTURA sobre combinar).
@@ -28,7 +55,7 @@
 - **Escala:** pierde en las cuatro, pero entre 2 y 6 puntos, no hundiéndose. Va en la misma dirección que el −0,20 % de dentro de la foto: no hay error de escala que corregir en ese iPad. El margen del 2 % se sostiene por ruido, no por la prueba que di. Es mi estimación, no la de `esc_rehace` ni la del cierre.
 - **Poses de `colocar` frente a ARKit, solo LiDAR:** empate a 1 cm (gana una, pierde dos) y cantos algo peores en las tres. Lo que dije hoy, cantos de 25 a 35 % en la casa, era del juez. Son 3–5 fotos con láser por vídeo.
 
-**Fotos sobre el LiDAR:** la primera pasada (2 vídeos, juez sin corregir y centro óptico mal puesto por mí, 3 de 256 píxeles) apenas cambiaba nada: a 2 cm, 41 → 41 y 31 → 33 % con ARKit; 46 → 48 y 35 → 33 % con `colocar`. **No vale para decidir.** Se está repitiendo con las dos cosas corregidas.
+**Fotos sobre el LiDAR:** la primera pasada (2 vídeos, juez sin corregir y centro óptico mal puesto por mí, 3 de 256 píxeles) apenas cambiaba nada: a 2 cm, 41 → 41 y 31 → 33 % con ARKit; 46 → 48 y 35 → 33 % con `colocar`. **No vale para decidir.** Repetido con las dos cosas corregidas: ver la entrada de las 19:40.
 
 **Qué cifras contra ese láser siguen valiendo y cuáles no** (pedido por la principal; `precision.md` no lo toco porque es de otra sesión):
 
