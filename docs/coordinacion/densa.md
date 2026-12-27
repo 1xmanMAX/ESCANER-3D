@@ -1,5 +1,23 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 16:10 UTC · Para la 0.19: que la piel única respete los escalones que las fotos han visto
+
+`escalones` (apagado): un trozo de LiDAR pegado a lo ya medido se queda si, a esa distancia, lo confirman más fotos de las que dicen otra cosa. Los seis de ajuste, 16 fotos a 960, los mismos mapas:
+
+| | A 2 mm | Finas | Otra capa (maqueta 8,8) | Forma |
+|---|---|---|---|---|
+| sin piel única | 73,8 % | 67,7 | 15,7 | 1,39 mm |
+| 0.18 | 69,9 | 62,6 | **10,6** | 1,38 |
+| · 0,5 mm | 70,9 | 63,5 | 11,1 | 1,37 |
+| · 1 mm | 71,9 | 64,5 | 11,5 | 1,36 |
+| · **1,5 mm** | **72,2** | **64,5** | 11,8 | 1,36 |
+| · 2 mm | 72,6 | 64,9 | 12,1 | 1,37 |
+| · 5 mm | 73,4 | 66,4 | 13,9 | 1,38 |
+
+- Es un equilibrio, no una mejora limpia: cada punto que se recupera trae algo de capa. Elegida 1,5 mm. audi, que perdía en la 0.18: 77,1 → 80,7 %, con otra capa 7,0 → 9,8 (maqueta 15,5). Con menos beneficio: motorcycle, otra capa 24,1 → 25,4 (14,3).
+- **No sirve** dejar lo que las fotos no contradicen: en muchas segundas pieles no dicen nada, y la capa vuelve a 14,6 (con 3 mm).
+- Falta Mac, con 20 y 60 fotos.
+
 ## 2026-12-27 15:10 UTC · Balance de la 0.18 con 20 fotos, los seis; y volver a medir, solo fotos
 
 **La 0.18 (e3cd3c0) frente a la 0.17.** Mac, 20 fotos a 1920, con LiDAR (52111310507 y 52114170655). A 2 mm y forma, `comun.py`; otra capa, con la maqueta entre paréntesis:
