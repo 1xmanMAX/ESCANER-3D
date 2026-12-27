@@ -369,7 +369,7 @@ pub fn escribe(e: &Escena, carpeta: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Un pasillo hacia −z con las paredes de colores, y las cámaras andando por él.

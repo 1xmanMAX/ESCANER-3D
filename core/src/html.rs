@@ -244,6 +244,25 @@ mod tests {
     }
 
     #[test]
+    fn una_escena_va_y_vuelve_con_su_recorrido() {
+        let d = std::env::temp_dir().join(format!("esc-html-escena-{}", std::process::id()));
+        let vuelta = d.join("vuelta");
+        std::fs::create_dir_all(&d).unwrap();
+        crate::escena_html::escribe(&crate::escena_html::tests::pasillo(), &d).unwrap();
+        let ply = d.join("splat.ply");
+        let h = de_archivo(&ply, "Pasillo").unwrap();
+        assert!(!h.contains("{{"));
+        assert_eq!(desempaca(&h, &vuelta).unwrap(), ("escena".to_string(), "Pasillo".to_string()));
+        // Lo que se abre se puede volver a compartir, y ya no pierde nada más.
+        let otra = de_archivo(&vuelta.join("splat.ply"), "Pasillo").unwrap();
+        assert!(otra.len().abs_diff(h.len()) < h.len() / 50);
+        // Sin recorrido no hay por dónde pasear: se dice.
+        std::fs::remove_file(d.join("camino.txt")).unwrap();
+        assert!(de_archivo(&ply, "x").unwrap_err().contains("recorrido"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn el_titulo_no_puede_meter_codigo() {
         let m = Mesh { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], normals: vec![], colors: vec![], indices: vec![0, 1, 2] };
         let h = de_malla(&m, "<script>alert(1)</script> {{DATOS}}").unwrap();
