@@ -146,13 +146,13 @@ pub(crate) fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usi
     if w < 2 || h < 2 { return }
     let (w2, h2) = (w.div_ceil(2), h.div_ceil(2));
     let (mut v2, mut c2) = (vec![[0.0; N]; w2 * h2], vec![0.0f32; w2 * h2]);
-    for y in 0..h {
+    v2.par_chunks_mut(w2).zip(c2.par_chunks_mut(w2)).with_min_len(16).enumerate().for_each(|(y2, (v2, c2))| for y in 2 * y2..(2 * y2 + 2).min(h) {
         for x in 0..w {
-            let (i, j) = (y * w + x, y / 2 * w2 + x / 2);
-            c2[j] += c[i];
-            (0..N).for_each(|k| v2[j][k] += v[i][k] * c[i]);
+            let i = y * w + x;
+            c2[x / 2] += c[i];
+            (0..N).for_each(|k| v2[x / 2][k] += v[i][k] * c[i]);
         }
-    }
+    });
     for (v, c) in v2.iter_mut().zip(&mut c2) {
         if *c > 0.0 { v.iter_mut().for_each(|x| *x /= *c) }
         *c = c.min(1.0);
@@ -162,7 +162,7 @@ pub(crate) fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usi
         let x = if ciclico { x.rem_euclid(w2 as isize) } else { x.clamp(0, w2 as isize - 1) };
         v2[y.clamp(0, h2 as isize - 1) as usize * w2 + x as usize]
     };
-    v.par_chunks_mut(w).zip(c.par_chunks_mut(w)).enumerate().for_each(|(y, (v, c))| {
+    v.par_chunks_mut(w).zip(c.par_chunks_mut(w)).with_min_len(16).enumerate().for_each(|(y, (v, c))| {
         for x in 0..w {
             if c[x] >= 1.0 { continue }
             let (fx, fy) = ((x as f32 - 0.5) / 2.0, (y as f32 - 0.5) / 2.0);
@@ -343,9 +343,9 @@ fn tapa_negro(z: &mut [f32], img: &Imagen, w: usize, h: usize) {
         let suelta = !negra && (zona.len() as f32) < 0.12 * (w * h) as f32;
         if !negra && !suelta { continue }
         // Lo medido en la zona y, en lo negro, lo que la toca por debajo: donde se apoya.
-        let salto = (zona.len() / 1500).max(1);
+        let salto = (zona.len() / 500).max(1);
         let mut m: Vec<[f32; 3]> = zona.iter().step_by(salto).filter(|&&i| q[i] > 0.0).map(|&i| [(i % w) as f32, (i / w) as f32, q[i]]).collect();
-        if negra { let baja = zona.iter().map(|i| i / w).max().unwrap(); m.extend(borde.iter().filter(|&&j| q[j] > 0.0 && j / w + h / 16 >= baja).map(|&j| [(j % w) as f32, (j / w) as f32, q[j]])) }
+        if negra { let baja = zona.iter().map(|i| i / w).max().unwrap(); m.extend(borde.iter().step_by((borde.len() / 500).max(1)).filter(|&&j| q[j] > 0.0 && j / w + h / 16 >= baja).map(|&j| [(j % w) as f32, (j / w) as f32, q[j]])) }
         if m.len() < 12 { continue }
         let (x0, x1, y0, y1) = zona.iter().fold((w, 0, h, 0), |b, i| (b.0.min(i % w), b.1.max(i % w), b.2.min(i / w), b.3.max(i / w)));
         let mut mejor = (0.0f32, [0.0f32; 3]);
