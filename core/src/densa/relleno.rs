@@ -77,8 +77,8 @@ pub fn sin_lo_contradicho(guia: &Mesh, t: &[Testigo]) -> Mesh {
 }
 
 /// Vértices de la guía que ya tienen delante o detrás, a lo largo de su normal y a menos de `alcance`, superficie medida por las fotos que mira al mismo lado.
-/// Rellenar con ellos solo pondría una segunda piel; los que quedan a un lado de lo medido no cuentan. Con `testigos`, tampoco los que las fotos no contradicen
-/// (ni ven a través de ellos ni miden algo delante, a `justo` metros): eso es un escalón de verdad.
+/// Rellenar con ellos solo pondría una segunda piel; los que quedan a un lado de lo medido no cuentan. Con `testigos`, tampoco los que las propias fotos han
+/// medido ahí (a `justo` metros, más de las que dicen otra cosa): eso es un escalón de verdad. Si no dicen nada, no basta.
 pub fn repetidos(guia: &Mesh, fotos: &Mesh, alcance: f32, testigos: &[Testigo], justo: f32) -> Vec<bool> {
     const AL_LADO: f32 = 0.004;
     let mut f = fotos.clone();
@@ -90,7 +90,7 @@ pub fn repetidos(guia: &Mesh, fotos: &Mesh, alcance: f32, testigos: &[Testigo], 
     g.positions.par_iter().zip(&g.normals).map(|(p, n)| {
         let (p, n) = (Vec3::from(*p), Vec3::from(*n));
         let k = (alcance / 0.004).ceil() as i32;
-        let contradicho = || {
+        let sin_confirmar = || {
             let (mut si, mut no) = (0, 0);
             for t in testigos {
                 let c = t.cam.r * p + t.cam.t;
@@ -100,7 +100,7 @@ pub fn repetidos(guia: &Mesh, fotos: &Mesh, alcance: f32, testigos: &[Testigo], 
                 let d = t.medido[q.y as usize * t.w + q.x as usize];
                 if d > 0.0 { if (c.z - d).abs() <= justo { si += 1 } else { no += 1 } }
             }
-            no > si
+            si <= no
         };
         (-k..=k).any(|s| {
             let c = p + n * (s as f32 * 0.004);
@@ -109,7 +109,7 @@ pub fn repetidos(guia: &Mesh, fotos: &Mesh, alcance: f32, testigos: &[Testigo], 
                 let h = d.dot(n);
                 h.abs() < alcance && (d - n * h).length() < AL_LADO && Vec3::from(f.normals[*j as usize]).dot(n) > 0.5
             }))
-        }) && (testigos.is_empty() || contradicho())
+        }) && (testigos.is_empty() || sin_confirmar())
     }).collect()
 }
 

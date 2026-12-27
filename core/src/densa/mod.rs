@@ -104,7 +104,7 @@ pub struct Ajustes {
     /// No rellenar con la guía justo delante o detrás de lo que las fotos ya han medido, hasta esta distancia (m; 0 = rellenar igual). Sin esto, con 20 fotos,
     /// salía una segunda piel en parte del objeto. Solo cuenta cuando mandan las fotos.
     pub una_piel: f32,
-    /// Y respetar los escalones de verdad: la guía se queda si las fotos no la contradicen a esta distancia (m; 0 = no se mira).
+    /// Y respetar los escalones de verdad: la guía se queda si las fotos la confirman a esta distancia (m; 0 = no se mira).
     pub escalones: f32,
     /// Al terminar, tapar los huecos de hasta este tamaño (m) por los que ninguna foto ve algo detrás (`huecos.rs`). 0 = no. Apagado hasta medirlo.
     pub huecos: f32,
