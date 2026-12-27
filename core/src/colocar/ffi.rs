@@ -1,6 +1,6 @@
 //! Para Swift: colocar las fotos de una carpeta y dejarla lista para `densa`. Cabecera: include/colocar.h.
 
-use super::{coloca, empareja, haces::Lente, sift, vistas::Pose};
+use super::{afina::Gris, coloca, empareja, haces::Lente, repasa, sift, vistas::Pose};
 use crate::textura_ffi::EscTexturaProgreso;
 use glam::{DMat3, DMat4, DQuat, DVec2, DVec3};
 use rayon::prelude::*;
@@ -38,28 +38,31 @@ pub fn coloca_carpeta(d: &Path, focal: f64, iniciales: Option<&[Pose]>, sigue: &
     if fs.len() < 3 { return Err("hacen falta al menos 3 fotos".into()); }
     if iniciales.is_some_and(|p| p.len() != fs.len()) { return Err("las poses iniciales no son tantas como las fotos".into()); }
     let hechas = std::sync::atomic::AtomicUsize::new(0); let para = std::sync::atomic::AtomicBool::new(false); use std::sync::atomic::Ordering::Relaxed;
-    let leidas: Vec<Option<(sift::Puntos, usize, usize, Option<f64>)>> = fs.par_iter().with_max_len(1).map(|f| {
+    let leidas: Vec<Option<(sift::Puntos, usize, usize, Option<f64>, Gris)>> = fs.par_iter().with_max_len(1).map(|f| {
         if para.load(Relaxed) { return None; }
         let b = std::fs::read(f).ok()?; let mut j = zune_jpeg::JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(&b)); let v = j.decode().ok()?; let (w, h) = j.dimensions()?; let n = v.len() / (w * h);
-        // Con 1.600 de lado sobra para los puntos; más grandes, se reducen por medias.
-        let p = (w.max(h) as f64 / 1600.0).ceil().max(1.0) as usize; let (gw, gh) = (w / p, h / p); let mut g = vec![0u8; gw * gh];
-        for y in 0..gh { for x in 0..gw { let mut s = 0u32; for b in 0..p { for a in 0..p { let q = &v[((y * p + b) * w + x * p + a) * n..]; s += if n >= 3 { q[0] as u32 * 299 + q[1] as u32 * 587 + q[2] as u32 * 114 } else { q[0] as u32 * 1000 }; } } g[y * gw + x] = (s / (1000 * (p * p) as u32)) as u8; } }
-        drop(v); let mut s = sift::puntos(&g, gw, gh, 5000); s.p.iter_mut().for_each(|q| { q.x *= p as f32; q.y *= p as f32; q.escala *= p as f32; });
+        // Con 1.600 de lado sobra para buscar los puntos; para afinarlos se guarda la foto a 2.100 como mucho. Las más grandes se reducen por medias.
+        let reduce = |tope: f64| { let p = (w.max(h) as f64 / tope).ceil().max(1.0) as usize; let (gw, gh) = (w / p, h / p); let mut g = vec![0u8; gw * gh];
+            for y in 0..gh { for x in 0..gw { let mut s = 0u32; for b in 0..p { for a in 0..p { let q = &v[((y * p + b) * w + x * p + a) * n..]; s += if n >= 3 { q[0] as u32 * 299 + q[1] as u32 * 587 + q[2] as u32 * 114 } else { q[0] as u32 * 1000 }; } } g[y * gw + x] = (s / (1000 * (p * p) as u32)) as u8; } }
+            Gris { w: gw, h: gh, paso: p as f64, v: g } };
+        let (g, fina) = (reduce(1600.0), reduce(2100.0)); drop(v); let mut s = sift::puntos(&g.v, g.w, g.h, 5000); let p = g.paso as f32; s.p.iter_mut().for_each(|q| { q.x *= p; q.y *= p; q.escala *= p; });
         if !sigue(0.3 * (hechas.fetch_add(1, Relaxed) + 1) as f32 / fs.len() as f32) { para.store(true, Relaxed); }
-        Some((s, w, h, focal_exif(&b, w.max(h) as f64)))
+        Some((s, w, h, focal_exif(&b, w.max(h) as f64), fina))
     }).collect();
     if para.load(Relaxed) { return Ok(None); }
     // Todas con la misma cámara: el tamaño que más se repite. Las demás se quedan sin colocar.
     let mut veces = std::collections::BTreeMap::new(); for l in leidas.iter().flatten() { *veces.entry((l.1, l.2)).or_insert(0) += 1; }
     let (w, h) = *veces.iter().max_by_key(|t| t.1).ok_or("no se ha podido leer ninguna foto")?.0; let mut fe: Vec<f64> = leidas.iter().flatten().filter(|l| (l.1, l.2) == (w, h)).filter_map(|l| l.3).collect(); fe.sort_by(f64::total_cmp);
     let supuesta = focal <= 0.0 && fe.is_empty(); let f = if focal > 0.0 { focal } else if supuesta { 0.75 * w.max(h) as f64 } else { fe[fe.len() / 2] }; // 26 mm, la principal de casi todos los móviles
-    let puntos: Vec<sift::Puntos> = leidas.into_iter().map(|l| l.filter(|l| (l.1, l.2) == (w, h)).map_or(Default::default(), |l| l.0)).collect(); let n = puntos.len(); let l = Lente { f, k: 0.0, cx: w as f64 / 2.0, cy: h as f64 / 2.0 };
+    let (puntos, grises): (Vec<sift::Puntos>, Vec<Gris>) = leidas.into_iter().map(|l| l.filter(|l| (l.1, l.2) == (w, h)).map_or((Default::default(), Gris { w: 0, h: 0, paso: 1.0, v: Vec::new() }), |l| (l.0, l.4))).unzip(); let n = puntos.len(); let l = Lente { f, k: 0.0, cx: w as f64 / 2.0, cy: h as f64 / 2.0 };
     let todas = super::candidatas(&puntos); let Some(pares) = empareja(&l, &puntos, &todas, &|p| sigue(0.3 + 0.5 * p)) else { return Ok(None) };
     // Primero, solo con las fotos: si entran casi todas, es lo más exacto. Si no, desde las poses de la red.
     let sin = coloca(&puntos, &pares, l, None, false, &|p| sigue(0.8 + 0.15 * p)); if !sigue(0.95) { return Ok(None); }
     let con = match iniciales { Some(i) if sin.as_ref().is_none_or(|r| (r.puestas() as f64) < 0.9 * n as f64) => coloca(&puntos, &pares, l, Some(i), false, sigue), _ => None };
-    let usa_con = con.as_ref().is_some_and(|c| sin.as_ref().is_none_or(|s| c.puestas() > s.puestas())); let r = if usa_con { con } else { sin }.ok_or("las fotos no tienen bastante en común")?;
+    let usa_con = con.as_ref().is_some_and(|c| sin.as_ref().is_none_or(|s| c.puestas() > s.puestas())); let mut r = if usa_con { con } else { sin }.ok_or("las fotos no tienen bastante en común")?;
     if r.puestas() < 3 { return Err("las fotos no tienen bastante en común".into()); }
+    // Las poses que vienen de una red con pocos puntos se dejan como están: afinar sin su ancla las soltaría.
+    if !usa_con { repasa(&mut r, &grises, l.f, false, 2); if !sigue(0.99) { return Ok(None); } if r.puestas() < 3 { return Err("las fotos no tienen bastante en común".into()); } }
     // Marco cómodo: el centro de lo que se ve en el origen, y «arriba» la media del arriba de las fotos.
     let mut xs: [Vec<f64>; 3] = Default::default(); for p in &r.pistas { if let Some(x) = p.x { for i in 0..3 { xs[i].push(x[i]); } } } let c = DVec3::from_array(xs.map(|mut v| { let m = v.len() / 2; *v.select_nth_unstable_by(m, f64::total_cmp).1 }));
     let mut ds: Vec<f64> = r.poses.iter().flatten().map(|p| p.centro().distance(c)).collect(); ds.sort_by(f64::total_cmp); let s = 1.0 / ds[ds.len() / 2].max(1e-12);

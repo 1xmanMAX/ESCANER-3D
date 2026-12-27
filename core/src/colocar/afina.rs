@@ -12,7 +12,7 @@ pub struct Gris { pub w: usize, pub h: usize, pub paso: f64, pub v: Vec<u8> }
 impl Gris {
     /// Valor y pendiente en un sitio, en píxeles suyos.
     fn lee(&self, p: DVec2) -> Option<(f64, DVec2)> {
-        let (x, y) = (p.x - 0.5, p.y - 0.5); if !(x >= 1.0 && y >= 1.0 && x < self.w as f64 - 2.0 && y < self.h as f64 - 2.0) { return None; }
+        let (x, y) = (p.x - 0.5, p.y - 0.5); if self.v.is_empty() || !(x >= 1.0 && y >= 1.0 && x < self.w as f64 - 2.0 && y < self.h as f64 - 2.0) { return None; }
         let (i, j) = (x as usize, y as usize); let (a, b) = (x - i as f64, y - j as f64); let q = |x: usize, y: usize| self.v[y * self.w + x] as f64;
         let (p00, p10, p01, p11) = (q(i, j), q(i + 1, j), q(i, j + 1), q(i + 1, j + 1));
         let g = DVec2::new((p10 - p00) * (1.0 - b) + (p11 - p01) * b, (p01 - p00) * (1.0 - a) + (p11 - p10) * a); Some(((p00 * (1.0 - a) + p10 * a) * (1.0 - b) + (p01 * (1.0 - a) + p11 * a) * b, g))
