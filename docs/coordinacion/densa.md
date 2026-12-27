@@ -1,5 +1,30 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 12:10 UTC · Candidato para la fusión: mucho más con pocas fotos, sin perder con muchas
+
+`Fusion::OBJETO`: corte 0,8; pesos 0,2·0,75·1; mínimo 0,2; y lo que pasa solo por subir el corte (coste de más de 0,6) cuenta con el peso más bajo. **Solo se aplica si así mandan las fotos**; si no, se funde como hoy.
+Apagado (`si_mandan: None`) hasta tener la comprobación en Mac.
+
+**Pocas fotos, como en la app** (16 a 960 px, los seis de ajuste, sin GPU). A menos de 2 mm, hoy 44,3 % → 73,8; a 5 mm, 72,3 → 90,6; cantos, 36,4 → 67,7; finas, 34,9 → 67,6; lo que flota, 2,77 → 0,47 %; forma, 2,70 → 1,39 mm. Hoy densa
+cree que ha medido poco y deja el objeto al LiDAR: motorcycle, del 24,7 al 71,3 %.
+
+**Muchas fotos** (60 a 960, sin GPU): bridge, 92,2 → 92,8 %; audi, 84,1 → 84,7. Sin el peso bajo a los dudosos, bridge se quedaba en 92,2.
+
+**Mac, 60 fotos a 1920, cambiando solo el corte** (52093771112, `comun.py`, a 2 mm):
+
+| | audi | bridge | cabin | camera | jeep | motorcycle | media |
+|---|---|---|---|---|---|---|---|
+| 0,6 (hoy) | 86,6 | **94,6** | **82,8** | 73,5 | 87,0 | 83,9 | 84,7 |
+| 0,8 | 87,1 | 93,8 | 82,3 | **75,7** | 87,5 | **84,0** | **85,1** |
+| 1,0 | **87,3** | 93,7 | 82,3 | 74,2 | **87,7** | 83,7 | 84,8 |
+| vecinas conjuntas | 87,2 | 94,0 | 82,3 | 71,3 | 86,6 | 82,9 | 84,1 |
+
+El corte solo pierde en bridge y cabin. **Vecinas conjuntas (encargo 3): descartada.**
+
+**Habitaciones:** tres salas de ARKitScenes, malla idéntica a la de hoy byte a byte. Sin la regla de quién manda, una perdía 2,2 puntos a 2 cm.
+
+**Falta:** los seis en Mac con el candidato, los cinco monitores, y nada está probado en un iPhone.
+
 ## 2026-12-27 11:15 UTC · La fusión también tira medidas buenas
 
 **Mac, fotos a 1920, hasta 60** (52093771112; faltan bridge, cabin y motorcycle). `comun.py`, a menos de 2 mm:

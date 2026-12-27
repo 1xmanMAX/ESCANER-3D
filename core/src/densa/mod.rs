@@ -20,18 +20,20 @@ use gpu::{Gpu, Par};
 use rayon::prelude::*;
 use std::path::Path;
 
-/// Qué se cree al fundir: coste máximo, peso de un punto según cuántas vecinas lo confirman, y peso que hace falta para que haya superficie.
+/// Qué se cree al fundir: coste máximo, peso de un punto según cuántas vecinas lo confirman, peso que hace falta para que haya superficie, y coste desde el que
+/// un punto cuenta como el menos confirmado (0 = no se mira).
 #[derive(Clone, Copy, Debug)]
 pub struct Fusion {
     pub coste_max: f32,
     pub pesos: [f32; 3],
     pub peso_min: f32,
+    pub dudoso: f32,
 }
 
 impl Fusion {
     /// Creer más a las fotos. El coste ya sube cuando la vecina no ha medido ahí, y luego se exige otra vez que las vecinas coincidan: con 0,6 se tiraba
-    /// mucho bien medido. Con 16 fotos, a menos de 2 mm, del 44 al 74 % (docs/coordinacion/densa.md).
-    pub const OBJETO: Self = Self { coste_max: 0.8, pesos: [0.5, 0.75, 1.0], peso_min: 0.5 };
+    /// mucho bien medido. Lo que entra de más pesa poco: llena huecos sin mover lo que ya estaba bien. Medidas, en docs/coordinacion/densa.md.
+    pub const OBJETO: Self = Self { coste_max: 0.8, pesos: [0.2, 0.75, 1.0], peso_min: 0.2, dudoso: 0.6 };
 }
 
 #[derive(Clone, Debug)]
@@ -734,7 +736,7 @@ impl Fondo {
 /// que las fotos contradicen.
 pub fn funde(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], guia: Option<&Mesh>, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Option<Mesh> {
     if let Some(f) = a.si_mandan {
-        let b = Ajustes { coste_max: f.coste_max, pesos: f.pesos, peso_min: f.peso_min, ..a.clone() };
+        let b = Ajustes { coste_max: f.coste_max, pesos: f.pesos, peso_min: f.peso_min, dudoso: f.dudoso, ..a.clone() };
         let (m, mandan) = funde_con(fotos, mapas, vec, guia, &b, &|x| sigue(0.5 * x))?;
         if mandan { return Some(m) }
         return funde_con(fotos, mapas, vec, guia, a, &|x| sigue(0.5 + 0.5 * x)).map(|m| m.0);
