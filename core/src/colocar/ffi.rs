@@ -2,7 +2,7 @@
 
 use super::{afina::Gris, coloca, empareja, haces::Lente, repasa, sift, vistas::Pose};
 use crate::textura_ffi::EscTexturaProgreso;
-use glam::{DMat3, DMat4, DQuat, DVec2, DVec3};
+use glam::{DMat3, DMat4, DQuat, DVec3};
 use rayon::prelude::*;
 use std::{ffi::{CStr, c_char, c_void}, path::Path};
 
@@ -99,6 +99,7 @@ pub unsafe extern "C" fn esc_coloca_fotos(dataset: *const c_char, focal: f32, in
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use glam::DVec2;
 
     #[test]
     fn lee_la_focal_del_exif() {
