@@ -18,7 +18,8 @@ Todo son marcas, un byte por triángulo. Funciona con la malla y el `.esc3d`.
 | La misma, aplanada y aligerada | 2,65 mm | 0,97 | 0,80 | — |
 
 En MobileBrick (seis objetos, forma exacta) **casi no mejora**: con fotogrametría, distancia 2,15 mm igual y normales 27,4 → 26,7°; con LiDAR, nada, porque ahí el error es de forma. Quita aspereza en salas; no hace la medida más exacta.
-En una malla aligerada el ruido se estimaba en 5 mm y movía hasta 15: tiene un techo de 1,5 mm. El color no se usa como guía. El lazo solo está probado con datos inventados.
+En una malla aligerada el ruido se estimaba en 5 mm y movía hasta 15: tiene un techo de 1,5 mm, y menos en algo pequeño (0,05 % de su
+diagonal): sin eso, en objetos ya aligerados las normales iban de 27,8 a 28,8° (34,6° a fuerza 1); con eso, 27,3°. Con LiDAR sobre una mesa, limpiar tras aligerar aún empeora la distancia de 2,36 a 2,52 mm. El color no se usa como guía. El lazo solo está probado con datos inventados.
 
 ## 2026-12-27 02:09 UTC · Foto 3D: detrás de un objeto tapado, borde suave
 

@@ -919,7 +919,9 @@ pub fn limpia(m: &Mesh, fuerza: f32) -> (Option<Mesh>, EscLimpiaInforme) {
     let u = Unida::nueva(m);
     let nf = u.tri.len();
     // En una malla aligerada quedan sobre todo los vértices de los cantos y el detalle, y se apartan mucho sin ser ruido: el del LiDAR no pasa de aquí.
-    inf.ruido = u.ruido().min(RUIDO_MAX);
+    // Y en algo pequeño, menos: se escanea de cerca, y su detalle también es de milímetros.
+    let (lo, hi) = u.pos.iter().fold((Vec3::MAX, Vec3::MIN), |b, p| (b.0.min(*p), b.1.max(*p)));
+    inf.ruido = u.ruido().min(RUIDO_MAX).min(5e-4 * (hi - lo).length());
     if inf.ruido < 2e-5 { return (None, inf) }
     let centros: Vec<Vec3> = u.tri.par_iter().map(|t| (u.pos[t[0] as usize] + u.pos[t[1] as usize] + u.pos[t[2] as usize]) / 3.0).collect();
     let cruces: Vec<Vec3> = (0..nf).into_par_iter().map(|f| u.cruz(&u.pos, f)).collect();
@@ -1104,8 +1106,8 @@ mod tests {
     fn limpia_el_ruido_y_deja_el_canto() {
         // Un escalón de 90 grados con 1 mm de ruido.
         let mut m = Mesh::default();
-        chapa(&mut m, Vec3::ZERO, Vec3::X * 0.4, Vec3::Z * -0.2, 0.01);
-        chapa(&mut m, Vec3::ZERO, Vec3::Y * -0.2, Vec3::X * 0.4, 0.01);
+        chapa(&mut m, Vec3::ZERO, Vec3::X * 2.4, Vec3::Z * -1.0, 0.015);
+        chapa(&mut m, Vec3::ZERO, Vec3::Y * -1.0, Vec3::X * 2.4, 0.015);
         let buena = m.clone();
         let mut t: std::collections::HashMap<[i32; 3], Vec3> = Default::default();
         let mut k = 1u32;
