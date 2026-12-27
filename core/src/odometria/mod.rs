@@ -5,9 +5,10 @@
 //! que se dieron de alta, no con el de la anterior, así que mientras algo siga a la vista no hay deriva. La ultra gran angular conserva a la vista lo que el LiDAR
 //! midió hace un momento. Ideas de SVO (Forster et al., ICRA 2014), KinectFusion (Newcombe et al., ISMAR 2011) y DVO (Kerl et al., IROS 2013); código propio.
 
-mod ajuste;
+pub(crate) mod ajuste;
 pub mod captura;
 pub mod escaneo;
+pub(crate) mod externa;
 mod ffi;
 pub mod grabacion;
 mod imagen;
@@ -223,6 +224,8 @@ pub struct Odometria {
     vol: TsdfVolume,
     puntos: Vec<Punto>,
     claves: Vec<Clave>,
+    /// Avance desde la clave anterior según otro (ARKit), en los ejes de esa. Vacío: el que hubiera al empezar cada ajuste.
+    pasos: Vec<Vec3>,
     /// Giro desde la última clave.
     desde: (Quat, f32),
     pub poses: Vec<Pose>,
@@ -246,7 +249,7 @@ impl Odometria {
         vol.options.confidence_weight = [0.3, 1.0, 10.0];
         Self {
             a, vol, lleva: [Some(Mat4::IDENTITY), ultra], lente: [Lente::default(); 2], imu: VecDeque::new(), r: Quat::IDENTITY, p: Vec3::ZERO, v: Vec3::ZERO, t: f64::NAN,
-            puntos: vec![], claves: vec![], desde: (Quat::IDENTITY, 0.0), poses: vec![], version: 0, informe: Informe::default(), rollo: Default::default(), n: 0, perdida: 0.0, fondo: None,
+            puntos: vec![], claves: vec![], pasos: vec![], desde: (Quat::IDENTITY, 0.0), poses: vec![], version: 0, informe: Informe::default(), rollo: Default::default(), n: 0, perdida: 0.0, fondo: None,
         }
     }
 
@@ -688,7 +691,7 @@ impl Tapa<'_> {
     }
 }
 
-fn resuelve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
+pub(crate) fn resuelve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
     for i in 0..6 {
         let p = a[i][i];
         if !(p > 1e-9) { return None }
