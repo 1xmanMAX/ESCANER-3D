@@ -4,6 +4,8 @@
 
 - **Sin segunda capa al volver a una zona, mientras escaneas un espacio:** la app reconoce que ha vuelto, corrige todo el recorrido en segundo plano y rehace solo lo que se ha
   movido. En cuatro lugares reales, la superficie doble al terminar baja de 5,4–11,8 % a 1,8–5,1 %.
+- **Paredes, techos y mesas sin escalones:** al enderezar una pared, la parte corregida se une con la de al lado poco a poco, en vez de con un corte. En pruebas con la forma exacta,
+  los escalones bajan a un tercio y el error también baja.
 - **Bordes limpios en los espacios:** donde acaba lo escaneado ya no quedan flecos ni dientes de sierra.
 - **Tamaño real en «Solo fotos»:** en Medir, toca los dos extremos de algo que hayas medido y escribe cuánto mide. El modelo entero pasa a su tamaño.
 - **Solo fotos:** si el motor de Apple falla con un objeto, se prueba también con el nuestro. Para una habitación se avisa: hoy, sin LiDAR, sale casi vacía.
