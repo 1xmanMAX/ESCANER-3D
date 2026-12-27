@@ -372,21 +372,29 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     let falta_d = distancia(|i| alfa[i] > 0.02, w, h);
     let falta: Vec<bool> = (0..w * h).map(|i| falta_d[i] <= banda || en_foto(i % w, i / w).is_none()).collect();
     let base: Vec<C3> = (0..w * h).into_par_iter().map(|i| en_foto(i % w, i / w).map_or([0.0; 3], |j| foto[j])).collect();
-    // El borde de un mueble, entero en el mueble: su color no se queda pintado en la pared.
     let corta = SALTO * medio;
-    cb = sin_islas(&cb, corta, 40, gw, gh);
-    let cb: Vec<f32> = (0..gw * gh).map(|i| vecinas(i, gw, gh).map(|j| cb[j]).filter(|v| *v > cb[i] + corta).fold(cb[i], f32::max)).collect();
+    for _ in 0..2 { cb = dos_lados(&cb, corta, gw, gh) }
+    let cb = sin_islas(&cb, corta, 40, gw, gh);
+    // Para buscar en las otras fotos, el borde de un mueble es del mueble.
+    let ancho: Vec<f32> = (0..gw * gh).map(|i| vecinas(i, gw, gh).map(|j| cb[j]).filter(|v| *v > cb[i] + corta).fold(cb[i], f32::max)).collect();
     let todo = vec![false; gw * gh];
-    let Some(casan) = encajes(d, c, &base, &falta, &cb, celda, k, pose, w, h, &|x| sigue(0.3 + 0.2 * x))? else { return Ok(None) };
-    let Some((fondo, visto)) = completa(d, c, &base, &falta, &todo, &casan, &cb, celda, k, pose, w, h, &|x| sigue(0.5 + 0.25 * x))? else { return Ok(None) };
-    // Detrás de los muebles: la superficie del fondo sigue unos centímetros por debajo de ellos.
+    let Some(casan) = encajes(d, c, &base, &falta, &ancho, celda, k, pose, w, h, &|x| sigue(0.3 + 0.2 * x))? else { return Ok(None) };
+    let Some((fondo, visto)) = completa(d, c, &base, &falta, &todo, &casan, &ancho, celda, k, pose, w, h, &|x| sigue(0.5 + 0.25 * x))? else { return Ok(None) };
+    // Detrás de los muebles: la superficie del fondo sigue unos centímetros por debajo de ellos. Y los muebles, unas celdas por fuera de su borde, donde
+    // la transparencia los recorta por el contorno de la foto y no por las celdas.
     let (bajo, crece) = prolonga(&cb, corta, gw, gh, gw.max(gh) / 16);
+    let (alto, sube) = prolonga(&cb.iter().map(|c| -c).collect::<Vec<_>>(), corta, gw, gh, ORLA);
+    let alto: Vec<f32> = alto.into_iter().map(|c| -c).collect();
+    // La última celda de la orla no lleva mueble: ahí se ve ya lo de detrás.
+    let lleva: Vec<bool> = (0..gw * gh).map(|i| sube[i] && vecinas(i, gw, gh).all(|j| (alto[i] - alto[j]).abs() <= corta)).collect();
     let tras = if crece.iter().filter(|c| **c).count() > 20 {
-        let falta: Vec<bool> = (0..w * h).map(|i| crece[i / w / celda * gw + i % w / celda]).collect();
+        let muebles = recorte(&crece, &sube, &lleva, &cb, corta, &fondo, celda, w, h);
+        // Por detrás hace falta otro color solo donde de verdad hay un mueble delante.
+        let falta: Vec<bool> = (0..w * h).map(|i| { let c = i / w / celda * gw + i % w / celda; (crece[c] || sube[c]) && muebles[i] > 0.02 }).collect();
         // Lo de encima no sirve ni como borde ni como color.
         let ajeno: Vec<bool> = (0..gw * gh).map(|i| !crece[i] && vecinas(i, gw, gh).any(|j| crece[j] && cb[i] > bajo[j] + corta)).collect();
         let Some((c, _)) = completa(d, c, &fondo, &falta, &ajeno, &casan, &bajo, celda, k, pose, w, h, &|x| sigue(0.75 + 0.2 * x))? else { return Ok(None) };
-        Some(c)
+        Some((c, muebles))
     } else { None };
 
     // Color de la figura sin lo que se cuela del fondo por el borde: foto = alfa · figura + (1 − alfa) · fondo.
@@ -410,9 +418,9 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     }).collect();
     let opaca = |n: &str, v: &[C3]| Capa { nombre: n.into(), w, h, rgba: v.par_iter().flat_map_iter(|c| [c[0].round() as u8, c[1].round() as u8, c[2].round() as u8, 255]).collect(), ..Default::default() };
     let mut capas = vec![];
-    if let Some(t) = &tras {
+    if let Some((t, _)) = &tras {
         // Solo se ve junto a los saltos; lo demás, liso, no ocupa.
-        let lejos = distancia(|i| crece[i], gw, gh);
+        let lejos = distancia(|i| crece[i] || sube[i], gw, gh);
         let liso = caja(&reduce(t, w, h, gw, gh), gw, gh, 3);
         let t: Vec<C3> = (0..w * h).into_par_iter().map(|i| {
             let (x, y) = (i % w, i / w);
@@ -428,7 +436,13 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     let mut q = opaca("fondo.jpg", &fondo);
     // Un cuarto de píxel de lo que se mueve al girar 12 grados, a 1000 píxeles.
     let liso = 0.25 * (fw.max(fh) as f32 / 1000.0).max(1.0) * medio / (k.fx * 12f32.to_radians().tan());
-    relieve(&mut q, &cb, gw, gh, 0, 0, gw, gh, corta, &kg, pose, |_| true, liso);
+    if let Some((_, m)) = &tras {
+        q.transparente = true;
+        q.rgba.par_chunks_exact_mut(4).zip(m).for_each(|(c, m)| c[3] = (m * 255.0).round() as u8);
+        relieve(&mut q, &alto, gw, gh, 0, 0, gw, gh, corta, &kg, pose, |i| !sube[i] || lleva[i], liso);
+    } else {
+        relieve(&mut q, &cb, gw, gh, 0, 0, gw, gh, corta, &kg, pose, |_| true, liso);
+    }
     let giro = cabe(&q, kf, pose, pose.transform_point3(Vec3::Z / medio), fw, fh);
     capas.push(q);
     let mut fig = Capa { nombre: "figura.jpg".into(), en: (x0, y0), w: cw, h: ch, rgba, transparente: true, ..Default::default() };
@@ -446,12 +460,18 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
 fn relieve(c: &mut Capa, d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, cw: usize, ch: usize, corta: f32, k: &Intrinsics, pose: Mat4, hay: impl Fn(usize) -> bool, liso: f32) {
     let mut de = vec![[u32::MAX; 4]; (cw + 1) * (ch + 1)];
     let lado = if liso > 0.0 { bloques_lisos(d, gw, gh, x0, y0, cw, ch, corta, liso, &hay) } else { vec![1; cw * ch] };
+    // Esquinas que usa algún bloque: si caen en el lado de otro mayor, este también pasa por ellas, y no quedan rendijas.
+    let mut usada = vec![false; (cw + 1) * (ch + 1)];
+    for n in (0..cw * ch).filter(|&n| lado[n] > 0 && hay((y0 + n / cw) * gw + x0 + n % cw)) {
+        let (i, j, l) = (n % cw, n / cw, lado[n] as usize);
+        for (a, b) in [(i, j), (i + l, j), (i, j + l), (i + l, j + l)] { usada[b * (cw + 1) + a] = true }
+    }
     for j in 0..ch {
         for i in 0..cw {
             let yo = (y0 + j) * gw + x0 + i;
             let l = lado[j * cw + i] as usize;
             if l == 0 || !hay(yo) { continue }
-            let v = [(i, j), (i + l, j), (i, j + l), (i + l, j + l)].map(|(i, j)| {
+            let mut pon = |c: &mut Capa, i: usize, j: usize| {
                 // Las cuatro celdas de la esquina que son de la misma superficie que esta.
                 let mut suyas = [false; 4];
                 let (mut s, mut n) = (0.0, 0.0);
@@ -468,8 +488,17 @@ fn relieve(c: &mut Capa, d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, 
                     c.uv.push([i as f32 / cw as f32, j as f32 / ch as f32]);
                 }
                 de[e][g]
-            });
-            c.ix.extend([v[0], v[2], v[1], v[1], v[2], v[3]]);
+            };
+            // El contorno, en el sentido de los triángulos: bajando por la izquierda.
+            let vuelta: Vec<(usize, usize)> = (0..l).map(|k| (i, j + k)).chain((0..l).map(|k| (i + k, j + l))).chain((0..l).map(|k| (i + l, j + l - k))).chain((0..l).map(|k| (i + l - k, j)))
+                .filter(|(a, b)| usada[b * (cw + 1) + a]).collect();
+            let v: Vec<u32> = vuelta.iter().map(|&(a, b)| pon(c, a, b)).collect();
+            if v.len() == 4 {
+                c.ix.extend([v[0], v[1], v[3], v[3], v[1], v[2]]);
+            } else {
+                let m = pon(c, i + l / 2, j + l / 2);
+                (0..v.len()).for_each(|n| c.ix.extend([m, v[n], v[(n + 1) % v.len()]]));
+            }
         }
     }
 }
@@ -521,6 +550,49 @@ fn aligera(c: &mut Capa, k: Intrinsics, pose: Mat4, sujeto: f32, tope: u32) {
     c.uv = m.positions.iter().map(|p| [((p[0] * 1e3 - ex) / c.w as f32).clamp(0.0, 1.0), ((p[1] * 1e3 - ey) / c.h as f32).clamp(0.0, 1.0)]).collect();
     c.pos = m.positions.iter().zip(&c.uv).map(|(p, u)| pose.transform_point3(k.unproject(u[0] * c.w as f32 + ex, u[1] * c.h as f32 + ey, fondo / (p[2] * 1e3))).to_array()).collect();
     c.ix = m.indices;
+}
+
+/// Celdas que un mueble se alarga por fuera de su borde para recortarlo con la foto.
+const ORLA: usize = 3;
+
+/// Transparencia del fondo: 1 salvo por fuera del borde de los muebles, que sigue el de la foto. `crece`: celdas del mueble junto al salto; `sube`: las de fuera.
+#[allow(clippy::too_many_arguments)]
+fn recorte(crece: &[bool], sube: &[bool], lleva: &[bool], cerca: &[f32], corta: f32, foto: &[C3], celda: usize, w: usize, h: usize) -> Vec<f32> {
+    let (gw, gh) = (w / celda, h / celda);
+    // A unos 1300 píxeles basta, y ocupa mucho menos.
+    let r = (w.max(h) / 1000).max(1);
+    let (a, b) = (w / r, h / r);
+    let m: Vec<[f32; 1]> = crece.iter().map(|c| [*c as u8 as f32]).collect();
+    let e = r as f32 / celda as f32;
+    let m: Vec<f32> = (0..a * b).into_par_iter().map(|i| lee_en(&m, gw, gh, ((i % a) as f32 + 0.5) * e, ((i / a) as f32 + 0.5) * e)[0]).collect();
+    let g: Vec<[f32; 1]> = contorno(&m, &reduce(foto, w, h, a, b), a, b, (2.5 / e).round() as usize).into_iter().map(|g| [g]).collect();
+    // Solo cuenta junto a un salto: por el otro lado de lo que crece no hay borde ninguno.
+    let salto = distancia(|i| vecinas(i, gw, gh).any(|j| (cerca[i] - cerca[j]).abs() > corta), gw, gh);
+    (0..w * h).into_par_iter().map(|i| {
+        let c = i / w / celda * gw + i % w / celda;
+        if sube[c] && !lleva[c] { return 0.0 }
+        if !sube[c] && !(crece[c] && salto[c] < 2.0) { return 1.0 }
+        // Del lado del mueble, un poco más de la cuenta: su color no se queda pintado en la pared.
+        let g = lee_en(&g, a, b, ((i % w) as f32 + 0.5) / r as f32, ((i / w) as f32 + 0.5) / r as f32)[0];
+        ((g - 0.15) / 0.3).clamp(0.0, 1.0)
+    }).collect()
+}
+
+/// Entre dos superficies el LiDAR pone celdas a media distancia, que al girar se estiran como alambres: cada una pasa a la superficie que tiene más cerca.
+fn dos_lados(d: &[f32], corta: f32, w: usize, h: usize) -> Vec<f32> {
+    const R: isize = 3;
+    (0..w * h).into_par_iter().map(|i| {
+        let (x, y) = ((i % w) as isize, (i / w) as isize);
+        let v = || (-R..=R).flat_map(|b| (-R..=R).map(move |a| (a, b))).filter(|(a, b)| x + a >= 0 && y + b >= 0 && x + a < w as isize && y + b < h as isize).map(|(a, b)| (d[((y + b) * w as isize + x + a) as usize], a * a + b * b));
+        let (lo, hi) = v().fold((f32::MAX, 0f32), |m, v| (m.0.min(v.0), m.1.max(v.0)));
+        if hi - lo < 2.0 * corta { return d[i] }
+        // Una cuesta tiene de todo en medio; un salto, casi nada.
+        let q = 0.2 * (hi - lo);
+        let (n, medias) = v().fold((0, 0), |c, v| (c.0 + 1, c.1 + (v.0 > lo + q && v.0 < hi - q) as usize));
+        if 3 * medias > n || d[i] <= lo + q || d[i] >= hi - q { return d[i] }
+        let cerca_de = |alto: bool| v().filter(|v| if alto { v.0 >= hi - q } else { v.0 <= lo + q }).min_by_key(|v| v.1).map_or(d[i], |v| v.0);
+        if d[i] - lo > hi - d[i] { cerca_de(true) } else { cerca_de(false) }
+    }).collect()
 }
 
 /// Los trozos sueltos de menos de `min` celdas pasan a la superficie que los rodea.
@@ -911,8 +983,11 @@ pub fn pinta(f: &Foto, k: Intrinsics, pose: Mat4, w: usize, h: usize) -> Vec<[f3
                     let d = 1.0 / (q[0] + q[1] + q[2]);
                     let i = y * w + x;
                     if d < z[i] {
+                        let u = (0..3).map(|n| Vec2::from(c.uv[t[n] as usize]) * q[n]).sum::<Vec2>() * d;
+                        // Lo transparente no tapa lo que tiene detrás en su misma capa.
+                        if c.transparente && lee_en(&img, c.w, c.h, u.x * c.w as f32, u.y * c.h as f32)[3] < 0.02 { continue }
                         z[i] = d;
-                        uv[i] = (0..3).map(|n| Vec2::from(c.uv[t[n] as usize]) * q[n]).sum::<Vec2>() * d;
+                        uv[i] = u;
                     }
                 }
             }
