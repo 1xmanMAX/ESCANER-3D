@@ -1,5 +1,35 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 02:17 UTC · `esfera.rs`: la mitad de tiempo y de memoria, con la misma imagen
+
+Una parada completa de «gris» (39 + 43 fotos, 5120 de ancho, llamada como la app): **32,3 → 16,1 s y 1.112 → 549 MB**. Las dos versiones, seguidas y en esta máquina (4 núcleos). El iPhone está sin medir.
+
+| Antes → ahora (229b665 → esta) | Tiempo (s) | Memoria máxima (MB) | Costura, mediana / 90 % |
+|---|---|---|---|
+| gris | 34,3 → 19,1 | 1.096 → 550 | 1,1 / 7,4 → 1,0 / 7,8 |
+| verde | 20,4 → 10,1 | 729 → 352 | 1,6 / 8,5 → 1,5 / 7,3 |
+| computer, giro | 17,6 → 10,1 | 641 → 338 | 2,0 / 9,5 → 1,9 / 9,9 |
+| kokko | 20,4 → 10,5 | 755 → 441 | 1,7 / 9,7 → 1,7 / 9,4 |
+| caso (4096) | 10,5 → 5,8 | 568 → 386 | 3,3 / 15,1 → 3,5 / 15,7 |
+| parada de la columna (4096) | 33,0 → 18,2 | 857 → 556 | 2,1 / 12,6 → 2,2 / 11,6 |
+
+**La imagen no es idéntica bit a bit.** El ajuste de poses usa menos puntos y otro orden de sumas, y todo se mueve un poco. Comparadas a la vista en los seis sitios: iguales, salvo detalles mínimos (un escalón en el pie
+de la mesa de kokko, la regleta del fondo en «caso»).
+
+**Memoria**
+- Cada foto guarda solo su trozo de esfera, no la esfera entera.
+- La mezcla acumula en 16 bits. El coste de las costuras, también.
+- El desplazamiento junto a las costuras, a la mitad de detalle.
+
+**Tiempo**
+- Correlaciones con filas de tamaño fijo, que el compilador vectoriza, y sumas acumuladas.
+- 24.000 parejas de puntos en el ajuste en vez de 74.000, y sin reservar memoria en cada derivada.
+- El reparto de fotos se salta lo que ya no cambia.
+- Los JPEG se leen de cuatro en cuatro mientras se pinta. La lente se corrige al pintar, sin volver a muestrear la foto.
+- Dónde cae cada píxel en la foto se calcula por celdas y se interpola, sin senos ni cosenos por píxel.
+
+Foto 3D: mural idéntico byte a byte en un caso, sin máscaras.
+
 ## 2026-12-27 01:50 UTC · `esfera.rs`: lo cercano y el fondo, cada uno con su relieve. Fuera la franja revuelta
 
 **Causa de los remolinos.** El relieve de cada foto se suavizaba entero. Junto a un contorno promediaba lo de delante con el fondo, salía una distancia que no existe y la foto se retorcía. La sesión principal propuso
