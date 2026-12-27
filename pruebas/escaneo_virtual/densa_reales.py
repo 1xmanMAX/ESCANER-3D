@@ -41,10 +41,10 @@ def detalle(G, base):
 
 def mide_malla(v, t, G):
     """Forma tras encajarla con un giro y un desplazamiento: medio, p95, y parte del objeto a 5 y 2 mm. Igual que en objetos_reales.py."""
-    if not len(t): return np.nan, np.nan, 0.0, 0.0, np.nan, np.nan, 0.0, 0.0
+    if not len(t): return np.nan, np.nan, 0.0, 0.0, np.nan, np.nan, 0.0, 0.0, np.nan
     lo, hi = G.reshape(-1, 3).min(0), G.reshape(-1, 3).max(0); rng = np.random.default_rng(5); step = max((hi - lo).max() / 500, .0004); g = sample(G, step, rng); base = lo[1] + .012; tree = cKDTree(g); q = g[g[:, 1] > base]
     near = ((v > lo - .05) & (v < hi + .05)).all(1); p0 = sample(v[t[near[t].all(1)]], step * 1.5, rng); p00 = p0; corta = lambda p: p[((p > lo - .025) & (p < hi + .025)).all(1) & (p[:, 1] > base)]
-    if len(corta(p0)) < 200: return np.nan, np.nan, 0.0, 0.0, np.nan, np.nan, 0.0, 0.0  # no hay nada sobre el objeto
+    if len(corta(p0)) < 200: return np.nan, np.nan, 0.0, 0.0, np.nan, np.nan, 0.0, 0.0, np.nan  # no hay nada sobre el objeto
     for _ in range(30):
         p = corta(p0); p = p[:: max(1, len(p) // 30000)]; d, i = tree.query(p, workers=-1); u = d < max(np.percentile(d, 85), .002); R, s = encaja(p[u], g[i[u]]); p0 = p0 @ R.T + s
     p = corta(p0); e = 1000 * tree.query(p, workers=-1)[0]; c = 1000 * cKDTree(p).query(q, workers=-1)[0]
@@ -52,7 +52,7 @@ def mide_malla(v, t, G):
     z, esc = p[:: max(1, len(p) // 40000)], 1.0
     for _ in range(40):
         d, i = tree.query(z, workers=-1); u = d < max(np.percentile(d, 80), .001); R, s = encaja(z[u], g[i[u]]); A, B = z[u] - z[u].mean(0), g[i[u]] - g[i[u]].mean(0); f = np.clip(((A @ R.T) * B).sum() / (A**2).sum(), .98, 1.02); z = f * (z - z[u].mean(0)) @ R.T + g[i[u]].mean(0); esc *= f
-    qd, canto, fina = detalle(G, base); cd = cKDTree(p).query(qd, workers=-1)[0]; sitio = 1000 * np.linalg.norm(np.median(p0 - p00, 0)); return e.mean(), np.percentile(e, 95), (c < 5).mean() * 100, (c < 2).mean() * 100, 100 / esc - 100, sitio, *[100 * (cd[x] < .002).mean() if x.any() else np.nan for x in (canto, fina)]
+    qd, canto, fina = detalle(G, base); cd = cKDTree(p).query(qd, workers=-1)[0]; fl = p0[(p0[:, 1] > base) & ((p0 > lo - .05) & (p0 < hi + .05)).all(1)]; sobra = 100 * (tree.query(fl, workers=-1)[0] > .01).mean(); sitio = 1000 * np.linalg.norm(np.median(p0 - p00, 0)); return e.mean(), np.percentile(e, 95), (c < 5).mean() * 100, (c < 2).mean() * 100, 100 / esc - 100, sitio, *[100 * (cd[x] < .002).mean() if x.any() else np.nan for x in (canto, fina)], sobra
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -75,7 +75,7 @@ for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos
         T[:, :3, 3] += suave(mm / 1000 / 3**0.5); T[:, :3, :3] = Rotation.from_rotvec(suave(np.radians(gr) / 3**0.5)).as_matrix() @ T[:, :3, :3]
     T = T[cuales]  # la deriva, sobre todas las fotos: así es la misma que en mobilebrick.py
 
-    def fila(n, v, t, x=""): m = mide_malla(v, t, G); todo.setdefault(n, []).append(m); print(f"{S.name:13s} {n:28s} forma {m[0]:5.2f} (p95 {m[1]:4.1f}) mm  a 5 mm {m[2]:3.0f} %, a 2 mm {m[3]:4.1f} % (cantos {m[6]:4.1f}, finas {m[7]:4.1f}), tamaño {m[4]:+.2f} %, movida {m[5]:.1f} mm  {x}", flush=True)
+    def fila(n, v, t, x=""): m = mide_malla(v, t, G); todo.setdefault(n, []).append(m); print(f"{S.name:13s} {n:28s} forma {m[0]:5.2f} (p95 {m[1]:4.1f}) mm  a 5 mm {m[2]:3.0f} %, a 2 mm {m[3]:4.1f} % (cantos {m[6]:4.1f}, finas {m[7]:4.1f}), sobra {m[8]:.1f} %, tamaño {m[4]:+.2f} %, movida {m[5]:.1f} mm  {x}", flush=True)
 
     def comun(n, v, t):
         """Con el mismo guion para todos los métodos, en el marco de mobilebrick.py (apoyado en y = 0)."""
@@ -104,4 +104,4 @@ for ob in {"mirar": MIRAR, "reservados": RESERVADOS}.get(a.objetos) or a.objetos
         t0 = time.time(); r = subprocess.run([a.densa, W / "app", W, caja, *a.extra.split(","), *([f"guia={S / 'lidar5.ply'}"] if "guia" in op else []), *[o for o in op if "=" in o]], capture_output=True, text=True); assert r.returncode == 0, r.stderr[-900:]
         m = trimesh.load(W / "malla.ply", process=False); fila(f"densa, {n}", np.asarray(m.vertices, float), np.asarray(m.faces, int), f"{time.time() - t0:.0f} s"); comun(n, np.asarray(m.vertices, float), np.asarray(m.faces, int))
 print()
-for n, m in todo.items(): x = np.nanmean(m, 0); print(f"MEDIA de {len(m):2d} ({np.isfinite([q[0] for q in m]).sum()} con malla)  {n:28s} forma {x[0]:5.2f} (p95 {x[1]:4.1f}) mm  a 5 mm {x[2]:3.0f} %, a 2 mm {x[3]:4.1f} % (cantos {x[6]:4.1f}, finas {x[7]:4.1f}), tamaño {np.nanmean(np.abs([q[4] for q in m])):.2f} % en valor absoluto")
+for n, m in todo.items(): x = np.nanmean(m, 0); print(f"MEDIA de {len(m):2d} ({np.isfinite([q[0] for q in m]).sum()} con malla)  {n:28s} forma {x[0]:5.2f} (p95 {x[1]:4.1f}) mm  a 5 mm {x[2]:3.0f} %, a 2 mm {x[3]:4.1f} % (cantos {x[6]:4.1f}, finas {x[7]:4.1f}), sobra {x[8]:.1f} %, tamaño {np.nanmean(np.abs([q[4] for q in m])):.2f} % en valor absoluto")
