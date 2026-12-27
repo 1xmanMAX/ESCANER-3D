@@ -1,5 +1,20 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 13:20 UTC · Superficie de una habitación solo con fotos: con la fusión nueva sube mucho y aún no es enseñable
+
+`espacio_densa.py`, poses de `colocar` alineadas con la referencia, vóxel de 8 mm. «Cubre»: láser a la vista con superficie a menos de 5 cm (entre paréntesis, 2 cm).
+
+| Vídeo | Fusión antigua | cmax 0,8, pesos 0,5/0,75/1, pmin 0,5 | … y margen 0,01 | Error p90 del último |
+|---|---|---|---|---|
+| Casa lisa, 45663165@0:60, cada 5–6 cm | 8 % (2) | 23 % (5) | **40 % (21)** | 61 cm |
+| Aula 0:60, cada 33 cm | 4 % (3) | 14 % (8) | **19 % (8)** | 10 cm |
+| Baño con papel pintado, 45260900@0:120 | 43 % (31); por zonas de 60, 50 % (36) | sin medir | sin medir | – |
+
+- **La fusión era la causa principal del «casi vacío»**; mi aviso anterior de 0–4 % describía esos ajustes, no lo que miden las fotos. Aun así, con menos de la mitad cubierta y trozos a 60 cm de su sitio, no se puede enseñar como modelo.
+- Las zonas de 60 con 10 de solape ganan 6–7 puntos con vídeo denso, por un 45 % más de tiempo. En el aula, nada.
+- En la casa, las poses de Polycam/ARKit dan mucho menos (4 %) que las de `colocar` (40 %): para casar píxeles hacen falta poses más finas que las del teléfono.
+- Medido en CPU con Vulkan por software, a 640 de lado. En un Mac, el aula a 994 y con la fusión antigua dio 4–6 %.
+
 ## 2026-12-27 10:50 UTC · Plan de datos: qué merece la pena entrenar, con qué y cuánto cuesta. No entreno nada sin permiso
 
 **Resumen.** Lo único que hoy justifica entrenar es que la red de la app aprenda a **no poner el fondo donde el LiDAR no mide** (negro, brillo). Cabe en esta CPU en unas horas, a media resolución. Antes hay que saber si el caso le pasa al usuario.
@@ -72,7 +87,7 @@ Las memorias son con lote 1. No cuenta leer los datos ni validar. Un entrenamien
 | Baño liso | 148 | 70 | 43 % | 1,3 (6) |
 
 - Límite: un fotograma que solo ve pared o techo no se coloca y corta el recorrido.
-- **Superficie con `densa`, contra el láser** (52091031617 y 52091272791, 60–120 fotos cada 30–47 cm): cubre a 5 cm un **0–4 %**, también con las poses de Polycam y por zonas. Demasiado separadas para lo que exige `densa`. En marcha: vídeo con fotos cada
+- **Superficie con `densa`, contra el láser** (52091031617 y 52091272791, 60–120 fotos cada 30–47 cm): cubre a 5 cm un **0–4 %** (corregido a las 13:20: era sobre todo la fusión), también con las poses de Polycam y por zonas. Demasiado separadas para lo que exige `densa`. En marcha: vídeo con fotos cada
   5–6 cm y exigencias más flojas.
 - Las poses de COLMAP que publica MuSHRoom también se equivocan en esa sala: ponen los fotogramas 10–14 a 1,5 m, delante de la mesa de al lado.
 
