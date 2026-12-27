@@ -1,5 +1,31 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 00:58 UTC · `esfera.rs`: los objetos cercanos salen enteros
+
+**Caso.** El monitor mordido que vio la sesión principal (sala computer, a menos de 70 cm de una parada, 62 fotos solo de la principal), y cuatro giros más de control. Juzgado a ojo.
+
+**Causa, mirando qué foto pintaba cada celda:** dos fotos tenían el monitor entero, pero un lado lo pintaba otra que lo corta con su borde. Cruzar por lo negro sale gratis: dentro no se ve diferencia, aunque el
+contorno caiga en otro sitio en cada foto.
+
+**Arreglos**
+1. La costura cuesta también por lo que discrepan las dos fotos **alrededor** (unos 3°), no solo en el punto.
+2. El ángulo y la nitidez pesan menos que no cortar un objeto, y la optimización da 300 pasadas (con 60 no cruza un objeto grande).
+3. La distancia medida en lo negro pesa poco: manda la de alrededor.
+4. Casar costuras: también junto al borde de una foto, y hasta unos 90 px (de 8192) en vez de 44. Era el escalón de la tele.
+
+**Resultado:** monitor, columna, tele, mesa y butacas, enteros y sin escalones. Habitación gris: 31 s y 0,96 GB (antes 25 s y 1,0 GB).
+
+| Costura, mediana / 90 % (px de 8192) | Parada del monitor | computer, giro | kokko | gris | verde |
+|---|---|---|---|---|---|
+| Antes | 2,3 / 15,0 | 1,4 / 13,9 | 1,6 / 12,6 | 1,1 / 7,9 | 1,6 / 9,3 |
+| Ahora | 3,2 / 19,9 | 2,0 / 15,4 | 2,1 / 14,0 | 1,0 / 6,6 | 1,3 / 6,6 |
+
+No son del todo comparables: ahora se miden también las costuras junto al borde de las fotos, que son las peores y antes se dejaban fuera.
+
+**Sigue mal:** los objetos enteros a veces ondulan (columna, borde de la tele), y las persianas ondulan más que antes, porque su dibujo repetido engaña al casar. Persianas y rayas: pendiente.
+
+**Descartado:** más suavizado del relieve (12 o 20 en vez de 5): endereza la columna, pero deja escalones en la mesa y el sofá. Encarecer las costuras donde la distancia es dudosa: no mueve el corte.
+
 ## 2026-12-27 00:14 UTC · `esfera.rs`: la panorámica con las dos cámaras. Ya parece una foto 360
 
 **Datos.** Dos tramos de ARKitScenes en los que alguien gira casi en el sitio (cámara a 22–25 cm del eje, 13 y 29 s), con principal a 1920×1440, ultra gran angular a 640×480 y LiDAR.
