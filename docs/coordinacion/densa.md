@@ -1,5 +1,23 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 13:05 UTC · Dos ideas que no entran, y por qué
+
+**Dejar que el LiDAR rellene más** (vetarlo solo con el doble de fotos en contra que a favor). Los seis, 16 fotos a 960: a 2 mm, 73,8 → 75,5 %, sin perder en ninguno. **Descartado: son dobles cáscaras.** Superficie con otra capa a 2,5–12 mm mirando
+al mismo lado (la maqueta real tiene escalones y también da algo):
+
+| | audi | bridge | cabin | camera | jeep | motorcycle |
+|---|---|---|---|---|---|---|
+| maqueta real | 15,4 % | 8,4 | 4,2 | 4,5 | 6,0 | 14,3 |
+| veto de hoy | 12,5 | 13,4 | 15,0 | 9,1 | 10,6 | 31,4 |
+| veto suave | 14,1 | 16,4 | 19,4 | 10,4 | 13,2 | 30,0 |
+
+Ablandándolo solo donde las fotos no tienen superficie a menos de 8 mm no cambia nada (jeep, camera y cabin): todo lo ganado estaba pegado a lo ya medido. **El porcentaje a 2 mm premia las capas dobles: no basta para decidir.** Código retirado.
+
+**Volver a medir con las poses corregidas** (`repite`, apagado). Mide mucho más y acierta igual (jeep, del 47 al 69 % de lo que se ve; camera, del 40 al 58), pero la malla no gana: jeep, 80,2 → 76,1 % a 2 mm; camera, 57,4 → 57,4; cabin, 76,2 → 76,2
+repitiendo solo las escalas pequeñas. Las fotos solas sí mejoran (jeep, 56,5 → 64,9 %): lo que se pierde es relleno del LiDAR. Pendiente. La idea viene de la sesión de estudio.
+
+**Monitores (Mac, 52106003553):** el candidato da lo mismo que hoy en los cinco; manda el LiDAR.
+
 ## 2026-12-27 12:10 UTC · Candidato para la fusión: mucho más con pocas fotos, sin perder con muchas
 
 `Fusion::OBJETO`: corte 0,8; pesos 0,2·0,75·1; mínimo 0,2; y lo que pasa solo por subir el corte (coste de más de 0,6) cuenta con el peso más bajo. **Solo se aplica si así mandan las fotos**; si no, se funde como hoy.
