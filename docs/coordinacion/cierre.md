@@ -53,7 +53,8 @@ El LiDAR de ese iPad ya mide bien; mi escala dobla el error y solo acerca la pen
 
 - Se equivoca en un 1 % o menos, salvo en motorcycle: se queda corta un 1–2 % y no llegaría al umbral. En ninguno pasa del 2 % sin que el LiDAR mida de más de verdad. Por eso el umbral del 2 %: deja escapar algún
   caso, pero no estropea ninguno de los medidos. Son seis objetos, no habitaciones, y a este modo el cierre no se aplica en la app.
-- **Más seguro aún:** pedir además que cada mitad del recorrido pase del 1 % hacia el mismo lado. Lo cumplen los tres casos alargados y ninguna habitación sin tocar pasa del 2 %. Sin programar.
+- **Además, cada mitad del recorrido debe pasar del 1 % hacia el mismo lado** (`escala_de`; para la 0.19). En cuatro habitaciones: tal cual, 0,996, 1,004, 0,995 y 1,007, sin aplicar; con el LiDAR alargado un 3 %, 0,969, 0,974, 0,966 y
+  0,977 (exacta, 0,971), las cuatro aplicadas. Con menos de diez tramos de 40 cm en cada mitad no se aplica. `vista` da siempre la deducida.
 - **No probado:** una habitación real con un iPhone cuyo LiDAR mida de más. Ahí se decide de verdad.
 
 ## 2026-12-27 · `esc_cierre_*` (`core/src/cierre.rs`, `core/include/cierre.h`)

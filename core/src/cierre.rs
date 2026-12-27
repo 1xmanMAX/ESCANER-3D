@@ -552,6 +552,40 @@ fn arrima(m: Vec<Mat4>, antes: &[Mat4], tol: f32) -> Vec<Mat4> {
     m.into_iter().map(|m| d * m).collect()
 }
 
+/// Una clave, para deducir la escala.
+struct Paso {
+    t: f64,
+    arkit: Vec3,
+    modelo: Vec3,
+    /// Hubo un salto de ARKit desde la anterior.
+    salto: bool,
+}
+
+/// (escala, si está clara). Clara: cada mitad del recorrido, por su cuenta, se aparta de 1 más de un 1 % y hacia el mismo lado. En once habitaciones con un LiDAR que mide bien,
+/// las dos mitades se llevaban un 0,9 % de media; con uno alargado un 3 %, las dos lo veían siempre.
+fn escala_de(c: &[Paso]) -> (f32, bool) {
+    // Lo que avanza la cámara según cada uno, en tramos de 40 cm y menos de 15 s.
+    let v: Vec<(usize, usize, f32)> = (0..c.len()).filter_map(|i| {
+        let j = (i + 1..c.len()).take_while(|j| !c[*j].salto && c[*j].t - c[i].t < 15.0).find(|j| c[*j].arkit.distance(c[i].arkit) > 0.4)?;
+        Some((i, j, c[j].arkit.distance(c[i].arkit) / c[j].modelo.distance(c[i].modelo).max(0.1)))
+    }).collect();
+    let orden = |vale: &dyn Fn(usize, usize) -> bool| {
+        let mut x: Vec<f32> = v.iter().filter(|v| vale(v.0, v.1)).map(|v| v.2).collect();
+        x.sort_by(f32::total_cmp);
+        x
+    };
+    let x = orden(&|_, _| true);
+    if x.len() < 20 { return (1.0, false) }
+    let q = |f: f32| x[(x.len() as f32 * f) as usize];
+    // Lo que baila la mediana.
+    if 0.5 * (q(0.84) - q(0.16)) / (x.len() as f32 / 6.0).sqrt() > 0.01 { return (1.0, false) }
+    // Los tramos que cruzan de una mitad a otra no son de ninguna.
+    let m = c.len() / 2;
+    let lado = |x: Vec<f32>| if x.len() < 10 { 0 } else { match x[x.len() / 2] { e if e > 1.01 => 1, e if e < 0.99 => -1, _ => 0 } };
+    let (a, b) = (lado(orden(&|_, j| j < m)), lado(orden(&|i, _| i >= m)));
+    (q(0.5), a != 0 && a == b)
+}
+
 impl Encargo {
     fn hace(mut self) -> Hecho {
         let t0 = std::time::Instant::now();
@@ -1037,17 +1071,13 @@ impl Cierre {
     /// Por cuánto hay que multiplicar el modelo para que mida lo que dice ARKit, que saca el metro del acelerómetro: el LiDAR del iPhone mide de más, hasta un 3–5 % según la
     /// escena. De lo que avanza la cámara en ratos cortos, a los que la deriva apenas llega. 1 si no hay bastante movimiento o no está claro.
     pub fn escala(&self) -> f32 {
-        let mut v: Vec<f32> = (0..self.claves.len()).filter_map(|i| {
-            let (a, p) = (rigida(&self.claves[i].arkit).1, rigida(&self.poses[i]).1);
-            let j = (i + 1..self.claves.len()).take_while(|j| self.claves[*j].salto.0 == 0.0 && self.claves[*j].t - self.claves[i].t < 15.0).find(|j| rigida(&self.claves[*j].arkit).1.distance(a) > 0.4)?;
-            Some(rigida(&self.claves[j].arkit).1.distance(a) / rigida(&self.poses[j]).1.distance(p).max(0.1))
-        }).collect();
-        if v.len() < 20 || !self.fotos { return 1.0 }
-        v.sort_by(f32::total_cmp);
-        let q = |f: f32| v[(v.len() as f32 * f) as usize];
-        // Lo que baila la mediana.
-        let error = 0.5 * (q(0.84) - q(0.16)) / (v.len() as f32 / 6.0).sqrt();
-        if error > 0.01 { 1.0 } else { q(0.5) }
+        self.escala_clara().0
+    }
+
+    /// Y si las dos mitades del recorrido la ven por separado (`escala_de`).
+    pub fn escala_clara(&self) -> (f32, bool) {
+        if !self.fotos { return (1.0, false) }
+        escala_de(&self.claves.iter().zip(&self.poses).map(|(c, p)| Paso { t: c.t, arkit: rigida(&c.arkit).1, modelo: rigida(p).1, salto: c.salto.0 > 0.0 }).collect::<Vec<_>>())
     }
 
     /// Una pose de ARKit de la hora `t` (la de una foto, por ejemplo), con la corrección de ahora de las dos claves entre las que cae.
@@ -1101,10 +1131,10 @@ impl Cierre {
 
     /// Pasa todo al metro de ARKit: el volumen (basta con el lado del vóxel), las poses, lo guardado y lo que llegue después. Tras `termina`. Devuelve el factor de la profundidad.
     pub fn escala_todo(&mut self, vol: &mut TsdfVolume) -> f32 {
-        let e = self.escala();
+        let (e, clara) = self.escala_clara();
         self.vista = self.factor * e;
         // Menos de dos puntos no se distingue del ruido. No está demostrado que corregir menos empeore: la prueba contra el láser era circular (ver precision.md).
-        let e = if (e - 1.0).abs() < 0.02 { 1.0 } else { (self.factor * e).clamp(0.95, 1.05) / self.factor };
+        let e = if (e - 1.0).abs() < 0.02 || !clara { 1.0 } else { (self.factor * e).clamp(0.95, 1.05) / self.factor };
         if e == 1.0 || self.fondo.is_some() { return self.factor }
         self.odo = Some(Odometria::nueva(None, Escaneo::ajustes()));
         self.nuevas.clear();
@@ -1242,4 +1272,48 @@ impl<'a> Lee<'a> {
     }
     fn m(&mut self) -> Option<Mat4> { Some(Mat4::from_cols_slice(&self.f(16)?)) }
     fn trozo(&mut self) -> Option<&'a [u8]> { let n = self.n()?; self.b(n) }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// Vueltas de 1 m de radio, una clave cada 15 cm. El modelo mide de más lo que diga `largo` en cada punto del recorrido (0–1).
+    fn recorrido(n: usize, largo: impl Fn(f32) -> f32) -> (f32, bool) {
+        let mut modelo = Vec3::ZERO;
+        let sitio = |i: usize| { let a = i as f32 * 0.15; Vec3::new(a.cos(), 0.05 * (3.0 * a).sin(), a.sin()) };
+        escala_de(&(0..n).map(|i| {
+            if i > 0 { modelo += (sitio(i) - sitio(i - 1)) * largo(i as f32 / n as f32) }
+            Paso { t: i as f64 * 0.5, arkit: sitio(i), modelo, salto: false }
+        }).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn la_escala_vale_si_las_dos_mitades_la_ven() {
+        let (e, clara) = recorrido(120, |_| 1.03);
+        assert!((e - 1.0 / 1.03).abs() < 0.002 && clara, "{e}");
+        let (e, clara) = recorrido(120, |_| 0.97);
+        assert!((e - 1.0 / 0.97).abs() < 0.002 && clara, "{e}");
+    }
+
+    #[test]
+    fn la_escala_no_vale_si_las_mitades_no_estan_de_acuerdo() {
+        // Entre todas pasa del 2 %, pero la segunda mitad no lo ve.
+        let (e, clara) = recorrido(120, |f| if f < 0.6 { 1.035 } else { 1.0 });
+        assert!(e < 0.98 && !clara, "{e}");
+        // Y cada una hacia un lado.
+        assert!(!recorrido(120, |f| if f < 0.5 { 1.03 } else { 0.97 }).1);
+        // Un LiDAR que mide bien.
+        let (e, clara) = recorrido(120, |_| 1.0);
+        assert!((e - 1.0).abs() < 1e-3 && !clara, "{e}");
+    }
+
+    #[test]
+    fn en_un_recorrido_corto_no_se_sabe_la_escala() {
+        assert_eq!(recorrido(15, |_| 1.03), (1.0, false));
+        // Se deduce algo, pero no hay bastante en cada mitad para contrastarlo.
+        let (e, clara) = recorrido(24, |_| 1.03);
+        assert!((e - 1.0 / 1.03).abs() < 0.002 && !clara, "{e}");
+        assert_eq!(recorrido(0, |_| 1.0), (1.0, false));
+    }
 }
