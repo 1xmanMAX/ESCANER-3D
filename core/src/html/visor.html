@@ -280,7 +280,8 @@ float g=min(3.,sqrt(2.*log(max(1.01,c.a*255.))));l=(vec2(gl_VertexID&1,gl_Vertex
     dibuja(M,fx,fy,w,h){gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.useProgram(S.p);gl.uniformMatrix4fv(S.u("m"),false,M);gl.uniform2f(S.u("foco"),fx,fy);gl.uniform2f(S.u("pan"),w,h);gl.uniform3f(S.u("esc"),s0,ds,cerca);gl.uniform1i(S.u("a"),0);gl.uniform1i(S.u("b"),1);
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,tB);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tA);gl.bindVertexArray(va);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,cuantas);gl.bindVertexArray(null);gl.disable(gl.BLEND)},
     // Para las pruebas.
-    estado:()=>({n,np,cuantas,hilo:!!hilo,listo:libre&&cuantas>0,nivel}),ordena:v=>aqui({v,cerca,pos})}
+    sitios:pos,estado:()=>({n,np,cuantas,hilo:!!hilo,listo:libre&&cuantas>0,nivel}),ordena:v=>aqui({v,cerca,pos}),pon(v){libre=false;const o=aqui({v,cerca,pos});gl.bindBuffer(gl.ARRAY_BUFFER,bo);gl.bufferSubData(gl.ARRAY_BUFFER,0,o);cuantas=o.length},
+    limites(){const p=punto(vista.s);return[p[5],p[6],p[7]-p[4],p[8]-p[4]]}}
 }
 (async()=>{try{
   if(!gl)return falla("Este navegador no puede mostrar 3D. Prueba con una versión reciente de Chrome, Safari, Edge o Firefox.");
