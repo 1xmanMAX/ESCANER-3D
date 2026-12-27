@@ -130,7 +130,9 @@ enum Relief {
     /// nil = bien; texto = por qué no (vacío si se ha cancelado).
     private nonisolated static func tour(_ mesh: ScanMesh, _ folder: URL, _ job: PhotoTexture.Progress, _ say: @escaping @Sendable (String, Double) -> Void) -> String? {
         track(job, "Colocando las fotos…", 0, 0.3, say)
-        align(folder, job)
+        // Con dos cámaras no: van fijas una a la otra, y el propio recorrido las ajusta juntas.
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "dataset/images").path)) ?? []
+        if !names.contains(where: { $0.hasPrefix("u") }) { align(folder, job) }
         if job.cancelled { return "" }
         track(job, "Preparando cada punto del recorrido…", 0.3, 1, say)
         let out = Tour.folder(folder)
@@ -159,8 +161,9 @@ enum Relief {
         align(folder, job)
         if job.cancelled { return "" }
         track(job, "Preparando la foto 3D…", 0.35, 1, say)
-        // En una carpeta aparte: si falla, la foto 3D que hubiera se queda como estaba.
-        let out = Photo3D.folder(folder), new = folder.appending(path: "foto3d_nueva", directoryHint: .isDirectory)
+        // Aparte: si falla, la foto 3D que hubiera se queda como estaba.
+        let out = LayeredPhotoStage.file(folder), packed = folder.appending(path: "nueva.foto3d"), new = folder.appending(path: "foto3d_nueva", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: new) }
         try? FileManager.default.removeItem(at: new)
         try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
         var settings = EscCapasAjustes(central: -1, lado: os_proc_available_memory() > 2_500_000_000 ? 2048 : 1440, margen: -1), error = [CChar](repeating: 0, count: 512)
@@ -169,13 +172,11 @@ enum Relief {
                 esc_foto_capas(d, mesh.handle, &settings, o, step, Unmanaged.passUnretained(job).toOpaque(), &error, error.count)
             } }
         }
-        guard code == 0 else {
-            try? FileManager.default.removeItem(at: new)
-            return code == 1 ? "" : String(cString: error)
-        }
+        guard code == 0 else { return code == 1 ? "" : String(cString: error) }
+        guard new.path.withCString({ a in packed.path.withCString { esc_capas_empaqueta(a, $0, &error, error.count) } }) == 0 else { return String(cString: error) }
         try? FileManager.default.removeItem(at: out)
-        do { try FileManager.default.moveItem(at: new, to: out) } catch { return error.localizedDescription }
-        for old in ["foto3d.mp4", "modelo_fotos.usdz", "modelo_fotos.glb"] { try? FileManager.default.removeItem(at: folder.appending(path: old)) }
+        do { try FileManager.default.moveItem(at: packed, to: out) } catch { return error.localizedDescription }
+        for old in ["foto3d", "foto3d.mp4", "modelo_fotos.usdz", "modelo_fotos.glb"] { try? FileManager.default.removeItem(at: folder.appending(path: old)) }
         // La foto del centro del recorrido, para la biblioteca.
         let all = ((try? FileManager.default.contentsOfDirectory(at: images, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "jpg" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         if !all.isEmpty { thumbnail(all[all.count / 2], folder, middle: false) }

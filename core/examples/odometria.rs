@@ -8,19 +8,22 @@ fn main() {
     let mut o = Ajustes::default();
     let (mut sin_ultra, mut sin_principal, mut confia, mut salta, mut final_) = (false, false, false, 1, true);
     let mut refe = None;
+    let mut lente = [escaner_core::odometria::Lente::default(); 2];
     for kv in &a[3..] {
         let (k, v) = kv.split_once('=').expect("clave=valor");
         if k == "ref" { refe = Some(v.to_string()); continue }
+        if k == "lente" { let x: Vec<f32> = v.split(',').map(|x| x.parse().unwrap()).collect(); lente = std::array::from_fn(|i| escaner_core::odometria::Lente { f: x[3 * i], k1: x[3 * i + 1], k2: x[3 * i + 2] }); continue }
         let f: f32 = v.parse().unwrap();
         match k {
             "puntos" => o.puntos = f as usize, "lidar" => o.lidar = f as usize, "vale" => o.lidar_vale = f, "px" => o.s_px = f, "slidar" => o.s_lidar = f, "avance" => o.s_avance = f,
-            "gravedad" => o.s_gravedad = f, "giro" => o.s_giro.0 = f, "giro2" => o.s_giro.1 = f, "lectura" => o.lectura = f, "clave" => o.clave = (f, f), "retraso" => o.retraso = f as f64, "afina" => o.afina = f > 0.0, "voxel" => o.voxel = f,
+            "gravedad" => o.s_gravedad = f, "giro" => o.s_giro.0 = f, "giro2" => o.s_giro.1 = f, "scaras" => o.caras.0 = f, "caras" => o.caras.1 = f, "aparte" => o.aparte = f as usize, "espera" => o.espera = f > 0.0, "lectura" => o.lectura = f, "clave" => o.clave = (f, f), "retraso" => o.retraso = f as f64, "afina" => o.afina = f > 0.0, "voxel" => o.voxel = f,
             "ultra" => sin_ultra = f == 0.0, "principal" => sin_principal = f == 0.0, "confianza" => confia = f > 0.0, "salta" => salta = f as usize, "final" => final_ = f > 0.0,
             _ => panic!("no conozco {k}"),
         }
     }
     let (mut l, ext) = Lectora::nueva(std::io::BufReader::new(std::fs::File::open(&a[1]).unwrap())).unwrap();
     let mut odo = Odometria::nueva(ext.filter(|_| !sin_ultra), o);
+    odo.lente = lente;
     let mut s = std::io::BufWriter::new(std::fs::File::create(&a[2]).unwrap());
     let (mut n, mut ms, mut cuenta, mut filas) = (0, vec![], [0usize; 4], vec![]);
     while let Some(r) = l.sigue().unwrap() {
