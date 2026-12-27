@@ -1,5 +1,22 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-28 00:00 UTC · El preajuste de fábrica (7.000 pasos) SÍ llega al criterio en la peor sala; faltan las otras tres
+
+`coffee_room`, mismas 240 fotos, poses y tamaño (640). En CPU.
+
+| Preajuste | Por el recorrido: PSNR (peor), SSIM, LPIPS | Tramo no recorrido: PSNR, LPIPS | Gaussianas, .ply | Pico | Tiempo |
+|---|---|---|---|---|---|
+| 0, vista previa | 21,3 (17,0), 0,732, 0,418 | 19,1, 0,443 | 74.476, 6,9 MB | 585 MB | 18 min |
+| **1, de fábrica** | **23,3 (18,5), 0,817, 0,226** | **19,9, 0,343** | 331.383, 50,4 MB | 1.189 MB | 92 min |
+
+- **Cumple lo escrito antes:** el LPIPS baja 0,19 (se pedía 0,08) y se nota: persianas, mesa, sofá y suelo pasan de borrosos a nítidos. Quedan mal un trozo de persiana y la puerta plegable blanca.
+- **También pasa el listón** que la vista previa falló (≤ 0,30 y ≥ 21,5). Es una sala; el criterio pedía 3 de 4.
+- **Fuera del recorrido mejora poco:** el suelo y los asientos siguen rotos y pierde 3,3 dB. Más entrenamiento no lo arregla; el paseo por el recorrido sigue haciendo falta.
+- **Las gaussianas dejan de crecer en el paso 3.500** (la mitad, por diseño) y se quedan en 331.000, lejos del tope de 800.000. El tope no limita aquí.
+- **Memoria:** 1,2 GB de pico, con el tamaño a 640. En la app este preajuste usa hasta 1.280 y será más; la vista previa subió 230 MB de 640 a 960. Sin medir en Metal.
+
+**Cambio de orden:** antes del preajuste 2 paso el 1 por `olohuone`, `honka` y `computer`, porque es el de fábrica. Unas 5 horas; después, el 2 en `coffee_room`.
+
 ## 2026-12-27 22:25 UTC · «Un espacio con un vídeo»: la vista previa NO llega al criterio en ninguna de las cuatro salas
 
 Criterio, en la entrada siguiente. 240 fotos seguidas, poses de `colocar`, 3.000 pasos, en CPU. Dos grupos apartados: 1 de cada 8, y un tramo entero de 30.
