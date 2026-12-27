@@ -23,7 +23,7 @@ jobs:
         # Una biblioteca estática se crea aunque le falten piezas: solo al enlazar se nota.
         run: |
           A=ios/Frameworks/EscanerColmap.xcframework/ios-arm64
-          xcrun --sdk iphoneos clang -arch arm64 -mios-version-min=17.0 -I "$A/Headers/EscanerColmap" motores/colmap/probar.c "$A/libescanercolmap.a" -lsqlite3 -lc++ -Wl,-dead_strip -o prueba-iphone
+          xcrun --sdk iphoneos clang -arch arm64 -mios-version-min=17.0 -I "$A/Headers/EscanerColmap" motores/colmap/probar.c "$A/libescanercolmap.a" -lsqlite3 -lc++ -framework Accelerate -Wl,-dead_strip -o prueba-iphone
           ls -la prueba-iphone "$A/libescanercolmap.a"
       - name: En el propio Mac, con una escena pintada
         run: |

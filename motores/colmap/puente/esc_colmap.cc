@@ -9,6 +9,7 @@
 #include "colmap/scene/reconstruction_manager.h"
 
 #include <Eigen/Geometry>
+#include <glog/logging.h>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -107,7 +108,7 @@ EscColmapInforme trabaja(const fs::path& d, int metodo, double focal, int lado, 
 
     // 3. Todas las parejas, con su geometría comprobada.
     {
-        colmap::FeatureMatchingOptions mo; mo.use_gpu = false; mo.num_threads = hilos; mo.sift->cpu_brute_force_matcher = true; colmap::TwoViewGeometryOptions go;
+        colmap::FeatureMatchingOptions mo; mo.use_gpu = false; mo.num_threads = hilos; colmap::TwoViewGeometryOptions go;
         auto cache = std::make_shared<colmap::FeatureMatcherCache>(ids.size(), db); colmap::FeatureMatcherController m(mo, go, cache);
         if (!m.Setup()) throw std::runtime_error("no se han podido preparar las parejas");
         std::vector<std::pair<colmap::image_t, colmap::image_t>> t, l; for (size_t i = 0; i < ids.size(); i++) for (size_t j = 0; j < i; j++) t.emplace_back(ids[j], ids[i]);
@@ -149,6 +150,7 @@ int32_t esc_colmap_coloca(const char* dataset, int32_t metodo, float focal, uint
     if (!hilos) hilos = std::min(6u, std::max(1u, std::thread::hardware_concurrency()));
     // Los hilos solo apuntan por dónde van; el aviso sale siempre de aquí, el hilo que llama.
     std::atomic<float> paso{0}; std::atomic<bool> para{false}, fin{false}; auto sigue = [&](float p) { float a = paso; while (p > a && !paso.compare_exchange_weak(a, p)) {} return !para; };
+    FLAGS_minloglevel = google::GLOG_ERROR;
     int32_t r = -1; std::string t; EscColmapInforme i{};
     std::thread h([&] {
         try { i = trabaja(dataset, metodo, focal, int(lado ? lado : 1600), int(hilos), sigue); r = 0; }
