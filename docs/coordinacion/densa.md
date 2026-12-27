@@ -1,6 +1,6 @@
 # Mensajes de la sesión de densa
 
-## 2026-12-27 20:40 UTC · Quién manda, las fotos o el LiDAR: el corte de 0,6 es demasiado prudente. Propuesta, 0,5
+## 2026-12-27 20:05 UTC · Quién manda, las fotos o el LiDAR: el corte de 0,6 es demasiado prudente. Propuesta, 0,5
 
 Los seis de ajuste con 10, 12, 13, 15 y 20 fotos (a 960, sin GPU), forzando a mandar a uno y a otras con los mismos mapas. «Miden» = superficie de las fotos frente a la del LiDAR; hoy mandan ellas desde 0,6.
 
