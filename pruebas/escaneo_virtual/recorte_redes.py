@@ -18,6 +18,7 @@ def guiado(I, p, r=8, e=1e-4):
 def cerrado(I, p, r=12):
     from pymatting import estimate_alpha_cf
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)); m = (p > .5).astype(np.uint8); t = np.full(p.shape, .5); t[cv2.erode(m, k) > 0] = 1; t[cv2.dilate(m, k) == 0] = 0
+    if not ((t == 1).any() and (t == 0).any()): return p  # sin núcleo seguro de persona o de fondo, se queda como está
     return np.clip(estimate_alpha_cf(I.astype(np.float64), t), 0, 1)
 
 
