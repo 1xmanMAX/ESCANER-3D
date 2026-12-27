@@ -1,5 +1,38 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 11:37 UTC · Escalones en paredes, techo y mesa: los hacía `aplanar`
+
+**Causa.** `aplanar` movía hasta 6 mm lo que cabía en el plano y dejaba quieto al vecino que no cabía por poco: un corte dentado en un solo triángulo. Lo mismo entre dos planos casi iguales.
+**Arreglo** (`planos.rs`, `suaviza_fronteras`): el movimiento se reparte en 5 cm hacia fuera del plano, y entre dos planos casi paralelos se pasa de uno a otro. Si la malla original ya tenía ese escalón, no se toca. Está dentro de `esc_mesh_aplanar`: **la app no cambia nada**. `esc_mesh_aplanar_objeto` sigue igual.
+
+Escalones nuevos: metros de corte de 2 a 15 mm por m², donde la malla original era lisa.
+
+| Con `aligerar` detrás | Escalones nuevos | Planos: RMS / error | Escena | Normales | Objeto a 5 mm | Triángulos |
+|---|---|---|---|---|---|---|
+| 9 capturas virtuales, antes | 4,03 m/m² | 4,16 / 3,35 mm | 4,80 mm | 5,8° | 59,0 % | 36,7 mil |
+| Ahora | **1,47** | **4,00 / 3,26** | **4,72** | **5,0°** | 59,0 | **32,3** |
+| Sala de MuSHRoom, antes | 5,55 m/m² | 6,59 / 5,28 mm* | — | — | — | 1.368 mil |
+| Ahora | **2,17** | **6,46 / 5,17*** | — | — | — | **1.300** |
+
+\* Respecto a los planos ajustados a la propia malla: no hay forma exacta.
+
+**Relieves**, en una pared sintética con ondulación de 1,5 / 3 / 4,5 mm (seis de cada). Lo que sobresalen, de antes a ahora, en mm:
+
+| | Real | 1,5 | 3 | 4,5 |
+|---|---|---|---|---|
+| Rodapié | 12 | 11,9 → 11,9 | 12,0 → 11,9 | 12,0 → 11,9 |
+| Marco | 15 | 14,1 → 14,1 | 13,7 → 13,7 | 13,4 → 13,4 |
+| Cuadro | 20 | 19,8 → 19,8 | 19,4 → 19,4 | 19,1 → 19,1 |
+| Hueco | −10 | −9,4 → −9,4 | −9,1 → −9,0 | −8,7 → −8,7 |
+| Enchufe | 8 | 8,0 → 7,2 | 7,4 → 7,2 | 8,6 → 8,2 |
+| Placa | 5 | 2,3 → **1,0** | 3,0 → 2,5 | 4,0 → 2,9 |
+| Papel | 1 | 0 → 0 | 0 → 0 | 0,1 → 0 |
+
+- **Lo que empeora:** una placa de 5 mm, que `aplanar` ya dejaba a medias, se hunde más. Un papel ya se perdía con la tolerancia de 6 mm.
+- **A ojo, en MuSHRoom:** se van casi todas las líneas dentadas de la pared; un panel rectangular y las lamas de un mueble siguen con sus cantos.
+- **Quedan** 2,2 m/m² en la sala real: donde la malla ya se inclina 10° o más no se distingue de un canto de verdad.
+- No se juntan en uno los planos casi iguales: se pasa de uno a otro. Una pared entera puede conservar una rampa suave.
+
 ## 2026-12-27 11:01 UTC · Repaso del borde: fuera flecos y dientes de sierra (`limpieza.h`)
 
 `esc_mesh_repasa_borde(m, voxel)` = `esc_mesh_flecos` (lenguas de menos de 2 vóxeles, cortas, llanas y pegadas a algo ancho) + `esc_mesh_quita` + `esc_mesh_contorno` (alisa el borde, 0,8 vóxeles como mucho, sin mover las esquinas). Va antes de aplanar y aligerar.
