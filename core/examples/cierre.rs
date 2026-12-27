@@ -157,6 +157,16 @@ fn main() {
         ci.termina(&mut vol, &|_| true);
         let tf = t0.elapsed().as_secs_f32();
         picos.1 = pico();
+        // Dónde quedan otras fotos (las del láser): por línea, hora y pose de ARKit; sale la corregida. Sin escalar, como la malla.
+        if let Some(r) = da("poses") {
+            let t = std::fs::read_to_string(&r).unwrap();
+            let l: Vec<String> = t.lines().map(|l| {
+                let x: Vec<f64> = l.split_whitespace().map(|x| x.parse().unwrap()).collect();
+                let m = Mat4::from_cols_array(&std::array::from_fn(|i| x[1 + i] as f32));
+                format!("{} {}", x[0], ci.corregida(m, x[0]).to_cols_array().map(|v| v.to_string()).join(" "))
+            }).collect();
+            std::fs::write(format!("{r}.sale"), l.join("\n")).unwrap();
+        }
         println!("  juicios: {}", ci.juicios.iter().map(|j| format!("{:.0}:{:.1}/{:.1}{}", j.0, j.1, j.2, if j.3 { "" } else { "NO" })).collect::<Vec<_>>().join(" "));
         println!("  recoge, prepara, sitúa, guarda, contrasta, funde (ms): {}", ci.reloj());
         println!("  {:?} claves y mapas, {} MB, {:?}; terminar {tf:.1} s; escala {:.3}; aparte {:.1?} s", ci.cuantas(), ci.bytes() >> 20, ci.informe, ci.escala(), ci.tardado);
