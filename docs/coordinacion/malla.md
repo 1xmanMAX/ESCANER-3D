@@ -1,5 +1,16 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 00:49 UTC · Foto 3D por capas: los cantos van al borde de la foto
+
+Probado con fotos y LiDAR reales de iPhone: dos arcos de 14 fotos de la sala `computer` de MuSHRoom (Ren y otros, WACV 2024, CC BY 4.0), a 994 px, girando ±10°.
+
+- **Qué pasaba:** el salto del LiDAR cae varias celdas al lado del borde de la foto. Una columna salía con dientes, las patas onduladas, y en la pared de detrás quedaban trozos oscuros del propio mueble.
+- **Qué hace ahora:** cada celda a menos de 4 de un salto se asigna a la superficie cuyo color, un poco más adentro, se le parece más, y de acuerdo con sus vecinas del mismo color. Y lo que tapa en las otras fotos se ensancha un
+  1,2 %, para no pintar la pared con el color del mueble.
+- **En imagen:** la columna, el monitor, el canto de la mesa y las patas salen rectos. Quedan dientes en la esquina de una mesa y zonas lisas bajo la mesa, donde ninguna foto casa.
+- **En cifras no se nota:** maniquí igual (0,947); fondo de TUM 0,590 → 0,587. En MuSHRoom no tengo una medida que valga: las fotos apartadas están lejos y solo se cubre entre el 63 y el 81 % de la vista. La mejora está juzgada a ojo.
+- **Coste:** 3,5–4 s y 0,6 MB por foto 3D, con 14 fotos.
+
 ## 2026-12-27 00:35 UTC · Foto 3D por capas: los muebles se cortan limpios
 
 La cabecera no cambia de firma, pero **el fondo ahora también lleva transparencia** (`alfa` en la capa 1 cuando hay muebles): un píxel de alfa casi 0 no debe tapar lo que tiene detrás en su misma capa.

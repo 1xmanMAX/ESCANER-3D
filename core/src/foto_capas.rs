@@ -374,6 +374,8 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     let base: Vec<C3> = (0..w * h).into_par_iter().map(|i| en_foto(i % w, i / w).map_or([0.0; 3], |j| foto[j])).collect();
     let corta = SALTO * medio;
     for _ in 0..2 { cb = dos_lados(&cb, corta, gw, gh) }
+    cb = sin_islas(&cb, corta, 40, gw, gh);
+    for _ in 0..2 { cb = al_borde(&cb, &foto_g, &fuera, corta, gw, gh) }
     let cb = sin_islas(&cb, corta, 40, gw, gh);
     // Para buscar en las otras fotos, el borde de un mueble es del mueble.
     let ancho: Vec<f32> = (0..gw * gh).map(|i| vecinas(i, gw, gh).map(|j| cb[j]).filter(|v| *v > cb[i] + corta).fold(cb[i], f32::max)).collect();
@@ -578,6 +580,46 @@ fn recorte(crece: &[bool], sube: &[bool], lleva: &[bool], cerca: &[f32], corta: 
     }).collect()
 }
 
+/// Lleva los saltos al borde de la foto. El del LiDAR cae hasta varias celdas al lado: cada celda cercana a un salto es de la superficie cuyo color, un poco
+/// más adentro, se le parece más, y de la misma que las vecinas de su color.
+fn al_borde(d: &[f32], color: &[C3], fuera: &[f32], corta: f32, w: usize, h: usize) -> Vec<f32> {
+    const CERCA: f32 = 4.0;
+    const R: isize = 8;
+    let salto = distancia(|i| vecinas(i, w, h).any(|j| (d[i] - d[j]).abs() > corta), w, h);
+    let dif = |a: usize, b: usize| (0..3).map(|k| (color[a][k] - color[b][k]).powi(2)).sum::<f32>().sqrt();
+    // De cada celda dudosa: la cercanía que tendría si fuera de detrás o de delante, y cuánto más se parece a lo de delante (de −1 a 1).
+    let c: Vec<(usize, f32, f32, f32)> = (0..w * h).into_par_iter().filter(|&i| salto[i] <= CERCA && fuera[i] > 1.0).filter_map(|i| {
+        let (x, y) = ((i % w) as isize, (i / w) as isize);
+        let v: Vec<(usize, isize)> = (-R..=R).flat_map(|b| (-R..=R).map(move |a| (a, b))).filter(|(a, b)| x + a >= 0 && y + b >= 0 && x + a < w as isize && y + b < h as isize)
+            .map(|(a, b)| (((y + b) * w as isize + x + a) as usize, a * a + b * b)).filter(|v| fuera[v.0] > 1.0).collect();
+        // Las dos superficies: las de los lados del salto más cercano.
+        let s = v.iter().filter(|v| salto[v.0] == 0.0).min_by_key(|v| v.1)?.0;
+        let o = vecinas(s, w, h).max_by(|a, b| (d[*a] - d[s]).abs().total_cmp(&(d[*b] - d[s]).abs()))?;
+        let (lo, hi) = (d[s].min(d[o]), d[s].max(d[o]));
+        let q = 0.35 * (hi - lo);
+        let lado = |z: f32| -> Option<(f32, f32)> {
+            let de = |m: f32| -> Vec<(usize, isize)> { v.iter().copied().filter(|v| (d[v.0] - z).abs() < q && salto[v.0] >= m).collect() };
+            // De dentro mejor que del borde; en algo estrecho, como una pata, no hay dentro.
+            let g = [2.0, 1.0].into_iter().map(de).find(|g| g.len() >= 4)?;
+            let mut e: Vec<f32> = g.iter().map(|g| dif(i, g.0)).collect();
+            e.sort_by(f32::total_cmp);
+            Some((d[g.iter().min_by_key(|g| g.1)?.0], e[..4].iter().sum::<f32>() / 4.0))
+        };
+        let (a, b) = (lado(lo)?, lado(hi)?);
+        Some((i, a.0, b.0, ((a.1 - b.1) / 20.0).clamp(-1.0, 1.0)))
+    }).collect();
+    let mut v = d.to_vec();
+    for n in 0..10 {
+        let q: Vec<(usize, f32)> = c.par_iter().filter(|c| (c.0 % w + c.0 / w) % 2 == n % 2).map(|&(i, a, b, p)| {
+            let mut s = p + if (d[i] - b).abs() < (d[i] - a).abs() { 0.15 } else { -0.15 };
+            for j in vecinas(i, w, h) { s += 0.6 * (-dif(i, j) / 25.0).exp() * if (v[j] - b).abs() < (v[j] - a).abs() { 1.0 } else { -1.0 } }
+            (i, if s > 0.0 { b } else { a })
+        }).collect();
+        q.into_iter().for_each(|(i, z)| v[i] = z);
+    }
+    v
+}
+
 /// Entre dos superficies el LiDAR pone celdas a media distancia, que al girar se estiran como alambres: cada una pasa a la superficie que tiene más cerca.
 fn dos_lados(d: &[f32], corta: f32, w: usize, h: usize) -> Vec<f32> {
     const R: isize = 3;
@@ -593,6 +635,16 @@ fn dos_lados(d: &[f32], corta: f32, w: usize, h: usize) -> Vec<f32> {
         let cerca_de = |alto: bool| v().filter(|v| if alto { v.0 >= hi - q } else { v.0 <= lo + q }).min_by_key(|v| v.1).map_or(d[i], |v| v.0);
         if d[i] - lo > hi - d[i] { cerca_de(true) } else { cerca_de(false) }
     }).collect()
+}
+
+/// Lo que se ensancha lo que tapa en las otras fotos, en partes de su lado.
+const TAPA: f32 = 0.012;
+
+/// De cada píxel, lo más cercano que hay a `r` píxeles. 0 = nada.
+fn lo_de_delante(z: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let m = |a: f32, b: f32| if a <= 0.0 { b } else if b <= 0.0 { a } else { a.min(b) };
+    let x: Vec<f32> = (0..w * h).into_par_iter().map(|i| { let (x, y) = (i % w, i / w); z[y * w + x.saturating_sub(r)..y * w + (x + r + 1).min(w)].iter().copied().fold(0.0, m) }).collect();
+    (0..w * h).into_par_iter().map(|i| { let (a, y) = (i % w, i / w); (y.saturating_sub(r)..(y + r + 1).min(h)).map(|b| x[b * w + a]).fold(0.0, m) }).collect()
 }
 
 /// Los trozos sueltos de menos de `min` celdas pasan a la superficie que los rodea.
@@ -813,10 +865,11 @@ fn completa(d: &Datos, central: usize, base: &[C3], falta: &[bool], ajeno: &[boo
             let s: Vec<bool> = (0..sw * sh).map(|i| m[(i / sw * mh / sh) * mw + i % sw * mw / sw] > 60).collect();
             distancia(|i| s[i], sw, sh)
         });
+        // Lo que tapa, un poco más ancho de lo que dice el LiDAR: por su borde se colaría el color del mueble en la pared.
         let tapa = match (d.malla, (d.prof)(o.n)) {
             (Some(m), _) => Some((profundidad(m, ks, f.cam_to_world, sw, sh), sw, sh)),
             (None, p) => p,
-        };
+        }.map(|(z, a, b)| { let r = (a.max(b) as f32 * TAPA).ceil() as usize; (lo_de_delante(&z, a, b, r), a, b) });
         let inv = f.cam_to_world.inverse();
         let ancho = (sw.max(sh) as f32 * 0.012).max(2.0);
         let (e, c2) = (casan[o.n].as_ref().unwrap(), 0.5 * celda as f32);
@@ -1425,6 +1478,20 @@ mod tests {
         // Lo alargado pasa por debajo de lo de delante, y solo los pasos pedidos.
         let (v, es) = prolonga(&(0..200).map(|i| if i % 20 < 10 { 0.5 } else { 1.0 }).collect::<Vec<_>>(), 0.05, 20, 10, 4);
         assert!((0..200).all(|i| es[i] == (10..14).contains(&(i % 20)) && (!es[i] || v[i] == 0.5)));
+    }
+
+    #[test]
+    fn el_salto_va_al_borde_de_la_foto() {
+        // Un mueble oscuro a la derecha de x = 20; el LiDAR pone su borde ondulado, hasta 3 celdas al lado.
+        let (w, h) = (40, 40);
+        let color: Vec<C3> = (0..w * h).map(|i| if i % w < 20 { [200.0; 3] } else { [60.0; 3] }).collect();
+        let d: Vec<f32> = (0..w * h).map(|i| if ((i % w) as f32) < 20.0 + 3.0 * ((i / w) as f32 * 0.6).sin() { 0.4 } else { 0.9 }).collect();
+        let mal = |d: &[f32]| (0..w * h).filter(|i| (d[*i] > 0.6) != (i % w >= 20)).count();
+        let v = al_borde(&d, &color, &vec![9.0; w * h], 0.03, w, h);
+        assert!(mal(&d) > 50 && mal(&v) <= 4, "{} {}", mal(&d), mal(&v));
+        // Sin color que lo diga, se queda donde estaba: nada de inventar.
+        let v = al_borde(&d, &vec![[128.0; 3]; w * h], &vec![9.0; w * h], 0.03, w, h);
+        assert!((0..w * h).filter(|i| (v[*i] > 0.6) != (d[*i] > 0.6)).count() < 40);
     }
 
     #[test]
