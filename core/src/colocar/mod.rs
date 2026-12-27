@@ -154,9 +154,15 @@ impl Obra<'_> {
     /// Foto a foto desde una pareja.
     fn crece(&mut self, p: &Par, c: Pose, todas: &[Pista], sigue: &(dyn Fn(f32) -> bool + Sync)) -> (Vec<Option<Pose>>, Vec<Pista>) {
         let n = self.puntos.len(); let mut poses = vec![None; n]; poses[p.a] = Some(Pose::CERO); poses[p.b] = Some(c); let mut ps = self.situa(&poses, todas, 4.0); let o = self.opciones(20); let mut op = o; op.focal = false; op.distorsion = false; ajusta(&mut self.lente, &mut poses, &mut ps, &op); self.filtra(&poses, &mut ps, 4.0);
+        self.anade(poses, ps, todas, sigue)
+    }
+
+    /// Coloca, una a una, las fotos que faltan y ven bastantes puntos conocidos.
+    fn anade(&mut self, mut poses: Vec<Option<Pose>>, mut ps: Vec<Pista>, todas: &[Pista], sigue: &(dyn Fn(f32) -> bool + Sync)) -> (Vec<Option<Pose>>, Vec<Pista>) {
+        let n = self.puntos.len();
         let mut suyas: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n]; for (k, t) in todas.iter().enumerate() { for o in &t.obs { suyas[o.0 as usize].push((k as u32, o.1)); } }
         let mut de: rustc_hash::FxHashMap<(u32, u32), u32> = Default::default(); for (k, t) in todas.iter().enumerate() { for o in &t.obs { de.insert((o.0, o.1), k as u32); } }
-        let mut fallos = vec![0usize; n]; let mut ultimo = 2;
+        let mut fallos = vec![0usize; n]; let mut ultimo = poses.iter().flatten().count();
         loop {
             let puestas = poses.iter().flatten().count(); if !sigue(puestas as f32 / n as f32) { break; }
             let mut xs = vec![None; todas.len()]; for t in &ps { let o = t.obs[0]; xs[de[&(o.0, o.1)] as usize] = t.x; }
@@ -178,6 +184,35 @@ impl Obra<'_> {
         (poses, ps)
     }
 
+    /// En una habitación hay cosas repetidas (mesas, sillas, monitores iguales), y una foto puede acabar puesta delante de la que no es, bien casada con ella. Se
+    /// delata porque contradice a las que se hicieron justo antes y después, con las que también tiene mucho en común. Devuelve las fotos a quitar y las parejas engañosas.
+    /// La idea de buscar contradicciones en el grafo de fotos es de Zach y otros («Disambiguating Visual Relations Using Loop Constraints», CVPR 2010); la regla es propia.
+    fn contradicen(&self, poses: &[Option<Pose>], ps: &[Pista]) -> (Vec<usize>, Vec<usize>) {
+        const SEGUIDAS: usize = 3; let n = poses.len(); let mut de: rustc_hash::FxHashMap<(u32, u32), u32> = Default::default(); for (k, t) in ps.iter().enumerate() { for o in &t.obs { de.insert((o.0, o.1), k as u32); } }
+        // De cada pareja, qué parte de lo que tienen en común acabó siendo el mismo punto: 1 = casa, −1 = se contradice, 0 = no se sabe.
+        let v: Vec<i32> = self.pares.par_iter().map(|p| { if poses[p.a].is_none() || poses[p.b].is_none() { return 0; } let k = p.m.iter().filter(|m| de.get(&(p.a as u32, m.0)).is_some_and(|x| de.get(&(p.b as u32, m.1)) == Some(x))).count() as f64 / p.m.len() as f64; if k > 0.3 { 1 } else if k < 0.1 && p.m.len() >= 2 * MINIMO { -1 } else { 0 } }).collect();
+        let seguidas = |p: &Par| p.a.abs_diff(p.b) <= SEGUIDAS; let mut fuera = vec![false; n]; let mut malas = Vec::new();
+        loop {
+            // Tramos: fotos seguidas que casan entre sí.
+            let mut t: Vec<usize> = (0..n).collect(); fn raiz(t: &mut [usize], mut i: usize) -> usize { while t[i] != i { t[i] = t[t[i]]; i = t[i]; } i }
+            for (p, &v) in self.pares.iter().zip(&v) { if v == 1 && seguidas(p) && !fuera[p.a] && !fuera[p.b] { let (a, b) = (raiz(&mut t, p.a), raiz(&mut t, p.b)); t[a] = b; } }
+            let r: Vec<usize> = (0..n).map(|i| raiz(&mut t, i)).collect(); let mut m = vec![(0.0, 0.0, 0usize); n]; for i in 0..n { if poses[i].is_some() && !fuera[i] { m[r[i]].2 += 1; } }
+            // Lo que cada tramo tiene a favor y en contra fuera de él. Las seguidas en el tiempo pesan más: es casi seguro que ven lo mismo.
+            for (p, &v) in self.pares.iter().zip(&v) { if v != 0 && r[p.a] != r[p.b] && !fuera[p.a] && !fuera[p.b] { let w = p.m.len().min(200) as f64 * if seguidas(p) { 3.0 } else { 1.0 }; for i in [r[p.a], r[p.b]] { if v > 0 { m[i].0 += w } else { m[i].1 += w } } } }
+            let mayor = (0..n).max_by_key(|&i| m[i].2).unwrap_or(0); let peor = (0..n).filter(|&i| i != mayor && m[i].2 > 0 && m[i].1 > 0.5 * m[i].0).max_by(|&i, &j| (m[i].1 / (m[i].0 + m[i].1) / m[i].2 as f64).total_cmp(&(m[j].1 / (m[j].0 + m[j].1) / m[j].2 as f64)));
+            let Some(k) = peor else { break }; for i in 0..n { if r[i] == k { fuera[i] = true; } }
+            for (q, (p, &v)) in self.pares.iter().zip(&v).enumerate() { if v == 1 && (r[p.a] == k) != (r[p.b] == k) && !seguidas(p) { malas.push(q); } }
+        }
+        // Si es un vídeo (casi todas casan con la siguiente), una foto suelta que no casa con ninguna vecina y queda a un salto imposible de las dos tampoco vale.
+        let mut casa = vec![false; n]; let (mut si, mut hay) = (0, 0); for (p, &v) in self.pares.iter().zip(&v) { if v == 1 && seguidas(p) && !fuera[p.a] && !fuera[p.b] { casa[p.a] = true; casa[p.b] = true; if p.a.abs_diff(p.b) == 1 { si += 1; } } }
+        let c: Vec<(usize, DVec3)> = (0..n).filter(|&i| !fuera[i]).filter_map(|i| poses[i].map(|p| (i, p.centro()))).collect(); let mut pasos: Vec<f64> = Vec::new(); for w in c.windows(2) { if w[1].0 == w[0].0 + 1 { hay += 1; pasos.push(w[0].1.distance(w[1].1)); } }
+        if hay >= 10 && si * 10 >= hay * 7 {
+            pasos.sort_by(f64::total_cmp); let paso = pasos[pasos.len() / 2]; let lejos = |a: &(usize, DVec3), b: &(usize, DVec3)| a.1.distance(b.1) > 2.0 * paso * a.0.abs_diff(b.0).min(3) as f64;
+            for (k, x) in c.iter().enumerate() { if !casa[x.0] && (k == 0 || lejos(x, &c[k - 1])) && (k + 1 == c.len() || lejos(x, &c[k + 1])) { fuera[x.0] = true; } }
+        }
+        ((0..n).filter(|&i| fuera[i] && poses[i].is_some()).collect(), malas)
+    }
+
     fn coloca(&self, v: &[(DVec3, DVec2)], semilla: u64) -> Option<Pose> {
         if v.len() < MINIMO { return None; }
         let q: Vec<DVec2> = v.iter().map(|t| self.lente.normal(t.1)).collect(); let tope = (8.0 * self.u / self.lente.f).powi(2); let mut az = Azar(semilla * 104729); let mut mejor = (0, Pose::CERO); let (mut k, mut faltan) = (0, 3000usize);
@@ -186,6 +221,20 @@ impl Obra<'_> {
         if mejor.0 < MINIMO || (mejor.0 as f64) < 0.2 * v.len() as f64 { return None; }
         let ok: Vec<(DVec3, DVec2)> = (0..v.len()).filter(|&i| bien(&mejor.1, i)).map(|i| v[i]).collect(); let mut c = mejor.1; solo_pose(&self.lente, &mut c, &ok, self.u); Some(c)
     }
+}
+
+/// Quita las fotos que contradicen a sus vecinas y las parejas que las engañaron, e intenta ponerlas otra vez sin ellas. Al final, las que sigan mal se quedan fuera:
+/// mejor menos y bien.
+fn sin_contradicciones(r: Resultado, puntos: &[Puntos], pares: &[Par], focal0: f64, distorsion: bool, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Resultado {
+    let mut r = r; let mut pares = pares.to_vec();
+    for vuelta in 0..4 {
+        let mut o = Obra { puntos, pares: &pares, lente: r.lente, focal0, u: 2.0 * r.lente.cx.max(r.lente.cy) / 1600.0, distorsion, ancla: None }; let (fuera, malas) = o.contradicen(&r.poses, &r.pistas); if fuera.is_empty() || !sigue(1.0) { break; }
+        for &i in &fuera { r.poses[i] = None; } let malas: std::collections::HashSet<usize> = malas.into_iter().collect(); let quedan: Vec<Par> = pares.iter().enumerate().filter(|(i, _)| !malas.contains(i)).map(|(_, p)| p.clone()).collect();
+        o.pares = &quedan; let ps = o.rondas(&mut r.poses, &[4.0], false); if r.poses.iter().flatten().count() < 3 { r.pistas = ps; break; }
+        if vuelta < 3 { let todas = o.pistas(&|_, _| true); let (mut p, _) = o.anade(r.poses.clone(), ps, &todas, sigue); let ps = o.rondas(&mut p, &[4.0, 4.0], false); r.poses = p; r.pistas = ps; } else { r.pistas = ps; }
+        r.error = o.error(&r.poses, &r.pistas); r.lente = o.lente; pares = quedan;
+    }
+    r
 }
 
 /// `inicio`: poses aproximadas (de una red), una por foto; con ellas no hace falta arrancar de dos fotos.
@@ -209,7 +258,7 @@ pub fn coloca(puntos: &[Puntos], pares: &[Par], lente: Lente, inicio: Option<&[P
         if mejor.as_ref().is_none_or(|m| r.puestas() > m.puestas()) { mejor = Some(r); }
         if mejor.as_ref().unwrap().puestas() as f64 >= 0.9 * puntos.len() as f64 { break; }
     }
-    mejor
+    mejor.map(|r| sin_contradicciones(r, puntos, pares, lente.f, distorsion, sigue))
 }
 
 /// Repasa los puntos con las propias fotos (`afina`) y vuelve a ajustar. Devuelve qué parte de las observaciones ha encajado.
