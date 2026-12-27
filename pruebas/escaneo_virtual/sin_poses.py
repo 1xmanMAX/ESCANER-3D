@@ -3,7 +3,7 @@
 Capturas en el formato de renderizar.py con verdad (mobilebrick.py sin --deriva, skoltech.py, mushroom.py). Las fotos se dan derechas, como en el carrete, repartidas por todo el recorrido. La focal se da
 con un 3 % de error (la de la foto, EXIF); las redes no la reciben.
 Métodos: sift → puntos y parejas de COLMAP (BSD); aliked → ALIKED (BSD-3) con LightGlue (Apache-2.0); xfeat → XFeat con LighterGlue (Apache-2.0); y y su reconstrucción incremental; «-global», la global (GLOMAP). da3s/da3b/da3l → Depth Anything 3 de una pasada; mu → VGGT-μ (MIT; «muf», con la focal de la foto), que además da metros.
-«red+puntos»: poses de la red, puntos triangulados con ellas y ajuste de haces, que es lo que haría la app. Se mide: fotos colocadas; por parejas de fotos, el mayor entre el error de giro y el de dirección del
+«red+puntos»: poses de la red, puntos triangulados con ellas y ajuste de haces, que es lo que haría la app. propio → core/src/colocar, en Rust, lo que iría en la app. Se mide: fotos colocadas; por parejas de fotos, el mayor entre el error de giro y el de dirección del
 desplazamiento → AUC a 5 y 10° (una foto sin colocar cuenta como fallo); centro de las cámaras en mm tras encajar giro, sitio y escala; focal; y con --densa, la forma (comun.py). «escala»: metros de la red entre los de verdad, solo vale para mu."""
 import argparse, json, shutil, subprocess, sys, time
 from pathlib import Path
@@ -93,8 +93,21 @@ def con_ajuste(S, T, f, wh, vueltas=3):
     return (*saca(r, len(T)), r)
 
 
+def propio(S, fotos, k, T, ej):
+    """El nuestro, core/src/colocar (examples/coloca): solo, o desde las poses de una red."""
+    d = S / "images"
+    if not d.exists(): d.mkdir(parents=True); [Image.fromarray(f).save(d / f"{i:05}.jpg", quality=95) for i, f in enumerate(fotos)]
+    arg = [ej, d, f"{k[0] * 1.03}", S / "s.txt"]
+    if T is not None: (S / "ini.txt").write_text("".join(f"{i} " + " ".join(map(str, (*M[:3, :3].flatten(), *M[:3, 3]))) + "\n" for i, M in enumerate(np.linalg.inv(T)))); arg.append(S / "ini.txt")
+    t = time.time(); r = subprocess.run([*map(str, arg), *a.opciones.split()], capture_output=True, text=True); t = time.time() - t; print("   ", r.stdout.strip().replace("\n", " | "), r.stderr[-300:], flush=True); L = (S / "s.txt").read_text().splitlines(); o = np.full((len(fotos), 4, 4), np.nan)
+    for i, l in enumerate(L[1:]):
+        v = l.split()[1:]
+        if len(v) == 12: M = np.eye(4); M[:3, :3] = np.reshape(v[:9], (3, 3)).astype(float); M[:3, 3] = np.array(v[9:], float); o[i] = np.linalg.inv(M)
+    return o, float(L[0].split()[0]), t
+
+
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("capturas", nargs="+"); ap.add_argument("--fotos", default="12,30,60"); ap.add_argument("--metodos", default="sift,aliked,sift-global,da3b,da3b+sift"); ap.add_argument("--salida", required=True)
-ap.add_argument("--codigo"); ap.add_argument("--pesos-da3b"); ap.add_argument("--pesos-da3l"); ap.add_argument("--pesos-da3s"); ap.add_argument("--pesos-mu"); ap.add_argument("--codigo-mu"); ap.add_argument("--lightglue", help="repositorio de cvg/LightGlue"); ap.add_argument("--xfeat", help="repositorio de verlab/accelerated_features"); ap.add_argument("--lado", type=int, default=504)
+ap.add_argument("--codigo"); ap.add_argument("--pesos-da3b"); ap.add_argument("--pesos-da3l"); ap.add_argument("--pesos-da3s"); ap.add_argument("--pesos-mu"); ap.add_argument("--codigo-mu"); ap.add_argument("--lightglue", help="repositorio de cvg/LightGlue"); ap.add_argument("--coloca", help="core/target/release/examples/coloca, para «propio» y «red+propio»"); ap.add_argument("--opciones", default=""); ap.add_argument("--xfeat", help="repositorio de verlab/accelerated_features"); ap.add_argument("--lado", type=int, default=504)
 if __name__ == "__main__":
     a = ap.parse_args(); XFEAT = a.xfeat; sys.path[:0] = [q for q in (a.lightglue, a.xfeat) if q]; S0 = Path(a.salida); S0.mkdir(parents=True, exist_ok=True); csv = S0 / "poses.csv"
     if not csv.exists(): csv.write_text("captura,fotos,metodo,puestas,auc5,auc10,centro_mm,focal_err,segundos,escala\n")
@@ -119,7 +132,9 @@ if __name__ == "__main__":
                 try:
                     if partes[0][:2] in ("da", "mu"):
                         T, f, s = pasa(partes[0])
-                        if len(partes) > 1: S, s2 = prepara(partes[1]); t1 = time.time(); T, f, r = con_ajuste(S, T, f, fotos[0].shape[1::-1]); s += s2 + time.time() - t1
+                        if partes[1:] == ["propio"]: S = S0 / f"{D.name}_{n}_p"; base["p"] = 0; T, f, s2 = propio(S, fotos, k, T, a.coloca); s += s2
+                        elif len(partes) > 1: S, s2 = prepara(partes[1]); t1 = time.time(); T, f, r = con_ajuste(S, T, f, fotos[0].shape[1::-1]); s += s2 + time.time() - t1
+                    elif m == "propio": S = S0 / f"{D.name}_{n}_p"; base["p"] = 0; T, f, s = propio(S, fotos, k, None, a.coloca)
                     else: tipo, *gl = m.split("-"); S, s = prepara(tipo); t1 = time.time(); T, f, r = clasico(S, n_, bool(gl)); s += time.time() - t1
                 except Exception as e: print(f"{D.name} {n} {m}: FALLA {str(e)[:200]}", flush=True); T, f, s = np.full((n_, 4, 4), np.nan), np.nan, time.time() - t0
                 r_, M = mide(T, G); np.savez(S0 / f"{D.name}_{n}_{m.replace('+', '_y_')}_poses.npz", M=M @ np.linalg.inv(giro), usa=usa, f=f); fe = 100 * (f / k[0] - 1)

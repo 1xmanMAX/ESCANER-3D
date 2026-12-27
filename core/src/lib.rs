@@ -19,6 +19,7 @@ pub mod camera;
 pub mod caras;
 pub mod caras_lidar;
 pub mod colmap;
+pub mod colocar;
 #[cfg(feature = "densa")]
 pub mod densa;
 pub mod depth_prep;
