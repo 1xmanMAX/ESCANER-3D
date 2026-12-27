@@ -1,6 +1,6 @@
 """¿Qué superficie saca densa de un espacio grabado solo con fotos seguidas? Sala «computer» de MuSHRoom (CC BY 4.0) contra su láser FARO.
   python espacio_densa.py <…/room_datasets/computer> <trabajo> --coloca examples/coloca --densa examples/densa [--tramos 0:60,0:120:2] [--voxel 0.008]
-Con las poses de «colocar» (tamaño y marco tomados de las de Polycam) y con las de Polycam. densa usa 60 fotos como mucho. «Falla»: distancia de lo reconstruido al láser. «Cubre»: parte del láser que ven al menos
+Con las poses de «colocar» (tamaño y marco tomados de las de Polycam) y con las de Polycam. densa usa 60 fotos como mucho: con más, se mide también por zonas de 60 con 10 en común (juntando las superficies, sin fundirlas). «Falla»: distancia de lo reconstruido al láser. «Cubre»: parte del láser que ven al menos
 tres de las fotos, a menos de 4 m y sin nada delante, que tiene superficie a menos de 2 o 5 cm. El láser también falla en cristales y pantallas."""
 import argparse, json, shutil, subprocess, sys, time
 from pathlib import Path
@@ -22,8 +22,8 @@ def visto(sel):
     return n >= 3
 
 
-def juzga(f, n, q, t):
-    m = trimesh.load(f, process=False); p = np.asarray(m.sample(400_000)) if len(m.faces) else np.zeros((0, 3))
+def juzga(fs, n, q, t):
+    ms = [m for m in (trimesh.load(f, process=False) for f in fs) if len(m.faces)]; ar = np.array([m.area for m in ms]); p = np.concatenate([m.sample(int(400_000 * x / ar.sum()) + 1) for m, x in zip(ms, ar)]) if ms else np.zeros((0, 3))
     if len(p) < 100: print(f"{n}: sin malla"); return
     for _ in range(15):  # las poses de Polycam y el láser no casan del todo: unos centímetros
         d, i = tg.query(p[::20], workers=-1); u = d < max(np.percentile(d, 70), .01); x, y = p[::20][u], g[i[u]]; U, _, Vt = np.linalg.svd((x - x.mean(0)).T @ (y - y.mean(0))); R = (U @ np.diag([1, 1, np.linalg.det(U @ Vt)]) @ Vt).T; p = (p - x.mean(0)) @ R.T + y.mean(0)
@@ -43,9 +43,12 @@ for tr in a.tramos.split(","):
                 if len(x) >= 10 and l[0] != "#": M = np.eye(4); M[:3, :3] = Rotation.from_quat(np.array([x[2], x[3], x[4], x[1]], float)).as_matrix(); M[:3, 3] = np.array(x[5:8], float); T[nombres.index(x[9])] = np.linalg.inv(M)
             k = float((W / "sparse/0/cameras.txt").read_text().split()[4]); k = [k, k, w / 2, h / 2]; ok = np.isfinite(T).all((1, 2)); s, R, d = encuadra(T[ok], G[ok]); T[:, :3, 3] = s * T[:, :3, 3] @ R.T + d; T[:, :3, :3] = R @ T[:, :3, :3]; ks = [k] * len(v)
         else: T = G; ks = [[fr[i][x] for x in ("fl_x", "fl_y", "cx", "cy")] for i in sel]
-        (W / "sparse/0").mkdir(parents=True, exist_ok=True); cam, im = [], []
-        for i, (m, x, k) in enumerate(zip(nombres, T, ks)):
-            if np.isfinite(x).all(): x = np.linalg.inv(x); o = Rotation.from_matrix(x[:3, :3]).as_quat(); cam.append(f"{i + 1} PINHOLE {w} {h} {k[0]} {k[1]} {k[2]} {k[3]}\n"); im.append(f"{i + 1} {o[3]} {o[0]} {o[1]} {o[2]} {x[0, 3]} {x[1, 3]} {x[2, 3]} {i + 1} {m}\n\n")
-        (W / "sparse/0/images.txt").write_text("".join(im)); (W / "sparse/0/cameras.txt").write_text("".join(cam)); t = time.time(); r = subprocess.run([a.densa, str(W), str(W / "sale"), f"voxel={a.voxel}", *a.extra.split(",")], capture_output=True, text=True)
-        if r.returncode or not (W / "sale/malla.ply").exists(): print(f"  {n}: densa FALLA {r.stderr[-300:]}", flush=True); continue
-        juzga(W / "sale/malla.ply", f"  densa con las poses de {n}", q, time.time() - t); [x.unlink() for x in (W / "sale").glob("*.f32")]
+        def lanza(cuales, nombre):
+            (W / "sparse/0").mkdir(parents=True, exist_ok=True); cam, im = [], []
+            for i in cuales: x = np.linalg.inv(T[i]); o = Rotation.from_matrix(x[:3, :3]).as_quat(); k = ks[i]; cam.append(f"{i + 1} PINHOLE {w} {h} {k[0]} {k[1]} {k[2]} {k[3]}\n"); im.append(f"{i + 1} {o[3]} {o[0]} {o[1]} {o[2]} {x[0, 3]} {x[1, 3]} {x[2, 3]} {i + 1} {nombres[i]}\n\n")
+            (W / "sparse/0/images.txt").write_text("".join(im)); (W / "sparse/0/cameras.txt").write_text("".join(cam)); r = subprocess.run([a.densa, str(W), str(W / nombre), f"voxel={a.voxel}", *a.extra.split(",")], capture_output=True, text=True); f = W / nombre / "malla.ply"; [x.unlink() for x in (W / nombre).glob("*.f32")]
+            if r.returncode or not f.exists(): print(f"  {n}, {nombre}: densa FALLA {r.stderr[-300:]}", flush=True); return []
+            return [f]
+        puestas = [i for i in range(len(v)) if np.isfinite(T[i]).all()]; t = time.time(); juzga(lanza(puestas, "todo"), f"  densa con las poses de {n}", q, time.time() - t)
+        if len(puestas) > 60:  # la app reparte 60 fotos por todo el espacio; aquí, grupos seguidos de 60 que comparten 10, y todas las superficies juntas
+            t = time.time(); fs = []; [fs.extend(lanza(puestas[max(0, min(j, len(puestas) - 60)):][:60], f"zona{j}")) for j in range(0, len(puestas) - 10, 50)]; juzga(fs, f"  … por zonas de 60 ({len(fs)})", q, time.time() - t)
