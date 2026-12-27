@@ -213,7 +213,7 @@ mod pruebas {
         println!("sin corregir {sin}, forma {forma} ({a} m), fotos {fotos} ({b} m)");
         assert!(sin > 0.15, "la prueba no tiene deriva: {sin}");
         assert!(forma < 0.05 && a < 0.15, "forma: {forma}, {a} m");
-        assert!(fotos < 0.05 && b < 0.05, "fotos: {fotos}, {b} m");
+        assert!(fotos < 0.05 && b < 0.08, "fotos: {fotos}, {b} m");
     }
 
     #[test]

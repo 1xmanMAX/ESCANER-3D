@@ -77,10 +77,11 @@ fn main() {
     let (salta, corta, mut hecho) = (num("salta", 1e9) as f64, num("corta", 1e9) as f64, false);
     // Al ritmo del vídeo, con lento=0: lo que cuesta de verdad.
     let (real, reloj) = (num("real", 0.0) > 0.0, std::time::Instant::now());
+    let pico = || std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().split(' ').next()?.parse::<f32>().ok())).unwrap_or(0.0) / 1024.0;
     let mut t0 = None;
     while let Some(mut f) = l.sigue() {
         let t0 = *t0.get_or_insert(f.t);
-        if real { std::thread::sleep(std::time::Duration::from_secs_f64((f.t - t0 - reloj.elapsed().as_secs_f64()).max(0.0))) }
+        if num("real", 0.0) == 1.0 { std::thread::sleep(std::time::Duration::from_secs_f64((f.t - t0 - reloj.elapsed().as_secs_f64()).max(0.0))) }
         if f.t - t0 > salta { f.m = Mat4::from_rotation_translation(Quat::from_rotation_y(0.035), Vec3::new(0.12, 0.01, 0.0)) * f.m }
         if f.t - t0 > corta && f.t - t0 < corta + 10.0 { continue }
         if f.t - t0 > corta && !hecho {
@@ -91,7 +92,7 @@ fn main() {
                 ci.escala_todo(&mut vol);
                 ci.escribe(&r).unwrap();
                 println!("  guardado: {} MB", std::fs::metadata(&r).unwrap().len() >> 20);
-                ci = Cierre::lee(&r, ci.a).unwrap();
+                if num("guarda", 1.0) != 2.0 { ci = Cierre::lee(&r, ci.a).unwrap() }
                 std::fs::remove_file(&r).unwrap();
             } else if modo == "cierre" { ci.termina(&mut vol, &|_| true); ci = Cierre::nuevo(ci.a) }
             if num("mal", 0.0) > 0.0 { a_mal = Mat4::from_translation(Vec3::new(0.06, 0.0, 0.03)) }
@@ -150,10 +151,14 @@ fn main() {
         }
         if !real && vistas.last().is_none_or(|v| f.t - v.0 > 1.0) { vistas.push((f.t, f.m.inverse(), f.z.clone(), f.k)) }
     }
+    let mut picos = (pico(), 0.0);
     if modo == "cierre" {
         let t0 = std::time::Instant::now();
         ci.termina(&mut vol, &|_| true);
         let tf = t0.elapsed().as_secs_f32();
+        picos.1 = pico();
+        println!("  juicios: {}", ci.juicios.iter().map(|j| format!("{:.0}:{:.1}/{:.1}{}", j.0, j.1, j.2, if j.3 { "" } else { "NO" })).collect::<Vec<_>>().join(" "));
+        println!("  recoge, prepara, sitúa, guarda, contrasta, funde (ms): {}", ci.reloj());
         println!("  {:?} claves y mapas, {} MB, {:?}; terminar {tf:.1} s; escala {:.3}; aparte {:.1?} s", ci.cuantas(), ci.bytes() >> 20, ci.informe, ci.escala(), ci.tardado);
     }
     if modo == "cierre" && da("prueba").is_some() {
@@ -190,8 +195,7 @@ fn main() {
     if let Some(s) = da("malla") { m.write_ply(std::path::Path::new(&s)).unwrap() }
     let vuelve: Vec<f32> = filas.iter().filter(|f| f.2 > 0.5).map(|f| f.1).collect();
     if da("filas").is_some() { filas.iter().for_each(|f| println!("  {:.0} {:.1} % visto hace {:.2} poco {:.2}", f.0, f.1 * 100.0, f.2, f.3)) }
-    let pico = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().split(' ').next()?.parse::<f32>().ok())).unwrap_or(0.0) / 1024.0;
-    if real { println!("  pico {pico:.0} MB; volumen {} MB; el fotograma más lento, {:.0} ms", vol.memory_bytes() >> 20, ms.iter().copied().fold(0.0, f32::max)) }
+    if real { println!("  pico {:.0} MB escaneando, {:.0} al terminar; volumen {} MB; el fotograma más lento, {:.0} ms", picos.0, picos.1, vol.memory_bytes() >> 20, ms.iter().copied().fold(0.0, f32::max)) }
     ms.sort_by(f32::total_cmp);
     println!("{} {modo}: mirado {:.1} m² | final {:.1} % de {:.0} m², rugosidad {:.1} mm | a la vista {:.1} % (terminado, {:.1}), al volver {:.1} % ({}), la peor {:.0} % | {n} fotogramas, {:.1} ms ({:.0} el 5 % peor)",
         std::path::Path::new(&a[1]).file_stem().unwrap().to_string_lossy(), areas / filas.len() as f32, c.dobles * 100.0, c.area, c.rugosidad * 1000.0, media(filas.iter().map(|f| f.1).collect()), media(suelo), media(vuelve.clone()), vuelve.len(), filas.iter().map(|f| f.1).fold(0.0, f32::max) * 100.0, ms[ms.len() / 2], ms[ms.len() * 95 / 100]);
