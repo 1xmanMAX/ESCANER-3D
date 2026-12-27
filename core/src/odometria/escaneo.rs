@@ -31,31 +31,37 @@ fn menuda(j: &crate::textura::Imagen) -> crate::textura::Imagen {
 }
 
 /// Un mapa del LiDAR tal como llegó, con la pose que le dio ARKit.
-struct Toma {
+pub(super) struct Toma {
     t: f64,
     m: Mat4,
     /// En cuartos de milímetro (0 = nada): son miles de mapas. Y por cuánto hay que multiplicarlos.
     z: Vec<u16>,
     e: f32,
-    c: Vec<u8>,
+    pub(super) c: Vec<u8>,
     w: usize,
     h: usize,
     k: Intrinsics,
 }
 
 impl Toma {
-    fn nueva(t: f64, m: Mat4, z: &[f32], c: Vec<u8>, (w, h): (usize, usize), k: Intrinsics) -> Self {
+    pub(super) fn con(&self, c: Vec<u8>) -> Self {
+        Self { t: self.t, m: self.m, z: self.z.clone(), e: self.e, c, w: self.w, h: self.h, k: self.k }
+    }
+    pub(super) fn nueva(t: f64, m: Mat4, z: &[f32], c: Vec<u8>, (w, h): (usize, usize), k: Intrinsics) -> Self {
         let z = z.iter().map(|z| if z.is_finite() && *z > 0.0 { (z * 4000.0).round().min(65535.0) as u16 } else { 0 }).collect();
         Self { t, m, z, e: 1.0, c, w, h, k }
     }
     /// Metros en el píxel `i`.
-    fn en(&self, i: usize) -> f32 {
+    pub(super) fn en(&self, i: usize) -> f32 {
         self.z[i] as f32 * 2.5e-4 * self.e
     }
-    fn metros(&self) -> Vec<f32> {
+    pub(super) fn w(&self) -> usize { self.w }
+    pub(super) fn h(&self) -> usize { self.h }
+    pub(super) fn k(&self) -> Intrinsics { self.k }
+    pub(super) fn metros(&self) -> Vec<f32> {
         (0..self.z.len()).map(|i| self.en(i)).collect()
     }
-    fn funde(&self, v: &mut TsdfVolume, m: Mat4) {
+    pub(super) fn funde(&self, v: &mut TsdfVolume, m: Mat4) {
         let z = self.metros();
         v.integrate(&DepthFrame { depth: &z, width: self.w, height: self.h, stride: self.w, confidence: Some((&self.c, self.w)), min_confidence: 0, intrinsics: self.k, cam_to_world: m, color: None });
     }
@@ -69,6 +75,8 @@ pub struct Escaneo {
     resto: Vec<Toma>,
     /// Color de cada foto clave, reducido: lado, alto y RGB. Se mira con la cámara de su vista.
     color: Vec<crate::textura::Imagen>,
+    /// Quitar lo que otras tomas del mismo momento no ven.
+    pub contrasta: bool,
     /// Puntos comunes en el último ajuste.
     comunes: usize,
     /// Por cuánto hay que multiplicar la profundidad: el LiDAR del iPhone mide de más, de 0 a unos 5 % según la escena (con verdad exacta, 3,4 % en un puente
@@ -84,7 +92,7 @@ impl Escaneo {
 
     /// La carpeta de un escaneo: con la grabación del sensor (`datos-*.escrec`), todo; si no, las fotos clave de dataset/ con su `.lidar`.
     pub fn lee(carpeta: &Path, a: Ajustes) -> Result<Self, String> {
-        let mut e = Self { odo: Odometria::nueva(None, a), prof: vec![], resto: vec![], color: vec![], comunes: 0, escala: 1.0 };
+        let mut e = Self { odo: Odometria::nueva(None, a), prof: vec![], resto: vec![], color: vec![], comunes: 0, contrasta: true, escala: 1.0 };
         let partes: Vec<_> = (1..100).map(|i| carpeta.join(format!("datos-{i}.escrec"))).take_while(|p| p.exists()).collect();
         if partes.is_empty() { e.de_fotos(&carpeta.join("dataset"))? } else { e.de_grabacion(&partes)? }
         if e.prof.len() < 4 { return Err("hacen falta al menos 4 fotos con su profundidad".into()) }
@@ -204,7 +212,7 @@ impl Escaneo {
         Self::malla(&self.volumen(poses, voxel, objeto))
     }
 
-    fn malla(v: &TsdfVolume) -> Mesh {
+    pub(super) fn malla(v: &TsdfVolume) -> Mesh {
         crate::edit::remove_loose_parts(&crate::surface_nets::extract_mesh(v, 1.0), 0.0, 200).0
     }
 
@@ -213,7 +221,16 @@ impl Escaneo {
         v.options = if objeto { FusionOptions::object() } else { FusionOptions::default() };
         let mut todo: Vec<(&Toma, Mat4)> = self.prof.iter().zip(poses.iter().copied()).chain(self.resto.iter().map(|t| (t, self.corregida(t.m, t.t, poses)))).collect();
         todo.sort_by(|a, b| a.0.t.total_cmp(&b.0.t));
-        for (t, m) in todo { t.funde(&mut v, m) }
+        // Con pocos mapas por segundo (solo las fotos clave) no hay con qué contrastar.
+        let seguidas = self.contrasta && !self.resto.is_empty();
+        for (i, (t, m)) in todo.iter().enumerate() {
+            if !seguidas {
+                t.funde(&mut v, *m);
+                continue;
+            }
+            let otras: Vec<(&Toma, Mat4)> = [-4i32, -2, -1, 1, 2, 4].iter().filter_map(|d| todo.get(usize::try_from(i as i32 + d).ok()?).copied()).filter(|o| (o.0.t - t.t).abs() < 2.0).collect();
+            t.con(super::captura::contrasta(t, m, &otras, false)).funde(&mut v, *m);
+        }
         v
     }
 
@@ -274,32 +291,37 @@ impl Escaneo {
         self.odo.claves.iter_mut().for_each(|c| c.nube.iter_mut().for_each(|p| p.0 *= e));
     }
 
-    /// Cuánto casa la profundidad de unas fotos con la de otras con esas poses: distancia punto a plano (m), mediana y percentil 90 por pareja y punto. No usa el ajuste.
+    /// Cuánto casan entre sí las fotos clave con esas poses.
     pub fn casa(&self, poses: &[Mat4]) -> (f32, f32) {
-        let n = poses.len();
-        let mut d: Vec<f32> = (0..n).into_par_iter().flat_map_iter(|i| {
-            let nube = &self.odo.claves[i].nube;
-            (0..n).filter(move |j| i.abs_diff(*j) > 2).flat_map(move |j| {
-                let t = &self.prof[j];
-                let Toma { w, h, k, .. } = t;
-                let m = poses[j].inverse() * poses[i];
-                nube.iter().filter_map(move |(p, ng)| {
-                    let x = m.transform_point3(*p);
-                    let (u, v) = k.project(x)?;
-                    if u < 3.0 || v < 3.0 || u >= *w as f32 - 3.0 || v >= *h as f32 - 3.0 { return None }
-                    let e = v as usize * w + u as usize;
-                    let en = |i: usize| k.unproject((i % w) as f32 + 0.5, (i / w) as f32 + 0.5, t.en(i));
-                    let g = (en(e + 2) - en(e - 2)).cross(en(e + 2 * w) - en(e - 2 * w)).normalize_or_zero();
-                    let g = if g.dot(x) > 0.0 { -g } else { g };
-                    let d = g.dot(x - en(e)).abs();
-                    (t.en(e) > 0.1 && g.dot(m.transform_vector3(*ng)) > 0.8 && d < 0.2).then_some(d)
-                })
-            }).collect::<Vec<_>>()
-        }).collect();
-        if d.is_empty() { return (f32::NAN, f32::NAN) }
-        d.sort_by(f32::total_cmp);
-        (d[d.len() / 2], d[d.len() * 9 / 10])
+        casa(&self.prof.iter().collect::<Vec<_>>(), &self.odo.claves.iter().map(|c| &c.nube[..]).collect::<Vec<_>>(), poses)
     }
+}
+
+/// Cuánto casa la profundidad de unas tomas con la de otras con esas poses: distancia punto a plano (m), mediana y percentil 90 por pareja y punto. No usa el ajuste.
+pub(super) fn casa(tomas: &[&Toma], nubes: &[&[(Vec3, Vec3)]], poses: &[Mat4]) -> (f32, f32) {
+    let n = poses.len();
+    let mut d: Vec<f32> = (0..n).into_par_iter().flat_map_iter(|i| {
+        let nube = nubes[i];
+        (0..n).filter(move |j| i.abs_diff(*j) > 2).flat_map(move |j| {
+            let t = tomas[j];
+            let Toma { w, h, k, .. } = t;
+            let m = poses[j].inverse() * poses[i];
+            nube.iter().filter_map(move |(p, ng)| {
+                let x = m.transform_point3(*p);
+                let (u, v) = k.project(x)?;
+                if u < 3.0 || v < 3.0 || u >= *w as f32 - 3.0 || v >= *h as f32 - 3.0 { return None }
+                let e = v as usize * w + u as usize;
+                let en = |i: usize| k.unproject((i % w) as f32 + 0.5, (i / w) as f32 + 0.5, t.en(i));
+                let g = (en(e + 2) - en(e - 2)).cross(en(e + 2 * w) - en(e - 2 * w)).normalize_or_zero();
+                let g = if g.dot(x) > 0.0 { -g } else { g };
+                let d = g.dot(x - en(e)).abs();
+                (t.en(e) > 0.1 && g.dot(m.transform_vector3(*ng)) > 0.8 && d < 0.2).then_some(d)
+            })
+        }).collect::<Vec<_>>()
+    }).collect();
+    if d.is_empty() { return (f32::NAN, f32::NAN) }
+    d.sort_by(f32::total_cmp);
+    (d[d.len() / 2], d[d.len() * 9 / 10])
 }
 
 /// Las de ARKit, antes de corregirlas.

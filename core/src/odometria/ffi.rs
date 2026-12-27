@@ -5,7 +5,7 @@ use crate::camera::Intrinsics;
 use glam::{Mat4, Vec4};
 
 pub struct EscOdometria {
-    o: Odometria,
+    pub(super) o: Odometria,
     ultra: Option<Mat4>,
     graba: Option<Grabadora>,
 }
