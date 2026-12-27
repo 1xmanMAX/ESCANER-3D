@@ -13,10 +13,12 @@ use std::sync::Arc;
 
 /// Lado mayor al que se miran las fotos.
 const LADO: usize = 960;
+/// Fotos clave que entran en el ajuste.
+const FOTOS: usize = 240;
 
-/// La foto a unos 480 px: para el color de los vértices sobra.
+/// La foto a 360 px como mucho: para el color de los vértices sobra.
 fn menuda(j: &crate::textura::Imagen) -> crate::textura::Imagen {
-    let p = (j.w.max(j.h) / 480).max(1);
+    let p = j.w.max(j.h).div_ceil(360).max(1);
     let (w, h) = (j.w / p, j.h / p);
     let rgb = (0..w * h).flat_map(|i| {
         let (x, y) = (i % w * p, i / w * p);
@@ -32,7 +34,9 @@ fn menuda(j: &crate::textura::Imagen) -> crate::textura::Imagen {
 struct Toma {
     t: f64,
     m: Mat4,
-    z: Vec<f32>,
+    /// En cuartos de milímetro (0 = nada): son miles de mapas. Y por cuánto hay que multiplicarlos.
+    z: Vec<u16>,
+    e: f32,
     c: Vec<u8>,
     w: usize,
     h: usize,
@@ -40,8 +44,20 @@ struct Toma {
 }
 
 impl Toma {
-    fn mapa(&self, m: Mat4) -> DepthFrame<'_> {
-        DepthFrame { depth: &self.z, width: self.w, height: self.h, stride: self.w, confidence: Some((&self.c, self.w)), min_confidence: 0, intrinsics: self.k, cam_to_world: m, color: None }
+    fn nueva(t: f64, m: Mat4, z: &[f32], c: Vec<u8>, (w, h): (usize, usize), k: Intrinsics) -> Self {
+        let z = z.iter().map(|z| if z.is_finite() && *z > 0.0 { (z * 4000.0).round().min(65535.0) as u16 } else { 0 }).collect();
+        Self { t, m, z, e: 1.0, c, w, h, k }
+    }
+    /// Metros en el píxel `i`.
+    fn en(&self, i: usize) -> f32 {
+        self.z[i] as f32 * 2.5e-4 * self.e
+    }
+    fn metros(&self) -> Vec<f32> {
+        (0..self.z.len()).map(|i| self.en(i)).collect()
+    }
+    fn funde(&self, v: &mut TsdfVolume, m: Mat4) {
+        let z = self.metros();
+        v.integrate(&DepthFrame { depth: &z, width: self.w, height: self.h, stride: self.w, confidence: Some((&self.c, self.w)), min_confidence: 0, intrinsics: self.k, cam_to_world: m, color: None });
     }
 }
 
@@ -84,9 +100,9 @@ impl Escaneo {
             let j = crate::textura::lee_jpeg(&dataset.join("images").join(&f.name))?;
             let v = crate::acabado::vista_de(&j, f.intrinsics.scaled(j.w as f32 / f.width as f32, j.h as f32 / f.height as f32), f.cam_to_world, LADO);
             let (w, h) = if f.width >= f.height { (256, 192) } else { (192, 256) };
-            let z = b[..256 * 192 * 4].chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).map(|z| if z.is_finite() && z > 0.0 { z } else { 0.0 }).collect();
+            let z: Vec<f32> = b[..256 * 192 * 4].chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
             let k = f.intrinsics.scaled(w as f32 / f.width as f32, h as f32 / f.height as f32);
-            self.pon(Toma { t: i as f64, m: f.cam_to_world, z, c: b[256 * 192 * 4..].to_vec(), w, h, k }, v, 0.0);
+            self.pon(Toma::nueva(i as f64, f.cam_to_world, &z, b[256 * 192 * 4..].to_vec(), (w, h), k), v, 0.0);
             self.color.push(menuda(&j));
         }
         Ok(())
@@ -96,8 +112,10 @@ impl Escaneo {
         let g = crate::grabacion::Grabacion::abre_partes(partes)?;
         // Si la app dice qué fundió, eso; si no, todo.
         let alguno = g.lidar.iter().any(|l| l.fundido);
-        let mut tomas: Vec<Option<Toma>> = g.lidar.into_iter().map(|l| (l.fundido || !alguno).then(|| Toma { t: l.t, m: l.cam_to_world, z: l.depth, c: l.conf, w: l.w, h: l.h, k: l.k })).collect();
-        for f in &g.fotos {
+        let mut tomas: Vec<Option<Toma>> = g.lidar.into_iter().map(|l| (l.fundido || !alguno).then(|| Toma::nueva(l.t, l.cam_to_world, &l.depth, l.conf, (l.w, l.h), l.k))).collect();
+        // Con más, ni la memoria de un teléfono ni el tiempo: repartidas. La profundidad de las que se saltan se funde igual.
+        let n = g.fotos.len();
+        for (_, f) in g.fotos.iter().enumerate().filter(|(i, _)| n <= FOTOS || i * FOTOS / n != (i + 1) * FOTOS / n) {
             // La profundidad más cercana en el tiempo que no sea ya de otra foto.
             let Some((i, d)) = tomas.iter().enumerate().filter_map(|(i, t)| Some((i, (t.as_ref()?.t - f.t).abs()))).min_by(|a, b| a.1.total_cmp(&b.1)) else { break };
             if d > 0.25 { continue }
@@ -117,7 +135,7 @@ impl Escaneo {
         let o = &mut self.odo;
         let (r, p) = (Quat::from_mat4(&toma.m).normalize(), toma.m.w_axis.truncate());
         // Para medir, solo lo que el LiDAR da por bueno.
-        let firme: Vec<f32> = toma.z.iter().zip(&toma.c).map(|(z, c)| if *c >= 2 { *z } else { 0.0 }).collect();
+        let firme: Vec<f32> = toma.c.iter().enumerate().map(|(i, c)| if *c >= 2 { toma.en(i) } else { 0.0 }).collect();
         let f = Fotograma { t: toma.t, w: toma.w, h: toma.h, k: toma.k, z: firme, confianza: None, principal: None, ultra: None };
         // Lo que la cámara se movió entre una cosa y otra. El avance va como velocidad; con `dt` 0, no hay.
         let dt = if dt.abs() < 1e-3 { 0.0 } else { dt as f32 };
@@ -195,7 +213,7 @@ impl Escaneo {
         v.options = if objeto { FusionOptions::object() } else { FusionOptions::default() };
         let mut todo: Vec<(&Toma, Mat4)> = self.prof.iter().zip(poses.iter().copied()).chain(self.resto.iter().map(|t| (t, self.corregida(t.m, t.t, poses)))).collect();
         todo.sort_by(|a, b| a.0.t.total_cmp(&b.0.t));
-        for (t, m) in todo { v.integrate(&t.mapa(m)); }
+        for (t, m) in todo { t.funde(&mut v, m) }
         v
     }
 
@@ -219,7 +237,7 @@ impl Escaneo {
                 // Tapado por otra cosa.
                 let Some((u, v)) = t.k.project(x) else { continue };
                 if u >= 0.0 && v >= 0.0 && (u as usize) < t.w && (v as usize) < t.h {
-                    let z = t.z[v as usize * t.w + u as usize];
+                    let z = t.en(v as usize * t.w + u as usize);
                     if z > 0.0 && z < x.z - 0.03 - 0.02 * x.z { continue }
                 }
                 let j = &self.color[i];
@@ -252,7 +270,7 @@ impl Escaneo {
 
     /// Multiplica toda la profundidad.
     fn encoge(&mut self, e: f32) {
-        self.prof.iter_mut().chain(&mut self.resto).for_each(|t| t.z.iter_mut().for_each(|z| *z *= e));
+        self.prof.iter_mut().chain(&mut self.resto).for_each(|t| t.e *= e);
         self.odo.claves.iter_mut().for_each(|c| c.nube.iter_mut().for_each(|p| p.0 *= e));
     }
 
@@ -262,18 +280,19 @@ impl Escaneo {
         let mut d: Vec<f32> = (0..n).into_par_iter().flat_map_iter(|i| {
             let nube = &self.odo.claves[i].nube;
             (0..n).filter(move |j| i.abs_diff(*j) > 2).flat_map(move |j| {
-                let Toma { z, w, h, k, .. } = &self.prof[j];
+                let t = &self.prof[j];
+                let Toma { w, h, k, .. } = t;
                 let m = poses[j].inverse() * poses[i];
                 nube.iter().filter_map(move |(p, ng)| {
                     let x = m.transform_point3(*p);
                     let (u, v) = k.project(x)?;
                     if u < 3.0 || v < 3.0 || u >= *w as f32 - 3.0 || v >= *h as f32 - 3.0 { return None }
                     let e = v as usize * w + u as usize;
-                    let en = |i: usize| k.unproject((i % w) as f32 + 0.5, (i / w) as f32 + 0.5, z[i]);
+                    let en = |i: usize| k.unproject((i % w) as f32 + 0.5, (i / w) as f32 + 0.5, t.en(i));
                     let g = (en(e + 2) - en(e - 2)).cross(en(e + 2 * w) - en(e - 2 * w)).normalize_or_zero();
                     let g = if g.dot(x) > 0.0 { -g } else { g };
                     let d = g.dot(x - en(e)).abs();
-                    (z[e] > 0.1 && g.dot(m.transform_vector3(*ng)) > 0.8 && d < 0.2).then_some(d)
+                    (t.en(e) > 0.1 && g.dot(m.transform_vector3(*ng)) > 0.8 && d < 0.2).then_some(d)
                 })
             }).collect::<Vec<_>>()
         }).collect();
@@ -306,12 +325,16 @@ pub struct EscRehaceInforme {
 }
 
 /// ¿Es mejor la nueva? Menos superficie doble, o la misma y las fotos casando bastante mejor; y sin perder superficie. Cada una: (cuánto casa, capas).
-fn mejora(antes: (f32, crate::capas::Capas), despues: (f32, crate::capas::Capas)) -> bool {
+///
+/// Un objeto pequeño que ya casa a 3 mm no se toca, salvo que el LiDAR mida de más: ahí mover las fotos quita tanto como da (medido con cinco objetos de forma
+/// conocida: rehacerlos solo ayudó a los dos con la escala mal).
+fn mejora(antes: (f32, crate::capas::Capas), despues: (f32, crate::capas::Capas), escala: f32) -> bool {
     let (a, d) = (antes.1, despues.1);
     // Dos paredes que pasan a ser una quitan superficie sin perder nada.
     let sencilla = |c: crate::capas::Capas| c.area * (1.0 - 0.5 * c.dobles);
     let menos = d.dobles < a.dobles - 0.01;
-    let igual = d.dobles < a.dobles + 0.005 && despues.0 < 0.8 * antes.0;
+    let hacia_falta = antes.0 > 0.004 || (escala - 1.0).abs() > 0.01;
+    let igual = hacia_falta && d.dobles < a.dobles + 0.005 && despues.0 < 0.8 * antes.0;
     (menos || igual) && despues.0 < 1.2 * antes.0 && sencilla(d) > 0.85 * sencilla(a) && d.rugosidad < 1.3 * a.rugosidad + 5e-4
 }
 
@@ -373,7 +396,7 @@ pub unsafe extern "C" fn esc_rehace(
             }
         }
     }
-    if m.indices.is_empty() || !mejora((a.0.0, a.1), (d.0.0, d.1)) { return 2 }
+    if m.indices.is_empty() || !mejora((a.0.0, a.1), (d.0.0, d.1), e.escala) { return 2 }
     if !sigue(0.95) { return 1 }
     if let Err(t) = corrige_fotos(&dir.join("dataset"), &e, &poses) { return falla(&t) }
     // Para seguir añadiendo datos desde aquí. Si no se puede, la malla vale igual.
