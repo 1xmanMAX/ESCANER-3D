@@ -48,7 +48,7 @@ jobs:
         run: |
           ID=$(gh run list -w colmap.yml -s success -L 1 --json databaseId -q '.[0].databaseId')
           if [ -n "$ID" ] && gh run download "$ID" -n EscanerColmap-xcframework -D ios/Frameworks/EscanerColmap.xcframework; then
-            perl -0pi -e 's{(      - framework: Frameworks/EscanerCore.xcframework\n        embed: false\n)}{$1      - framework: Frameworks/EscanerColmap.xcframework\n        embed: false\n      - sdk: libsqlite3.tbd\n      - sdk: libc++.tbd\n}' ios/project.yml
+            perl -0pi -e 's{(      - framework: Frameworks/EscanerCore.xcframework\n        embed: false\n)}{$1      - framework: Frameworks/EscanerColmap.xcframework\n        embed: false\n      - sdk: libsqlite3.tbd\n      - sdk: libc++.tbd\n      - sdk: Accelerate.framework\n}' ios/project.yml
             grep -A3 EscanerColmap ios/project.yml
           else rm -rf ios/Frameworks/EscanerColmap.xcframework; fi
       - name: Compilar y empaquetar
