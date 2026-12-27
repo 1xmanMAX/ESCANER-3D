@@ -2,6 +2,7 @@
 #ifndef ESCANER_CIERRE_H
 #define ESCANER_CIERRE_H
 #include "escaner_core.h"
+#include "textura.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -37,8 +38,13 @@ int32_t esc_cierre_integrate(EscCierre *c, EscScanner *s, const EscDepthFrame *l
 // las correcciones mueven también lo ya hecho. 0, o -1.
 int32_t esc_cierre_pose(const EscCierre *c, double tiempo, const float *arkit, float *sale);
 
-// Al acabar el escaneo, antes de sacar la malla: último ajuste con todo. Bloqueante, unos segundos. 0, o -1.
-int32_t esc_cierre_terminar(EscCierre *c, EscScanner *s, EscCierreInforme *informe);
+// Al acabar el escaneo, antes de sacar la malla: último ajuste con todo. Bloqueante. 0 = hecho, 1 = cancelado (lo escaneado queda como
+// estaba y vale; el `c` ya solo sirve para esc_cierre_pose y liberarlo), -1 = datos no válidos. `progreso` puede ser NULL.
+int32_t esc_cierre_terminar(EscCierre *c, EscScanner *s, EscTexturaProgreso progreso, void *usuario, EscCierreInforme *informe);
+
+// «Añadir más datos»: guardar tras terminar, junto a tsdf.bin, y cargar con él. Sin esto, lo de antes ni se corrige ni sirve para colocar lo nuevo. 0, o -1.
+int32_t esc_cierre_guarda(EscCierre *c, const char *archivo);
+EscCierre *esc_cierre_carga(const char *archivo);     // NULL si no vale: entonces, esc_cierre_new, y lo que ya había en el volumen no se toca
 
 #ifdef __cplusplus
 }

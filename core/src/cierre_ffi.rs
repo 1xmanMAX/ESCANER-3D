@@ -3,6 +3,7 @@
 use crate::camera::ColorImage;
 use crate::cierre::{Ajustes, Cierre, Foto};
 use crate::ffi::{depth_frame, esc_scanner_integrate, EscDepthFrame, EscScanner};
+use crate::textura_ffi::EscTexturaProgreso;
 use glam::Mat4;
 
 pub struct EscCierre(Cierre);
@@ -91,11 +92,31 @@ pub unsafe extern "C" fn esc_cierre_pose(c: *const EscCierre, tiempo: f64, arkit
 /// # Safety
 /// Como dice `cierre.h`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn esc_cierre_terminar(c: *mut EscCierre, s: *mut EscScanner, informe: *mut EscCierreInforme) -> i32 {
+pub unsafe extern "C" fn esc_cierre_terminar(c: *mut EscCierre, s: *mut EscScanner, progreso: EscTexturaProgreso, usuario: *mut std::ffi::c_void, informe: *mut EscCierreInforme) -> i32 {
     let (Some(c), Some(s)) = (unsafe { c.as_mut() }, unsafe { s.as_mut() }) else { return -1 };
-    c.0.termina(&mut s.volume);
+    let bien = c.0.termina(&mut s.volume, &|x| progreso.is_none_or(|f| unsafe { f(x, usuario) } != 0));
     unsafe { cuenta(&c.0, informe) };
-    0
+    !bien as i32
+}
+
+unsafe fn ruta<'a>(r: *const std::ffi::c_char) -> Option<&'a std::path::Path> {
+    if r.is_null() { return None }
+    unsafe { std::ffi::CStr::from_ptr(r) }.to_str().ok().map(std::path::Path::new)
+}
+
+/// # Safety
+/// Como dice `cierre.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_cierre_guarda(c: *mut EscCierre, archivo: *const std::ffi::c_char) -> i32 {
+    let (Some(c), Some(r)) = (unsafe { c.as_mut() }, unsafe { ruta(archivo) }) else { return -1 };
+    if c.0.escribe(r).is_ok() { 0 } else { -1 }
+}
+
+/// # Safety
+/// Como dice `cierre.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_cierre_carga(archivo: *const std::ffi::c_char) -> *mut EscCierre {
+    unsafe { ruta(archivo) }.and_then(|r| Cierre::lee(r, Ajustes::default())).map_or(std::ptr::null_mut(), |c| Box::into_raw(Box::new(EscCierre(c))))
 }
 
 #[cfg(test)]
@@ -155,7 +176,7 @@ mod pruebas {
                 let mut co = [0f32; 16];
                 assert!(esc_cierre_integrate(c, s, &d, ptr::null(), 100.0 + i as f64 * 0.1, 0.0, co.as_mut_ptr(), &mut inf) >= 0);
                 if i == N - 1 {
-                    assert_eq!(esc_cierre_terminar(c, s, &mut inf), 0);
+                    assert_eq!(esc_cierre_terminar(c, s, None, ptr::null_mut(), &mut inf), 0);
                     let mut p = [0f32; 16];
                     assert_eq!(esc_cierre_pose(c, 100.0 + i as f64 * 0.1, arkit.to_cols_array().as_ptr(), p.as_mut_ptr()), 0);
                     lejos = Mat4::from_cols_array(&p).w_axis.distance(verdad.w_axis);
@@ -184,7 +205,7 @@ mod pruebas {
         unsafe {
             let c = esc_cierre_new();
             assert_eq!(esc_cierre_integrate(c, ptr::null_mut(), ptr::null(), ptr::null(), 0.0, 0.0, ptr::null_mut(), ptr::null_mut()), -1);
-            assert_eq!(esc_cierre_terminar(c, ptr::null_mut(), ptr::null_mut()), -1);
+            assert_eq!(esc_cierre_terminar(c, ptr::null_mut(), None, ptr::null_mut(), ptr::null_mut()), -1);
             esc_cierre_reset(c);
             esc_cierre_free(c);
             esc_cierre_free(ptr::null_mut());

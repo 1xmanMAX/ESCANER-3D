@@ -28,13 +28,21 @@ impl Gris {
 }
 
 impl Odometria {
+    /// La foto con la que se dio de alta la clave `i`, para guardarla.
+    pub(crate) fn foto_de(&self, i: usize) -> Option<Gris> {
+        let p = &self.claves.get(i)?.vistas.first()?.pir;
+        let n = p.n.first()?;
+        Some(Gris { w: n.w, h: n.h, k: p.k, g: n.d.clone() })
+    }
+
     pub(crate) fn cuantas_claves(&self) -> usize { self.claves.len() }
 
-    /// Añade una toma: su profundidad (solo la fiable), su foto y su pose de fuera. Se coloca donde diga lo ya corregido más el paso que da la de fuera.
-    pub(crate) fn pon_de_fuera(&mut self, f: &Fotograma, gris: &Gris, m: Mat4, antes: Option<Mat4>) {
+    /// Añade una toma: su profundidad (solo la fiable), su foto y su pose de fuera. `antes`: la de fuera en la clave anterior.
+    /// Se coloca donde diga lo ya corregido más `desde` (el paso que se le supone). `duda`: lo que puede fallar de más ese paso (m, rad).
+    pub(crate) fn pon_de_fuera(&mut self, f: &Fotograma, gris: &Gris, m: Mat4, antes: Option<Mat4>, desde: Mat4, duda: (f32, f32)) {
         let (r, p) = match (self.claves.last(), antes) {
-            (Some(c), Some(a)) => {
-                let x = Mat4::from_rotation_translation(c.r, c.p) * a.inverse() * m;
+            (Some(c), Some(_)) => {
+                let x = Mat4::from_rotation_translation(c.r, c.p) * desde;
                 (Quat::from_mat4(&x).normalize(), x.w_axis.truncate())
             }
             _ => (Quat::from_mat4(&m).normalize(), m.w_axis.truncate()),
@@ -44,9 +52,9 @@ impl Odometria {
         let n = self.claves.len();
         self.alta(std::slice::from_ref(&vista), f, n);
         let giro = antes.map_or(Quat::IDENTITY, |a| Quat::from_mat4(&(a.inverse() * m)).normalize());
-        self.pasos.push(antes.map_or(Vec3::ZERO, |a| (a.inverse() * m).w_axis.truncate()));
+        self.pasos.push((antes.map_or(Vec3::ZERO, |a| (a.inverse() * m).w_axis.truncate()), duda.0));
         let t = Tapa::de(f);
-        let s_giro = self.a.s_giro.0 + self.a.s_giro.1 * giro.angle_between(Quat::IDENTITY);
+        let s_giro = duda.1 + self.a.s_giro.0 + self.a.s_giro.1 * giro.angle_between(Quat::IDENTITY);
         let arriba = Quat::from_mat4(&m).normalize().inverse() * Vec3::NEG_Y;
         self.claves.push(Clave { i: n, r, p, v: Vec3::ZERO, g: arriba, giro, s_giro, vistas: vec![vista], z: t.z.into_owned(), zw: t.w, k: t.k, obs: vec![], nube: nube(f) });
     }
