@@ -16,7 +16,7 @@
 |---|---|---|---|---|---|
 | 1 | **Fusión nueva**: no descartar por parecido lo que las vecinas confirman, y que cuente con poco peso | `camera` 58,7→71,2 · `jeep` 83,0→86,0 · `cabin` 80,1→81,5 · `audi` 87,4→88,2 | Forma entre 0,01 y 0,13 mm peor; en `cabin`, el área a más de 5 mm pasa de 0,6 a 1,6 % | `core/src/densa/mod.rs` (`Fusion::OBJETO`, de «Paredes») | Nuestro |
 | 2 | **Volver a medir con las poses corregidas** | Con la fusión de antes: `camera` 58,7→71,0 · `jeep` 83,0→86,6 · `cabin` 80,1→84,0. Con el cambio 1 además: 76,7 · 87,9 · 84,7 | Casi el doble de tiempo. La forma mejora en `jeep` (0,71→0,67 mm) y `cabin` (0,85→0,73); en `camera`, 0,83→0,87. Con LiDAR empeoraba (80,2→76,1, medido por «Paredes»): solo sin guía | `densa/mod.rs` (`repite`, ya escrito, apagado) | Nuestro |
-| 3 | **Premiar los planos que siguen a sus vecinos**, solo donde falta dibujo | Poco: `camera` entera, 76,7→77,9 con los cambios 1 y 2 | **Dejarlo apagado**: ver el apartado 2 | `densa/plano.wgsl` (`seguir`, de «Paredes») | Nuestro; idea publicada |
+| 3 | **Premiar los planos que siguen a sus vecinos**, solo donde falta dibujo | Con los cambios 1 y 2: `camera` 76,7→77,9 · `jeep` 87,9→87,7 | **Dejarlo apagado**: ver el apartado 2 | `densa/plano.wgsl` (`seguir`, de «Paredes») | Nuestro; idea publicada |
 | 4 | **LiDAR como relleno**: solo a más de 2,5 cm de lo medido con fotos, y con las poses corregidas antes | Sin medir. Es lo que documenta Pix4D para iPhone | – | `densa/relleno.rs` | Idea pública |
 | 5 | **Escala del LiDAR de cerca**: +1,0 % largo entre 12 y 74 cm, según ARDepthLimits (un solo iPhone 17 Pro) | Sin medir en nuestro aparato; hace falta una pieza conocida | Una prueba del usuario | Calibración | Datos CC BY 4.0 |
 
@@ -116,6 +116,7 @@ Casi todo el tiempo de COLMAP se va en buscar parejas (93–98 s), porque compar
 |---|---|---|---|
 | Nuestra, fusión de antes | 0,1 % | 0,5 % | 0 % (casi no hay malla) |
 | Nuestra, fusión nueva | 2,6 % | 11,7 % | 6,0 % |
+| Nuestra, fusión nueva y premio a los vecinos | 2,7 % | 11,9 % | 6,4 % |
 | OpenMVS | 12,9 % | 32,9 % | 29,5 % |
 
 Solo entre el 0 y el 15 % de cada foto queda confirmado por sus vecinas (cuatro fotos miradas). OpenMVS cubre más, pero casi un tercio de su malla no está donde dice el LiDAR.
