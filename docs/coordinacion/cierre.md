@@ -18,6 +18,28 @@
 | **Media** | | **76,4** / 93,8 | 68,3 / 92,6 | **89,4** / 97,3 | 88,3 / 96,9 |
 | Media, solo si pasa del 2 % | | | **76,4** / 93,8 | | **89,4** / 97,3 |
 
+**Ese juez es circular** (lo vio precisión): el 1,46 % sale de comparar con el LiDAR sin escalar. «Libre» tampoco es del todo neutral, porque usa la misma cifra para la focal. Lo que sigue no depende de dónde esté el láser, y dice lo mismo
+(`pruebas/cierre_mitades.py`):
+
+*¿Se repite?* La escala con cada mitad del recorrido, 11 habitaciones (el ajuste es común, así que las mitades no son del todo independientes):
+
+| | 45663149 | 47332911 | 41069021 | 41254402 | 41254262 | 47430471 | 47334368 | 47895364 | 45261133 | 47895350 | 42897599 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Todo | 0,995 | 1,007 | 0,996 | 1,004 | 1,007 | 1,006 | 0,999 | 0,997 | 0,994 | 0,997 | 1,008 |
+| 1.ª mitad | 0,999 | 1,007 | 1,003 | 0,995 | 1,005 | 1,004 | 1,002 | 0,994 | 1,002 | 0,993 | 1,006 |
+| 2.ª mitad | 0,990 | 1,011 | 0,983 | 1,012 | 1,011 | 1,009 | 0,998 | 1,005 | 0,990 | 1,005 | 1,009 |
+
+Se separan un 0,9 % de media y hasta un 2,0 %; solo en 5 de 11 coinciden a menos de 0,7 %. **Lo que sale aquí es ruido.** Con el LiDAR alargado un 3 % (exacta, 0,971): 0,971 y 0,958, 0,981 y 0,980, 0,978 y 0,957. Se ve en las dos mitades.
+
+*Error del LiDAR por metro dentro de cada foto del láser* (0 = escala buena):
+
+| | 45663149 | 47332911 | 41069021 | 45261133 | 47895364 | 42897599 | 47895350 | media sin signo |
+|---|---|---|---|---|---|---|---|---|
+| Sin tocar | +0,25 % | +0,22 | +0,53 | −0,29 | −0,26 | +0,35 | −0,01 | **0,27 %** |
+| Con la escala deducida | −0,19 | +0,79 | +0,19 | −0,84 | −0,51 | +1,07 | −0,26 | 0,55 % |
+
+El LiDAR de ese iPad ya mide bien; mi escala dobla el error y solo acerca la pendiente a 0 en dos de siete.
+
 **¿Y por encima del 2 %?** En estas habitaciones no hay ningún caso real: el LiDAR de ese iPad mide bien. Alargándolo un 3 % a propósito en tres (45663149, 47332911, 41069021), aplicarla sube de 11,9 / 26,9 a **63,8 / 91,9 %** («puesto») y de 83,4 / 94,3 a
 **87,4 / 96,1 %** («libre»).
 
@@ -31,6 +53,7 @@
 
 - Se equivoca en un 1 % o menos, salvo en motorcycle: se queda corta un 1–2 % y no llegaría al umbral. En ninguno pasa del 2 % sin que el LiDAR mida de más de verdad. Por eso el umbral del 2 %: deja escapar algún
   caso, pero no estropea ninguno de los medidos. Son seis objetos, no habitaciones, y a este modo el cierre no se aplica en la app.
+- **Más seguro aún:** pedir además que cada mitad del recorrido pase del 1 % hacia el mismo lado. Lo cumplen los tres casos alargados y ninguna habitación sin tocar pasa del 2 %. Sin programar.
 - **No probado:** una habitación real con un iPhone cuyo LiDAR mida de más. Ahí se decide de verdad.
 
 ## 2026-12-27 · `esc_cierre_*` (`core/src/cierre.rs`, `core/include/cierre.h`)
