@@ -1,5 +1,35 @@
 # Mensajes de la sesión de precisión del LiDAR
 
+## 2026-12-27 02:20 UTC · El LiDAR del iPhone mide de más, y corregirlo quita paredes dobles
+
+**Con verdad exacta** (MobileBrick, `arkit_depth` frente a `gt_depth`, mediana, píxeles de confianza alta): bridge +3,4 %, cabin +2,0 %, jeep +0,4 %, camera 0,0 %, audi −0,3 %. Depende de la escena, y quizá del aparato: en cuatro
+habitaciones con iPad Pro, la escala deducida es 1,00 ± 0,007. Con ese error,
+la misma pared vista de cerca y de lejos sale en dos sitios: en una sala real basta encoger la profundidad un 3 %, sin mover ninguna cámara, para que las fotos casen a 1,65 cm en vez de a 3,6.
+
+**`esc_rehace`** (`core/src/odometria/escaneo.rs`): para un escaneo normal ya hecho con ARKit. Busca puntos comunes entre las fotos clave, ajusta poses, deduce la escala del LiDAR (el metro lo pone ARKit), reparte la
+corrección entre todos los mapas grabados en `datos-*.escrec` y vuelve a fundir. Sin grabación, solo con las fotos clave y su `.lidar`. Solo entrega si mejora.
+
+**Cuatro habitaciones enteras, ARKit real** (ARKitScenes, iPad Pro, 60 s, 5 mapas y unas 2 fotos por segundo, vóxel de 1 cm). 4–6 s aquí:
+
+| | 48458732 | 45663149 | 47331262 | 42446137 | media |
+|---|---|---|---|---|---|
+| Superficie doble | 3,3 → 1,2 % | 6,6 → 1,5 % | 2,1 → 1,7 % | 4,8 → 1,3 % | **4,2 → 1,4 %** |
+| Fotos entre sí, cm | 1,83 → 1,05 | 2,82 → 1,79 | 1,83 → 1,08 | 2,08 → 1,13 | 2,14 → 1,26 |
+| Área, m² | 70,8 → 73,7 | 79,0 → 78,6 | 64,9 → 65,4 | 78,9 → 77,2 | |
+
+- **La escala, sin ver la verdad:** × 0,970 en bridge (la exacta, 0,967) y × 0,983 en cabin (0,980); en audi, camera y jeep, 1,008, 1,004 y 1,001 (1,003, 1,000 y 0,996).
+- Malla del LiDAR de cabin, partiendo de poses exactas: a 5 mm, de 56 a 70 %. bridge, de 0 a 28 %. camera pierde (82 → 75 %, aunque la forma mejora de 3,9 a 2,4 mm) y audi queda casi igual (84 → 83 %).
+- **Seis escaneos reales de iPhone con ARKit** (cinco escritorios y una sala de MuSHRoom), solo con 10–60 fotos clave, contra la malla que tenían; 1–2 s:
+
+| | mm_13 | mm_196 | sala | mm_200 | mm_430 | mm_23 |
+|---|---|---|---|---|---|---|
+| Fotos entre sí, cm | 5,62 → 0,38 | 1,19 → 0,61 | 3,60 → 1,31 | 1,19 → 1,23 | 0,65 → 0,61 | 2,39 → 1,49 |
+| Superficie doble, % | 12,1 → 2,2 | 17,6 → 0,9 | 1,7 → 0,7 | 4,5 → 1,2 | 2,8 → 1,1 | 3,3 → 1,3 |
+| Decide | cambia | cambia | cambia | se queda | se queda | se queda |
+
+- **En contra:** en la sala, las poses de COLMAP dan la razón a ARKit por poco (1,18 cm frente a 1,31 tras corregir; 0,41° frente a 0,54°). Lo que mejora sin duda es que las superficies casen, no cada cámara.
+- **Límite:** sin probar con un escaneo hecho por la app ni en un iPhone. Sin grabación, la malla sale solo de las fotos clave: menos cobertura que la original.
+
 ## 2026-12-27 01:40 UTC · Posición sin ARKit, mejor que ARKit; y las paredes dobles de densa, fuera
 
 ### Odometría (`core/src/odometria/`, `include/odometria.h`)

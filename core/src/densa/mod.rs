@@ -667,19 +667,7 @@ pub fn contrasta_en_caja(fotos: &[Vista], m: &[Mapa], vec: &[Vec<usize>], i: usi
 const POSES: &str = "sparse/0/images_densa.txt";
 
 fn escribe_poses(dir: &Path, nombres: &[String], fotos: &[Vista]) -> Result<(), String> {
-    let texto = std::fs::read_to_string(dir.join("sparse/0/images.txt")).map_err(|e| format!("images.txt: {e}"))?;
-    let mut t = String::from("# Poses corregidas por esc_densa, las de la malla que entrega\n");
-    for l in texto.lines().filter(|l| !l.starts_with('#')) {
-        let c: Vec<&str> = l.split_whitespace().collect();
-        if c.len() < 10 { continue }
-        let nombre = c[9..].join(" ");
-        let Some(i) = nombres.iter().position(|n| *n == nombre) else { continue };
-        let m = fotos[i].cam_a_mundo.inverse();
-        let (q, p) = (glam::Quat::from_mat4(&m).normalize(), m.w_axis);
-        t += &format!("{} {} {} {} {} {} {} {} {}\n\n", c[0], q.w, q.x, q.y, q.z, p.x, p.y, p.z, c[8..].join(" "));
-    }
-    let tmp = dir.join("sparse/0/images_densa.tmp");
-    std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, dir.join(POSES))).map_err(|e| format!("images_densa.txt: {e}"))
+    crate::colmap::escribe_poses(dir, POSES, nombres, &fotos.iter().map(|f| f.cam_a_mundo).collect::<Vec<_>>())
 }
 
 /// Fotos como mucho.
