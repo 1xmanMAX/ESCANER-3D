@@ -113,7 +113,7 @@ impl Cubo {
 
 /// Profundidad de la malla vista por una cámara; infinito donde no hay. Recorta los triángulos que cruzan el plano de la cámara: en una
 /// panorámica las paredes pasan pegadas a los lados.
-fn profundidad(m: &Mesh, a_camara: &dyn Fn(Vec3) -> Vec3, k: Intrinsics, w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn profundidad(m: &Mesh, a_camara: &dyn Fn(Vec3) -> Vec3, k: Intrinsics, w: usize, h: usize) -> Vec<f32> {
     const CERCA: f32 = 0.05;
     let mut z = vec![f32::INFINITY; w * h];
     let c: Vec<Vec3> = m.positions.iter().map(|&p| a_camara(Vec3::from(p))).collect();
@@ -140,7 +140,7 @@ fn profundidad(m: &Mesh, a_camara: &dyn Fn(Vec3) -> Vec3, k: Intrinsics, w: usiz
 
 /// Completa los huecos de una rejilla con lo de alrededor, de lejos a cerca. `ciclico`: el borde derecho sigue en el izquierdo.
 /// `v`: `N` valores por celda; `c`: cuánto se sabe de cada una (0 a 1).
-fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usize, ciclico: bool) {
+pub(crate) fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usize, ciclico: bool) {
     if w < 2 || h < 2 { return }
     let (w2, h2) = (w.div_ceil(2), h.div_ceil(2));
     let (mut v2, mut c2) = (vec![[0.0; N]; w2 * h2], vec![0.0f32; w2 * h2]);
@@ -177,7 +177,7 @@ fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usiz
 }
 
 /// Distancia en cada dirección de la zona, a `w` de ancho. Donde la malla no llega, la de alrededor si está cerca; si no, `lejos`.
-fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32, w: usize) -> (usize, usize, Vec<f32>) {
+pub(crate) fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32, w: usize) -> (usize, usize, Vec<f32>) {
     let h = tamano(w, z);
     // Una cara del cubo abarca un cuarto de vuelta.
     let cubo = Cubo::nuevo(m, c, ((w as f32 / (z.lon.1 - z.lon.0) * FRAC_PI_2) as usize).clamp(256, 1024));
@@ -276,7 +276,7 @@ pub struct Vista {
     apura: bool,
 }
 
-fn reduce(i: &Imagen, w: usize) -> Imagen {
+pub(crate) fn reduce(i: &Imagen, w: usize) -> Imagen {
     let h = (i.h * w / i.w).max(1);
     let mut rgb = vec![0u8; w * h * 3];
     rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, f)| {
@@ -376,7 +376,7 @@ fn al_suelo(c: Vec3, q: Vec3, suelo: f32) -> Option<f32> {
 
 /// Distancia al punto de vista de lo que ve una foto, en cada celda de la panorámica (infinito donde no llega). Se rompe en los saltos: entre lo
 /// de delante y lo de detrás no hay superficie.
-fn proyecta(v: &Vista, p: &Punto, suelo: Option<f32>, w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn proyecta(v: &Vista, p: &Punto, suelo: Option<f32>, w: usize, h: usize) -> Vec<f32> {
     let mut o = vec![f32::INFINITY; w * h];
     let paso = 2usize;
     let (nx, ny) = ((v.tw - 1) / paso + 1, (v.th - 1) / paso + 1);
@@ -425,7 +425,7 @@ fn proyecta(v: &Vista, p: &Punto, suelo: Option<f32>, w: usize, h: usize) -> Vec
 }
 
 impl Vista {
-    fn nueva(f: &Photo, img: &Imagen, tapa: &Mesh, mascara: Option<&Path>, a: &Ajustes) -> Self {
+    pub(crate) fn nueva(f: &Photo, img: &Imagen, tapa: &Mesh, mascara: Option<&Path>, a: &Ajustes) -> Self {
         let k = f.intrinsics.scaled(img.w as f32 / f.width.max(1) as f32, img.h as f32 / f.height.max(1) as f32);
         let a_camara = f.cam_to_world.inverse();
         let e = W_TAPA as f32 / img.w as f32;
@@ -885,7 +885,7 @@ fn enlaces(p: &[Vec3], prof: &[(usize, usize, &[f32])], paso: f32) -> Vec<Vec<us
     }).collect()
 }
 
-fn escribe_jpeg(ruta: &Path, rgb: &[u8], w: usize, h: usize, calidad: u8, esfera: bool) -> Result<(), String> {
+pub fn escribe_jpeg(ruta: &Path, rgb: &[u8], w: usize, h: usize, calidad: u8, esfera: bool) -> Result<(), String> {
     use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
     let mut b = Vec::new();
     let mut e = Encoder::new(&mut b, calidad);
@@ -924,6 +924,7 @@ pub struct Informe {
 pub fn recorrido(dataset: &Path, malla: &Mesh, salida: &Path, paso: f32, ancho: usize, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Result<Option<Informe>, String> {
     let fotos = fotos_de(dataset)?;
     let camaras: Vec<Vec3> = fotos.iter().map(|f| f.cam_to_world.w_axis.truncate()).collect();
+    if let Some(r) = con_giros(dataset, &fotos, &camaras, malla, salida, paso, ancho, sigue) { return r }
     // Un recorrido muy largo, con las paradas más separadas: cada una son unos megas y unos segundos.
     let mut paso = paso.max(0.3);
     let miran: Vec<(Vec3, Vec3)> = fotos.iter().zip(&camaras).map(|(f, c)| (*c, f.cam_to_world.z_axis.truncate())).collect();
@@ -953,12 +954,51 @@ pub fn recorrido(dataset: &Path, malla: &Mesh, salida: &Path, paso: f32, ancho: 
     }
     let p: Vec<Vec3> = puntos.iter().map(|p| p.centro).collect();
     let e = enlaces(&p, &prof.iter().map(|(w, h, d)| (*w, *h, &d[..])).collect::<Vec<_>>(), paso);
-    let filas: Vec<String> = (0..p.len()).map(|i| {
-        let rumbo = angulos(miran[donde[i]].1).0;
-        format!("{{\"archivo\":\"pano_{i:03}\",\"posicion\":[{},{},{}],\"rumbo\":{rumbo},\"suelo\":{},\"visto\":{},\"enlaces\":{:?}}}", p[i].x, p[i].y, p[i].z, suelo(&prof[i]), visto[i], e[i])
-    }).collect();
-    std::fs::write(salida.join("recorrido.json"), format!("{{\"version\":1,\"paradas\":[{}]}}", filas.join(",\n"))).map_err(|e| e.to_string())?;
+    let rumbo: Vec<f32> = donde.iter().map(|&i| angulos(miran[i].1).0).collect();
+    escribe_indice(salida, &p, &rumbo, &prof, &visto, &e)?;
     Ok(Some(Informe { paradas: p.len(), visto: visto.iter().sum::<f32>() / visto.len() as f32 }))
+}
+
+/// Recorrido con paradas en las que se ha girado: cada una se monta con [`crate::esfera`]. `None` = no se ha girado en ningún sitio.
+#[allow(clippy::too_many_arguments)]
+fn con_giros(dataset: &Path, fotos: &[Photo], camaras: &[Vec3], malla: &Mesh, salida: &Path, paso: f32, ancho: usize, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Option<Result<Option<Informe>, String>> {
+    const RADIO: f32 = 0.7;
+    let miran: Vec<(Vec3, Vec3)> = fotos.iter().zip(camaras).map(|(f, c)| (*c, f.cam_to_world.z_axis.truncate())).collect();
+    // Lados mirados desde alrededor de un sitio, de 12.
+    let lados = |g: &[usize]| { let mut l = [false; 12]; for &i in g { let d = miran[i].1; if d.y.abs() < 0.8 { l[((angulos(d).0 / (2.0 * PI) + 0.5) * 12.0) as usize % 12] = true } } l.iter().filter(|l| **l).count() };
+    let sitios: Vec<Vec3> = paradas(&miran, paso.max(1.0)).into_iter().map(|i| camaras[i]).collect();
+    let grupos: Vec<Vec<usize>> = (0..sitios.len()).map(|s| (0..fotos.len()).filter(|&i| {
+        let d = camaras[i].distance(sitios[s]);
+        d < RADIO && sitios.iter().all(|o| camaras[i].distance(*o) >= d)
+    }).collect::<Vec<_>>()).filter(|g| lados(g) >= 9).collect();
+    if grupos.is_empty() { return None }
+    let hace = || -> Result<Option<Informe>, String> {
+        std::fs::create_dir_all(salida).map_err(|e| e.to_string())?;
+        let (mut p, mut visto, mut prof, mut rumbo) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (n, g) in grupos.iter().enumerate() {
+            // Con dos o tres vueltas sobran fotos: las repartidas en el tiempo cubren lo mismo.
+            let salto = |ultra: bool| { let v: Vec<usize> = g.iter().copied().filter(|&i| fotos[i].name.starts_with('u') == ultra).collect(); let s = v.len().div_ceil(48).max(1); v.into_iter().step_by(s).collect::<Vec<_>>() };
+            let suyas: Vec<Photo> = salto(false).into_iter().chain(salto(true)).map(|i| fotos[i].clone()).collect();
+            let Some(h) = crate::esfera::parada(&suyas, &|i| lee_jpeg(&dataset.join("images").join(&suyas[i].name)), malla, ancho, &Default::default(), true, &|x| sigue((n as f32 + x) / grupos.len() as f32))? else { return Ok(None) };
+            escribe_jpeg(&salida.join(format!("pano_{n:03}.jpg")), &h.p.rgb, h.p.w, h.p.h, 90, true)?;
+            escribe_prof(&salida.join(format!("pano_{n:03}.prof")), &h.p)?;
+            p.push(h.centro);
+            visto.push(h.p.visto);
+            prof.push((h.p.pw, h.p.ph, h.p.prof));
+            rumbo.push(angulos(miran[g[0]].1).0);
+        }
+        let e = enlaces(&p, &prof.iter().map(|(w, h, d)| (*w, *h, &d[..])).collect::<Vec<_>>(), paso);
+        escribe_indice(salida, &p, &rumbo, &prof, &visto, &e)?;
+        Ok(Some(Informe { paradas: p.len(), visto: visto.iter().sum::<f32>() / visto.len() as f32 }))
+    };
+    Some(hace())
+}
+
+fn escribe_indice(salida: &Path, p: &[Vec3], rumbo: &[f32], prof: &[(usize, usize, Vec<f32>)], visto: &[f32], e: &[Vec<usize>]) -> Result<(), String> {
+    let filas: Vec<String> = (0..p.len()).map(|i| {
+        format!("{{\"archivo\":\"pano_{i:03}\",\"posicion\":[{},{},{}],\"rumbo\":{},\"suelo\":{},\"visto\":{},\"enlaces\":{:?}}}", p[i].x, p[i].y, p[i].z, rumbo[i], suelo(&prof[i]), visto[i], e[i])
+    }).collect();
+    std::fs::write(salida.join("recorrido.json"), format!("{{\"version\":1,\"paradas\":[{}]}}", filas.join(",\n"))).map_err(|e| e.to_string())
 }
 
 /// Altura de los ojos sobre el suelo: lo que hay en un cono hacia abajo.
