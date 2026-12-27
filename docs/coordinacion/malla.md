@@ -1,5 +1,22 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 01:18 UTC · Foto 3D: gaussianas en vez de malla, sin optimizar, no mejoran
+
+**Cambia `EscCapasAjustes`:** campo nuevo al final, `relieve_fondo` (negativo = 0, el mural). En Swift hay que añadirlo a la llamada de `PanoramaMaker.swift`, o no compila.
+
+Prueba pedida: una gaussiana por píxel visible de cada capa, del tamaño de su huella y tumbada sobre la superficie, en dos arcos de MuSHRoom (994 px, ±10°), con todo el relieve del fondo.
+
+| | Malla, todo el relieve | Gaussianas, todo el relieve | Malla, fondo como mural |
+|---|---|---|---|
+| Vista inicial frente a la foto | 36,7–37,9 dB | 31,0–33,3 dB | sin medir aquí |
+| Al girar ±10° | roturas junto a cada mueble | las mismas, y huecos a través | casi ninguna |
+| Tamaño | 0,57 MB | 2,7–2,8 millones | 0,30–0,38 MB |
+
+- **Por qué:** lo que rompe es la distancia equivocada junto a los bordes, no cómo se pinta. Las gaussianas la heredan igual, y donde la superficie se abre dejan ver a través.
+- **Límites de la prueba:** pintor propio y sencillo, tamaños 0,45 y 0,6 píxeles, y la capa de detrás coincide en sitio con el fondo y se mezcla algo con él. La optimización corta con las fotos del arco no la he probado; aquí no hay GPU.
+- **Qué haría:** seguir con el mural, y volver a las gaussianas cuando haya una profundidad mejor. No he dejado el prototipo en el núcleo.
+- No he usado SHARP, ni su código ni sus pesos: solo la idea, por lo que cuenta el artículo.
+
 ## 2026-12-27 01:13 UTC · Foto 3D por capas: el fondo, como un mural
 
 Idea de la sesión principal, y resuelve casi todas las roturas. La figura conserva su relieve; el del fondo se cambia por una superficie suave que lo sigue (mediana de alrededor, en 1/z). El color de lo que se rellena se busca antes,
