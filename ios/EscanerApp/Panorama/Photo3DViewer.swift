@@ -12,6 +12,7 @@ struct Photo3DScreen: View {
     @State private var remaking = false
     @State private var problem: String?
     @State private var clearing = false
+    @State private var broken = false
     /// Cambia al rehacerla o al liberar espacio.
     @State private var version = 0
     @State private var extra: (size: String, any: Bool) = ("", false)
@@ -20,7 +21,8 @@ struct Photo3DScreen: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Photo3DSceneView(folder: folder, motion: motion).id(version)
+            Photo3DSceneView(folder: folder, motion: motion, broken: $broken).id(version)
+                .overlay { if broken { Text("No se pudo abrir la foto 3D").font(.headline).foregroundStyle(.white) } }
                 .aspectRatio(3 / 4, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 22))
                 .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white, lineWidth: 10))
@@ -153,6 +155,7 @@ final class Photo3DScene: PhotoStage {
 private struct Photo3DSceneView: UIViewRepresentable {
     let folder: URL
     let motion: Bool
+    @Binding var broken: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -161,7 +164,7 @@ private struct Photo3DSceneView: UIViewRepresentable {
         view.backgroundColor = .black
         view.antialiasingMode = .multisampling4X
         view.isPlaying = true
-        context.coordinator.attach(view, folder)
+        context.coordinator.attach(view, folder) { broken = $0 }
         return view
     }
 
@@ -187,11 +190,12 @@ private struct Photo3DSceneView: UIViewRepresentable {
             }
         }
 
-        func attach(_ view: SCNView, _ folder: URL) {
+        func attach(_ view: SCNView, _ folder: URL, _ failed: @escaping (Bool) -> Void) {
             self.view = view
             look.start()
             Task {
                 let made = await Task.detached(priority: .userInitiated) { PhotoStages.open(folder) }.value
+                failed(made == nil)
                 guard let made else { return }
                 stage = made
                 view.scene = made.scene

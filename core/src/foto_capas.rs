@@ -1003,15 +1003,54 @@ pub fn pinta(f: &Foto, k: Intrinsics, pose: Mat4, w: usize, h: usize) -> Vec<[f3
 }
 
 /// Lee un dataset de la app y hace la foto 3D.
+/// Sin recorte de nadie: la figura es lo que hay en el centro de la foto del medio, hasta donde la distancia salta. Una máscara por foto (vacía si no se ve).
+fn por_distancia(m: &Mesh, fotos: &[Photo]) -> Vec<(Vec<u8>, usize, usize)> {
+    const LADO: usize = 256;
+    let lugar = |f: &Photo| f.cam_to_world.w_axis.truncate();
+    let centro = fotos.iter().map(lugar).sum::<Vec3>() / fotos.len().max(1) as f32;
+    let Some(c) = fotos.iter().min_by(|a, b| lugar(a).distance(centro).total_cmp(&lugar(b).distance(centro))) else { return vec![] };
+    let ve = |f: &Photo| {
+        let e = LADO as f32 / f.width.max(f.height) as f32;
+        let (w, h) = ((f.width as f32 * e) as usize, (f.height as f32 * e) as usize);
+        let k = f.intrinsics.scaled(w as f32 / f.width as f32, h as f32 / f.height as f32);
+        (profundidad(m, k, f.cam_to_world, w, h), k, w, h)
+    };
+    let (z, k, w, h) = ve(c);
+    // Lo más cercano de la zona central, sin contar motas sueltas.
+    let mut medio: Vec<(f32, usize)> = (0..w * h).filter(|i| (i % w).abs_diff(w / 2) < w / 8 && (i / w).abs_diff(h / 2) < h / 8 && z[*i] > 0.05).map(|i| (z[i], i)).collect();
+    if medio.is_empty() { return vec![] }
+    medio.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (d, i) = medio[medio.len() / 4];
+    let punto = |z: f32, i: usize, w: usize, k: Intrinsics, f: &Photo| f.cam_to_world.transform_point3(Vec3::new(((i % w) as f32 + 0.5 - k.cx) / k.fx * z, ((i / w) as f32 + 0.5 - k.cy) / k.fy * z, z));
+    let sujeto = punto(d, i, w, k, c);
+    fotos.iter().map(|f| {
+        let (z, k, w, h) = ve(f);
+        let cerca = |i: usize| z[i] > 0.05 && punto(z[i], i, w, k, f).distance(sujeto) < 0.4 * d;
+        let mut m = vec![0u8; w * h];
+        let Some(semilla) = (0..w * h).filter(|&i| z[i] > 0.05).min_by(|&a, &b| punto(z[a], a, w, k, f).distance(sujeto).total_cmp(&punto(z[b], b, w, k, f).distance(sujeto))).filter(|&i| cerca(i)) else { return (m, w, h) };
+        let mut cola = vec![semilla];
+        m[semilla] = 255;
+        while let Some(i) = cola.pop() {
+            for j in vecinas(i, w, h) {
+                if m[j] == 0 && cerca(j) && (z[j] - z[i]).abs() < 0.03 * z[i] { m[j] = 255; cola.push(j) }
+            }
+        }
+        (m, w, h)
+    }).collect()
+}
+
 pub fn de_dataset(dataset: &Path, malla: Option<&Mesh>, a: &Ajustes, salvo: &[usize], sigue: &dyn Fn(f32) -> bool) -> Result<Option<Foto>, String> {
     let todas = crate::colmap::read_photos(dataset)?;
     let cuales: Vec<usize> = (0..todas.len()).filter(|i| !salvo.contains(i)).collect();
     let fotos: Vec<Photo> = todas.into_iter().enumerate().filter(|f| !salvo.contains(&f.0)).map(|f| f.1).collect();
     let mut a = *a;
     if let Some(c) = a.central { a.central = Some(cuales.iter().position(|i| *i == c).ok_or("no hay tantas fotos")?) }
+    let suya = |i: usize| crate::recorte::read_mask(&dataset.join("masks").join(Path::new(&fotos[i].name).with_extension("png")));
+    let sin = !(0..fotos.len()).any(|i| suya(i).is_some_and(|m| m.0.iter().any(|v| *v > 127)));
+    let apuradas = malla.filter(|_| sin).map(|m| por_distancia(m, &fotos)).unwrap_or_default();
     let r = hace(&Datos {
         imagen: &|i| crate::textura::lee_jpeg(&dataset.join("images").join(&fotos[i].name)),
-        mascara: &|i| crate::recorte::read_mask(&dataset.join("masks").join(Path::new(&fotos[i].name).with_extension("png"))),
+        mascara: &|i| apuradas.get(i).cloned().or_else(|| suya(i)),
         prof: &|i| {
             let b = std::fs::read(dataset.join(format!("profundidad/{:05}.bin", cuales[i]))).ok()?;
             let u = |i: usize| b.get(4 * i..4 * i + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
