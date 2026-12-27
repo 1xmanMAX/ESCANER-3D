@@ -1103,7 +1103,7 @@ impl Cierre {
     pub fn escala_todo(&mut self, vol: &mut TsdfVolume) -> f32 {
         let e = self.escala();
         self.vista = self.factor * e;
-        // Menos de dos puntos no se distingue del ruido: en cuatro habitaciones con láser, aplicar entre 0,4 y 1,5 puntos deducidos de las fotos empeoró las cuatro.
+        // Menos de dos puntos no se distingue del ruido. No está demostrado que corregir menos empeore: la prueba contra el láser era circular (ver precision.md).
         let e = if (e - 1.0).abs() < 0.02 { 1.0 } else { (self.factor * e).clamp(0.95, 1.05) / self.factor };
         if e == 1.0 || self.fondo.is_some() { return self.factor }
         self.odo = Some(Odometria::nueva(None, Escaneo::ajustes()));
