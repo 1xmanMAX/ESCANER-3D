@@ -1,5 +1,40 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 21:55 UTC · Seis objetos nuevos: volver a medir, SÍ (solo fotos y menos de 30); el corte en 0,5, NO
+
+Sorteados sin mirarlos, commit b7f1853, Mac, 1920, `comun.py`. Cada casilla: a 2 mm (%) · a 5 mm (%) · forma (mm) · otra capa (%).
+
+**20 fotos** (52164574527). El corte no cambia ninguno.
+
+| | LiDAR (L6 = L5) | Solo fotos | Solo fotos, `repite=1` | maqueta |
+|---|---|---|---|---|
+| 1855_0293 | 75,6 · 93,3 · 0,74 · 2,7 | 72,2 · 90,8 · 0,70 · 1,9 | 76,2 · 92,6 · 0,71 · 1,9 | 16,2 |
+| 1995_8577 | 59,6 · 78,7 · 2,87 · 28,2 | 21,3 · 34,2 · 0,60 · 1,1 | 43,6 · 63,9 · 0,62 · 0,7 | 12,5 |
+| 2471_0013_0342 | 84,4 · 95,5 · 1,08 · 4,5 | 82,6 · 94,5 · 0,72 · 1,5 | 86,5 · 95,7 · 0,71 · 1,4 | 10,3 |
+| 2492_2619 | 81,5 · 95,8 · 0,75 · 2,1 | 80,5 · 94,9 · 0,74 · 2,9 | 81,8 · 95,8 · 0,80 · 1,9 | 13,0 |
+| 8911 | 59,9 · 73,4 · 1,09 · 17,4 | 42,5 · 56,7 · 0,66 · 1,0 | 69,2 · 90,2 · 0,77 · 3,8 | 10,8 |
+| 9145_2104 | 67,7 · 90,7 · 2,81 · 35,4 | 22,7 · 43,0 · 0,71 · 0,6 | 48,9 · 78,3 · 0,74 · 0,8 | 11,1 |
+| **media** | **71,4 · 87,9 · 1,56 · 15,0** | **53,6 · 69,0 · 0,69 · 1,5** | **67,7 · 86,1 · 0,72 · 1,8** | 12,3 |
+
+**12 fotos** (52164586506), con LiDAR.
+
+| | Corte 0,6 | Corte 0,5 | maqueta |
+|---|---|---|---|
+| 1855_0293 | 16,9 · 34,4 · 2,57 · 3,7 | 54,2 · 78,9 · 2,65 · 38,0 | 16,2 |
+| 1995_8577 | 26,2 · 57,5 · 3,02 · 2,8 | igual | 12,5 |
+| 2471_0013_0342 | 10,9 · 23,9 · 3,43 · 0,8 | igual | 10,3 |
+| 2492_2619 | 30,3 · 63,8 · 2,06 · 0,2 | 79,1 · 96,9 · 1,66 · 37,0 | 13,0 |
+| 8911 | 28,9 · 53,6 · 1,81 · 0,1 | igual | 10,8 |
+| 9145_2104 | 14,8 · 38,6 · 4,65 · 1,3 | igual | 11,1 |
+| **media** | **21,3 · 45,3 · 2,92 · 1,5** | **35,7 · 58,2 · 2,87 · 13,3** | 12,3 |
+
+- **`repite=1`, solo fotos: SÍ.** Criterio: ganar en cinco de seis, que ninguno pierda más de 1 punto y forma mediana +0,05 mm como mucho. Gana en los seis, de +1,3 a +26,7; forma mediana 0,71 → 0,73. Tarda un 21 % más.
+  Encendido sin LiDAR y con menos de 30 fotos (`repite_hasta`). Con 60, en los de ajuste, audi perdía: ahí no se aplica. Entre 20 y 60 no hay nada medido; 30 es el valor acordado, no uno ajustado.
+- **Corte 0,5: NO.** Solo cambia dos casos y hacían falta tres. Y en los monitores (52164562845), mm_13 empeora: saltos en la pantalla del 0 al 15 % y falta del 1 al 8 %. Los otros cuatro, iguales. En los dos casos que cambian, a 2 mm sube mucho
+  (16,9 → 54,2 y 30,3 → 79,1) pero con un 37–38 % de otra capa. Se queda en 0,6.
+- **Lo que llama la atención:** con 20 fotos, solo fotos y `repite=1` se quedan cerca del LiDAR a 2 mm (67,7 frente a 71,4), con la mitad de error de forma (0,72 frente a 1,56 mm) y casi sin otra capa (1,8 frente a 15,0; maqueta 12,3). Con LiDAR, 1995_8577 y
+  9145_2104 salen con un 28 y un 35 % de otra capa: la 0.18 no quita las superficies dobles en todos.
+
 ## 2026-12-27 20:25 UTC · Limpieza: fuera lo descartado con medidas
 
 Quitados `previo`, `juntas`, `largo`, `vguia`, `tapadas`, `falta` y `seguir`: 300 líneas menos, y `plano.wgsl` vuelve a ser el de la 0.17. Desde cero, mapas, poses y malla idénticos byte a byte en una sala y en jeep (con `mandan=0 repite=1`). 203 pruebas del núcleo pasan.
