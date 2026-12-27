@@ -1,5 +1,10 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 20:25 UTC · Limpieza: fuera lo descartado con medidas
+
+Quitados `previo`, `juntas`, `largo`, `vguia`, `tapadas`, `falta` y `seguir`: 300 líneas menos, y `plano.wgsl` vuelve a ser el de la 0.17. Desde cero, mapas, poses y malla idénticos byte a byte en una sala y en jeep (con `mandan=0 repite=1`). 203 pruebas del núcleo pasan.
+Siguen, apagados: `repite`, `escalones`, `distancia` y `zonas`. Lo descartado se puede recuperar del commit b7f1853.
+
 ## 2026-12-27 20:05 UTC · Quién manda, las fotos o el LiDAR: el corte de 0,6 es demasiado prudente. Propuesta, 0,5
 
 Los seis de ajuste con 10, 12, 13, 15 y 20 fotos (a 960, sin GPU), forzando a mandar a uno y a otras con los mismos mapas. «Miden» = superficie de las fotos frente a la del LiDAR; hoy mandan ellas desde 0,6.
