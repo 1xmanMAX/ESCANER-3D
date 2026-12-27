@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.19.0 (en preparación)
+
+- **Tamaño de los espacios:** el LiDAR solo se corrige si las dos mitades del recorrido ven, cada una por su cuenta, el mismo error.
+
 ## 0.18.2 (2026-12-27)
 
 - **Medidas de los espacios:** la 0.18 cambiaba el tamaño del modelo aunque dedujera que el LiDAR medía de más o de menos solo medio punto. Una corrección tan pequeña no se distingue del
