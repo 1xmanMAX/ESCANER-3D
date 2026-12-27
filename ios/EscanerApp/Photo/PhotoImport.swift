@@ -30,7 +30,7 @@ enum PhotoImport {
     }
 
     /// JPEG ya girado: nuestras herramientas y las poses de Apple hablan de los mismos píxeles.
-    private static func upright(_ data: Data, to url: URL) -> Bool {
+    static func upright(_ data: Data, to url: URL) -> Bool {
         guard let image = CIImage(data: data, options: [.applyOrientationProperty: true]), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
         let zero = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
         // La focal le sirve a la fotogrametría; el giro ya está aplicado.

@@ -7,18 +7,20 @@ import simd
 struct MeshEditorView: View {
     enum Tool: Equatable { case look, touch, lasso }
     /// Al pulsar «Listo», si ha cambiado algo.
-    let done: (ScanMesh) -> Void
+    /// La segunda malla es la misma sin quitarle el ruido: con las dos, el modelo con fotos se mueve igual.
+    let done: (ScanMesh, ScanMesh) -> Void
     /// Cerca de donde se escaneaba: lo que hay alrededor es lo importante.
     let focus: SIMD3<Float>?
     @State private var mesh: ScanMesh
+    @State private var rough: ScanMesh
     @State private var marks: [UInt8]
     @State private var marked = 0
     @State private var tool = Tool.look
-    @State private var history: [ScanMesh] = []
+    @State private var history: [(mesh: ScanMesh, rough: ScanMesh)] = []
     /// Marcas anteriores de esta malla.
     @State private var earlier: [[UInt8]] = []
     @State private var through = false
-    @State private var size: Float = 0.5
+    @State private var size: Float = 0.4
     @State private var touched: SIMD3<Float>?
     @State private var before: [UInt8] = []
     @State private var note = ""
@@ -30,11 +32,12 @@ struct MeshEditorView: View {
     /// Solo para las capturas: un toque ya hecho al abrir.
     private let startTouch: SIMD3<Float>?
 
-    init(mesh: ScanMesh, focus: SIMD3<Float>?, startTouch: SIMD3<Float>? = nil, done: @escaping (ScanMesh) -> Void) {
+    init(mesh: ScanMesh, focus: SIMD3<Float>?, startTouch: SIMD3<Float>? = nil, done: @escaping (ScanMesh, ScanMesh) -> Void) {
         self.done = done
         self.focus = focus
         self.startTouch = startTouch
         _mesh = State(initialValue: mesh)
+        _rough = State(initialValue: mesh)
         _marks = State(initialValue: [UInt8](repeating: 0, count: mesh.triangleCount))
     }
 
@@ -47,6 +50,7 @@ struct MeshEditorView: View {
             toolButton(.lasso, "Rodear", "lasso")
         } right: {
             Button { suggest() } label: { SideLabel("Sobrantes", "wand.and.stars") }.accessibilityHint("Propone motas, trozos sueltos y lo que se ha visto por un hueco")
+            Button { clean() } label: { SideLabel("Limpiar", "sparkles") }.accessibilityHint("Alisa el ruido de la superficie sin redondear los cantos")
             if marked > 0 { Button { remove() } label: { SideLabel("Borrar", "trash", selected: true) } }
             if !history.isEmpty || !earlier.isEmpty { Button { undo() } label: { SideLabel("Deshacer", "arrow.uturn.backward") } }
         } bottom: { bottomBar }
@@ -56,7 +60,7 @@ struct MeshEditorView: View {
         .toolbar {
             if !history.isEmpty {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { leaving = true } }
-                ToolbarItem(placement: .confirmationAction) { Button("Listo") { done(mesh); dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Listo") { done(mesh, rough); dismiss() } }
             }
         }
         .confirmationDialog("¿Descartar los cambios?", isPresented: $leaving, titleVisibility: .visible) { Button("Descartar", role: .destructive) { dismiss() } }
@@ -67,7 +71,6 @@ struct MeshEditorView: View {
             try? await Task.sleep(for: .seconds(1))
             touch(startTouch)
         }
-        .onChange(of: size) { if let touched { mark(at: touched) } }
     }
 
     private func toolButton(_ t: Tool, _ text: String, _ symbol: String) -> some View {
@@ -82,7 +85,7 @@ struct MeshEditorView: View {
                 if tool == .touch, touched != nil {
                     HStack {
                         Text("Menos").font(.caption)
-                        Slider(value: $size, in: 0...1) { Text("Cuánto se marca") }
+                        Slider(value: $size, in: 0...1) { Text("Cuánto se marca") } onEditingChanged: { if !$0, let touched { mark(at: touched) } }
                         Text("Más").font(.caption)
                     }
                 } else if tool == .lasso {
@@ -149,7 +152,7 @@ struct MeshEditorView: View {
             let chosen = (0..<n).map { found[$0].seguro >= 0.5 }
             var m = now
             for (i, p) in piece.enumerated() where p > 0 && Int(p) <= n && chosen[Int(p) - 1] { m[i] = 1 }
-            let far = (0..<n).filter { chosen[$0] && Int(found[$0].motivo) == Int(ESC_SOBRA_LEJOS.rawValue) }.count, count = chosen.count { $0 }
+            let far = (0..<n).filter { chosen[$0] && Int(found[$0].motivo) == Int(ESC_SOBRA_LEJOS) }.count, count = chosen.count { $0 }
             return (m, count == 0 ? "Hay \(n) trozos dudosos, pero ninguno claro: tócalos tú si sobran."
                 : "Marcados \(count) trozos" + (far > 0 ? ", \(far) vistos de lejos o por un hueco" : "") + ". Repásalos y pulsa «Borrar».")
         } then: { m, text in
@@ -162,17 +165,33 @@ struct MeshEditorView: View {
     // MARK: - Cambios
 
     private func remove() {
-        let (current, now) = (mesh, marks)
-        run("Borrando…") { now.withUnsafeBufferPointer { esc_mesh_quita(current.handle, $0.baseAddress) }.map { ScanMesh(handle: $0) } } then: { new in
+        let (current, base, now) = (mesh, rough, marks)
+        run("Borrando…") { () -> (ScanMesh, ScanMesh)? in
+            func cut(_ m: ScanMesh) -> ScanMesh? { now.withUnsafeBufferPointer { esc_mesh_quita(m.handle, $0.baseAddress) }.map { ScanMesh(handle: $0) } }
+            guard let new = cut(current) else { return nil }
+            return (new, current === base ? new : cut(base) ?? new)
+        } then: { new in
             guard let new else { note = "No se puede borrar todo."; return }
-            replace(new)
+            replace(new.0, rough: new.1)
             note = ""
         }
     }
 
-    private func replace(_ new: ScanMesh) {
-        history.append(mesh)
-        mesh = new
+    private func clean() {
+        let current = mesh
+        run("Limpiando el ruido…") { () -> (ScanMesh?, EscLimpiaInforme) in
+            var info = EscLimpiaInforme()
+            return (esc_mesh_limpia(current.handle, 0.5, &info).map { ScanMesh(handle: $0) }, info)
+        } then: { new, info in
+            guard let new else { note = "Esta superficie ya está limpia."; return }
+            replace(new, rough: rough)
+            note = String(format: "Superficie alisada: se ha movido %.1f mm, y como mucho %.1f.", info.movido * 1000, info.maximo * 1000)
+        }
+    }
+
+    private func replace(_ new: ScanMesh, rough base: ScanMesh) {
+        history.append((mesh, rough))
+        (mesh, rough) = (new, base)
         earlier = []
         touched = nil
         setMarks([UInt8](repeating: 0, count: new.triangleCount))
@@ -183,8 +202,8 @@ struct MeshEditorView: View {
         touched = nil
         if let m = earlier.popLast() { setMarks(m); return }
         guard let old = history.popLast() else { return }
-        mesh = old
-        setMarks([UInt8](repeating: 0, count: old.triangleCount))
+        (mesh, rough) = old
+        setMarks([UInt8](repeating: 0, count: old.mesh.triangleCount))
     }
 
     private func run<T>(_ text: String, _ work: @escaping () -> T, then: @escaping (T) -> Void) {
@@ -261,8 +280,6 @@ private struct EditorScene: UIViewRepresentable {
         // Encima de la malla, que ocupa el mismo sitio.
         m.readsFromDepthBuffer = true
         n.renderingOrder = 5
-        m.shaderModifiers = [.geometry: "_geometry.position.xyz += 0.0;", .fragment: "_output.color.rgb = float3(1.0, 0.55, 0.1) * _output.color.a;"]
-        (m.writesToDepthBuffer, base.firstMaterial?.writesToDepthBuffer) = (true, true)
         view.scene?.rootNode.addChildNode(n)
         c.orange = n
     }

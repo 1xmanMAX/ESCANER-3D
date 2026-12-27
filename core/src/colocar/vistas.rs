@@ -38,7 +38,7 @@ pub fn raices(p: &[f64]) -> Vec<f64> {
     let q: Vec<f64> = p.iter().enumerate().map(|(i, c)| c * e.powi(i as i32 - g as i32)).collect();
     let mul = |a: (f64, f64), b: (f64, f64)| (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0);
     let mut z: Vec<(f64, f64)> = (0..g).map(|i| { let a = std::f64::consts::TAU * i as f64 / g as f64 + 0.4; (0.9 * a.cos(), 0.9 * a.sin()) }).collect();
-    for _ in 0..300 {
+    for _ in 0..100 {
         let mut cambio = 0f64;
         for i in 0..g {
             let mut v = (0.0, 0.0);
@@ -49,7 +49,7 @@ pub fn raices(p: &[f64]) -> Vec<f64> {
             if n < 1e-300 { z[i].0 += 1e-6; continue; }
             let s = mul(v, (d.0 / n, -d.1 / n)); z[i].0 -= s.0; z[i].1 -= s.1; cambio = cambio.max(s.0.abs() + s.1.abs());
         }
-        if cambio < 1e-13 { break; }
+        if cambio < 1e-9 { break; } // converge al cuadrado: lo que falta lo pone Newton
     }
     let dq: Vec<f64> = q.iter().enumerate().skip(1).map(|(i, c)| c * i as f64).collect();
     z.iter().filter(|z| z.1.abs() < 1e-5 * (1.0 + z.0.abs())).map(|z| {
@@ -194,6 +194,13 @@ mod pruebas {
             let tope = if plana { 0.1 } else { 1e-5 }; bien[plana as usize] += esencial5(&a, &b).iter().any(|e| descompone(e).iter().any(|q| (q.r - p.r).to_cols_array().iter().all(|d| d.abs() < tope))) as usize;
         }
         assert!(bien[0] >= 98 && bien[1] >= 98, "{bien:?} de 100");
+    }
+
+    #[test]
+    #[ignore = "solo mide tiempo"]
+    fn cuanto_tarda() {
+        let mut az = Azar(7); let c: Vec<_> = (0..2000).map(|_| { let (p, x) = escena(&mut az, false); let a: [DVec2; 5] = std::array::from_fn(|i| x[i].truncate() / x[i].z); let b: [DVec2; 5] = std::array::from_fn(|i| { let q = p.lleva(x[i]); q.truncate() / q.z }); (a, b) }).collect();
+        let t = std::time::Instant::now(); let n: usize = c.iter().map(|(a, b)| esencial5(a, b).len()).sum(); eprintln!("esencial5: {:.0} µs, {:.1} soluciones", t.elapsed().as_secs_f64() * 500.0, n as f64 / 2000.0);
     }
 
     #[test]

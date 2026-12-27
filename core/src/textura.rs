@@ -101,6 +101,8 @@ struct Vista {
     em: f32,
     /// Desenfoque estimado (σ en píxeles).
     borroso: f32,
+    /// De la ultra gran angular.
+    ultra: bool,
 }
 
 fn gris(img: &Imagen) -> Gris {
@@ -127,7 +129,7 @@ fn vista(img: &Imagen, f: &Photo) -> Vista {
         mini = mini.map(|c| c.mitad());
         em *= 0.5;
     }
-    Vista { k, w: img.w as f32, h: img.h as f32, piramide, e, mini, em, borroso }
+    Vista { k, w: img.w as f32, h: img.h as f32, piramide, e, mini, em, borroso, ultra: crate::esfera::ultra(f) }
 }
 
 /// Desenfoque (σ en píxeles) por la energía del gradiente de la foto y de su mitad junto a los bordes. La energía de un borde es
@@ -433,9 +435,13 @@ impl Fina {
     }
 }
 
+/// Lo que vale un píxel de la ultra gran angular frente a uno de la principal: su óptica resuelve menos y su color es de otro sensor. Pinta donde la
+/// principal no llega, o llega muy de lado o de lejos.
+const ULTRA: f32 = 0.5;
+
 /// Resolución útil sobre la superficie (px/m) en la dirección más escorzada, descontando el desenfoque.
 fn calidad(v: &Vista, c: Vec3, coseno: f32) -> f32 {
-    v.k.fx / c.z * coseno / (1.0 + (v.borroso / 0.7).powi(2)).sqrt()
+    v.k.fx / c.z * coseno / (1.0 + (v.borroso / 0.7).powi(2)).sqrt() * if v.ultra { ULTRA } else { 1.0 }
 }
 
 /// Muestras repartidas por área y qué fotos ven cada una.
@@ -533,9 +539,10 @@ fn exposicion(vistas: &[Vista], poses: &[Pose], p: &[Vec3], ven: &[Vistas]) -> V
             }
         }
     }
-    // El conjunto no debe aclararse ni oscurecerse.
+    // El conjunto no debe aclararse ni oscurecerse. Con dos cámaras manda el color de la principal.
+    let mandan: Vec<usize> = { let p: Vec<usize> = (0..g.len()).filter(|&i| !vistas[i].ultra).collect(); if p.is_empty() { (0..g.len()).collect() } else { p } };
     for k in 0..3 {
-        let m = g.iter().map(|g| g[k]).sum::<f32>() / g.len() as f32;
+        let m = mandan.iter().map(|&i| g[i][k]).sum::<f32>() / mandan.len() as f32;
         g.iter_mut().for_each(|g| g[k] -= m);
     }
     g.into_iter().map(|g| g.map(f32::exp)).collect()
@@ -1042,9 +1049,34 @@ pub fn alinea_dataset(dataset: &Path, malla: &Mesh, progreso: &(dyn Fn(f32) -> b
     Ok((fotos.len(), mm, grados))
 }
 
-/// Texturiza `malla` con las fotos. `lee(i)` devuelve la foto `i` completa (se llama dos veces por foto).
-/// `progreso` recibe 0..1 y devuelve `false` para cancelar.
+/// Texturiza `malla` con las fotos. `lee(i)` devuelve la foto `i` completa (se llama dos o tres veces por foto). Si las hay de las dos cámaras
+/// (`uNNNNN` = ultra gran angular), antes se ajustan a la vez las poses, la lente de cada una y el paso entre ellas.
 pub fn texturiza(
+    malla: &Mesh,
+    fotos: &[Photo],
+    lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync),
+    op: &Opciones,
+    progreso: &(dyn Fn(f32) -> bool + Sync),
+) -> Result<(MallaTexturizada, Informe), String> {
+    use crate::esfera;
+    let ultras = fotos.iter().filter(|f| esfera::ultra(f)).count();
+    let valida = !malla.indices.is_empty() && malla.indices.iter().all(|&i| (i as usize) < malla.positions.len());
+    if !op.alinear || ultras == 0 || ultras == fotos.len() || !valida { return texturiza_con(malla, fotos, lee, op, progreso) }
+    if !progreso(0.0) { return Err("cancelado".into()) }
+    let (rig, _) = esfera::alinea(fotos, lee, malla)?;
+    let rectas: Vec<Photo> = (0..fotos.len()).map(|i| esfera::colocada(&fotos[i], &rig, i)).collect();
+    let mut cuanto = (0.0, 0.0);
+    for (a, b) in rectas.iter().zip(fotos) {
+        let (d, g) = (a.cam_to_world.w_axis.distance(b.cam_to_world.w_axis), (Mat3::from_mat4(a.cam_to_world).transpose() * Mat3::from_mat4(b.cam_to_world)).to_cols_array());
+        cuanto.0 += d * 1000.0 / fotos.len() as f32;
+        cuanto.1 += ((g[0] + g[4] + g[8] - 1.0) * 0.5).clamp(-1.0, 1.0).acos().to_degrees() / fotos.len() as f32;
+    }
+    let (m, mut inf) = texturiza_con(malla, &rectas, &|i| Ok(esfera::endereza(&fotos[i], lee(i)?, &rig, i).1), &Opciones { alinear: false, ..op.clone() }, &|x| progreso(0.15 + 0.85 * x))?;
+    (inf.correccion_mm, inf.correccion_grados) = cuanto;
+    Ok((m, inf))
+}
+
+fn texturiza_con(
     malla: &Mesh,
     fotos: &[Photo],
     lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync),

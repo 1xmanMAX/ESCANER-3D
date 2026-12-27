@@ -24,6 +24,11 @@ struct ObjectCaptureFlowView: View {
     /// El mismo modelo como escaneo nuestro: medir, recortar, exportar…
     @State private var opened: ScanResult?
     @State private var chrome = true
+    /// Colocando las fotos para nuestro motor, y si ha salido.
+    @State private var preparing = false
+    @State private var finer = false
+    @State private var step = PhotoTexture.Progress()
+    @State private var passes = 1
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -38,8 +43,10 @@ struct ObjectCaptureFlowView: View {
             } else if let result {
                 FullScreenViewer(title: "Modelo listo", chrome: $chrome) { TexturedViewer(url: result) } left: { EmptyView() } right: {
                     ShareModel(url: result, side: true)
-                    if let ours { Button { opened = ours } label: { SideLabel("Abrir", "ruler") }.accessibilityHint("Medir, recortar o exportar") }
-                } bottom: { EmptyView() }
+                    if let ours { Button { opened = ours } label: { SideLabel(finer ? "Mejorar" : "Abrir", finer ? "wand.and.stars" : "ruler") }.accessibilityHint("Afinar con las fotos, medir, recortar o exportar") }
+                } bottom: {
+                    if preparing { HStack { ProgressView(); Text("Preparando las fotos para afinarlo…").font(.callout) }.padding(12).background(.regularMaterial, in: Capsule()) }
+                }
                 .buttonStyle(.plain)
             }
             if let errorText { Text(errorText).foregroundStyle(.red).padding().background(.thinMaterial) }
@@ -48,7 +55,10 @@ struct ObjectCaptureFlowView: View {
         .navigationDestination(item: $opened) { MeshResultView(result: $0) }
         .navigationBarTitleDisplayMode(.inline)
         .task { start() }
-        .onDisappear { session?.cancel() }
+        .onDisappear {
+            session?.cancel()
+            if opened == nil { step.cancelled = true }
+        }
     }
 
     @ViewBuilder
@@ -63,7 +73,9 @@ struct ObjectCaptureFlowView: View {
                     Button("Empezar captura") { s.startCapturing() }.buttonStyle(.borderedProminent)
                 case .capturing:
                     if s.userCompletedScanPass {
-                        Button("Otra pasada (más alta/baja)") { s.beginNewScanPass() }.buttonStyle(.bordered)
+                        Button(passes < 3 ? "Otra vuelta, más alta" : "Otra vuelta") { passes += 1; s.beginNewScanPass() }.buttonStyle(.bordered)
+                        // Dándole la vuelta también sale por debajo. Una tela cambiaría de forma.
+                        if !s.feedback.contains(.objectNotFlippable) { Button("Girar el objeto") { passes += 1; s.beginNewScanPassAfterFlip() }.buttonStyle(.bordered) }
                         Button("Terminar") { s.finish() }.buttonStyle(.borderedProminent)
                     } else {
                         Text("\(s.numberOfShotsTaken) fotos").monospacedDigit()
@@ -86,7 +98,14 @@ struct ObjectCaptureFlowView: View {
         switch s.state {
         case .ready: "Apunta al objeto, sobre una superficie despejada"
         case .detecting: "Ajusta la caja al objeto"
-        case .capturing: s.userCompletedScanPass ? "Pasada completa" : "Rodea el objeto despacio"
+        case .capturing:
+            if s.feedback.contains(.movingTooFast) { "Más despacio" }
+            else if s.feedback.contains(.environmentTooDark) || s.feedback.contains(.environmentLowLight) { "Hay poca luz: enciende más luces" }
+            else if s.feedback.contains(.objectTooClose) { "Aléjate un poco" }
+            else if s.feedback.contains(.objectTooFar) { "Acércate más" }
+            else if s.feedback.contains(.outOfFieldOfView) { "El objeto se sale de la imagen" }
+            else if s.userCompletedScanPass { passes < 3 ? "Vuelta \(passes) hecha. Con tres, a alturas distintas, sale mucho mejor. Gira el objeto solo si es rígido" : "Tres vueltas hechas" }
+            else { "Vuelta \(passes): rodea el objeto despacio" }
         case .finishing: "Guardando…"
         default: ""
         }
@@ -105,7 +124,6 @@ struct ObjectCaptureFlowView: View {
         let s = ObjectCaptureSession()
         var config = ObjectCaptureSession.Configuration()
         config.checkpointDirectory = folder.appending(path: "checkpoint", directoryHint: .isDirectory)
-        config.isOverCaptureEnabled = true   // fotos extra que mejoran la reconstrucción
         s.start(imagesDirectory: folder.appending(path: "images", directoryHint: .isDirectory), configuration: config)
         session = s
     }
@@ -122,7 +140,16 @@ struct ObjectCaptureFlowView: View {
             result = made.model
             // Con LiDAR, el modelo de Apple ya sale a tamaño real.
             let folder = folder
-            if let mesh = await Task.detached(priority: .userInitiated, operation: { try? PhotogrammetryReconstructor.adopt(made, folder: folder, arkit: false).0 }).value { ours = ScanResult(mesh: mesh, folder: folder) }
+            if let mesh = await Task.detached(priority: .userInitiated, operation: { try? PhotogrammetryReconstructor.adopt(made, folder: folder, arkit: false).0 }).value {
+                // El modelo ya se puede ver; mientras, las fotos se preparan para afinarlo con nuestro motor.
+                preparing = true
+                try? Data("Modo objeto\n".utf8).write(to: folder.appending(path: "objeto.txt"))
+                let step = step
+                let ready = await Task.detached(priority: .userInitiated) { PhotogrammetryReconstructor.bringPhotos(made, from: folder.appending(path: "images"), folder: folder, mesh: mesh, step) }.value
+                preparing = false
+                finer = ready
+                ours = ScanResult(mesh: mesh, folder: folder)
+            }
         } catch {
             errorText = error.localizedDescription
         }

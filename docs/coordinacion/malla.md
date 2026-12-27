@@ -1,5 +1,37 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 08:42 UTC · `esc_rehace`: las fotos se leen por lotes de 4 a la vez
+
+`odometria/escaneo.rs`: `de_fotos`, `de_grabacion` y el principio de `pon`. Se abre, se reduce y se hace la pirámide en paralelo; el alta sigue en orden. Las mallas de antes y de después salen **idénticas byte a byte** por los dos caminos.
+
+| 4 núcleos | Leer, antes | Leer, ahora | Memoria |
+|---|---|---|---|
+| Carpeta, 100 fotos de 7 Mpx | 8,7 s | 3,4 s | 293 → 382 MB |
+| Grabación, 240 fotos de 0,7 Mpx | 5,3 s | 2,8 s | 555 → 545 MB |
+
+Con 12 Mpx, unos 110 MB más en el peor momento (cuenta, no medida). En iPhone, sin medir.
+
+## 2026-12-27 08:23 UTC · Editar y limpiar sin fotos (`core/src/limpieza.rs`, `core/include/limpieza.h`)
+
+Todo son marcas, un byte por triángulo. Funciona con la malla y el `.esc3d`.
+
+- **`esc_modelo_recorta`**: 0,1–0,3 s con 60 mil triángulos. Con la misma malla no quita nada; sin lo que sobra, 1,06 → 0,40 MB, con la imagen recolocada a píxel entero.
+- **`esc_mesh_sobrantes`**: agrupa por zonas anchas separadas por cuellos y mira qué queda fuera de la envolvente del conjunto. Lo que compite en tamaño con el conjunto nunca sale marcado. Con `foco` acierta más. 9 s con 1,1 millones.
+- **`esc_mesh_trozo`**: corta por cuellos y cantos, con un alcance que crece con el deslizador. 0,1–0,3 s hasta 0,4; 4 s con 0,7 en una sala entera.
+- **`esc_mesh_limpia`**: normales guiadas (Zhang y otros, 2015) y luego vértices (Sun y otros, 2007), con tope según el ruido medido.
+- **`esc_modelo_mueve`**: el modelo con fotos sigue a la malla limpia y queda a 0,04 mm, lo mismo que antes de limpiar.
+
+**Ruido, medido:**
+
+| | Tal cual | Fuerza 0,5 | Fuerza 1 | Aplanar (hoy) |
+|---|---|---|---|---|
+| Mesa de MuSHRoom sin aligerar: rugosidad | 3,00 mm | 1,92 | 1,49 | 3,34 |
+| La misma, aplanada y aligerada | 2,65 mm | 0,97 | 0,80 | — |
+
+En MobileBrick (seis objetos, forma exacta) **casi no mejora**: con fotogrametría, distancia 2,15 mm igual y normales 27,4 → 26,7°; con LiDAR, nada, porque ahí el error es de forma. Quita aspereza en salas; no hace la medida más exacta.
+En una malla aligerada el ruido se estimaba en 5 mm y movía hasta 15: tiene un techo de 1,5 mm, y menos en algo pequeño (0,05 % de su
+diagonal): sin eso, en objetos ya aligerados las normales iban de 27,8 a 28,8° (34,6° a fuerza 1); con eso, 27,3°. Con LiDAR sobre una mesa, limpiar tras aligerar aún empeora la distancia de 2,36 a 2,52 mm. El color no se usa como guía. El lazo solo está probado con datos inventados.
+
 ## 2026-12-27 02:09 UTC · Foto 3D: detrás de un objeto tapado, borde suave
 
 Con `partes = 1`, lo que un objeto sigue por detrás de otro llega el doble de lejos y se desvanece, en vez de acabar en escalera. Mirado en las dos sillas de MuSHRoom a ±10°; queda una pestaña naranja pequeña junto al respaldo.

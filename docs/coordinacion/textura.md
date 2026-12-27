@@ -1,5 +1,33 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 08:24 UTC · Textura con las dos cámaras: la superficie sin foto baja del 24–26 % al 4–8 %
+
+**Datos.** Dos escaneos andando de ARKitScenes con las dos cámaras (principal 1920×1440, ultra gran angular 640×480), malla del LiDAR. «Gris»: 71 + 89 fotos. «Verde»: 104 + 209. Una de cada ocho fotos, apartada para juzgar.
+Medidor: `examples/textura_dos.rs`. No comerciales: nada al repositorio.
+
+**¿Valía mezclarlas sin más?** A medias. Cubría lo mismo, pero sin corregir la lente ni ajustar las dos a la vez quedan dobles: en «gris», un rodapié repetido y el canto del mueble doble.
+
+**Qué hace ahora `texturiza`** cuando hay fotos `u…` y se pide alinear: ajusta a la vez las poses, la lente de cada cámara y el paso entre ellas (el ajuste del recorrido 360); deshace la distorsión al leer; un píxel de la
+ultra vale la mitad que uno de la principal al elegir; y el color de referencia es el de la principal. Con una sola cámara, nada cambia.
+
+| | Sin foto | Fotos apartadas de la principal: PSNR / SSIM / LPIPS | Fotos apartadas de la ultra: PSNR / SSIM / LPIPS |
+|---|---|---|---|
+| gris, solo principal | 25,9 % | 20,40 / 0,783 / 0,331 | 15,01 / 0,547 / 0,541 |
+| gris, mezcladas tal cual | 7,3 % | 20,57 / 0,783 / 0,331 | 18,39 / 0,636 / 0,470 |
+| gris, **ahora** | 7,6 % | **21,32 / 0,816 / 0,312** | 18,26 / 0,640 / 0,468 |
+| verde, solo principal | 23,7 % | 16,49 / 0,600 / 0,605 | 14,93 / 0,406 / 0,523 |
+| verde, **ahora** | 4,4 % | **18,09 / 0,651 / 0,567** | 16,60 / 0,492 / 0,467 |
+
+Las vistas de la ultra en «verde» son solo 8 (la medida se cortó por tiempo). Puntos comunes, en px de una esfera de 8192: 20 → 2,7 y 21 → 2,5.
+
+**A la vista:** sillón, sofá, pared y techo que salían en negro ahora tienen foto, y donde pintaba la principal sigue igual de nítido.
+
+**Sigue mal:** los agujeros de la malla (la ultra no los tapa), piezas sueltas en lo fino (plantas, marcos), y el color de fotos con mucha diferencia de luz: en «verde» el modelo queda más claro que las fotos oscuras.
+
+**Coste aquí:** 45 s con 140 fotos (22 s con las 62 de la principal), 105 s con 274 (42 s con 91). Sin medir memoria ni iPhone.
+
+**Ojo, sin tocar:** `esc_fotos_alinear` (antes de las gaussianas) sigue ajustando solo poses, sin lente. Con fotos `u…` mezcladas, las gaussianas verían la ultra con su distorsión.
+
 ## 2026-12-27 03:26 UTC · Recorrido 360: lo recto queda recto; listo para 20 + 20 fotos de 12 MP a 8192
 
 **Medida nueva.** Se buscan los segmentos rectos de cada foto (`rectas.rs`, detector propio) y se mira cómo quedan en la esfera donde esa foto se ve. Flecha: lo que más se aparta el canto de su recta, en % de su largo.

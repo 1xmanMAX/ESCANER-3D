@@ -24,6 +24,9 @@ Error de las cámaras frente a la verdad de MobileBrick, los cinco objetos de aj
 - **La malla del LiDAR no mejora por esto.** A 2 mm, sin rehacer → rehecha: audi 50 → 46, jeep 56 → 52, camera 56 → 50, cabin 32 → **40**. Sigue la regla de no tocar un objeto que ya casa bien: esos tres se quedan como estaban.
 - **Lo que decide es la densa con estas cámaras, y aún no está:** la de cabin está corriendo. Hasta entonces, no cuentes con ganancia en la malla final. La nitidez de la textura no está medida.
 
+- **La focal sale un 1,0–1,3 % más larga que la de ARKit** (audi 1,0; cabin 1,1; camera 1,3), partiendo de ella y con LiDAR. A `colocar`, solo con fotos, le sale un 1,4–1,8.
+- **08:55 UTC:** unido con la lectura en paralelo de malla ligera; los puntos se sacan en esa misma lectura. Mismas cámaras (camera 0,41, cabin 0,77). Vale con los descriptores SIFT de 16 bits y con los nuevos de 8 de entrenamiento.
+
 ### Sesgo del LiDAR: ni rejilla por píxel ni desfase
 Con la verdad de MobileBrick (iPhone), error mediano: audi −1 mm, camera −1, jeep +1, cabin +6, bridge +10.
 - **El patrón por zonas de la foto no se repite**: entre objetos, correlaciones de −0,38 a +0,27. Dentro de uno, de 0,12 a 0,26 entre mitades de sus fotos, salvo cabin (0,76).

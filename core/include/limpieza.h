@@ -20,6 +20,10 @@ extern "C" {
 // 0 = bien, -1 = no se ha podido, y `error` dice por qué (puede ser NULL).
 int32_t esc_modelo_recorta(const char *esc3d, const EscMesh *queda, float margen, const char *salida, uint32_t *quitados, char *error, size_t cabe);
 
+// Mueve el modelo con fotos como se movió la malla: después de esc_mesh_limpia, con la de antes y la de ahora (los mismos vértices y triángulos, en el mismo
+// orden). `salida` puede ser el mismo archivo. 0 = bien, -1 = no se ha podido (`error` dice por qué) y el archivo sigue como estaba.
+int32_t esc_modelo_mueve(const char *esc3d, const EscMesh *antes, const EscMesh *ahora, const char *salida, char *error, size_t cabe);
+
 // Malla sin los triángulos marcados. NULL si no queda ninguno.
 EscMesh *esc_mesh_quita(const EscMesh *m, const uint8_t *marcas);
 
@@ -43,7 +47,7 @@ typedef struct {
 int32_t esc_mesh_sobrantes(const EscMesh *m, const float *foco, uint32_t *trozo, EscSobra *salida, uint32_t cabe);
 
 // Marca lo que se borraría al tocar `punto` (sobre la malla): el trozo de alrededor, hasta donde se estrecha o cambia de superficie.
-//   tamano   cuánto puede crecer: 0 = lo que se ha tocado, 1 = todo lo que está unido. Para que un deslizador lo amplíe sin volver a tocar.
+//   tamano   cuánto puede crecer: 0 = un palmo, 0,4 = para empezar, 1 = todo lo que está unido. Para que un deslizador lo amplíe sin volver a tocar.
 //   suma     1 = añade a lo que ya hay en `marcas`; 0 = empieza de cero.
 // Devuelve los triángulos marcados, o -1 si no hay malla a menos de 5 cm.
 int32_t esc_mesh_trozo(const EscMesh *m, const float punto[3], float tamano, uint8_t suma, uint8_t *marcas);

@@ -38,12 +38,28 @@ final class KeyframeRecorder {
     }
 
     /// Decide si este frame merece un fotograma clave: movimiento suficiente desde la última foto guardada y sin quedar movida.
-    /// `speed`: giro de la cámara en rad/s.
-    func shouldCapture(_ frame: ARFrame, speed: Float) -> Bool {
-        guard keyframes.count < maxKeyframes, blur(frame, speed) < maxBlur else { return false }
-        if let last = lastPose, !movedEnough(frame.camera.transform, last) { return false }
+    /// `speed`: giro de la cámara en rad/s. `depth`: metros a lo que se fotografía; de cerca, un paso lateral mueve la foto más que un giro.
+    func shouldCapture(_ frame: ARFrame, speed: Float, depth: Float?) -> Bool {
+        let pose = frame.camera.transform, side = sideSpeed(pose, frame.timestamp)
+        guard keyframes.count < maxKeyframes else { return false }
+        // Se espera al momento más quieto, pero sin dejar zonas sin foto: cuanto más lejos de la última, menos exigente.
+        var allowed = maxBlur
+        if let last = lastPose {
+            guard movedEnough(pose, last) else { return false }
+            allowed *= min(4, max(1, simd_distance(pose.columns.3, last.columns.3) / minTranslation))
+        }
+        guard blur(frame, speed + side / max(depth ?? 1, 0.1)) < allowed else { return false }
         if ScanSettings.shared.saveTrainingData { lastLidar = Self.lidar(frame) }
         return true
+    }
+
+    private var before: (pose: simd_float4x4, time: TimeInterval)?
+    /// Velocidad de lado (m/s): hacia delante la foto apenas se mueve.
+    private func sideSpeed(_ pose: simd_float4x4, _ time: TimeInterval) -> Float {
+        defer { before = (pose, time) }
+        guard let b = before, time > b.time, time - b.time < 0.5 else { return 0 }
+        let d = pose.columns.3 - b.pose.columns.3, move = SIMD3(d.x, d.y, d.z), axis = SIMD3(pose.columns.2.x, pose.columns.2.y, pose.columns.2.z)
+        return simd_length(move - axis * simd_dot(move, axis)) / Float(time - b.time)
     }
 
     /// Píxeles que se corre la imagen durante la exposición.

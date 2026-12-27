@@ -11,7 +11,7 @@ private enum CreateOption: Hashable {
 struct MethodsView: View {
     /// Modos que este dispositivo no admite. Se consulta después de dibujar: cargar RoomPlan y Object Capture cuesta.
     @State private var unavailable: Set<ScanMode> = []
-    @State private var showOthers = !MethodsView.hasLiDAR
+    @State private var showOthers = false
     private static let hasLiDAR = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
 
     var body: some View {
@@ -19,15 +19,16 @@ struct MethodsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("¿Qué quieres hacer?").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 if !Self.hasLiDAR {
-                    Label("Este dispositivo no tiene LiDAR. Puedes escanear con «Solo fotos», en «Otras formas».", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                    Label("Este dispositivo no tiene LiDAR. Puedes escanear con «Solo fotos».", systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                 }
                 card(.object, "Escanear un objeto", "Rodéalo con el iPhone y quédate con su forma: una taza, una silla, una escultura.", "cube.fill", .blue, enabled: Self.hasLiDAR)
                 card(.space, "Escanear un espacio", "Recorre una habitación, un patio o una fachada. Sale con sus medidas.", "sofa.fill", .green, enabled: Self.hasLiDAR)
+                card(.other(.photo), "Solo fotos", "Sin LiDAR: haz fotos alrededor, o trae las tuyas o un vídeo, y sale el modelo 3D. Mejor de 30 a 60.", "camera.fill", .indigo)
                 card(.photo3D, "Foto 3D", "Enmarca a una persona o un objeto y muévete un poco alrededor. Queda en 3D, con el fondo detrás como un mural.", "person.crop.rectangle.fill", .purple, enabled: Self.hasLiDAR)
                 card(.tour, "Recorrido 360", "Camina por un pasillo o una casa y luego recórrelo mirando a todas partes, como en Street View.", "pano.fill", .orange, enabled: Self.hasLiDAR)
                 DisclosureGroup(isExpanded: $showOthers) {
                     VStack(spacing: 0) {
-                        ForEach([ScanMode.photo, .lidar, .quick, .guided, .room]) { row($0) }
+                        ForEach([ScanMode.lidar, .quick, .guided, .room]) { row($0) }
                         NavigationLink(value: CreateOption.projects) {
                             MethodRow(title: "Proyecto por partes", detail: "Edificios o sitios grandes: varias zonas y varios días en un mismo modelo.", symbol: "building.2")
                         }

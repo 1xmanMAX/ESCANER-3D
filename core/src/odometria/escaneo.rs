@@ -28,6 +28,24 @@ fn busca_sift(j: &crate::textura::Imagen, w: usize) -> crate::colocar::sift::Pun
     p
 }
 
+/// Fotos que se abren a la vez. Cada una ocupa entera hasta 36 MB (12 Mpx) mientras se reduce.
+const LOTE: usize = 4;
+
+/// Lo que se guarda de una foto, ya reducida.
+struct Leida {
+    v: crate::acabado::Vista,
+    pir: Piramide,
+    color: crate::textura::Imagen,
+    sift: crate::colocar::sift::Puntos,
+}
+
+impl Leida {
+    fn nueva(j: &crate::textura::Imagen, k: Intrinsics, (w, h): (u32, u32), m: Mat4, pistas: bool) -> Self {
+        let v = crate::acabado::vista_de(j, k.scaled(j.w as f32 / w.max(1) as f32, j.h as f32 / h.max(1) as f32), m, LADO);
+        Self { pir: Piramide::nueva(&v.gris, v.w, v.h, v.w, v.k), color: menuda(j), sift: if pistas { busca_sift(j, v.w) } else { Default::default() }, v }
+    }
+}
+
 /// La foto a 360 px como mucho: para el color de los vértices sobra.
 fn menuda(j: &crate::textura::Imagen) -> crate::textura::Imagen {
     let p = j.w.max(j.h).div_ceil(360).max(1);
@@ -125,21 +143,24 @@ impl Escaneo {
     /// images/, sparse/0/ y lidar/<foto>.lidar (f32 en metros y un byte de confianza por píxel, 256×192 o 192×256).
     fn de_fotos(&mut self, dataset: &Path) -> Result<(), String> {
         let fotos = crate::colmap::read_photos(dataset)?;
-        let mut cuales = vec![];
-        for (i, f) in fotos.iter().enumerate() {
-            let Ok(b) = std::fs::read(dataset.join("lidar").join(format!("{}.lidar", f.name))) else { continue };
-            if b.len() != 256 * 192 * 5 { continue }
-            let j = crate::textura::lee_jpeg(&dataset.join("images").join(&f.name))?;
-            let v = crate::acabado::vista_de(&j, f.intrinsics.scaled(j.w as f32 / f.width as f32, j.h as f32 / f.height as f32), f.cam_to_world, LADO);
-            let (w, h) = if f.width >= f.height { (256, 192) } else { (192, 256) };
-            let z: Vec<f32> = b[..256 * 192 * 4].chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
-            let k = f.intrinsics.scaled(w as f32 / f.width as f32, h as f32 / f.height as f32);
-            self.pon(Toma::nueva(i as f64, f.cam_to_world, &z, b[256 * 192 * 4..].to_vec(), (w, h), k), v, 0.0);
-            self.nombres.push(f.name.clone());
-            self.color.push(menuda(&j));
-            cuales.push(i);
+        // Se abren por lotes, a la vez; se dan de alta una a una y en su orden, que es lo que cuenta para el resultado.
+        let pistas = self.pistas;
+        for (n, lote) in fotos.chunks(LOTE).enumerate() {
+            let leidas: Vec<Result<Option<(Vec<u8>, Leida)>, String>> = lote.par_iter().map(|f| {
+                let Ok(b) = std::fs::read(dataset.join("lidar").join(format!("{}.lidar", f.name))) else { return Ok(None) };
+                if b.len() != 256 * 192 * 5 { return Ok(None) }
+                let j = crate::textura::lee_jpeg(&dataset.join("images").join(&f.name))?;
+                Ok(Some((b, Leida::nueva(&j, f.intrinsics, (f.width, f.height), f.cam_to_world, pistas))))
+            }).collect();
+            for (i, (f, l)) in lote.iter().zip(leidas).enumerate() {
+                let Some((b, l)) = l? else { continue };
+                let (w, h) = if f.width >= f.height { (256, 192) } else { (192, 256) };
+                let z: Vec<f32> = b[..256 * 192 * 4].chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
+                let k = f.intrinsics.scaled(w as f32 / f.width as f32, h as f32 / f.height as f32);
+                self.pon(Toma::nueva((n * LOTE + i) as f64, f.cam_to_world, &z, b[256 * 192 * 4..].to_vec(), (w, h), k), l, 0.0);
+                self.nombres.push(f.name.clone());
+            }
         }
-        self.busca_puntos(&|i| crate::textura::lee_jpeg(&dataset.join("images").join(&fotos[cuales[i]].name)));
         Ok(())
     }
 
@@ -150,26 +171,27 @@ impl Escaneo {
         let mut tomas: Vec<Option<Toma>> = g.lidar.into_iter().map(|l| (l.fundido || !alguno).then(|| Toma::nueva(l.t, l.cam_to_world, &l.depth, l.conf, (l.w, l.h), l.k))).collect();
         // Con más, ni la memoria de un teléfono ni el tiempo: repartidas. La profundidad de las que se saltan se funde igual.
         let n = g.fotos.len();
-        let mut cuales = vec![];
-        for (_, f) in g.fotos.iter().enumerate().filter(|(i, _)| n <= FOTOS || i * FOTOS / n != (i + 1) * FOTOS / n) {
-            // La profundidad más cercana en el tiempo que no sea ya de otra foto.
-            let Some((i, d)) = tomas.iter().enumerate().filter_map(|(i, t)| Some((i, (t.as_ref()?.t - f.t).abs()))).min_by(|a, b| a.1.total_cmp(&b.1)) else { break };
-            if d > 0.25 { continue }
-            let Ok(j) = crate::textura::lee_jpeg_bytes(f.jpeg.clone()) else { continue };
-            let v = crate::acabado::vista_de(&j, f.k.scaled(j.w as f32 / f.w.max(1) as f32, j.h as f32 / f.h.max(1) as f32), f.cam_to_world, LADO);
-            let t = tomas[i].take().unwrap();
-            let dt = f.t - t.t;
-            self.pon(t, v, dt);
-            self.color.push(menuda(&j));
-            cuales.push(f);
+        let fotos: Vec<_> = g.fotos.iter().enumerate().filter(|(i, _)| n <= FOTOS || i * FOTOS / n != (i + 1) * FOTOS / n).map(|f| f.1).collect();
+        let pistas = self.pistas;
+        for lote in fotos.chunks(LOTE) {
+            // Por lotes, como en `de_fotos`.
+            let leidas: Vec<Option<Leida>> = lote.par_iter().map(|f| Some(Leida::nueva(&crate::textura::lee_jpeg_bytes(f.jpeg.clone()).ok()?, f.k, (f.w as u32, f.h as u32), f.cam_to_world, pistas))).collect();
+            for (f, l) in lote.iter().zip(leidas) {
+                // La profundidad más cercana en el tiempo que no sea ya de otra foto. Sin foto que se pueda abrir, no se gasta.
+                let Some((i, d)) = tomas.iter().enumerate().filter_map(|(i, t)| Some((i, (t.as_ref()?.t - f.t).abs()))).min_by(|a, b| a.1.total_cmp(&b.1)) else { break };
+                let Some(l) = l.filter(|_| d <= 0.25) else { continue };
+                let t = tomas[i].take().unwrap();
+                let dt = f.t - t.t;
+                self.pon(t, l, dt);
+            }
         }
-        self.busca_puntos(&|i| crate::textura::lee_jpeg_bytes(cuales[i].jpeg.clone()));
         self.resto = tomas.into_iter().flatten().collect();
         Ok(())
     }
 
     /// Da de alta una foto (con su propia pose de ARKit, `dt` segundos después de su profundidad).
-    fn pon(&mut self, toma: Toma, v: crate::acabado::Vista, dt: f64) {
+    fn pon(&mut self, toma: Toma, l: Leida, dt: f64) {
+        let Leida { v, pir, color, sift } = l;
         let o = &mut self.odo;
         let (r, p) = (Quat::from_mat4(&toma.m).normalize(), toma.m.w_axis.truncate());
         // Para medir, solo lo que el LiDAR da por bueno.
@@ -179,7 +201,7 @@ impl Escaneo {
         let dt = if dt.abs() < 1e-3 { 0.0 } else { dt as f32 };
         let giro = r.inverse() * Quat::from_mat4(&v.cam_a_mundo).normalize();
         let vel = if dt == 0.0 { Vec3::ZERO } else { (v.cam_a_mundo.w_axis.truncate() - p) / dt };
-        let vista = Vista { pir: Arc::new(Piramide::nueva(&v.gris, v.w, v.h, v.w, v.k)), cam: 0, giro, dt, w: Vec3::ZERO, fila: 0.0, alto: v.h as f32 };
+        let vista = Vista { pir: Arc::new(pir), cam: 0, giro, dt, w: Vec3::ZERO, fila: 0.0, alto: v.h as f32 };
         (o.r, o.p, o.v) = (r, p, vel);
         let n = o.claves.len();
         o.alta(std::slice::from_ref(&vista), &f, n);
@@ -188,13 +210,8 @@ impl Escaneo {
         let s_giro = o.a.s_giro.0 + o.a.s_giro.1 * giro.angle_between(Quat::IDENTITY);
         o.claves.push(Clave { i: n, r, p, v: vel, g: r.inverse() * Vec3::NEG_Y, giro, s_giro, vistas: vec![vista], z: t.z.into_owned(), zw: t.w, k: t.k, obs: vec![], nube: nube(&f) });
         self.prof.push(toma);
-    }
-
-    /// Los puntos SIFT de cada foto clave, varias fotos a la vez. Se vuelven a leer: enteras y todas juntas no caben.
-    fn busca_puntos(&mut self, lee: &(dyn Fn(usize) -> Result<crate::textura::Imagen, String> + Sync)) {
-        if !self.pistas { return }
-        let ancho: Vec<usize> = self.odo.claves.iter().map(|c| c.vistas[0].pir.n[0].w).collect();
-        self.sift = (0..ancho.len()).into_par_iter().with_max_len(1).map(|i| lee(i).map_or_else(|_| Default::default(), |j| busca_sift(&j, ancho[i]))).collect();
+        self.color.push(color);
+        self.sift.push(sift);
     }
 
     /// Las de ARKit, en las fotos clave.
@@ -257,10 +274,14 @@ impl Escaneo {
             let c = &self.odo.claves[i];
             (self.odo.camara_de(super::Cuerpo { r: c.r, p: c.p, v: c.v }, 0, c.vistas[0].giro, c.vistas[0].dt), c.vistas[0].pir.k, Tapa { z: std::borrow::Cow::Borrowed(&c.z), w: c.zw, k: c.k })
         };
+        // El largo de cada descriptor, para no depender de con qué escala se guardan.
+        let norma = |p: &crate::colocar::sift::Puntos| -> Vec<f32> { p.d.chunks_exact(largo).map(|d| d.iter().map(|a| (*a as i32 * *a as i32) as f32).sum::<f32>().sqrt().max(1.0)).collect() };
+        let (la, lb) = (norma(sa), norma(sb));
         let va_a = |x: usize, y: usize| -> Vec<Option<u32>> {
             let (px, py) = (&self.sift[x], &self.sift[y]);
             let ((mx, kx, tx), (my, ky, _)) = (ve(x), ve(y));
             let m = my * mx.inverse();
+            let (nx, ny) = if x == a { (&la, &lb) } else { (&lb, &la) };
             let celda = radio.max(8.0);
             let mut rej = rustc_hash::FxHashMap::<(i32, i32), Vec<u32>>::default();
             for (j, q) in py.p.iter().enumerate() { rej.entry(((q.x / celda) as i32, (q.y / celda) as i32)).or_default().push(j as u32) }
@@ -271,18 +292,19 @@ impl Escaneo {
                 let (u, v) = self.odo.lente[0].ve(&ky, c)?;
                 let escala = q.escala * z / c.z.max(0.05);
                 let d = &px.d[i * largo..][..largo];
-                let (mut uno, mut dos) = ((0i32, 0u32), 0i32);
+                let (mut uno, mut dos) = ((0f32, 0u32), 0f32);
                 for cy in ((v - radio) / celda).floor() as i32..=((v + radio) / celda).floor() as i32 {
                     for cx in ((u - radio) / celda).floor() as i32..=((u + radio) / celda).floor() as i32 {
                         for &j in rej.get(&(cx, cy)).map_or(&[][..], |v| v) {
                             let w = py.p[j as usize];
                             if (w.x - u).hypot(w.y - v) > radio || !(0.5..2.0).contains(&(w.escala / escala)) { continue }
                             let s: i32 = d.iter().zip(&py.d[j as usize * largo..][..largo]).map(|(a, b)| *a as i32 * *b as i32).sum();
+                            let s = s as f32 / (nx[i] * ny[j as usize]);
                             if s > uno.0 { (dos, uno) = (uno.0, (s, j)) } else if s > dos { dos = s }
                         }
                     }
                 }
-                let ang = |s: i32| (s as f32 / (512.0 * 512.0)).min(1.0).acos();
+                let ang = |s: f32| s.min(1.0).acos();
                 (ang(uno.0) < 0.7 && ang(uno.0) < 0.85 * ang(dos)).then_some(uno.1)
             }).collect()
         };
