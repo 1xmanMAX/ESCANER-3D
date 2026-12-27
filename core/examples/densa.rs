@@ -1,4 +1,5 @@
 //! cargo run --release --features densa --example densa -- <dataset> <salida> [lado=1008] [fotos=5,20] [clave=valor …]
+//! `mide=1`: además `q_NNN.u8` (quién ha puesto cada píxel contrastado: 1 las fotos, 2 plano liso, 3 guía) y `g_NNN.f32` (la malla final vista desde la foto), para paredes.py.
 //! Escribe la malla y, de cada foto, `z_NNN.f32` (profundidad contrastada), `b_NNN.f32` (sin contrastar) y `m_NNN.bin` (Mapa::escribe). `lee=1` repite solo la fusión.
 use escaner_core::densa::{Ajustes, Mapa, contrasta_en_caja, corrige_poses, funde, gpu::Gpu, lee_fotos, lee_guias, profundidades};
 use std::{io::Write, path::Path, time::Instant};
@@ -6,6 +7,7 @@ use std::{io::Write, path::Path, time::Instant};
 fn main() {
     let v: Vec<String> = std::env::args().skip(1).collect();
     let (mut a, mut cuales, mut guia, mut lee, mut por) = (Ajustes::default(), vec![], None, false, false);
+    let mut mide = false;
     let (mut canto, mut zetas, mut cc, mut saca) = (false, false, escaner_core::densa::cantos::Cantos::default(), v[1].clone());
     for x in &v[2..] {
         let (c, n) = x.split_once('=').expect("clave=valor");
@@ -46,6 +48,7 @@ fn main() {
             "cs" => cc.salto = f(),
             "cm" => cc.ventaja = f(),
             "saca" => saca = n.to_string(),
+            "mide" => mide = f() > 0.0,
             "huecos" => a.huecos = f(),
             _ => panic!("{c}"),
         }
@@ -90,6 +93,14 @@ fn main() {
         let malla = funde(&fotos, &m, &vec, guia.as_ref(), &a, &|_| true).unwrap();
         malla.write_ply(&sal.join("malla.ply")).unwrap();
         println!("fundido en {:.1} s: {} triángulos", t.elapsed().as_secs_f32(), malla.indices.len() / 3);
+        if mide {
+            for (i, f) in fotos.iter().enumerate() {
+                let z = escaner_core::densa::mira_malla(&malla, f, m[i].w, m[i].h);
+                std::fs::write(sal.join(format!("g_{i:03}.f32")), bytemuck::cast_slice(&z)).unwrap();
+                let q: Vec<u8> = contrasta_en_caja(&fotos, &m, &vec, i, &a).iter().enumerate().map(|(p, z)| if z.1 as usize >= a.acuerdo.min(if m[i].de(p) == 3 { 2 } else { 9 }) { m[i].de(p) } else { 0 }).collect();
+                std::fs::write(sal.join(format!("q_{i:03}.u8")), q).unwrap();
+            }
+        }
     }
     let guarda = |n: String, z: &[f32]| std::fs::File::create(sal.join(n)).unwrap().write_all(bytemuck::cast_slice(z)).unwrap();
     for i in 0..m.len() {

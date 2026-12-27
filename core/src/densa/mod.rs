@@ -189,6 +189,10 @@ impl Mapa {
 
 /// Para guardarlos y repetir solo la fusión (examples/densa.rs).
 impl Mapa {
+    /// De quién es la medida de un píxel: 0 nadie, 1 las fotos, 2 el plano de una zona lisa, 3 la guía.
+    pub fn de(&self, p: usize) -> u8 {
+        match self.c[p] { DE_LISA => 2, DE_GUIA => 3, NADA => 0, _ => 1 }
+    }
     pub fn escribe(&self) -> Vec<u8> {
         let mut b = bytemuck::cast_slice(&[self.w as f32, self.h as f32, self.rango.0, self.rango.1]).to_vec();
         b.extend_from_slice(bytemuck::cast_slice(&self.z));
@@ -443,6 +447,11 @@ fn ve_malla(m: &Mesh, c: &Camara, k: &Intrinsics, w: usize, h: usize) -> Vec<(f3
         });
     }
     out
+}
+
+/// Para medir: profundidad de una malla vista desde una foto, a otra resolución. 0 = nada.
+pub fn mira_malla(m: &Mesh, f: &Vista, w: usize, h: usize) -> Vec<f32> {
+    ve_malla(m, &Camara::nueva(f.cam_a_mundo), &f.k.scaled(w as f32 / f.w as f32, h as f32 / f.h as f32), w, h).into_iter().map(|p| p.0).collect()
 }
 
 /// Píxeles cuyo rayo cruza la caja.
