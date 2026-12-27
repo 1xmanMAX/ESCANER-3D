@@ -3,8 +3,8 @@ import SceneKit
 
 /// Vídeo de una foto 3D balanceándose, para enviarla a quien no tenga la app.
 enum Photo3DMovie {
-    static func make(_ photo: Photo3D, _ folder: URL) async -> URL? {
-        guard let device = MTLCreateSystemDefaultDevice(), let stage = Photo3DScene(photo, folder) else { return nil }
+    static func make(_ folder: URL) async -> URL? {
+        guard let device = MTLCreateSystemDefaultDevice(), let stage = PhotoStages.open(folder) else { return nil }
         let size = CGSize(width: 1080, height: 1440), fps: Int32 = 30, frames = 150
         let url = folder.appending(path: "foto3d.mp4")
         try? FileManager.default.removeItem(at: url)

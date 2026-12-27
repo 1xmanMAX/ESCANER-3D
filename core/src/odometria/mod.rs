@@ -5,6 +5,7 @@
 //! que se dieron de alta, no con el de la anterior, así que mientras algo siga a la vista no hay deriva. La ultra gran angular conserva a la vista lo que el LiDAR
 //! midió hace un momento. Ideas de SVO (Forster et al., ICRA 2014), KinectFusion (Newcombe et al., ISMAR 2011) y DVO (Kerl et al., IROS 2013); código propio.
 
+mod ajuste;
 mod ffi;
 pub mod grabacion;
 mod imagen;
@@ -87,16 +88,47 @@ pub struct Ajustes {
     pub s_gravedad: f32,
     /// Del giroscopio: fijo (rad) y por radián girado.
     pub s_giro: (f32, f32),
-    /// Lo que tarda el sensor en leer la foto entera, y retraso de las fotos respecto a su hora (s).
+    /// Lo que tarda el sensor en leer la foto entera (s).
     pub lectura: f32,
+    /// Retraso de las fotos respecto a su hora (s).
     pub retraso: f64,
     /// Corregir la distancia de cada punto con lo que se mueve al verlo desde otros sitios.
     pub afina: bool,
+    /// Una foto clave cada tanto (m) y cada tanto giro (rad).
+    pub clave: (f32, f32),
+}
+
+/// Foto clave: la que da de alta puntos y entra en el ajuste final.
+struct Clave {
+    /// Índice en `poses`.
+    i: usize,
+    r: Quat,
+    p: Vec3,
+    v: Vec3,
+    /// Gravedad medida, en los ejes de la cámara.
+    g: Vec3,
+    /// Giro desde la clave anterior según el giroscopio, y su error (rad).
+    giro: Quat,
+    s_giro: f32,
+    vistas: Vec<Vista>,
+    /// Profundidad a la mitad, en mm, para saber qué tapa a qué.
+    z: Vec<u16>,
+    zw: usize,
+    k: Intrinsics,
+    obs: Vec<Obs>,
+}
+
+/// Dónde está el cuerpo y hacia dónde va.
+#[derive(Clone, Copy)]
+struct Cuerpo {
+    r: Quat,
+    p: Vec3,
+    v: Vec3,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { voxel: 0.02, puntos: 120, lidar: 1500, lidar_vale: 60.0, s_px: 0.7, s_lidar: 0.01, s_avance: 0.004, s_gravedad: 0.05, s_giro: (0.0001, 0.001), lectura: 0.0, retraso: 0.0, afina: true }
+        Self { voxel: 0.02, puntos: 120, lidar: 1500, lidar_vale: 60.0, s_px: 0.7, s_lidar: 0.01, s_avance: 0.004, s_gravedad: 0.05, s_giro: (0.0001, 0.001), lectura: 0.0, retraso: 0.0, afina: true, clave: (0.2, 0.2) }
     }
 }
 
@@ -105,6 +137,7 @@ struct Punto {
     n: Vec3,
     /// Cámara (0 principal, 1 ultra), foto en la que se dio de alta, sitio en ella y pose de esa cámara.
     cam: usize,
+    clave: usize,
     foto: Arc<Piramide>,
     q: Vec2,
     ojo: Vec3,
@@ -112,19 +145,34 @@ struct Punto {
     ejes: Mat3,
     z: f32,
     s_z: f32,
+    /// Distancia del LiDAR en el alta, y su error.
+    z0: f32,
+    s_z0: f32,
     bien: u32,
     mal: u32,
+    viva: bool,
 }
 
+#[derive(Clone)]
 struct Vista {
-    /// Mundo → cámara en función de la pose del cuerpo: `lleva`·(cuerpo·giro)⁻¹.
     pir: Arc<Piramide>,
     cam: usize,
     /// Giro y avance del cuerpo desde la hora del fotograma hasta la de esta foto.
     giro: Quat,
     dt: f32,
+    /// Velocidad de giro (rad/s) y lo que tarda en leerse un píxel de alto (s): cada fila se hizo a su hora.
+    w: Vec3,
+    fila: f32,
 }
 
+impl Vista {
+    fn hora(&self, y: f32) -> (Quat, f32) {
+        let d = (y - 0.5 * self.pir.n[0].h as f32) * self.fila;
+        (self.giro * Quat::from_scaled_axis(self.w * d), self.dt + d)
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Obs {
     i: usize,
     v: usize,
@@ -153,6 +201,9 @@ pub struct Odometria {
     t: f64,
     vol: TsdfVolume,
     puntos: Vec<Punto>,
+    claves: Vec<Clave>,
+    /// Giro desde la última clave.
+    desde: (Quat, f32),
     pub poses: Vec<Pose>,
     pub version: u32,
     pub informe: Informe,
@@ -169,7 +220,7 @@ impl Odometria {
         vol.options.confidence_weight = [0.3, 1.0, 10.0];
         Self {
             a, vol, lleva: [Some(Mat4::IDENTITY), ultra], imu: VecDeque::new(), r: Quat::IDENTITY, p: Vec3::ZERO, v: Vec3::ZERO, t: f64::NAN,
-            puntos: vec![], poses: vec![], version: 0, informe: Informe::default(), n: 0,
+            puntos: vec![], claves: vec![], desde: (Quat::IDENTITY, 0.0), poses: vec![], version: 0, informe: Informe::default(), n: 0,
         }
     }
 
@@ -223,6 +274,7 @@ impl Odometria {
         } else {
             let q = self.gira(self.t, f.t);
             giro = 2.0 * q.w.abs().min(1.0).acos();
+            self.desde = (self.desde.0 * q, self.desde.1.hypot(self.a.s_giro.0 + self.a.s_giro.1 * giro));
             // Apple da la aceleración con el signo cambiado, como la gravedad que marca en reposo: comprobado con la trayectoria (correlación −0,9).
             let ac = self.r * self.imu_en(0.5 * (self.t + f.t)).map_or(Vec3::ZERO, |m| -m.2 * G);
             avance = self.v * dt + 0.5 * ac * dt * dt;
@@ -236,13 +288,14 @@ impl Odometria {
             let foto = foto.as_ref()?;
             self.lleva[cam]?;
             let t = foto.t + self.a.retraso;
-            Some(Vista { pir: Arc::new(Piramide::nueva(&foto.gris, foto.w, foto.h, foto.w, foto.k)), cam, giro: self.gira(f.t, t), dt: (t - f.t) as f32 })
+            Some(Vista { pir: Arc::new(Piramide::nueva(&foto.gris, foto.w, foto.h, foto.w, foto.k)), cam, giro: self.gira(f.t, t), dt: (t - f.t) as f32, w: self.imu_en(t).map_or(Vec3::ZERO, |m| m.0), fila: self.a.lectura / foto.h as f32 })
         }).collect();
         let prof = DepthFrame { depth: &f.z, width: f.w, height: f.h, stride: f.w, confidence: f.confianza.as_deref().map(|c| (c, f.w)), min_confidence: 0, intrinsics: f.k, cam_to_world: Mat4::IDENTITY, color: None };
         let mut estado = Estado::Bien;
         let mut apoyo = 1.0;
+        let mut hoy = vec![];
         if !primera {
-            let obs = self.busca(&vistas, f);
+            let obs = self.busca(&vistas, Cuerpo { r: self.r, p: self.p, v: self.v }, &Tapa::de(f), &|_, _| true, self.a.puntos);
             let bien = self.resuelve(&vistas, &obs, &prof, previa, giro, g, dt);
             let i = self.informe;
             apoyo = (i.buenos as f32 / 40.0 + (i.solape - 0.2).max(0.0)).min(1.0);
@@ -251,6 +304,7 @@ impl Odometria {
                 let v = (self.p - (previa.1 - avance)) / dt.max(1e-3);
                 self.v = self.v.lerp(v, 0.6);
                 self.apunta(&vistas, &obs);
+                hoy = obs;
             } else {
                 (self.r, self.p) = (previa.0, previa.1 - avance);
                 self.v = Vec3::ZERO;
@@ -263,7 +317,17 @@ impl Odometria {
                 let m = Mat4::from_rotation_translation(self.r, self.p);
                 self.vol.integrate(&DepthFrame { cam_to_world: m, ..prof });
             }
-            self.alta(&vistas, f);
+            let ya = self.claves.last().map_or(f32::MAX, |c| {
+                let lejos = c.p.distance(self.p) / self.a.clave.0 + c.r.angle_between(self.r) / self.a.clave.1;
+                if self.informe.buenos < 40 { lejos * 4.0 } else { lejos }
+            });
+            if ya > 1.0 {
+                let clave = self.claves.len();
+                self.alta(&vistas, f, clave);
+                let t = Tapa::de(f);
+                self.claves.push(Clave { i: self.poses.len(), r: self.r, p: self.p, v: self.v, g, giro: self.desde.0, s_giro: self.desde.1, vistas, z: t.z.into_owned(), zw: t.w, k: t.k, obs: hoy });
+                self.desde = (Quat::IDENTITY, 0.0);
+            }
         }
         self.informe.puntos = self.puntos.len();
         let pose = Pose { t: f.t, m: Mat4::from_rotation_translation(self.r, self.p), estado, apoyo };
@@ -273,19 +337,23 @@ impl Odometria {
 
     /// Mundo → cámara `cam`, con el cuerpo ya girado y movido hasta la hora de la foto.
     fn camara(&self, cam: usize, giro: Quat, dt: f32) -> Mat4 {
-        self.lleva[cam].unwrap_or(Mat4::IDENTITY) * Mat4::from_rotation_translation(self.r * giro, self.p + self.v * dt).inverse()
+        self.camara_de(Cuerpo { r: self.r, p: self.p, v: self.v }, cam, giro, dt)
     }
 
-    /// Los puntos conocidos que se ven en estas fotos.
-    fn busca(&self, vistas: &[Vista], f: &Fotograma) -> Vec<Obs> {
+    fn camara_de(&self, c: Cuerpo, cam: usize, giro: Quat, dt: f32) -> Mat4 {
+        self.lleva[cam].unwrap_or(Mat4::IDENTITY) * Mat4::from_rotation_translation(c.r * giro, c.p + c.v * dt).inverse()
+    }
+
+    /// Los puntos conocidos, de los que valen, que se ven en estas fotos con el cuerpo en `cuerpo`. Hasta `n` por foto.
+    fn busca(&self, vistas: &[Vista], cuerpo: Cuerpo, tapa: &Tapa, vale: &(dyn Fn(usize, &Punto) -> bool + Sync), n: usize) -> Vec<Obs> {
         let mut out = vec![];
         for (iv, v) in vistas.iter().enumerate() {
-            let m = self.camara(v.cam, v.giro, v.dt);
+            let m = self.camara_de(cuerpo, v.cam, v.giro, v.dt);
             let ojo = m.inverse().w_axis.truncate();
             let alto = v.pir.n[0].h as f32;
             let a_prof = self.lleva[v.cam].unwrap().inverse();
             let mut cand: Vec<(usize, Vec2, f32)> = self.puntos.iter().enumerate().filter_map(|(i, p)| {
-                if p.cam != v.cam { return None }
+                if p.cam != v.cam || !p.viva || !vale(i, p) { return None }
                 let c = m.transform_point3(p.p);
                 let (x, y) = v.pir.k.project(c).filter(|_| c.z > 0.1)?;
                 let uv = Vec2::new(x, y);
@@ -295,17 +363,12 @@ impl Odometria {
                 if cos < 0.6 || !(0.4..2.5).contains(&e) || p.n.dot(b) < 0.15 { return None }
                 // Tapado por algo que el LiDAR ve ahora.
                 let d = a_prof.transform_point3(c);
-                if let Some((u, w)) = f.k.project(d)
-                    && u >= 0.0 && w >= 0.0 && (u as usize) < f.w && (w as usize) < f.h
-                {
-                    let z = f.z[w as usize * f.w + u as usize];
-                    if z > 0.1 && z < d.z * 0.93 - 0.03 { return None }
-                }
+                if let Some(z) = tapa.en(d) && z > 0.1 && z < d.z * 0.93 - 0.03 { return None }
                 Some((i, uv, cos * (p.bien as f32 + 1.0) / (p.bien + p.mal + 1) as f32 * (1.0 + 0.2 * (p.bien.min(10) as f32))))
             }).collect();
             // Repartidos: los mejores de cada celda, por turnos.
             cand.sort_by(|a, b| b.2.total_cmp(&a.2));
-            let (cw, n) = (v.pir.n[0].w as f32 / 8.0, self.a.puntos);
+            let cw = v.pir.n[0].w as f32 / 8.0;
             let mut lleno = [0usize; 64];
             let mut orden: Vec<(usize, usize)> = cand.iter().enumerate().map(|(j, c)| {
                 let k = ((c.1.x / cw) as usize).min(7) + 8 * ((c.1.y / alto * 8.0) as usize).min(7);
@@ -314,12 +377,10 @@ impl Odometria {
             }).collect();
             orden.sort_unstable();
             out.par_extend(orden.into_par_iter().take(n * 5 / 4).filter_map(|(_, j)| {
-                let (i, uv, _) = cand[j];
+                let i = cand[j].0;
                 let p = &self.puntos[i];
-                // Cada fila se lee a su hora.
-                let dt = v.dt + (uv.y / alto - 0.5) * self.a.lectura;
-                let giro = if self.a.lectura > 0.0 { v.giro * self.gira(self.t_foto(v), self.t_foto(v) + (dt - v.dt) as f64) } else { v.giro };
-                let m = if self.a.lectura > 0.0 { self.camara(v.cam, giro, dt) } else { m };
+                let (giro, dt) = v.hora(cand[j].1.y);
+                let m = self.camara_de(cuerpo, v.cam, giro, dt);
                 let ve = |q: Vec3| v.pir.k.project(m.transform_point3(q)).map(|(x, y)| Vec2::new(x, y));
                 let uv = ve(p.p)?;
                 // Un píxel de la foto de alta, sobre el plano del punto, en esta.
@@ -340,10 +401,6 @@ impl Odometria {
             }));
         }
         out
-    }
-
-    fn t_foto(&self, v: &Vista) -> f64 {
-        self.t + v.dt as f64
     }
 
     /// Ajusta `r` y `p`. Falso si no hay con qué.
@@ -465,19 +522,18 @@ impl Odometria {
             p.p += dir * d;
             p.s_z = (p.s_z.powi(2) * (1.0 - gana)).sqrt().max(0.002);
         }
-        self.puntos.retain(|p| !(p.mal > 3 && p.mal > p.bien));
+        self.puntos.iter_mut().for_each(|p| p.viva &= !(p.mal > 3 && p.mal > p.bien));
     }
 
     /// Puntos nuevos donde faltan, con la distancia del LiDAR.
-    fn alta(&mut self, vistas: &[Vista], f: &Fotograma) {
+    fn alta(&mut self, vistas: &[Vista], f: &Fotograma, clave: usize) {
         for v in vistas {
             let m = self.camara(v.cam, v.giro, v.dt);
-            let a_mundo = m.inverse();
             let (w, h) = (v.pir.n[0].w, v.pir.n[0].h);
             const C: usize = 32;
             let cols = w.div_ceil(C);
             let mut hay = vec![false; cols * h.div_ceil(C)];
-            for p in self.puntos.iter().filter(|p| p.cam == v.cam) {
+            for p in self.puntos.iter().filter(|p| p.viva && p.cam == v.cam) {
                 if let Some((x, y)) = v.pir.k.project(m.transform_point3(p.p)) && x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32 {
                     // Lo dado de alta desde muy otro sitio ya no se reconoce.
                     let e = p.z / m.transform_point3(p.p).z.max(0.05);
@@ -525,14 +581,37 @@ impl Odometria {
                 let c = cam.transform_point3(punto(i));
                 let z = n.dot(c) / n.dot(d);
                 if !(0.15..5.0).contains(&z) || (z / c.z - 1.0).abs() > 0.05 { return None }
+                let (giro, dt) = v.hora(q.y);
+                let a_mundo = self.camara(v.cam, giro, dt).inverse();
                 let p = a_mundo.transform_point3(d * z);
                 let ojo = a_mundo.w_axis.truncate();
-                Some(Punto { p, n: a_mundo.transform_vector3(n), cam: v.cam, foto: v.pir.clone(), q, ojo, ejes: Mat3::from_mat4(a_mundo), z: p.distance(ojo), s_z: 0.01 + 0.005 * z * z, bien: 0, mal: 0 })
+                Some(Punto { p, n: a_mundo.transform_vector3(n), cam: v.cam, clave, foto: v.pir.clone(), q, ojo, ejes: Mat3::from_mat4(a_mundo), z: p.distance(ojo), s_z: 0.01 + 0.005 * z * z, z0: p.distance(ojo), s_z0: 0.01 + 0.005 * z * z, bien: 0, mal: 0, viva: true })
             };
             let libre = |q: Vec2| v.pir.dentro(q, 24.0) && !hay[q.y as usize / C * cols + q.x as usize / C] && rej[(q.y as usize / e).min(rh - 1) * rw + (q.x as usize / e).min(rw - 1)].0 > 0.0;
             let mut n: Vec<Punto> = v.pir.esquinas(C, &libre).into_iter().filter_map(nuevo).collect();
             self.puntos.append(&mut n);
         }
+    }
+}
+
+/// Profundidad de una foto a la mitad de tamaño, en mm.
+struct Tapa<'a> {
+    z: std::borrow::Cow<'a, [u16]>,
+    w: usize,
+    k: Intrinsics,
+}
+
+impl Tapa<'_> {
+    fn de(f: &Fotograma) -> Tapa<'static> {
+        let (w, h) = (f.w / 2, f.h / 2);
+        let z = (0..w * h).map(|i| (f.z[(i / w * 2 + 1) * f.w + i % w * 2 + 1] * 1000.0) as u16).collect();
+        Tapa { z: std::borrow::Cow::Owned(z), w, k: f.k.scaled(w as f32 / f.w as f32, h as f32 / f.h as f32) }
+    }
+    /// Lo medido hacia ese punto (ejes de la principal).
+    fn en(&self, p: Vec3) -> Option<f32> {
+        let (u, v) = self.k.project(p)?;
+        if u < 0.0 || v < 0.0 || u as usize >= self.w { return None }
+        self.z.get(v as usize * self.w + u as usize).map(|z| *z as f32 * 1e-3)
     }
 }
 
