@@ -1,7 +1,7 @@
-//! Coloca fotos sin poses:  coloca CARPETA_DE_FOTOS focal_en_píxeles SALIDA.txt [poses_iniciales.txt] [maximo=5000] [k=1] [vecinas=0]
+//! Coloca fotos sin poses:  coloca CARPETA_DE_FOTOS focal_en_píxeles SALIDA.txt [poses_iniciales.txt] [maximo=5000] [k=1] [todas=1]
 //! Como la app, escribiendo sparse/0 dentro de la carpeta que tiene images/:  coloca carpeta=1 DATASET focal_o_0
 //! SALIDA: «focal k error_px»; y por foto, «nombre r00 … r22 tx ty tz» (mundo a cámara) o «nombre -». Las iniciales, en ese mismo formato y sin la primera línea.
-use escaner_core::colocar::{coloca, empareja, haces::Lente, sift, vistas::Pose};
+use escaner_core::colocar::{candidatas, coloca, empareja, haces::Lente, sift, vistas::Pose};
 use glam::{DMat3, DVec3};
 use rayon::prelude::*;
 use std::{fmt::Write, time::Instant};
@@ -19,7 +19,7 @@ fn main() {
         let g: Vec<u8> = v.chunks(n).map(|p| if n >= 3 { ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114 + 500) / 1000) as u8 } else { p[0] }).collect(); (sift::puntos(&g, w, h, op("maximo", 5000)), w, h)
     }).collect();
     let (w, h) = (fotos[0].1 as f64, fotos[0].2 as f64); let puntos: Vec<_> = fotos.into_iter().map(|f| f.0).collect(); let t1 = t.elapsed().as_secs_f32();
-    let l = Lente { f: sueltos[1].parse().unwrap(), k: 0.0, cx: w / 2.0, cy: h / 2.0 }; let n = puntos.len(); let todas: Vec<(usize, usize)> = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect(); let pares = empareja(&l, &puntos, &todas, &|_| true).unwrap(); let t2 = t.elapsed().as_secs_f32();
+    let l = Lente { f: sueltos[1].parse().unwrap(), k: 0.0, cx: w / 2.0, cy: h / 2.0 }; let n = puntos.len(); let todas: Vec<(usize, usize)> = if op("todas", 0) == 1 { (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect() } else { candidatas(&puntos) }; let pares = empareja(&l, &puntos, &todas, &|_| true).unwrap(); let t2 = t.elapsed().as_secs_f32();
     let ini: Option<Vec<Pose>> = sueltos.get(3).map(|f| std::fs::read_to_string(f).unwrap().lines().map(|l| { let v: Vec<f64> = l.split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect(); Pose { r: DMat3::from_cols_slice(&v[..9]).transpose(), t: DVec3::from_slice(&v[9..]) } }).collect());
     let r = coloca(&puntos, &pares, l, ini.as_deref(), op("k", 0) == 1, &|_| true); let mut s = String::new();
     println!("{n} fotos, {:.0} puntos por foto en {t1:.1} s; {} de {} parejas en {:.1} s; colocar {:.1} s", puntos.iter().map(|p| p.p.len()).sum::<usize>() as f32 / n as f32, pares.len(), todas.len(), t2 - t1, t.elapsed().as_secs_f32() - t2);
