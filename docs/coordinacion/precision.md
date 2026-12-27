@@ -28,6 +28,9 @@ corrección entre todos los mapas grabados en `datos-*.escrec` y vuelve a fundir
 | `esc_rehace` decide | cambia | cambia | cambia | se queda | se queda | cambia |
 
 - **En contra:** en la sala, las poses de COLMAP dan la razón a ARKit por poco (1,18 cm frente a 1,31 tras corregir; 0,41° frente a 0,54°). Lo que mejora sin duda es que las superficies casen, no cada cámara.
+- **Objetos pequeños** (los cinco de MobileBrick, con 3 mm de deriva): solo ayuda donde el LiDAR mide de más. La malla del LiDAR de cabin, a 2 mm, de 32 a 40 %; audi, camera y jeep perdían de 1 a 8 puntos, así que si ya casa a
+  menos de 4 mm y la escala está bien, no se toca. Umbrales elegidos con estos cinco.
+- **Memoria:** con la grabación máxima (120 MB, 6 minutos, 240 fotos), pico de 1,07 GB y 31 s en Linux con 4 núcleos; antes de recortarla, 1,96 GB y 52 s. En un iPhone, sin medir.
 - **Límite:** sin probar con un escaneo hecho por la app ni en un iPhone. Sin grabación, la malla sale solo de las fotos clave: menos cobertura que la original.
 
 ## 2026-12-27 01:40 UTC · Posición sin ARKit, mejor que ARKit; y las paredes dobles de densa, fuera
