@@ -39,7 +39,8 @@ struct PhotoScanView: View {
                 } footer: { Text("Rodea lo que quieras escanear. La app dispara sola, te enseña qué lados faltan y saca las medidas del movimiento del iPhone. Son aproximadas: para medir, usa «Escanear un objeto».") }
                 Section {
                     PhotosPicker(selection: $items, maxSelectionCount: 200, matching: .any(of: [.videos, .images])) { Label("Traer fotos o un vídeo", systemImage: "photo.on.rectangle") }
-                } footer: { Text("Al menos 20 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. Sin medidas reales.") }
+                } footer: { Text(object ? "De 30 a 60 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. El tamaño real se pone después, en «Medir»."
+                    : "Graba un vídeo despacio, sin saltos, y que siempre se vean muebles, cuadros o esquinas. Las paredes y los techos lisos no salen solo con fotos: para eso, «Escanear un espacio».") }
             }
             if progress == nil {
                 Section {
@@ -131,7 +132,12 @@ struct PhotoScanView: View {
         do {
             status = "Reconstruyendo con \(photos) fotos…"
             let mesh: ScanMesh
-            do {
+            // Fotos o vídeo de una habitación: el motor de Apple es para objetos; el nuestro las coloca y mide.
+            if !arkit, !object {
+                let made = try await PhotoEngine.own.run(folder, object: false, ordered: ordered) { text, p in Task { @MainActor in if progress != nil { (status, progress) = (text, 0.15 + p * 0.8) } } }
+                report.events.append("Motor propio: \(made.note)")
+                mesh = made.mesh
+            } else { do {
                 let out = try await PhotogrammetryReconstructor.run(images: folder.appending(path: "dataset/images"), output: folder, ordered: ordered, object: object) { p in
                     Task { @MainActor in if progress != nil { progress = 0.15 + p * 0.8 } }
                 }
@@ -139,6 +145,11 @@ struct PhotoScanView: View {
                 let (m, note) = try await Task.detached { try PhotogrammetryReconstructor.adopt(out, folder: folder, arkit: arkit) }.value
                 report.events.append("\(out.poses.count) de \(photos) fotos colocadas. \(note)")
                 mesh = m
+            } catch let failure where !arkit && !(failure is CancellationError) {
+                report.events.append("Fotogrametría de Apple: \(failure.localizedDescription)")
+                let made = try await PhotoEngine.own.run(folder, object: object, ordered: ordered) { text, p in Task { @MainActor in if progress != nil { (status, progress) = (text, 0.15 + p * 0.8) } } }
+                report.events.append("Hecho con el motor propio: \(made.note)")
+                mesh = made.mesh
             } catch let failure where arkit && !(failure is CancellationError) {
                 // Lo de Apple no ha salido, pero las fotos tienen posición: se intenta con el motor propio, sin guía.
                 report.events.append("Fotogrametría de Apple: \(failure.localizedDescription)")
@@ -147,7 +158,7 @@ struct PhotoScanView: View {
                 mesh = try await ownEngine(folder)
                 report.events.append("Hecho con la fotogrametría propia.")
                 ScanFolder(url: folder).markImproved(true) // es el mismo motor que la mejora del final
-            }
+            } }
             (report.triangles, report.seconds) = (mesh.triangleCount, Date().timeIntervalSince(start))
             report.save(folder)
             result = ScanResult(mesh: mesh, folder: folder)
