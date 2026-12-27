@@ -40,7 +40,7 @@ struct PhotoScanView: View {
                 Section {
                     PhotosPicker(selection: $items, maxSelectionCount: 200, matching: .any(of: [.videos, .images])) { Label("Traer fotos o un vídeo", systemImage: "photo.on.rectangle") }
                 } footer: { Text(object ? "De 30 a 60 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. El tamaño real se pone después, en «Medir»."
-                    : "Graba un vídeo despacio, sin saltos, y que siempre se vean muebles, cuadros o esquinas. Las paredes y los techos lisos no salen solo con fotos: para eso, «Escanear un espacio».") }
+                    : "Graba un vídeo de hasta minuto y medio, despacio y sin saltos, y que siempre se vean muebles, cuadros o esquinas. Las paredes y los techos lisos no salen solo con fotos: para eso, «Escanear un espacio».") }
             }
             if progress == nil {
                 Section {

@@ -26,7 +26,8 @@ enum VideoFrameExtractor {
         let transform = try await track.load(.preferredTransform)
         let meter = SharpnessMeter()
         let ci = CIContext()
-        let window = 1.0 / options.framesPerSecond
+        // Un vídeo largo, con las fotos algo más separadas antes que perder el final.
+        let window = max(1.0 / options.framesPerSecond, duration / Double(options.maxFrames))
         let nominalFPS = Double(try await track.load(.nominalFrameRate))
         let stride = max(1, Int(nominalFPS * window) / options.candidatesPerWindow)
 
