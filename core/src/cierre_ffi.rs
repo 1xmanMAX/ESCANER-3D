@@ -19,6 +19,7 @@ pub struct EscCierreInforme {
     claves: u32,
     megas: f32,
     escala: f32,
+    vista: f32,
 }
 
 #[unsafe(no_mangle)]
@@ -83,7 +84,7 @@ unsafe fn cuenta(c: &Cierre, informe: *mut EscCierreInforme) {
     let i = c.informe;
     let megas = c.bytes() as f32 / 1048576.0;
     if let Some(o) = unsafe { informe.as_mut() } {
-        *o = EscCierreInforme { fundido: i.fundido as u8, vuelta: i.vuelta as u8, trabajando: c.trabaja() as u8, casa: i.casa, version: i.cierres, claves: c.cuantas().0 as u32, megas, escala: c.factor };
+        *o = EscCierreInforme { fundido: i.fundido as u8, vuelta: i.vuelta as u8, trabajando: c.trabaja() as u8, casa: i.casa, version: i.cierres, claves: c.cuantas().0 as u32, megas, escala: c.factor, vista: c.vista };
     }
 }
 
@@ -196,6 +197,7 @@ mod pruebas {
                     let e = if con_foto { 1.0 / largo } else { 1.0 };
                     assert!((inf.escala - e).abs() < 0.012, "escala {} y no {e}", inf.escala);
                     assert_eq!((*s).volume.params.voxel_size, 0.02 * inf.escala);
+                    assert!(inf.escala == 1.0 || (inf.escala - 1.0).abs() >= 0.02, "por debajo del ruido no se toca: {}", inf.escala);
                     assert!(inf.version > 0 && inf.claves > 20 && inf.megas > 1.0, "{} {} {}", inf.version, inf.claves, inf.megas);
                 }
             }

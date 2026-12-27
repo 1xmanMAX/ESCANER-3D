@@ -440,7 +440,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             let t0 = CACurrentMediaTime()
             scanner.finishClosing()
             let i = scanner.closing
-            closingNote = String(format: "Recorrido corregido al terminar en %.0f s: %d correcciones, %d zonas recordadas, %.0f MB, tamaño del LiDAR ×%.3f", CACurrentMediaTime() - t0, i.version, i.claves, i.megas, i.escala)
+            closingNote = String(format: "Recorrido corregido al terminar en %.0f s: %d correcciones, %d zonas recordadas, %.0f MB, tamaño del LiDAR ×%.3f (deducido ×%.3f)", CACurrentMediaTime() - t0, i.version, i.claves, i.megas, i.escala, i.vista)
             recorder?.move { scanner.place($0, at: $1) }
             scanner.saveClosing(folder)
         }

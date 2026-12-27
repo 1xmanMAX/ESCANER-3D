@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.18.2 (en preparación)
+
+- **Medidas de los espacios:** la 0.18 cambiaba el tamaño del modelo cuando deducía que el LiDAR medía de más o de menos, aunque fuera solo medio punto. En cuatro habitaciones reales medidas con
+  láser, una corrección así de pequeña empeoraba las medidas. Ahora solo se corrige a partir de un 2 %, y el informe apunta lo deducido.
+
 ## 0.18.1 (2026-12-27)
 
 - **Escaneos largos de un espacio:** corregir el recorrido gasta la mitad de memoria (de 1,7 a menos de 1 GB en uno de 6 minutos, en el ordenador). El informe apunta cuánto

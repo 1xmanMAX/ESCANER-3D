@@ -17,9 +17,10 @@ typedef struct {
     uint32_t version;     // sube al corregir lo ya escaneado: las poses dadas antes han cambiado (esc_cierre_pose)
     uint32_t claves;
     float megas;          // de lo guardado para rehacer, sin contar las fotos en gris (0,4 MB por clave) ni el volumen
-    float escala;         // por cuánto se multiplica la profundidad del LiDAR para que todo mida lo que dice ARKit: en el iPhone mide de más. La deduce esc_cierre_terminar
-                          // (±5 % como mucho; 1 si no está claro) y la aplica al volumen (cambia un poco el lado de su vóxel), a las poses y a lo que se añada después.
+    float escala;         // por cuánto se multiplica la profundidad del LiDAR para que todo mida lo que dice ARKit: la deduce esc_cierre_terminar
+                          // (±5 % como mucho; 1 si no está claro o si sale a menos de un 2 % de 1, que es ruido) y la aplica al volumen (cambia un poco el lado de su vóxel), a las poses y a lo que se añada después.
                           // Lo único que queda por multiplicar es la profundidad guardada con cada foto (dataset/lidar)
+    float vista;          // la que ha salido, se haya aplicado o no: para el informe
 } EscCierreInforme;
 
 EscCierre *esc_cierre_new(void);          // uno por escaneo

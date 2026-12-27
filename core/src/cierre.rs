@@ -695,6 +695,8 @@ pub struct Cierre {
     retoma: bool,
     /// Por cuánto se multiplica la profundidad que llega.
     pub factor: f32,
+    /// La última deducida, aplicada o no.
+    pub vista: f32,
     /// Con la primera clave llegó una foto: desde entonces solo son clave las tomas que traen una. Sin fotos se corrige solo con la forma, peor.
     fotos: bool,
     va: Arc<AtomicU32>,
@@ -724,7 +726,7 @@ impl Cierre {
     pub fn nuevo(a: Ajustes) -> Self {
         Self {
             odo: Some(Odometria::nueva(None, Escaneo::ajustes())), nuevas: vec![],
-            a, claves: vec![], poses: vec![], mapas: vec![], ultimo_mapa: f64::MIN, crudos: Default::default(), asentados: 0, correccion: Mat4::IDENTITY, interna: Mat4::IDENTITY, base: Mat4::IDENTITY, suelto_antes: (0.0, 0.0), cose: Mat4::IDENTITY, salto: (0.0, 0.0), antes: None, quieto: 0.0, duda: (0.0, 0.0), suelto: (0.0, 0.0), pide: false, arregla: false, quedan: vec![], vacios: vec![], acaba: false, ancla: 0, anclado: false, retoma: false, factor: 1.0, fotos: false, va: Default::default(), ajenos: Default::default(),
+            a, claves: vec![], poses: vec![], mapas: vec![], ultimo_mapa: f64::MIN, crudos: Default::default(), asentados: 0, correccion: Mat4::IDENTITY, interna: Mat4::IDENTITY, base: Mat4::IDENTITY, suelto_antes: (0.0, 0.0), cose: Mat4::IDENTITY, salto: (0.0, 0.0), antes: None, quieto: 0.0, duda: (0.0, 0.0), suelto: (0.0, 0.0), pide: false, arregla: false, quedan: vec![], vacios: vec![], acaba: false, ancla: 0, anclado: false, retoma: false, factor: 1.0, vista: 1.0, fotos: false, va: Default::default(), ajenos: Default::default(),
             fondo: None, llega: None, ligero: false, grupo: Arc::new(rayon::ThreadPoolBuilder::new().num_threads(a.hilos).build().unwrap()), ajustadas: 0, fijas: 0, descansa: 0.0, descansa_arreglos: 0.0, informe: Informe::default(), parte: [0.0; 6], veces: 0, tardado: vec![], juicios: vec![],
         }
     }
@@ -1100,8 +1102,9 @@ impl Cierre {
     /// Pasa todo al metro de ARKit: el volumen (basta con el lado del vóxel), las poses, lo guardado y lo que llegue después. Tras `termina`. Devuelve el factor de la profundidad.
     pub fn escala_todo(&mut self, vol: &mut TsdfVolume) -> f32 {
         let e = self.escala();
-        // Menos de medio punto no se distingue del ruido.
-        let e = if (e - 1.0).abs() < 0.005 { 1.0 } else { (self.factor * e).clamp(0.95, 1.05) / self.factor };
+        self.vista = self.factor * e;
+        // Menos de dos puntos no se distingue del ruido: en cuatro habitaciones con láser, aplicar entre 0,4 y 1,5 puntos deducidos de las fotos empeoró las cuatro.
+        let e = if (e - 1.0).abs() < 0.02 { 1.0 } else { (self.factor * e).clamp(0.95, 1.05) / self.factor };
         if e == 1.0 || self.fondo.is_some() { return self.factor }
         self.odo = Some(Odometria::nueva(None, Escaneo::ajustes()));
         self.nuevas.clear();
