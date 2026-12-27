@@ -31,8 +31,9 @@ enum StepMeter {
         return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
     }
 
+    private struct Seen { var peak: UInt64 = 0, free = Int.max, heat = 0 }
+
     @MainActor static func measure<T>(_ name: String, _ folder: URL, _ work: () async -> T) async -> T {
-        struct Seen { var peak: UInt64 = 0, free = Int.max, heat = 0 }
         let seen = OSAllocatedUnfairLock(initialState: Seen())
         let look: @Sendable () -> Void = {
             let (used, free, heat) = (footprint, Int(os_proc_available_memory()), ProcessInfo.processInfo.thermalState.rawValue)

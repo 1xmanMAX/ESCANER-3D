@@ -18,7 +18,7 @@ struct MeshEditorView: View {
     /// Marcas anteriores de esta malla.
     @State private var earlier: [[UInt8]] = []
     @State private var through = false
-    @State private var size: Float = 0.5
+    @State private var size: Float = 0.4
     @State private var touched: SIMD3<Float>?
     @State private var before: [UInt8] = []
     @State private var note = ""
@@ -67,7 +67,6 @@ struct MeshEditorView: View {
             try? await Task.sleep(for: .seconds(1))
             touch(startTouch)
         }
-        .onChange(of: size) { if let touched { mark(at: touched) } }
     }
 
     private func toolButton(_ t: Tool, _ text: String, _ symbol: String) -> some View {
@@ -82,7 +81,7 @@ struct MeshEditorView: View {
                 if tool == .touch, touched != nil {
                     HStack {
                         Text("Menos").font(.caption)
-                        Slider(value: $size, in: 0...1) { Text("Cuánto se marca") }
+                        Slider(value: $size, in: 0...1) { Text("Cuánto se marca") } onEditingChanged: { if !$0, let touched { mark(at: touched) } }
                         Text("Más").font(.caption)
                     }
                 } else if tool == .lasso {
@@ -149,7 +148,7 @@ struct MeshEditorView: View {
             let chosen = (0..<n).map { found[$0].seguro >= 0.5 }
             var m = now
             for (i, p) in piece.enumerated() where p > 0 && Int(p) <= n && chosen[Int(p) - 1] { m[i] = 1 }
-            let far = (0..<n).filter { chosen[$0] && Int(found[$0].motivo) == Int(ESC_SOBRA_LEJOS.rawValue) }.count, count = chosen.count { $0 }
+            let far = (0..<n).filter { chosen[$0] && Int(found[$0].motivo) == Int(ESC_SOBRA_LEJOS) }.count, count = chosen.count { $0 }
             return (m, count == 0 ? "Hay \(n) trozos dudosos, pero ninguno claro: tócalos tú si sobran."
                 : "Marcados \(count) trozos" + (far > 0 ? ", \(far) vistos de lejos o por un hueco" : "") + ". Repásalos y pulsa «Borrar».")
         } then: { m, text in
@@ -261,8 +260,6 @@ private struct EditorScene: UIViewRepresentable {
         // Encima de la malla, que ocupa el mismo sitio.
         m.readsFromDepthBuffer = true
         n.renderingOrder = 5
-        m.shaderModifiers = [.geometry: "_geometry.position.xyz += 0.0;", .fragment: "_output.color.rgb = float3(1.0, 0.55, 0.1) * _output.color.a;"]
-        (m.writesToDepthBuffer, base.firstMaterial?.writesToDepthBuffer) = (true, true)
         view.scene?.rootNode.addChildNode(n)
         c.orange = n
     }
