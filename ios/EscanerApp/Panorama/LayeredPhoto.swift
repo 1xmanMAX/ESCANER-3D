@@ -105,11 +105,12 @@ final class LayeredPhotoStage: PhotoStage {
     func look(_ x: Float, _ y: Float, _ zoom: Float) {
         let (cx, cy) = (max(-1, min(1, x)), max(-1, min(1, y)))
         let eye = subject + Relief.direction(base.lon + cx * turn, base.lat + cy * turn * 0.7) * base.distance * zoom
-        camera.simdPosition = eye
-        camera.simdLook(at: subject, up: SIMD3(0, 1, 0), localFront: SIMD3(0, 0, -1))
+        // La cámara, en el origen, y las capas alrededor: muy encogidas, lejos del origen perderían precisión y temblarían.
+        camera.simdPosition = .zero
+        camera.simdLook(at: subject - eye, up: SIMD3(0, 1, 0), localFront: SIMD3(0, 0, -1))
         for l in layers {
             l.node.simdScale = SIMD3(repeating: l.scale)
-            l.node.simdPosition = eye * (1 - l.scale)
+            l.node.simdPosition = -eye * l.scale
         }
     }
 }

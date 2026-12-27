@@ -4,6 +4,7 @@ import ImageIO
 import simd
 import UIKit
 import UniformTypeIdentifiers
+import Vision
 
 /// Recorte fino de la foto principal de una foto 3D, con BiRefNet_lite (MIT; conversión a Core ML de miracle2k, MIT). Deja la mitad de borde mal que Vision, y
 /// mejor el pelo. Tarda unos segundos y gasta más de 1 GB: por eso, solo una foto.
@@ -35,11 +36,25 @@ enum FineCutout {
         return Int32(best)
     }
 
+    /// ¿Hay una persona? Se mira en la foto del medio. Bloqueante.
+    static func isPerson(dataset: URL, photo: Int32?) -> Bool {
+        guard let photos = KeyframeRecorder.read(dataset) else { return false }
+        let k = photos[min(photos.count - 1, max(0, Int(photo ?? Int32(photos.count / 2))))]
+        let request = VNDetectHumanRectanglesRequest()
+        request.upperBodyOnly = true
+        try? VNImageRequestHandler(url: dataset.appending(path: "images/" + k.name), orientation: turn(k.camToWorld)).perform([request])
+        return (request.results ?? []).contains { $0.confidence > 0.5 && $0.boundingBox.width * $0.boundingBox.height > 0.03 }
+    }
+
+    /// Cómo hay que girar la foto del sensor, que sale tumbada, para ver la escena de pie.
+    private static func turn(_ pose: simd_float4x4) -> CGImagePropertyOrientation {
+        let right = pose.columns.0.y, down = pose.columns.1.y
+        return abs(right) > abs(down) ? (right < 0 ? .right : .left) : (down < 0 ? .up : .down)
+    }
+
     /// Transparencia de la foto entera, en un cuadrado y con los ejes de la foto guardada.
     private static func alpha(_ model: URL, _ file: URL, _ pose: simd_float4x4) throws -> [UInt8] {
-        // El sensor da la foto tumbada; la red reconoce mejor a la gente de pie.
-        let right = pose.columns.0.y, down = pose.columns.1.y
-        let turn: CGImagePropertyOrientation = abs(right) > abs(down) ? (right < 0 ? .right : .left) : (down < 0 ? .up : .down)
+        let turn = Self.turn(pose)
         guard let raw = CIImage(contentsOf: file) else { throw CocoaError(.fileReadCorruptFile) }
         let photo = raw.oriented(turn), n = side
         var buffer: CVPixelBuffer?

@@ -9,6 +9,7 @@ enum Photo3DMovie {
         let url = folder.appending(path: "foto3d.mp4")
         try? FileManager.default.removeItem(at: url)
         let renderer = SCNRenderer(device: device, options: nil)
+        renderer.usesReverseZ = true
         renderer.scene = stage.scene
         renderer.pointOfView = stage.camera
         guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }

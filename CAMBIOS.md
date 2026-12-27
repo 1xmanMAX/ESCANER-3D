@@ -6,6 +6,8 @@
   cuatro habitaciones reales, la superficie con doble capa baja del 4,2 al 1,4 % de media. Solo se cambia si mejora y cubre lo mismo. Sirve también para escaneos
   anteriores que conserven sus datos: botón «Mejorar».
 - **Medidas más exactas:** el LiDAR del iPhone mide hasta un 5 % de más según la escena; se deduce con las fotos y se corrige.
+- **Foto 3D con varias cosas en primer plano:** cada objeto va en su capa y ya no se estiran entre sí; lo que corta el borde de la foto pasa al fondo. A las personas no se
+  las parte.
 - **Recorrido 360: los monitores negros cercanos salen enteros.** Lo negro toma la distancia del plano que lo rodea antes de unir las fotos, y las costuras no se casan en
   dibujos repetidos, como unas persianas.
 - **Recorrido 360: avisa si te separas del punto de giro** más de 40 cm, porque ahí lo cercano deja de casar.

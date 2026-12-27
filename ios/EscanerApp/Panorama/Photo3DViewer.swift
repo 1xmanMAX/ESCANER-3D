@@ -160,6 +160,7 @@ private struct Photo3DSceneView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> SCNView {
         let view = SCNView()
+        view.usesReverseZ = true // las capas van de centímetros a metros
         view.backgroundColor = .black
         view.antialiasingMode = .multisampling4X
         view.isPlaying = true
