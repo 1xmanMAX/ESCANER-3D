@@ -504,16 +504,19 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
         if orden.len() > 1 {
             let suya = distancia(|i| pieza[i] == p as u8, gw, gh);
             // Un poco por detrás de lo que la tapa, con el color de su orilla.
-            let largo = gw.max(gh) as f32 / 85.0;
+            let largo = gw.max(gh) as f32 / 45.0;
+            let lejos: Vec<[f32; 1]> = caja(&suya.iter().map(|d| [*d]).collect::<Vec<_>>(), gw, gh, 1);
             let peso: Vec<f32> = (0..cw * ch).map(|i| { let j = corte(i); (alfa[j] > 0.98 && desde[n + 1][i] < 0.02 && pieza[j / w / celda * gw + j % w / celda] == p as u8) as u8 as f32 }).collect();
             let relleno = suave(&rgba.chunks_exact(4).map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect::<Vec<_>>(), &peso, None, cw, ch, 4);
             fig.rgba.par_chunks_exact_mut(4).enumerate().for_each(|(i, c)| {
                 let j = corte(i);
                 let delante = desde[n + 1][i];
                 let yo = if n == 0 { 1.0 } else { desde[n][i] };
-                let d = suya[j / w / celda * gw + j % w / celda];
+                // Entre celdas, y desvaneciéndose: sin escalera donde se acaba.
+                let d = lee_en(&lejos, gw, gh, ((j % w) as f32 + 0.5) / celda as f32, ((j / w) as f32 + 0.5) / celda as f32)[0];
+                let queda = 1.0 - ((d / largo - 0.4) / 0.6).clamp(0.0, 1.0);
                 // Fuera de su sitio solo sigue por detrás de otra; en el contorno de esa otra contra el fondo, no.
-                let a = if d > largo || (delante > 0.2 && contorno_f[j / w / celda * gw + j % w / celda] <= 2.0) || (d > 1.0 && delante < 0.5) { 0.0 } else { yo };
+                let a = if (delante > 0.2 && contorno_f[j / w / celda * gw + j % w / celda] <= 2.0) || (d > 1.0 && delante < 0.5) { 0.0 } else { yo * queda };
                 let l = [c[0] as f32, c[1] as f32, c[2] as f32];
                 // Solo bajo la otra: junto a su borde, el color es el de la foto.
                 let m = mezcla(l, relleno[i], ((delante - 0.5) * 2.0).clamp(0.0, 1.0));

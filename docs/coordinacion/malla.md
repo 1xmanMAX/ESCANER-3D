@@ -1,5 +1,10 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 02:09 UTC · Foto 3D: detrás de un objeto tapado, borde suave
+
+Con `partes = 1`, lo que un objeto sigue por detrás de otro llega el doble de lejos y se desvanece, en vez de acabar en escalera. Mirado en las dos sillas de MuSHRoom a ±10°; queda una pestaña naranja pequeña junto al respaldo.
+Sin cambios en la cabecera. La máscara central estirada a 1024×1024 entra bien (probado con tres capturas y una máscara reescalada, no con una de BiRefNet).
+
 ## 2026-12-27 01:51 UTC · Foto 3D: cosas distintas dentro de la figura
 
 **`EscCapasAjustes` tiene otro campo al final: `partes`** (1 = objetos, 0 = persona). En Swift hay que añadirlo a la llamada, o no compila.
