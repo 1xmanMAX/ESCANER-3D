@@ -22,16 +22,7 @@ final class SplatCamera {
 
     /// Desde donde se hicieron las fotos, mirando a donde más coinciden sus ejes.
     init?(dataset: URL) {
-        guard let text = try? String(contentsOf: dataset.appending(path: "sparse/0/images.txt"), encoding: .utf8) else { return nil }
-        var cams: [(eye: SIMD3<Float>, dir: SIMD3<Float>)] = []
-        for line in text.split(separator: "\n") where !line.hasPrefix("#") {
-            let f = line.split(separator: " ")
-            guard f.count >= 10 else { continue }
-            let v = f[1...7].compactMap { Float($0) }
-            guard v.count == 7 else { continue }
-            let inv = simd_quatf(ix: v[1], iy: v[2], iz: v[3], r: v[0]).inverse // COLMAP: mundo → cámara
-            cams.append((-inv.act(SIMD3(v[4], v[5], v[6])), inv.act(SIMD3(0, 0, 1))))
-        }
+        let cams = SplatWalk.cameras(dataset)
         guard cams.count >= 3 else { return nil }
         let eye = cams.map(\.eye).reduce(.zero, +) / Float(cams.count)
         let dir = simd_normalize(cams.map(\.dir).reduce(.zero, +))
@@ -89,6 +80,36 @@ final class SplatRenderer: NSObject, MTKViewDelegate {
         camera = c
     }
 
+    /// Paseo por el recorrido, o nil para girar alrededor.
+    private(set) var walk: SplatWalk?
+    private var place: Float = 0
+    private var look = SIMD2<Float>.zero
+
+    func stroll(_ w: SplatWalk?, at t: Float) {
+        guard let w else {
+            if walk != nil, let camera { follow(camera) }
+            return walk = nil
+        }
+        if walk == nil { look = .zero }
+        (walk, place) = (w, t)
+        stand()
+    }
+
+    func lookAround(_ d: SIMD2<Float>) {
+        look = simd_clamp(look + d, -SplatWalk.look, SplatWalk.look)
+        stand()
+    }
+
+    /// De pie en el recorrido: el centro de giro, justo delante.
+    private func stand() {
+        guard let walk else { return }
+        let (e, f) = walk.at(place)
+        yaw = atan2(-f.x, -f.z) + look.x
+        pitch = max(-1.4, min(1.4, asin(max(-1, min(1, -f.y))) + look.y))
+        distance = radius * 0.4
+        target = e - SIMD3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw)) * distance
+    }
+
     func gestureEnded() {
         guard let camera else { return }
         if let l = camera.limit { yaw = min(l.yaw + l.range, max(l.yaw - l.range, yaw)) }
@@ -103,7 +124,7 @@ final class SplatRenderer: NSObject, MTKViewDelegate {
     private var orderBuffers: [MTLBuffer]
     private var current = 0
     private var sorting = false
-    private var sortedFor: SIMD3<Float>?
+    private var sortedFor: (eye: SIMD3<Float>, forward: SIMD3<Float>)?
     private let sortQueue = DispatchQueue(label: "escaner.splat.sort", qos: .userInteractive)
 
     init?(url: URL, device: MTLDevice) {
@@ -164,7 +185,7 @@ final class SplatRenderer: NSObject, MTKViewDelegate {
     }
 
     private func requestSort(eye: SIMD3<Float>, forward: SIMD3<Float>) {
-        if let last = sortedFor, simd_distance(last, eye) < radius * 0.02 { return }
+        if let last = sortedFor, simd_distance(last.eye, eye) < radius * 0.02, simd_dot(last.forward, forward) > 0.9995 { return }
         guard !sorting else { return }
         sorting = true
         let back = 1 - current
@@ -180,7 +201,7 @@ final class SplatRenderer: NSObject, MTKViewDelegate {
             if let idx { buf.contents().copyMemory(from: idx, byteCount: n * 4) }
             DispatchQueue.main.async {
                 self.current = back
-                self.sortedFor = eye
+                self.sortedFor = (eye, forward)
                 self.sorting = false
             }
         }
@@ -239,6 +260,9 @@ struct SplatMetalView: UIViewRepresentable {
     var camera: SplatCamera?
     /// Menos fotogramas mientras se entrena: comparten la GPU.
     var fps = 60
+    /// Paseo por el recorrido, y en qué parte (0–1). nil = girar alrededor.
+    var walk: SplatWalk?
+    var place: Float = 0
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -260,6 +284,8 @@ struct SplatMetalView: UIViewRepresentable {
     func updateUIView(_ view: MTKView, context: Context) {
         view.preferredFramesPerSecond = fps
         let c = context.coordinator
+        c.stroll = (walk, place)
+        c.renderer?.stroll(walk, at: place)
         guard c.url != url else { return }
         c.url = url
         // Leer el archivo (cientos de miles de gaussianas) fuera del hilo principal; mientras, se ve el anterior.
@@ -269,6 +295,7 @@ struct SplatMetalView: UIViewRepresentable {
             guard c.url == url else { return }
             guard let r else { return error = "No se pudo cargar el splat" }
             if let camera { r.follow(camera) }
+            r.stroll(c.stroll.walk, at: c.stroll.place)
             c.renderer = r
             view.delegate = r
         }
@@ -277,11 +304,17 @@ struct SplatMetalView: UIViewRepresentable {
     final class Coordinator: NSObject {
         var url: URL?
         var renderer: SplatRenderer?
+        var stroll: (walk: SplatWalk?, place: Float) = (nil, 0)
         private var startDistance: Float = 1
 
         @objc func pan(_ g: UIPanGestureRecognizer) {
             guard let r = renderer, let v = g.view else { return }
             let t = g.translation(in: v)
+            if r.walk != nil {
+                // Lo que se ve va con el dedo.
+                r.lookAround(SIMD2(Float(t.x), -Float(t.y)) * 0.0018)
+                return g.setTranslation(.zero, in: v)
+            }
             r.yaw -= Float(t.x) * 0.008
             r.pitch = min(1.5, max(-1.5, r.pitch + Float(t.y) * 0.008))
             r.gestureEnded()
@@ -289,14 +322,14 @@ struct SplatMetalView: UIViewRepresentable {
         }
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
-            guard let r = renderer else { return }
+            guard let r = renderer, r.walk == nil else { return }
             if g.state == .began { startDistance = r.distance }
             r.distance = max(r.radius * 0.05, startDistance / Float(g.scale))
             r.gestureEnded()
         }
 
         @objc func move(_ g: UIPanGestureRecognizer) {
-            guard let r = renderer, let v = g.view else { return }
+            guard let r = renderer, r.walk == nil, let v = g.view else { return }
             let t = g.translation(in: v)
             let f = simd_normalize(r.target - r.eye)
             let right = simd_normalize(simd_cross(f, SIMD3(0, 1, 0)))
@@ -316,17 +349,38 @@ struct SplatViewerScreen: View {
     @State private var error: String?
     @State private var camera: SplatCamera?
     @State private var ready = false
+    @State private var walk: SplatWalk?
+    @State private var walking = false
+    @State private var place = 0.0
     @State private var chrome = true
     var body: some View {
         FullScreenViewer(title: "Escena con calidad de foto", dark: true, chrome: $chrome) {
-            ZStack { if ready { SplatMetalView(url: url, error: $error, camera: camera) } }
+            ZStack { if ready { SplatMetalView(url: url, error: $error, camera: camera, walk: walking ? walk : nil, place: Float(place)) } }
                 .overlay { if let error { Text(error).padding().background(.thinMaterial, in: Capsule()) } }
-        } left: { EmptyView() } right: {
+        } left: {
+            if walk != nil {
+                Button { walking = true } label: { SideLabel("Pasear", "figure.walk", selected: walking) }
+                Button { walking = false } label: { SideLabel("Girar", "rotate.3d", selected: !walking) }
+            }
+        } right: {
             ShareLink(item: url) { SideLabel("Compartir", "square.and.arrow.up") }
-        } bottom: { EmptyView() }
+        } bottom: {
+            if walking, chrome {
+                HStack(spacing: 12) {
+                    Image(systemName: "figure.walk")
+                    Slider(value: $place).accessibilityLabel("Avanzar por el recorrido")
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8).background(.ultraThinMaterial, in: Capsule())
+            }
+        }
         .buttonStyle(.plain)
         .onAppear {
-            camera = start ?? SplatCamera(dataset: url.deletingLastPathComponent().appending(path: "dataset"))
+            guard !ready else { return }
+            let folder = url.deletingLastPathComponent(), dataset = folder.appending(path: "dataset")
+            camera = start ?? SplatCamera(dataset: dataset)
+            walk = SplatWalk(dataset: dataset)
+            // Un sitio se recorre; un objeto se rodea.
+            walking = start == nil && walk?.long == true && !ScanFolder(url: folder).isObject
             ready = true
         }
     }

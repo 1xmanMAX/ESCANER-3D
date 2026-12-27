@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.20.0 (en preparación)
+
+- **Pasear por una escena:** al abrir la escena de un sitio, un deslizador lleva por donde pasó el iPhone y se mira alrededor con el dedo. Así no se sale de lo grabado, que es donde se ve bien. «Girar» vuelve
+  a la vista de siempre; los objetos se abren girando.
+
 ## 0.19.0 (2026-12-27)
 
 - **Solo fotos con menos de 30 fotos: más completo.** La app mide dos veces, la segunda con las cámaras ya corregidas. En seis objetos nuevos, elegidos por sorteo, con 20 fotos la superficie a menos
