@@ -103,18 +103,29 @@ struct Vista {
     borroso: f32,
     /// De la ultra gran angular.
     ultra: bool,
+    /// Distorsión de la foto tal como se lee; `k` y las copias pequeñas son ya sin ella.
+    lente: [f32; 2],
 }
 
 fn gris(img: &Imagen) -> Gris {
     Gris { w: img.w, h: img.h, d: img.rgb.chunks_exact(3).map(|c| ((c[0] as u32 * 77 + c[1] as u32 * 150 + c[2] as u32 * 29) >> 8) as u8).collect() }
 }
 
-fn vista(img: &Imagen, f: &Photo) -> Vista {
+/// `lente`: distorsión de la foto, y cómo quitarla.
+#[allow(clippy::type_complexity)]
+fn vista(mut img: Imagen, f: &Photo, lente: Option<([f32; 2], &dyn Fn(Imagen) -> Imagen)>) -> Vista {
     let k = f.intrinsics.scaled(img.w as f32 / f.width.max(1) as f32, img.h as f32 / f.height.max(1) as f32);
-    let canal = |c: usize| Gris { w: img.w, h: img.h, d: img.rgb.iter().skip(c).step_by(3).copied().collect() };
-    let mut gris = gris(img);
+    let (w, h) = (img.w as f32, img.h as f32);
+    let mut gris = gris(&img);
     let borroso = desenfoque(&gris);
-    let mut e = 1.0;
+    let (mut e, mut e0) = (1.0, 1.0);
+    if let Some((_, quita)) = lente {
+        // Se corrige la copia pequeña: la entera, al pintar.
+        while img.w > 1400 { img = media(&img); e *= 0.5 }
+        img = quita(img);
+        gris = self::gris(&img);
+        e0 = e;
+    }
     while gris.w > 1400 {
         gris = gris.mitad();
         e *= 0.5;
@@ -123,13 +134,23 @@ fn vista(img: &Imagen, f: &Photo) -> Vista {
     while piramide.last().unwrap().w >= 240 && piramide.last().unwrap().h >= 120 {
         piramide.push(piramide.last().unwrap().mitad());
     }
-    let mut em = 1.0;
-    let mut mini = [canal(0), canal(1), canal(2)];
-    while mini[0].w > 400 {
-        mini = mini.map(|c| c.mitad());
-        em *= 0.5;
-    }
-    Vista { k, w: img.w as f32, h: img.h as f32, piramide, e, mini, em, borroso, ultra: crate::esfera::ultra(f) }
+    let mut em = e0;
+    let canal = |c: usize| Gris { w: img.w, h: img.h, d: img.rgb.iter().skip(c).step_by(3).copied().collect() };
+    // De un canal en un canal: los tres enteros a la vez son otra foto más en memoria.
+    let mut mini = [0, 1, 2].map(|c| { let mut g = canal(c); while g.w > 400 { g = g.mitad() } g });
+    while (mini[0].w as f32) < w * em * 0.75 { em *= 0.5 }
+    mini.iter_mut().for_each(|g| g.d.shrink_to_fit());
+    Vista { k, w, h, piramide, e, mini, em, borroso, ultra: crate::esfera::ultra(f), lente: lente.map_or([0.0; 2], |l| l.0) }
+}
+
+fn media(i: &Imagen) -> Imagen {
+    let (w, h) = (i.w / 2, i.h / 2);
+    let mut rgb = vec![0u8; w * h * 3];
+    rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, f)| {
+        let (a, b) = (&i.rgb[2 * y * i.w * 3..], &i.rgb[(2 * y + 1) * i.w * 3..]);
+        for x in 0..w { for k in 0..3 { let o = 6 * x + k; f[3 * x + k] = ((a[o] as u32 + a[o + 3] as u32 + b[o] as u32 + b[o + 3] as u32 + 2) / 4) as u8 } }
+    });
+    Imagen { w, h, rgb }
 }
 
 /// Desenfoque (σ en píxeles) por la energía del gradiente de la foto y de su mitad junto a los bordes. La energía de un borde es
@@ -318,13 +339,17 @@ fn con_reverso(malla: &Mesh, vistas: &[Vista], poses: &[Pose]) -> Option<Reverso
     Some(Reversos { malla: o, ven })
 }
 
+/// ¿Se fundió sin fotos? Entonces no trae colores, o todos iguales.
+fn sin_color(m: &Mesh) -> bool {
+    m.colors.len() != m.positions.len() || m.colors.iter().all(|c| *c == m.colors[0])
+}
+
 /// Colores de vértice con los de los reversos (desde `desde`) sacados de las fotos que los pintan y extendidos por la malla. Donde no
-/// llega ninguno, gris neutro del conjunto.
+/// llega ninguno, gris neutro del conjunto. Si la malla no trae color, todos: si no, lo que se queda sin foto sale negro.
 fn colores_del_reverso(m: &Mesh, desde: usize, fina: &Fina, et: &[u16], vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]]) -> Vec<[u8; 3]> {
-    let mut col = m.colors.clone();
-    if col.len() != m.positions.len() {
-        return col;
-    }
+    let sin = sin_color(m);
+    let desde = if sin { 0 } else { desde };
+    let mut col = if sin { vec![[0u8; 3]; m.positions.len()] } else { m.colors.clone() };
     let mut c: Vec<Option<Vec3>> = vec![None; m.positions.len()];
     let mut suma = vec![(Vec3::ZERO, 0f32); m.positions.len()];
     for (f, t) in fina.t.iter().enumerate().filter(|(f, _)| et[*f] != SIN && fina.t[*f].iter().any(|&i| i as usize >= desde)) {
@@ -550,34 +575,40 @@ fn exposicion(vistas: &[Vista], poses: &[Pose], p: &[Vec3], ven: &[Vistas]) -> V
 
 /// Fotos oscuras: apuntando a una pantalla encendida, el iPhone baja la exposición y todo lo demás queda casi negro. Se decide con las fotos enteras, no con el
 /// modelo (un objeto negro bien expuesto se queda negro), y con una curva que no quema las luces.
-fn aclara(atlas: &mut [u8], vistas: &[Vista]) {
-    let mut medianas: Vec<f32> = vistas.iter().filter_map(|v| {
+fn curva_clara(vistas: &[Vista]) -> Option<[u8; 256]> {
+    // Con dos cámaras, según la principal: es la que da el color.
+    let hay = vistas.iter().any(|v| !v.ultra);
+    let mut medianas: Vec<f32> = vistas.iter().filter(|v| !hay || !v.ultra).filter_map(|v| {
         let mut l: Vec<f32> = v.mini[1].d.iter().step_by(7).map(|&x| x as f32).collect();
         let m = l.len() / 2;
         (!l.is_empty()).then(|| *l.select_nth_unstable_by(m, f32::total_cmp).1)
     }).collect();
     if medianas.is_empty() {
-        return;
+        return None;
     }
     let m = medianas.len() / 2;
-    let normal = 95.0f32;
-    let foto = medianas.select_nth_unstable_by(m, f32::total_cmp).1.max(4.0);
-    if foto >= normal {
-        return;
-    }
-    let g = ((normal / 255.0).ln() / (foto / 255.0).ln()).max(0.6);
-    let tabla: [u8; 256] = std::array::from_fn(|i| ((i as f32 / 255.0).powf(g) * 255.0).round() as u8);
-    atlas.par_iter_mut().for_each(|x| *x = tabla[*x as usize]);
+    let foto = *medianas.select_nth_unstable_by(m, f32::total_cmp).1;
+    let g = exponente(foto);
+    (g < 1.0).then(|| std::array::from_fn(|i| ((i as f32 / 255.0).powf(g) * 255.0).round() as u8))
+}
+
+/// Cuánto se aclara una captura según la mediana de sus fotos: del todo hasta 25 (casi negras), nada desde 45 (una sala oscura es oscura: el modelo ha
+/// de parecerse a las fotos), y en medio poco a poco.
+fn exponente(foto: f32) -> f32 {
+    let t = ((45.0 - foto) / 20.0).clamp(0.0, 1.0);
+    let entero = ((95.0f32 / 255.0).ln() / (foto.max(4.0) / 255.0).ln()).max(0.6);
+    1.0 + t * t * (3.0 - 2.0 * t) * (entero - 1.0)
 }
 
 /// Mejores fotos de cada cara: (foto, calidad), de mejor a peor.
 type Candidatas = Vec<[(u16, f32); K]>;
 
-fn candidatas(vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]], m: &Fina, desde: usize) -> Candidatas {
+fn candidatas(vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]], m: &Fina, desde: usize, sigue: &dyn Fn(f32) -> bool) -> Option<Candidatas> {
     let vacia = (SIN, 0.0f32, 0.0f32);
     let mut top = vec![[vacia; K]; m.t.len()];
     let ids: Vec<usize> = (0..vistas.len()).collect();
-    for lote in ids.chunks(16) {
+    for lote in ids.chunks(8) {
+        if !sigue(lote[0] as f32 / ids.len() as f32) { return None }
         let nuevas: Vec<Vec<(u32, f32, f32)>> = lote
             .par_iter()
             .map(|&i| {
@@ -620,7 +651,7 @@ fn candidatas(vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]], m: &Fina,
             }
         }
     }
-    top.into_par_iter()
+    Some(top.into_par_iter()
         .map(|t| {
             // Quien discrepa de la mediana lleva un reflejo o algo que pasó por delante.
             let n = t.iter().filter(|c| c.0 != SIN).count();
@@ -635,12 +666,12 @@ fn candidatas(vistas: &[Vista], poses: &[Pose], ganancia: &[[f32; 3]], m: &Fina,
             }
             o
         })
-        .collect()
+        .collect())
 }
 
 /// Una foto por cara: coste de calidad por área más coste de frontera por longitud (Potts), con propagación
 /// de creencias.
-fn etiqueta(cand: &Candidatas, m: &Fina, suavidad: f32) -> Vec<u16> {
+fn etiqueta(cand: &Candidatas, m: &Fina, suavidad: f32, sigue: &dyn Fn() -> bool) -> Option<Vec<u16>> {
     let plano: Vec<u32> = m.t.iter().flatten().copied().collect();
     let vec = vecinas(&plano);
     let lado = |f: usize, e: usize| (m.p[m.t[f][e] as usize] - m.p[m.t[f][(e + 1) % 3] as usize]).length() * suavidad;
@@ -655,18 +686,22 @@ fn etiqueta(cand: &Candidatas, m: &Fina, suavidad: f32) -> Vec<u16> {
         msg[f].iter().for_each(|x| (0..K).for_each(|k| b[k] += x[k]));
         b
     };
-    for _ in 0..80 {
-        let bel: Vec<[f32; K]> = (0..m.t.len()).into_par_iter().map(|f| creencia(f, &msg)).collect();
-        msg = (0..m.t.len())
+    // Una cara recalcula lo que recibe solo si alguna vecina ha recibido algo distinto en la vuelta anterior: si no, saldría lo mismo.
+    let mut viva = vec![true; m.t.len()];
+    for vuelta_n in 0..80 {
+        if vuelta_n % 4 == 0 && !sigue() { return None }
+        let nuevas: Vec<(u32, [[f32; K]; 3])> = (0..m.t.len())
             .into_par_iter()
+            .filter(|&f| cand[f][0].0 != SIN && (viva[f] || vec[f].iter().any(|&g| g != u32::MAX && viva[g as usize])))
             .map(|f| {
-                std::array::from_fn(|e| {
+                (f as u32, std::array::from_fn(|e| {
                     let g = vec[f][e] as usize;
-                    if vec[f][e] == u32::MAX || cand[g][0].0 == SIN || cand[f][0].0 == SIN {
+                    if vec[f][e] == u32::MAX || cand[g][0].0 == SIN {
                         return [0.0; K];
                     }
                     let vuelta = vec[g].iter().position(|&x| x == f as u32).unwrap_or(0);
-                    let h: [f32; K] = std::array::from_fn(|k| bel[g][k] - msg[g][vuelta][k]);
+                    let bel = creencia(g, &msg);
+                    let h: [f32; K] = std::array::from_fn(|k| bel[k] - msg[g][vuelta][k]);
                     let min = h.iter().copied().fold(f32::INFINITY, f32::min);
                     let s = lado(f, e);
                     std::array::from_fn(|k| {
@@ -675,17 +710,27 @@ fn etiqueta(cand: &Candidatas, m: &Fina, suavidad: f32) -> Vec<u16> {
                         let nuevo = (mismo - min).min(s);
                         0.5 * (nuevo + msg[f][e][k])
                     })
-                })
+                }))
             })
             .collect();
+        viva.par_iter_mut().for_each(|v| *v = false);
+        let mut cambian = 0usize;
+        for (f, n) in nuevas {
+            let viejo = &mut msg[f as usize];
+            // Lo que no llega a una diezmilésima de lo que cuesta su frontera no decide nada.
+            let tol = 1e-4 * lado(f as usize, 0);
+            if viejo.iter().flatten().zip(n.iter().flatten()).any(|(a, b)| (a - b).abs() > tol) { viva[f as usize] = true; cambian += 1 }
+            *viejo = n;
+        }
+        if cambian == 0 { break }
     }
-    (0..m.t.len())
+    Some((0..m.t.len())
         .into_par_iter()
         .map(|f| {
             let b = creencia(f, &msg);
             (0..K).filter(|&k| cand[f][k].0 != SIN).min_by(|&i, &j| b[i].total_cmp(&b[j])).map_or(SIN, |k| cand[f][k].0)
         })
-        .collect()
+        .collect())
 }
 
 /// Lo que aporta una foto a una cara fina: peso y corrección de color en cada vértice.
@@ -695,7 +740,20 @@ struct Aporte {
     var: [u32; 3],
 }
 
-fn aportes(m: &Fina, etiquetas: &[u16], cand: &Candidatas) -> (Vec<Vec<Aporte>>, Vec<(u32, u16)>) {
+/// Los aportes de cada cara, seguidos: una lista aparte por cara, con millones, ocupa el triple.
+struct Aportes {
+    inicio: Vec<u32>,
+    todos: Vec<Aporte>,
+}
+
+impl std::ops::Index<usize> for Aportes {
+    type Output = [Aporte];
+    fn index(&self, f: usize) -> &[Aporte] {
+        &self.todos[self.inicio[f] as usize..self.inicio[f + 1] as usize]
+    }
+}
+
+fn aportes(m: &Fina, etiquetas: &[u16], cand: &Candidatas) -> (Aportes, Vec<(u32, u16)>) {
     let mut en_vertice: Vec<Vec<(u16, f32)>> = vec![Vec::new(); m.p.len()];
     for (f, t) in m.t.iter().enumerate().filter(|(f, _)| etiquetas[*f] != SIN) {
         for &v in t {
@@ -712,27 +770,28 @@ fn aportes(m: &Fina, etiquetas: &[u16], cand: &Candidatas) -> (Vec<Vec<Aporte>>,
     }
     let mut ids: FxHashMap<(u32, u16), u32> = FxHashMap::default();
     let mut vars = Vec::new();
-    let ap = (0..m.t.len())
-        .map(|f| {
-            let mut fotos: Vec<u16> = m.t[f].iter().flat_map(|&v| en_vertice[v as usize].iter().map(|x| x.0)).collect();
-            fotos.sort_unstable();
-            fotos.dedup();
-            fotos.retain(|&i| etiquetas[f] != SIN && cand[f].iter().any(|c| c.0 == i));
-            fotos
-                .into_iter()
-                .map(|foto| Aporte {
-                    foto,
-                    peso: m.t[f].map(|v| en_vertice[v as usize].iter().find(|x| x.0 == foto).map_or(0.0, |x| x.1)),
-                    var: m.t[f].map(|v| {
-                        *ids.entry((v, foto)).or_insert_with(|| {
-                            vars.push((v, foto));
-                            vars.len() as u32 - 1
-                        })
-                    }),
+    let mut ap = Aportes { inicio: Vec::with_capacity(m.t.len() + 1), todos: Vec::with_capacity(m.t.len()) };
+    ap.inicio.push(0);
+    let mut fotos: Vec<u16> = Vec::new();
+    for f in 0..m.t.len() {
+        fotos.clear();
+        fotos.extend(m.t[f].iter().flat_map(|&v| en_vertice[v as usize].iter().map(|x| x.0)));
+        fotos.sort_unstable();
+        fotos.dedup();
+        fotos.retain(|&i| etiquetas[f] != SIN && cand[f].iter().any(|c| c.0 == i));
+        ap.todos.extend(fotos.iter().map(|&foto| Aporte {
+            foto,
+            peso: m.t[f].map(|v| en_vertice[v as usize].iter().find(|x| x.0 == foto).map_or(0.0, |x| x.1)),
+            var: m.t[f].map(|v| {
+                *ids.entry((v, foto)).or_insert_with(|| {
+                    vars.push((v, foto));
+                    vars.len() as u32 - 1
                 })
-                .collect()
-        })
-        .collect();
+            }),
+        }));
+        ap.inicio.push(ap.todos.len() as u32);
+    }
+    ap.todos.shrink_to_fit();
     (ap, vars)
 }
 
@@ -741,42 +800,54 @@ const SALTO_MAX: f32 = 45.0;
 
 /// Corrección aditiva por vértice y foto que cierra el salto de color en las fronteras y varía despacio
 /// lejos de ellas (como el nivelado global de MVS-Texturing).
-fn nivela(m: &Fina, ap: &[Vec<Aporte>], vars: &[(u32, u16)], color: impl Fn(u32, u16) -> Option<[f32; 3]> + Sync) -> Vec<[f32; 3]> {
+fn nivela(m: &Fina, ap: &Aportes, vars: &[(u32, u16)], color: impl Fn(u32, u16) -> Option<[f32; 3]> + Sync) -> Vec<[f32; 3]> {
     let c: Vec<Option<[f32; 3]>> = vars.par_iter().map(|&(v, i)| color(v, i)).collect();
-    let mut enlaces: Vec<Vec<(u32, bool)>> = vec![Vec::new(); vars.len()];
-    let mut por_vertice: Vec<Vec<u32>> = vec![Vec::new(); m.p.len()];
-    for (i, v) in vars.iter().enumerate() {
-        por_vertice[v.0 as usize].push(i as u32);
-    }
-    for a in ap.iter().flatten() {
-        for k in 0..3 {
-            let (i, j) = (a.var[k], a.var[(k + 1) % 3]);
-            enlaces[i as usize].push((j, false));
-            enlaces[j as usize].push((i, false));
+    // Enlaces de cada incógnita, seguidos: el bit alto es «al otro lado de una costura». Una lista por incógnita, con millones, ocuparía el triple.
+    const COSTURA: u32 = 1 << 31;
+    let mut orden: Vec<u32> = (0..vars.len() as u32).collect();
+    orden.par_sort_unstable_by_key(|&i| vars[i as usize].0);
+    let recorre = |f: &mut dyn FnMut(u32, u32)| {
+        for a in &ap.todos {
+            for k in 0..3 {
+                let (i, j) = (a.var[k], a.var[(k + 1) % 3]);
+                f(i, j);
+                f(j, i);
+            }
         }
-    }
-    for l in &por_vertice {
-        for &i in l {
-            for &j in l {
-                // Un salto grande no es exposición: son dos superficies distintas (la pantalla y la espalda de un monitor, que se tocan en
-                // el canto) o una foto que ahí ve otra cosa. Igualarlas teñiría una con el color de la otra.
-                let salto = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max);
-                if i != j && c[i as usize].zip(c[j as usize]).is_some_and(|(a, b)| salto(a, b) < SALTO_MAX) {
-                    enlaces[i as usize].push((j, true));
+        for l in orden.chunk_by(|a, b| vars[*a as usize].0 == vars[*b as usize].0) {
+            for &i in l {
+                for &j in l {
+                    // Un salto grande no es exposición: son dos superficies distintas (la pantalla y la espalda de un monitor, que se tocan en
+                    // el canto) o una foto que ahí ve otra cosa. Igualarlas teñiría una con el color de la otra.
+                    let salto = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max);
+                    if i != j && c[i as usize].zip(c[j as usize]).is_some_and(|(a, b)| salto(a, b) < SALTO_MAX) {
+                        f(i, j | COSTURA);
+                    }
                 }
             }
         }
+    };
+    let mut inicio = vec![0u32; vars.len() + 1];
+    recorre(&mut |i, _| inicio[i as usize + 1] += 1);
+    for i in 0..vars.len() { inicio[i + 1] += inicio[i] }
+    let mut sitio = inicio.clone();
+    let mut enlaces = vec![0u32; inicio[vars.len()] as usize];
+    recorre(&mut |i, j| { enlaces[sitio[i as usize] as usize] = j; sitio[i as usize] += 1 });
+    // Sin repetidos; `sitio` queda en el final de cada lista.
+    for i in 0..vars.len() {
+        let (a, b) = (inicio[i] as usize, inicio[i + 1] as usize);
+        enlaces[a..b].sort_unstable();
+        let mut n = a;
+        for q in a..b { if q == a || enlaces[q] != enlaces[n - 1] { enlaces[n] = enlaces[q]; n += 1 } }
+        sitio[i] = n as u32;
     }
-    enlaces.par_iter_mut().for_each(|l| {
-        l.sort_unstable();
-        l.dedup();
-    });
     let mut g = vec![[0.0f32; 3]; vars.len()];
     for _ in 0..150 {
+        let mut mayor = 0.0f32;
         for i in 0..vars.len() {
             let (mut s, mut w) = ([0.0f32; 3], 0.002f32);
-            for &(j, costura) in &enlaces[i] {
-                let j = j as usize;
+            for &e in &enlaces[inicio[i] as usize..sitio[i] as usize] {
+                let (j, costura) = ((e & !COSTURA) as usize, e & COSTURA != 0);
                 let p = if costura { 3.0 } else { 1.0 };
                 w += p;
                 for k in 0..3 {
@@ -785,9 +856,13 @@ fn nivela(m: &Fina, ap: &[Vec<Aporte>], vars: &[(u32, u16)], color: impl Fn(u32,
                 }
             }
             for k in 0..3 {
-                g[i][k] += 1.5 * (s[k] / w - g[i][k]);
+                let d = 1.5 * (s[k] / w - g[i][k]);
+                mayor = mayor.max(d.abs());
+                g[i][k] += d;
             }
         }
+        // Una centésima de nivel ya no se ve.
+        if mayor < 0.01 { break }
     }
     g.iter_mut().flatten().for_each(|x| *x = x.clamp(-50.0, 50.0));
     g
@@ -829,11 +904,11 @@ pub(crate) fn bilineal(img: &Imagen, u: f32, v: f32) -> [f32; 3] {
 
 /// Densidad que merece cada trozo: la de sus fotos, menos donde la foto es lisa (una pared blanca no necesita
 /// 4 píxeles por milímetro).
-fn densidades(trozos: &mut [Trozo], hijas: &[Vec<u32>], m: &Fina, et: &[u16], vistas: &[Vista], poses: &[Pose], detalle: f32) {
+fn densidades<'a>(trozos: &mut [Trozo], hijas: &(dyn Fn(usize) -> &'a [u32] + Sync), m: &Fina, et: &[u16], vistas: &[Vista], poses: &[Pose], detalle: f32) {
     trozos.par_iter_mut().for_each(|t| {
         let mut d: Vec<(f32, f32)> = Vec::new();
         let (mut fino, mut medio) = (Vec::new(), Vec::new());
-        for &f in t.caras.iter().flat_map(|&c| &hijas[c as usize]) {
+        for &f in t.caras.iter().flat_map(|&c| hijas(c as usize)) {
             let f = f as usize;
             if et[f] == SIN {
                 continue;
@@ -917,7 +992,7 @@ pub fn poses_por_brillo(
     if fotos.is_empty() || malla.indices.is_empty() || malla.indices.iter().any(|&i| i as usize >= nv) || malla.positions.iter().flatten().any(|x| !x.is_finite()) {
         return Err("sin fotos o malla no válida".into());
     }
-    let vistas: Vec<Vista> = fotos.par_iter().enumerate().map(|(i, f)| Ok(vista(&lee(i)?, f))).collect::<Result<_, String>>()?;
+    let vistas: Vec<Vista> = fotos.par_iter().enumerate().map(|(i, f)| Ok(vista(lee(i)?, f, None))).collect::<Result<_, String>>()?;
     let inicio: Vec<Pose> = fotos.iter().map(|f| f.cam_to_world.inverse()).map(|m| Pose { r: Mat3::from_mat4(m), t: m.w_axis.truncate() }).collect();
     let fina = Fina::nueva(malla);
     let (p, n) = muestras(&fina, 200_000);
@@ -1061,9 +1136,9 @@ pub fn texturiza(
     use crate::esfera;
     let ultras = fotos.iter().filter(|f| esfera::ultra(f)).count();
     let valida = !malla.indices.is_empty() && malla.indices.iter().all(|&i| (i as usize) < malla.positions.len());
-    if !op.alinear || ultras == 0 || ultras == fotos.len() || !valida { return texturiza_con(malla, fotos, lee, op, progreso) }
+    if !op.alinear || ultras == 0 || ultras == fotos.len() || !valida { return texturiza_con(malla, fotos, lee, None, op, progreso) }
     if !progreso(0.0) { return Err("cancelado".into()) }
-    let (rig, _) = esfera::alinea(fotos, lee, malla)?;
+    let (rig, _) = esfera::alinea(fotos, lee, malla, &|x| progreso(0.15 * x))?;
     let rectas: Vec<Photo> = (0..fotos.len()).map(|i| esfera::colocada(&fotos[i], &rig, i)).collect();
     let mut cuanto = (0.0, 0.0);
     for (a, b) in rectas.iter().zip(fotos) {
@@ -1071,15 +1146,17 @@ pub fn texturiza(
         cuanto.0 += d * 1000.0 / fotos.len() as f32;
         cuanto.1 += ((g[0] + g[4] + g[8] - 1.0) * 0.5).clamp(-1.0, 1.0).acos().to_degrees() / fotos.len() as f32;
     }
-    let (m, mut inf) = texturiza_con(malla, &rectas, &|i| Ok(esfera::endereza(&fotos[i], lee(i)?, &rig, i).1), &Opciones { alinear: false, ..op.clone() }, &|x| progreso(0.15 + 0.85 * x))?;
+    let (m, mut inf) = texturiza_con(malla, &rectas, lee, Some((fotos, &rig)), &Opciones { alinear: false, ..op.clone() }, &|x| progreso(0.15 + 0.85 * x))?;
     (inf.correccion_mm, inf.correccion_grados) = cuanto;
     Ok((m, inf))
 }
 
+/// `rig`: las fotos como venían y su ajuste; `fotos` son ya las colocadas.
 fn texturiza_con(
     malla: &Mesh,
     fotos: &[Photo],
     lee: &(dyn Fn(usize) -> Result<Imagen, String> + Sync),
+    rig: Option<(&[Photo], &crate::esfera::Rig)>,
     op: &Opciones,
     progreso: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<(MallaTexturizada, Informe), String> {
@@ -1099,7 +1176,15 @@ fn texturiza_con(
     };
 
     sigue(0.0)?;
-    let vistas: Vec<Vista> = fotos.par_iter().enumerate().map(|(i, f)| Ok(vista(&lee(i)?, f))).collect::<Result<_, String>>()?;
+    let mut vistas: Vec<Vista> = Vec::with_capacity(fotos.len());
+    for g in (0..fotos.len()).collect::<Vec<_>>().chunks(crate::esfera::a_la_vez(fotos)) {
+        sigue(0.2 * vistas.len() as f32 / fotos.len() as f32)?;
+        vistas.extend(g.par_iter().map(|&i| {
+            let quita = rig.map(|(antes, rig)| move |img: Imagen| crate::esfera::endereza(&antes[i], img, rig, i).1);
+            let lente = rig.zip(quita.as_ref()).map(|((_, rig), q)| { let l = rig.lentes[rig.de[i].1]; ([l.k1 as f32, l.k2 as f32], q as &dyn Fn(Imagen) -> Imagen) });
+            Ok(vista(lee(i)?, &fotos[i], lente))
+        }).collect::<Result<Vec<_>, String>>()?);
+    }
     marca(0, &mut inf);
     sigue(0.2)?;
 
@@ -1113,6 +1198,7 @@ fn texturiza_con(
         .collect();
     let (p, n) = muestras(&fina, 200_000);
     let ven = ve(&vistas, &poses, &fina, &p, &n);
+    sigue(0.2)?;
     if op.alinear {
         let grises: Vec<(&Gris, Intrinsics)> = vistas.iter().map(|v| (&v.piramide[0], v.k.scaled(v.e, v.e))).collect();
         let nuevas = junta(malla, fotos, &grises, &|_| None, &|x| progreso(0.2 + 0.3 * x))?.0;
@@ -1138,7 +1224,7 @@ fn texturiza_con(
         None => (malla, fina),
     };
     let nv = malla.positions.len();
-    let cand = candidatas(&vistas, &poses, &ganancia, &fina, caras_original);
+    let cand = candidatas(&vistas, &poses, &ganancia, &fina, caras_original, &|x| progreso(0.52 + 0.05 * x)).ok_or("cancelado")?;
     let mut cand = cand;
     if let Some(d) = &doble {
         // Un reverso que asoma por un agujero: las fotos donde se ve, aunque su centro quede tapado.
@@ -1148,9 +1234,9 @@ fn texturiza_con(
             c.iter_mut().zip(l).for_each(|(c, l)| *c = l);
         }
     }
-    let et = etiqueta(&cand, &fina, op.suavidad);
+    let et = etiqueta(&cand, &fina, op.suavidad, &|| progreso(0.57)).ok_or("cancelado")?;
     // A un reverso sin foto no le vale el color de vértice, que es el de la cara de delante: toma el de sus vecinos ya pintados.
-    let con_colores = doble.as_ref().map(|d| Mesh { colors: colores_del_reverso(&d.malla, nv_original, &fina, &et, &vistas, &poses, &ganancia), ..d.malla.clone() });
+    let con_colores = (doble.is_some() || sin_color(malla)).then(|| Mesh { colors: colores_del_reverso(malla, nv_original, &fina, &et, &vistas, &poses, &ganancia), ..malla.clone() });
     let malla = con_colores.as_ref().unwrap_or(malla);
     let (ap, vars) = aportes(&fina, &et, &cand);
     let correccion = if op.nivelar {
@@ -1161,6 +1247,7 @@ fn texturiza_con(
     } else {
         vec![[0.0; 3]; vars.len()]
     };
+    drop(cand);
     let area: f32 = fina.area.iter().sum();
     inf.sin_foto = (0..et.len()).filter(|&f| et[f] == SIN).map(|f| fina.area[f]).sum::<f32>() / area.max(1e-12);
     marca(2, &mut inf);
@@ -1168,11 +1255,19 @@ fn texturiza_con(
 
     let pos: Vec<Vec3> = malla.positions.iter().map(|p| Vec3::from(*p)).collect();
     let mut trozos = trocea(&pos, &malla.indices);
-    let mut hijas: Vec<Vec<u32>> = vec![Vec::new(); malla.indices.len() / 3];
-    for (f, &c) in fina.padre.iter().enumerate() {
-        hijas[c as usize].push(f as u32);
-    }
-    densidades(&mut trozos, &hijas, &fina, &et, &vistas, &poses, op.detalle);
+    let ncaras = malla.indices.len() / 3;
+    // Caras finas de cada cara: salen seguidas de `Fina`, ordenadas por su madre.
+    let mut hijas: Vec<u32> = (0..fina.padre.len() as u32).collect();
+    hijas.sort_by_key(|&f| fina.padre[f as usize]);
+    let mut primera = vec![0u32; ncaras + 1];
+    fina.padre.iter().for_each(|&c| primera[c as usize + 1] += 1);
+    (0..ncaras).for_each(|c| primera[c + 1] += primera[c]);
+    densidades(&mut trozos, &|c| &hijas[primera[c] as usize..primera[c + 1] as usize], &fina, &et, &vistas, &poses, op.detalle);
+    // Para pintar solo hace falta de cada foto dónde cae cada punto.
+    drop((hijas, primera));
+    let curva = if op.nivelar { curva_clara(&vistas) } else { None };
+    let mut vistas = vistas;
+    vistas.iter_mut().for_each(|v| { v.piramide = Vec::new(); v.mini = [0; 3].map(|_| Gris { w: 0, h: 0, d: Vec::new() }) });
     let (w, h) = encaja(&pos, &malla.indices, &mut trozos, op.max_lado.clamp(256, 16384), 3);
     inf.trozos = trozos.len();
     {
@@ -1182,7 +1277,7 @@ fn texturiza_con(
         inf.mm_por_texel = d.iter().find(|x| { s += x.1; s >= total / 2.0 }).map_or(0.0, |x| x.0);
     }
     // Esquinas de cada cara fina en el atlas.
-    let mut trozo_de = vec![u32::MAX; hijas.len()];
+    let mut trozo_de = vec![u32::MAX; ncaras];
     for (i, t) in trozos.iter().enumerate() {
         t.caras.iter().for_each(|&f| trozo_de[f as usize] = i as u32);
     }
@@ -1205,15 +1300,16 @@ fn texturiza_con(
     sigue(0.65)?;
 
     let mut por_foto: Vec<Vec<(u32, u8)>> = vec![Vec::new(); fotos.len()];
-    for (f, l) in ap.iter().enumerate().filter(|(f, _)| esquinas[*f].is_some()) {
-        l.iter().enumerate().for_each(|(i, a)| por_foto[a.foto as usize].push((f as u32, i as u8)));
+    for f in (0..esquinas.len()).filter(|&f| esquinas[f].is_some()) {
+        ap[f].iter().enumerate().for_each(|(i, a)| por_foto[a.foto as usize].push((f as u32, i as u8)));
     }
     let usadas: Vec<usize> = (0..fotos.len()).filter(|&i| !por_foto[i].is_empty()).collect();
     inf.fotos_usadas = usadas.len();
     // Suma ponderada en 16 bits (los pesos de un texel suman 1).
-    let mut acum = vec![0u16; w * h * 3];
+    let banda = w * 256;
+    let mut acum: Vec<Vec<u16>> = (0..h.div_ceil(256)).map(|b| vec![0u16; (w * h - b * banda).min(banda) * 3]).collect();
     let mut lleno = vec![false; w * h];
-    let hilos = rayon::current_num_threads().clamp(1, 6);
+    let hilos = crate::esfera::a_la_vez(fotos).min(6);
     for (l, lote) in usadas.chunks(hilos).enumerate() {
         let pintado: Vec<Vec<(u32, [u16; 3])>> = lote
             .par_iter()
@@ -1230,12 +1326,14 @@ fn texturiza_con(
         for (i, c) in pintado.into_iter().flatten() {
             let i = i as usize;
             lleno[i] = true;
-            (0..3).for_each(|k| acum[i * 3 + k] = acum[i * 3 + k].saturating_add(c[k]));
+            let o = &mut acum[i / banda][i % banda * 3..][..3];
+            (0..3).for_each(|k| o[k] = o[k].saturating_add(c[k]));
         }
         sigue(0.65 + 0.33 * ((l + 1) * hilos).min(usadas.len()) as f32 / usadas.len() as f32)?;
     }
-    let mut atlas: Vec<u8> = acum.par_iter().map(|&x| ((x as u32 + 128) / 257) as u8).collect();
-    drop(acum);
+    // Banda a banda, soltándolas: dos atlas enteros a la vez no caben.
+    let mut atlas: Vec<u8> = Vec::with_capacity(w * h * 3);
+    for b in acum { atlas.extend(b.iter().map(|&x| ((x as u32 + 128) / 257) as u8)) }
     // Sin foto: color de vértice, si lo hay.
     if malla.colors.len() == nv {
         for (f, q) in esquinas.iter().enumerate().filter(|(f, _)| ap[*f].is_empty()) {
@@ -1260,8 +1358,8 @@ fn texturiza_con(
         }
     }
     rellena(&mut atlas, &mut lleno, w, h);
-    if op.nivelar {
-        aclara(&mut atlas, &vistas);
+    if let Some(t) = curva {
+        atlas.par_iter_mut().for_each(|x| *x = t[*x as usize]);
     }
 
     let mut out = MallaTexturizada { ancho: w, alto: h, atlas, ..Default::default() };
@@ -1322,7 +1420,9 @@ fn pinta(
             for i in 0..n {
                 let o = p0 + (Vec2::new(i as f32, j as f32) + 0.5) / n as f32 - 0.5;
                 let r = c[0] + dx * o.x + dy * o.y;
-                let (u, z) = (v.k.fx * r.x / r.z + v.k.cx, v.k.fy * r.y / r.z + v.k.cy);
+                let r2 = (r.x * r.x + r.y * r.y) / (r.z * r.z);
+                let l = 1.0 + r2 * (v.lente[0] + r2 * v.lente[1]);
+                let (u, z) = (v.k.fx * r.x / r.z * l + v.k.cx, v.k.fy * r.y / r.z * l + v.k.cy);
                 let k = if n == 1 { bicubica(img, u, z) } else { bilineal(img, u, z) };
                 (0..3).for_each(|i| s[i] += k[i]);
             }
@@ -1356,6 +1456,13 @@ mod tests {
     use glam::Mat4;
 
     /// Una tapa de una sola hoja, naranja por delante y azul por detrás, como la de un portátil: cada lado, con su color.
+    #[test]
+    fn aclara_solo_lo_casi_negro_y_sin_saltos() {
+        assert_eq!((exponente(60.0), exponente(45.0), exponente(20.0), exponente(25.0)), (1.0, 1.0, 0.6, 0.6));
+        // De una captura a otra parecida, casi lo mismo.
+        assert!((4..80).all(|m| (exponente(m as f32) - exponente(m as f32 + 1.0)).abs() < 0.04));
+    }
+
     #[test]
     fn cada_lado_con_su_color() {
         let mut m = Mesh::default();

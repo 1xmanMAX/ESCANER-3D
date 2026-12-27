@@ -58,14 +58,76 @@ fn bordes(m: &Mesh) -> Vec<Vec<u32>> {
 }
 
 /// Parche: vértices nuevos y triángulos (índices < borde: el borde; los demás, los nuevos).
-struct Parche {
+pub struct Parche {
     borde: Vec<u32>,
     nuevos: Vec<Vec3>,
     tri: Vec<[usize; 3]>,
+    /// De punta a punta (m).
+    pub lado: f32,
+    pub centro: Vec3,
+    pub normal: Vec3,
+    /// Lo que el borde se sale de la superficie de alrededor, en partes del radio. Más, y no se sabe qué va dentro.
+    pub sale: f32,
+    /// Parte del borde cuya superficie mira hacia donde mira el parche. En un asa o entre dos patas, cada lado mira a otra parte.
+    pub acuerdo: f32,
+    /// Parte del contorno que rodea la superficie, mirando desde el centro (de 0 a 1).
+    pub rodea: f32,
+    /// Parte del agujero que ya tapa otra superficie, a ras.
+    pub ocupa: f32,
+    /// Parte del parche que queda del revés.
+    pub dobla: f32,
+}
+
+impl Parche {
+    /// De 0 a 1: cuánto parece un agujero del escaneo y no uno de verdad.
+    pub fn seguro(&self, tope: f32) -> f32 {
+        let sube = |v: f32, a: f32, b: f32| ((v - a) / (b - a)).clamp(0.0, 1.0);
+        sube(self.acuerdo, 0.55, 0.9) * sube(self.rodea, 0.6, 0.95) * (1.0 - 0.8 * sube(self.sale, 0.05, 0.25)) * (1.0 - 0.4 * sube(self.lado, 0.5 * tope, tope)) * (1.0 - 0.7 * sube(self.ocupa, 0.1, 0.6)) * (1.0 - sube(self.dobla, 0.02, 0.15))
+    }
+
+    pub fn area(&self, m: &Mesh) -> f32 {
+        let p = |i: usize| if i < self.borde.len() { Vec3::from(m.positions[self.borde[i] as usize]) } else { self.nuevos[i - self.borde.len()] };
+        self.tri.iter().map(|t| 0.5 * (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).length()).sum()
+    }
+
+    pub fn triangulos(&self) -> usize {
+        self.tri.len()
+    }
+
+    /// Lo añade a la malla, detrás de lo que hay.
+    pub fn pega(&self, m: &mut Mesh, con_color: bool) {
+        let base = m.positions.len() as u32;
+        if con_color {
+            let s = self.borde.iter().fold([0u32; 3], |s, &i| std::array::from_fn(|k| s[k] + m.colors[i as usize][k] as u32));
+            m.colors.extend(self.nuevos.iter().map(|_| s.map(|x| (x / self.borde.len() as u32) as u8)));
+        }
+        m.positions.extend(self.nuevos.iter().map(|q| q.to_array()));
+        m.indices.extend(self.tri.iter().flatten().map(|&i| if i < self.borde.len() { self.borde[i] } else { base + (i - self.borde.len()) as u32 }));
+    }
 }
 
 /// Tapa los huecos de hasta `lado` metros de punta a punta. `abierto(p, n)`: ¿se ve algo detrás de `p`, mirando por el lado de `n`?
 pub fn cierra(m: &mut Mesh, lado: f32, abierto: &(dyn Fn(Vec3, Vec3) -> bool + Sync)) -> Informe {
+    let hechos = parches(m, lado, false, abierto);
+    let mut inf = Informe { pequenos: hechos.len(), ..Default::default() };
+    let con_color = m.colors.len() == m.positions.len();
+    for h in hechos.into_iter().flatten() {
+        let Some(p) = h else {
+            inf.abiertos += 1;
+            continue;
+        };
+        inf.cerrados += 1;
+        p.pega(m, con_color);
+    }
+    if inf.cerrados > 0 {
+        m.recompute_normals();
+    }
+    inf
+}
+
+/// Un parche por cada borde cerrado que cabe. None = no es un agujero; Some(None) = abertura de verdad. `caras`: mirar alrededor los triángulos y no solo los
+/// vértices: en una malla aligerada, lo plano casi no tiene.
+pub fn parches(m: &Mesh, lado: f32, caras: bool, abierto: &(dyn Fn(Vec3, Vec3) -> bool + Sync)) -> Vec<Option<Option<Parche>>> {
     let pos: Vec<Vec3> = m.positions.iter().map(|p| Vec3::from(*p)).collect();
     let largo = |l: &[u32]| {
         let c = l.iter().map(|&i| pos[i as usize]).sum::<Vec3>() / l.len() as f32;
@@ -76,12 +138,26 @@ pub fn cierra(m: &mut Mesh, lado: f32, abierto: &(dyn Fn(Vec3, Vec3) -> bool + S
         (d < lado && d > 0.0).then_some((l, c, d))
     }).collect();
     if pequenos.is_empty() {
-        return Informe::default();
+        return vec![];
     }
     let mut vecinos: FxHashMap<glam::IVec3, Vec<u32>> = Default::default();
     pos.iter().enumerate().for_each(|(i, p)| vecinos.entry((*p / lado).floor().as_ivec3()).or_default().push(i as u32));
-    // None = no es un agujero; Some(None) = abertura de verdad.
-    let hechos: Vec<Option<Option<Parche>>> = pequenos.par_iter().map(|(l, c, d)| {
+    // Triángulos por cubo de `lado`, solo junto a los agujeros.
+    let mut tris: FxHashMap<glam::IVec3, Vec<u32>> = Default::default();
+    if caras {
+        for (_, c, _) in &pequenos {
+            let k = (*c / lado).floor().as_ivec3();
+            (0..27).for_each(|o| _ = tris.entry(k + glam::IVec3::new(o % 3 - 1, o / 3 % 3 - 1, o / 9 - 1)).or_default());
+        }
+        for (j, t) in m.indices.chunks_exact(3).enumerate() {
+            let q = [0, 1, 2].map(|k| pos[t[k] as usize]);
+            let (a, b) = ((q[0].min(q[1]).min(q[2]) / lado).floor().as_ivec3(), (q[0].max(q[1]).max(q[2]) / lado).floor().as_ivec3());
+            for x in a.x..=b.x { for y in a.y..=b.y { for z in a.z..=b.z {
+                if let Some(v) = tris.get_mut(&glam::IVec3::new(x, y, z)) { v.push(j as u32) }
+            } } }
+        }
+    }
+    pequenos.par_iter().map(|(l, c, d)| {
         let p: Vec<Vec3> = l.iter().map(|&i| pos[i as usize]).collect();
         let n = p.len();
         // El parche va al revés que el borde. Si mira hacia el otro lado que lo de alrededor, el borde es el contorno de un trozo.
@@ -98,13 +174,48 @@ pub fn cierra(m: &mut Mesh, lado: f32, abierto: &(dyn Fn(Vec3, Vec3) -> bool + S
         let k = (*c / lado).floor().as_ivec3();
         let cerca = (0..27).filter_map(|o| vecinos.get(&(k + glam::IVec3::new(o % 3 - 1, o / 3 % 3 - 1, o / 9 - 1)))).flatten()
             .filter(|&&i| pos[i as usize].distance(*c) < 2.0 * r && Vec3::from(m.normals[i as usize]).dot(normal) > 0.3).map(|&i| plano(pos[i as usize]));
-        let q = cuadrica(cerca, r);
+        // Con los triángulos: dónde corta la superficie una recta hacia dentro en cada punto de una diana, y si ese punto cae dentro del borde.
+        let diana: Vec<(Vec2, bool, Option<f32>)> = if !caras { vec![] } else {
+            let mut js: Vec<u32> = (0..27).filter_map(|o| tris.get(&(k + glam::IVec3::new(o % 3 - 1, o / 3 % 3 - 1, o / 9 - 1)))).flatten().copied().collect();
+            js.sort_unstable();
+            js.dedup();
+            let t: Vec<[(Vec2, f32); 3]> = js.iter().filter_map(|&j| {
+                let t = &m.indices[3 * j as usize..][..3];
+                let q = [0, 1, 2].map(|k| pos[t[k] as usize]);
+                ((q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero().dot(normal) > 0.5).then(|| q.map(plano))
+            }).collect();
+            let b: Vec<Vec2> = p.iter().map(|p| plano(*p).0).collect();
+            (0..16 * 7).map(|i| {
+                let x = Vec2::from_angle((i % 16) as f32 / 16.0 * std::f32::consts::TAU + 0.1) * (0.4 + 0.3 * (i / 16) as f32);
+                let dentro = (0..n).filter(|&k| {
+                    let (a, c) = (b[k], b[(k + 1) % n]);
+                    (a.y > x.y) != (c.y > x.y) && x.x < a.x + (x.y - a.y) / (c.y - a.y) * (c.x - a.x)
+                }).count() % 2 == 1;
+                let z = t.iter().filter_map(|q| {
+                    let (e, f, g) = (q[1].0 - q[0].0, q[2].0 - q[0].0, x - q[0].0);
+                    let det = e.perp_dot(f);
+                    let (a, b) = (g.perp_dot(f) / det, e.perp_dot(g) / det);
+                    (det.abs() > 1e-9 && a >= 0.0 && b >= 0.0 && a + b <= 1.0).then(|| q[0].1 * (1.0 - a - b) + q[1].1 * a + q[2].1 * b)
+                }).filter(|z| z.abs() < 0.8 * r).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                (x, dentro, z)
+            }).collect()
+        };
+        let q = if caras { cuadrica(diana.iter().filter(|d| !d.1).filter_map(|d| Some((d.0, d.2?))).chain(p.iter().map(|p| plano(*p))), r) } else { cuadrica(cerca, r) };
         let altura = |x: Vec2| q.map_or(0.0, |q| q[0] + q[1] * x.x + q[2] * x.y + q[3] * x.x * x.x + q[4] * x.x * x.y + q[5] * x.y * x.y);
         let b: Vec<(Vec2, f32)> = p.iter().map(|p| plano(*p)).map(|(x, z)| (x, z - altura(x))).collect();
         // Si el borde se sale mucho de esa superficie, lo de alrededor no dice qué va dentro.
-        if b.iter().map(|x| x.1.abs()).sum::<f32>() / n as f32 > 0.25 * r {
+        let sale = b.iter().map(|x| x.1.abs()).sum::<f32>() / n as f32 / r;
+        if sale > 0.25 {
             return None;
         }
+        let acuerdo = l.iter().filter(|&&i| Vec3::from(m.normals[i as usize]).dot(normal) > 0.7).count() as f32 / n as f32;
+        // En dieciséis rumbos desde el centro, ¿hay superficie un poco más allá del borde?
+        let mut rumbo = [false; 16];
+        diana.iter().enumerate().filter(|(_, d)| !d.1 && d.2.is_some()).for_each(|(i, _)| rumbo[i % 16] = true);
+        // Algo que ya ocupa el sitio, a ras: cerrarlo dejaría dos capas.
+        let (hay, dentro) = diana.iter().filter(|d| d.1).fold((0, 0), |(a, b), d| (a + d.2.is_some_and(|z| z.abs() < 0.5 * r) as usize, b + 1));
+        let ocupa = hay as f32 / dentro.max(1) as f32;
+        let rodea = rumbo.iter().filter(|r| **r).count() as f32 / 16.0;
         // Anillos hacia el centro, con lados como los del borde.
         let paso = (0..n).map(|k| p[k].distance(p[(k + 1) % n])).sum::<f32>() / n as f32;
         let anillos = ((r / paso.max(1e-6)).round() as usize).clamp(1, 12);
@@ -131,28 +242,14 @@ pub fn cierra(m: &mut Mesh, lado: f32, abierto: &(dyn Fn(Vec3, Vec3) -> bool + S
                 }
             }
         }
-        Some(Some(Parche { borde: l.clone(), nuevos, tri }))
-    }).collect();
-    let mut inf = Informe { pequenos: hechos.len(), ..Default::default() };
-    let con_color = m.colors.len() == m.positions.len();
-    for h in hechos.into_iter().flatten() {
-        let Some(p) = h else {
-            inf.abiertos += 1;
-            continue;
-        };
-        inf.cerrados += 1;
-        let base = m.positions.len() as u32;
-        if con_color {
-            let s = p.borde.iter().fold([0u32; 3], |s, &i| std::array::from_fn(|k| s[k] + m.colors[i as usize][k] as u32));
-            m.colors.extend(p.nuevos.iter().map(|_| s.map(|x| (x / p.borde.len() as u32) as u8)));
-        }
-        m.positions.extend(p.nuevos.iter().map(|q| q.to_array()));
-        m.indices.extend(p.tri.iter().flatten().map(|&i| if i < p.borde.len() { p.borde[i] } else { base + (i - p.borde.len()) as u32 }));
-    }
-    if inf.cerrados > 0 {
-        m.recompute_normals();
-    }
-    inf
+        // Lo que el parche se dobla sobre sí mismo: el borde da la vuelta y no hay una tapa sencilla.
+        let sitio = |i: usize| if i < n { p[i] } else { nuevos[i - n] };
+        let (mal, todo) = tri.iter().fold((0.0, 1e-20), |(m, s), t| {
+            let a = (sitio(t[1]) - sitio(t[0])).cross(sitio(t[2]) - sitio(t[0]));
+            (m + if a.dot(normal) < 0.0 { a.length() } else { 0.0 }, s + a.length())
+        });
+        Some(Some(Parche { borde: l.clone(), nuevos, tri, lado: *d, centro: *c, normal, sale, acuerdo, rodea, ocupa, dobla: mal / todo }))
+    }).collect()
 }
 
 /// z ≈ q0 + q1·x + q2·y + q3·x² + q4·xy + q5·y², sin que mande lo que se aparta. None si faltan puntos.

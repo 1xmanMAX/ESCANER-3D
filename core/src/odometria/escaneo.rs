@@ -28,6 +28,11 @@ fn busca_sift(j: &crate::textura::Imagen, w: usize) -> crate::colocar::sift::Pun
     p
 }
 
+/// Cuánto ha de apartarse de 1 la escala deducida para aplicarla en una habitación.
+const RUIDO: f32 = 0.02;
+/// Diagonal (m) desde la que lo escaneado es una habitación. Medido: cinco objetos sobre su mesa, de 0,6 a 1,6; seis escaneos de habitaciones, de 3,6 a 8,7.
+const HABITACION: f32 = 2.5;
+
 /// Fotos que se abren a la vez. Cada una ocupa entera hasta 36 MB (12 Mpx) mientras se reduce.
 const LOTE: usize = 4;
 
@@ -108,6 +113,7 @@ pub struct Escaneo {
     /// Puntos SIFT de cada foto clave, en píxeles de su vista.
     sift: Vec<crate::colocar::sift::Puntos>,
     /// Afinar con puntos SIFT comunes entre todas las fotos. En un objeto rodeado, el error de las cámaras baja de 0,5–1,1 a 0,4–1,0 mm; en una habitación no gana nada.
+    /// Apagado en `esc_rehace`: la malla y la densa quedan igual (docs/coordinacion/precision.md, 27 dic).
     pub pistas: bool,
     /// Error de un punto SIFT (px de la vista).
     pub s_pista: f32,
@@ -251,9 +257,23 @@ impl Escaneo {
         // Con la cámara casi quieta, o con pocas fotos o pocos puntos comunes, no se sabe: se queda en 1, y el tamaño, en el del LiDAR.
         self.comunes = n.max(self.odo.claves.iter().map(|c| c.obs.len()).sum());
         if saa / a.len() as f32 > 0.05 * 0.05 && a.len() >= 8 && self.comunes >= 60 * a.len() { self.factor = (sab / saa).clamp(0.92, 1.03) }
-        if !self.metro_lidar { self.escala = self.factor }
+        // En una habitación, menos de un 2 % no se distingue del ruido: todo se queda del tamaño del LiDAR. En un objeto, sí se nota.
+        let ruido = (self.factor - 1.0).abs() < RUIDO && self.tamano() > HABITACION;
+        if !self.metro_lidar && !ruido { self.escala = self.factor }
         self.encoge(self.escala);
         format!("{n} puntos comunes | {dicho} | profundidad × {:.3} (ARKit / LiDAR {:.3})", self.escala, self.factor)
+    }
+
+    /// Tamaño de lo escaneado (m): la diagonal, sin el 5 % de puntos de cada extremo.
+    fn tamano(&self) -> f32 {
+        let p: Vec<Vec3> = self.prof.iter().zip(&self.odo.claves).flat_map(|(t, c)| c.nube.iter().map(|(p, _)| t.m.transform_point3(*p))).collect();
+        if p.is_empty() { return 0.0 }
+        let lado = |e: usize| {
+            let mut v: Vec<f32> = p.iter().map(|p| p[e]).collect();
+            v.sort_unstable_by(f32::total_cmp);
+            v[(v.len() - 1) * 95 / 100] - v[(v.len() - 1) * 5 / 100]
+        };
+        Vec3::new(lado(0), lado(1), lado(2)).length()
     }
 
     /// Las corregidas, en el marco del escaneo: en conjunto no se mueve ni gira, solo unas fotos respecto a otras.
@@ -615,7 +635,7 @@ pub unsafe extern "C" fn esc_rehace(
     let Ok(dir) = unsafe { std::ffi::CStr::from_ptr(carpeta) }.to_str().map(Path::new) else { return falla("ruta no válida") };
     let sigue = |x: f32| progreso.is_none_or(|f| unsafe { f(x, usuario) } != 0);
     if !sigue(0.0) { return 1 }
-    let mut e = match Escaneo::lee(dir, Escaneo::ajustes(), objeto != 0) { Ok(e) => e, Err(t) => return falla(&t) };
+    let mut e = match Escaneo::lee(dir, Escaneo::ajustes(), false) { Ok(e) => e, Err(t) => return falla(&t) };
     if !sigue(0.3) { return 1 }
     let voxel = if voxel > 0.0 { voxel.clamp(0.002, 0.05) } else { 0.005 };
     let antes = e.antes();
@@ -638,7 +658,7 @@ pub unsafe extern "C" fn esc_rehace(
             }
         }
     }
-    if m.indices.is_empty() || !mejora((a.0.0, a.1), (d.0.0, d.1), e.factor) { return 2 }
+    if m.indices.is_empty() || !mejora((a.0.0, a.1), (d.0.0, d.1), e.escala) { return 2 }
     if !sigue(0.95) { return 1 }
     if let Err(t) = corrige_fotos(&dir.join("dataset"), &e, &poses) { return falla(&t) }
     // Para seguir añadiendo datos desde aquí. Si no se puede, la malla vale igual.

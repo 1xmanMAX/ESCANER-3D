@@ -70,6 +70,24 @@ final class Odometry {
     /// Último ajuste con todo a la vez, y las poses ya corregidas. Bloqueante.
     func finish() -> [Pose] {
         _ = esc_odo_terminar(handle)
+        return poses()
+    }
+
+    /// Lo escaneado hasta ahora, a 2 cm y ya corregido. Una vez por segundo, en la cola de los fotogramas.
+    func mesh() -> ScanMesh? { esc_odo_malla(handle).map { ScanMesh(handle: $0) } }
+
+    /// La malla final, con todo ajustado a la vez. Después, solo `poses()`. Bloqueante. nil sin texto = cancelado.
+    func fuse(object: Bool, _ step: PhotoTexture.Progress, _ info: inout EscRehaceInforme) -> (ScanMesh?, String) {
+        var out: OpaquePointer?, error = [CChar](repeating: 0, count: 512)
+        let code = withExtendedLifetime(step) {
+            esc_odo_funde(handle, 0, object ? 1 : 0, { v, user in Unmanaged<PhotoTexture.Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v)) ? 1 : 0 },
+                          Unmanaged.passUnretained(step).toOpaque(), &out, &info, &error, error.count)
+        }
+        return (code == 0 ? out.map { ScanMesh(handle: $0) } : nil, code == 1 ? "" : String(cString: error))
+    }
+
+    /// Todas, ya corregidas.
+    func poses() -> [Pose] {
         let n = esc_odo_poses(handle, nil, 0)
         guard n > 0 else { return [] }
         var all = [EscOdoPose](repeating: EscOdoPose(), count: Int(n))

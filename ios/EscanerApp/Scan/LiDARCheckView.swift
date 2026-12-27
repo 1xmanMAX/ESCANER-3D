@@ -4,8 +4,8 @@ import SwiftUI
 
 /// Compara el LiDAR (y la profundidad IA) con una cinta métrica apuntando a una pared lisa.
 ///
-/// En ARKitScenes el LiDAR del iPad lee unos 2 cm corto frente a un láser; no se sabe si el del iPhone
-/// también. Si lo hace, aquí se mide y se corrige.
+/// No se sabe si el del iPhone mide de más o de menos: aquí se mide y, si falla siempre lo mismo, se
+/// corrige. (Los 2 cm que parecía leer corto el iPad de ARKitScenes son casi seguro del láser.)
 @Observable
 final class LiDARChecker: NSObject, ARSessionDelegate {
     struct Reading {

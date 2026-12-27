@@ -1,5 +1,63 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 09:59 UTC · Color con las dos cámaras: la deriva ya se iguala, la ganancia por zonas no gana, y fuera las motas negras
+
+**1. Aclarado con rampa.** Entero con mediana ≤ 25, nada desde 45. Con «gris» (solo principal) oscurecida en luz lineal, brillo mediano de 9 fotos apartadas y del modelo:
+
+| Captura con mediana | Fotos | Modelo |
+|---|---|---|
+| 60 | 65 | 65 |
+| 35 | 39 | 53 |
+| 20 | 23 | 59 |
+
+Dos capturas parecidas salen parecidas. Pero no conserva el orden: la de 20 acaba algo más clara que la de 35.
+
+**2. Exposición y blancos que cambian durante el escaneo: ya se igualan.** Medidor nuevo, `examples/textura_color.rs`: vistas apartadas en bloques de 20 px, que solo notan color. He movido cada foto hasta ± 0,7 pasos de
+exposición y unos ± 0,35 en rojo y azul (algo más en azul), a la deriva con el tiempo y distinto en cada cámara. Error de luz / de tinte (Lab), con una ganancia por foto apartada:
+
+| | Sin tocar | Con la deriva |
+|---|---|---|
+| gris, principal | 4,18 / 1,79 | 4,15 / 1,91 |
+| gris, ultra | 5,24 / 2,22 | 5,33 / 2,47 |
+| verde, principal | 4,46 / 4,35 | 4,70 / 4,64 |
+| verde, ultra | 6,36 / 4,13 | 6,53 / 4,32 |
+
+No hace falta que la app fije los blancos por esto. Lo quemado no se recupera: ahí fijar la exposición sí ayuda.
+
+**3. Tinte por zonas (ventana + bombilla): probado y FUERA.** Ganancia que varía suave dentro de cada foto, más el viñeteo común de cada cámara. Tinte por foto: gris 1,79 → 1,81 (solo viñeteo) y 2,01 (completa);
+verde, con luz mezclada, 4,35 → 4,34 y 4,71. Solo el viñeteo de la ultra baja su error de luz en gris (5,24 → 5,00); no compensa.
+Por qué: el tinte azulado está en las propias fotos. Igualarlas entre sí no lo quita, y quitarlo es apartarse de ellas: las fotos apartadas no pueden decir si queda mejor. Haría falta decidirlo a ojo, con un caso real.
+
+**4. Hilachas.** Miradas una a una, casi todas son agujeros y bordes de la malla, no de la textura. Lo que sí era mío: motas negras donde ninguna foto pinta y la malla no trae color, que es como la funde `DualTour.swift` (sin foto).
+Ahora toman el color de lo pintado alrededor. Superficie a la vista en negro: 0,26 → 0,02 % y 0,13 → 0,02 %. Con mallas que traen color, nada cambia.
+
+## 2026-12-27 09:16 UTC · Textura con dos cámaras: la mitad de memoria, cancelar responde, y por qué aclara las salas oscuras
+
+**Coste.** 104 + 120 fotos ampliadas a 12 MP, malla de 2,5 millones de caras, atlas de 8192 (`examples/textura_coste.rs`; 4 núcleos):
+
+| | Antes | Ahora |
+|---|---|---|
+| Tiempo | 209 s | 132–145 s |
+| Memoria máxima del proceso | 3,03 GB | 2,09 GB |
+| La misma, haciendo que Linux devuelva lo soltado | sin medir | **1,48 GB** |
+| Rato más largo sin atender a cancelar | 52 s | 9 s |
+
+La que cuenta en el iPhone debería parecerse a la de 1,48 GB, pero hay que medirla allí. No incluye el JPEG ni el archivo que se escriben después. Con más caras sube: la elección de foto por cara y el atlas son lo que más ocupa.
+
+**Cómo:** nunca más de tres fotos de 12 MP abiertas; la lente se corrige en la copia pequeña y al pintar, no en la foto entera; las listas por cara van seguidas; se suelta cada cosa en cuanto deja de usarse;
+y el reparto y el nivelado se saltan lo que ya no cambia. Calidad en las fotos apartadas de «gris» y «verde»: la misma, dentro de ± 0,2 dB y 0,003 de LPIPS.
+Recorrido 360: igual a la medida, dentro de su variación. Probé guardar sus grises en 8 bits y casaba peor; van en 16.
+
+**Salas oscuras: no es la igualación, es el aclarado.** `curva_clara` (antes `aclara`) sube a propósito las fotos cuya mediana baja de 95. En «verde» la mediana es 58. Fotos apartadas de la principal:
+
+| | Brillo mediano del modelo (fotos: 79) | PSNR en lo pintado |
+|---|---|---|
+| Con aclarado | 107 | 16,8 |
+| Sin aclarado | 72 | 18,5 |
+
+Se puso para fotos casi negras por una pantalla encendida, y aquí aclara una sala que es oscura. Es una decisión de producto de la sesión principal: **no la he cambiado**. Propongo que actúe solo por debajo de una mediana
+de unos 40, que es «casi negro»; ese número no lo he medido con una captura así. Sí he cambiado que, con dos cámaras, lo decida la principal.
+
 ## 2026-12-27 08:24 UTC · Textura con las dos cámaras: la superficie sin foto baja del 24–26 % al 4–8 %
 
 **Datos.** Dos escaneos andando de ARKitScenes con las dos cámaras (principal 1920×1440, ultra gran angular 640×480), malla del LiDAR. «Gris»: 71 + 89 fotos. «Verde»: 104 + 209. Una de cada ocho fotos, apartada para juzgar.

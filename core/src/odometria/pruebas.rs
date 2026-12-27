@@ -157,7 +157,7 @@ fn la_grabacion_se_repite_igual() {
 }
 
 /// Un escaneo de ARKit de esa sala, escrito como lo guarda la app: 20 fotos girando, con la deriva y el error de escala del LiDAR que se pidan.
-fn guarda_escaneo(dir: &std::path::Path, deriva: f32, escala: f32) {
+fn guarda_escaneo(dir: &std::path::Path, deriva: f32, escala: f32, tam: f32) {
     let (m, n) = (Vec3::new(-1.5, -1.3, -1.8), Vec3::new(1.5, 1.1, 1.6));
     for d in ["images", "sparse/0", "lidar"] { std::fs::create_dir_all(dir.join(d)).unwrap() }
     let k = Intrinsics { fx: 520.0, fy: 520.0, cx: 320.0, cy: 240.0 };
@@ -172,12 +172,12 @@ fn guarda_escaneo(dir: &std::path::Path, deriva: f32, escala: f32) {
         }).collect();
         jpeg_encoder::Encoder::new_file(dir.join(format!("images/{i:05}.jpg")), 95).unwrap().encode(&gris, 640, 480, jpeg_encoder::ColorType::Luma).unwrap();
         let kz = k.scaled(0.4, 0.4);
-        let mut b: Vec<u8> = (0..256 * 192).flat_map(|i| (sala(p, r * kz.unproject((i % 256) as f32 + 0.5, (i / 256) as f32 + 0.5, 1.0), m, n).0 * escala).to_le_bytes()).collect();
+        let mut b: Vec<u8> = (0..256 * 192).flat_map(|i| (sala(p, r * kz.unproject((i % 256) as f32 + 0.5, (i / 256) as f32 + 0.5, 1.0), m, n).0 * escala * tam).to_le_bytes()).collect();
         b.extend(vec![2u8; 256 * 192]);
         std::fs::write(dir.join(format!("lidar/{i:05}.jpg.lidar")), b).unwrap();
         // ARKit se va yendo poco a poco.
         let f = i as f32 / 19.0;
-        let w = Mat4::from_rotation_translation(Quat::from_rotation_y(0.4 * deriva * f) * r, p + Vec3::new(1.0, 0.0, -0.6) * deriva * f).inverse();
+        let w = Mat4::from_rotation_translation(Quat::from_rotation_y(0.4 * deriva * f) * r, (p + Vec3::new(1.0, 0.0, -0.6) * deriva * f) * tam).inverse();
         let (q, v) = (Quat::from_mat4(&w), w.w_axis);
         c += &format!("{} PINHOLE 640 480 520 520 320 240\n", i + 1);
         t += &format!("{} {} {} {} {} {} {} {} {} {i:05}.jpg\n\n", i + 1, q.w, q.x, q.y, q.z, v.x, v.y, v.z, i + 1);
@@ -201,7 +201,7 @@ fn un_escaneo_con_deriva_y_lidar_largo_se_corrige() {
         (r, i, hay)
     };
     let lista = || std::fs::read_to_string(dir.join("dataset/sparse/0/images.txt")).unwrap();
-    guarda_escaneo(&dir.join("dataset"), 0.08, 1.03);
+    guarda_escaneo(&dir.join("dataset"), 0.08, 1.03, 1.0);
     let arkit = lista();
     let (r, i, hay) = corre(0);
     assert!(r == 0 && hay, "devuelve {r}: casa {} → {}, dobles {} → {}", i.casa_antes, i.casa_despues, i.dobles_antes, i.dobles_despues);
@@ -212,11 +212,12 @@ fn un_escaneo_con_deriva_y_lidar_largo_se_corrige() {
     let v = crate::tsdf::TsdfVolume::load(&dir.join(escaneo::VOLUMEN)).unwrap();
     assert!(v.params.voxel_size == 0.01 && v.blocks.len() > 100);
     std::fs::remove_dir_all(&dir).unwrap();
-    // Como objeto: puntos comunes a todas las fotos. Las distancias entre cámaras, a menos de 6 mm de las de verdad (la deriva puesta pasa de 80).
-    guarda_escaneo(&dir.join("dataset"), 0.08, 1.03);
-    let (r, i, _) = corre(1);
-    assert!(r == 0 && i.casa_despues < 0.006, "devuelve {r}: casa {} → {}", i.casa_antes, i.casa_despues);
-    let c: Vec<Vec3> = crate::colmap::read_photos(&dir.join("dataset")).unwrap().iter().map(|f| f.cam_to_world.w_axis.truncate()).collect();
+    // Con puntos comunes a todas las fotos, sin pasar por C. Las distancias entre cámaras, a menos de 6 mm de las de verdad (la deriva puesta pasa de 80).
+    guarda_escaneo(&dir.join("dataset"), 0.08, 1.03, 1.0);
+    let mut e = escaneo::Escaneo::lee(&dir, escaneo::Escaneo::ajustes(), true).unwrap();
+    let dicho = e.corrige();
+    assert!(dicho.contains("pistas"), "{dicho}");
+    let c: Vec<Vec3> = e.poses().iter().map(|m| m.w_axis.truncate()).collect();
     let v: Vec<Vec3> = (0..20).map(|i| (i as f32 * 0.38, i)).map(|(a, i)| Vec3::new(0.7 * a.sin(), 0.05 * (i % 3) as f32, 0.7 * a.cos())).collect();
     // El tamaño lo pone ARKit, que aquí también se desvía: se compara sin él.
     let suma = |p: &[Vec3]| (0..20).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| p[i].distance(p[j])).sum::<f32>();
@@ -225,8 +226,28 @@ fn un_escaneo_con_deriva_y_lidar_largo_se_corrige() {
     assert!(peor < 0.006 && (e - 1.0).abs() < 0.04, "peor distancia entre cámaras: {peor} m, tamaño {e}");
     std::fs::remove_dir_all(&dir).unwrap();
     // Uno que ya está bien no se toca.
-    guarda_escaneo(&dir.join("dataset"), 0.0, 1.0);
+    guarda_escaneo(&dir.join("dataset"), 0.0, 1.0, 1.0);
     let (r, i, hay) = corre(0);
     assert!(r == 2 && !hay && !dir.join("dataset").join(escaneo::DE_ARKIT).exists(), "devuelve {r}: casa {} → {}, dobles {} → {}", i.casa_antes, i.casa_despues, i.dobles_antes, i.dobles_despues);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Una habitación con un 1 % de más no cambia de tamaño: es ruido. Con un 5 %, sí; y un objeto, con un 1,5 % también.
+#[test]
+fn la_escala_pequena_solo_se_aplica_a_los_objetos() {
+    let dir = std::env::temp_dir().join(format!("esc_escala_{}", std::process::id()));
+    let corrige = |escala: f32, tam: f32| {
+        guarda_escaneo(&dir.join("dataset"), 0.0, escala, tam);
+        let mut e = escaneo::Escaneo::lee(&dir, escaneo::Escaneo::ajustes(), false).unwrap();
+        e.corrige();
+        let casa = e.casa(&e.poses()).0;
+        std::fs::remove_dir_all(&dir).unwrap();
+        (e.escala, e.factor, casa)
+    };
+    let (e, f, casa) = corrige(1.01, 1.0);
+    assert!(e == 1.0 && f < 0.997 && casa < 0.004, "habitación, 1 %: aplica {e}, deduce {f}, casa a {casa}");
+    let (e, f, casa) = corrige(1.05, 1.0);
+    assert!(e == f && (e - 1.0 / 1.05).abs() < 0.012 && casa < 0.006, "habitación, 5 %: aplica {e}, deduce {f}, casa a {casa}");
+    let (e, f, casa) = corrige(1.015, 0.3);
+    assert!(e == f && (e - 1.0 / 1.015).abs() < 0.007 && casa < 0.003, "objeto, 1,5 %: aplica {e}, deduce {f}, casa a {casa}");
 }

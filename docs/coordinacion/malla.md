@@ -1,5 +1,134 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 12:14 UTC · Hilachas cerradas: propuestas en `esc_mesh_sobrantes`, nunca marcadas
+
+Motivo nuevo, `ESC_SOBRA_HILACHA` (4): lengua o pellejo de menos de 2 cm de grueso, arrugado, que cuelga por una sola unión pequeña para su tamaño. `seguro` siempre < 0,25; al final de la lista, 40 como mucho, y solo con menos de 400.000 triángulos.
+
+**Por qué nunca marcadas:** lo delgado de verdad que llega a la malla (el asa de un balde, cables) mide y se arruga como lo falso. No he encontrado un rasgo que los separe.
+
+Nueve capturas virtuales (cada una en modo espacio y en modo objeto) y seis objetos de MobileBrick, con forma exacta:
+
+| | Propuestas | Piezas finas de verdad | Marcadas | A más de 10 mm de lo real | A menos de 5 mm |
+|---|---|---|---|---|---|
+| Espacio | 25 | **0** | **0** | 52 % | 24 % |
+| Objeto | 176 | **0** | **0** | 16 % | 38 % |
+| MobileBrick | 0 | — | — | — | — |
+
+- Con la unión permitida un poco mayor (4 en vez de 3) ya cae alguna fina: el margen es estrecho.
+- **En modo objeto aciertan poco:** mejor no enseñarlas.
+- **MuSHRoom aligerada:** 7 propuestas. Las que he mirado son pellejos colgando de un canto. Tarda 1 s en total.
+- **La maraña de debajo de la mesa no la resuelve:** es un bloque unido a la pata y a la silla. Al aflojar el filtro se llevaba trozos del tablero.
+
+## 2026-12-27 11:37 UTC · Escalones en paredes, techo y mesa: los hacía `aplanar`
+
+**Causa.** `aplanar` movía hasta 6 mm lo que cabía en el plano y dejaba quieto al vecino que no cabía por poco: un corte dentado en un solo triángulo. Lo mismo entre dos planos casi iguales.
+**Arreglo** (`planos.rs`, `suaviza_fronteras`): el movimiento se reparte en 5 cm hacia fuera del plano, y entre dos planos casi paralelos se pasa de uno a otro. Si la malla original ya tenía ese escalón, no se toca. Está dentro de `esc_mesh_aplanar`: **la app no cambia nada**. `esc_mesh_aplanar_objeto` sigue igual.
+
+Escalones nuevos: metros de corte de 2 a 15 mm por m², donde la malla original era lisa.
+
+| Con `aligerar` detrás | Escalones nuevos | Planos: RMS / error | Escena | Normales | Objeto a 5 mm | Triángulos |
+|---|---|---|---|---|---|---|
+| 9 capturas virtuales, antes | 4,03 m/m² | 4,16 / 3,35 mm | 4,80 mm | 5,8° | 59,0 % | 36,7 mil |
+| Ahora | **1,47** | **4,00 / 3,26** | **4,72** | **5,0°** | 59,0 | **32,3** |
+| Sala de MuSHRoom, antes | 5,55 m/m² | 6,59 / 5,28 mm* | — | — | — | 1.368 mil |
+| Ahora | **2,17** | **6,46 / 5,17*** | — | — | — | **1.300** |
+
+\* Respecto a los planos ajustados a la propia malla: no hay forma exacta.
+
+**Relieves**, en una pared sintética con ondulación de 1,5 / 3 / 4,5 mm (seis de cada). Lo que sobresalen, de antes a ahora, en mm:
+
+| | Real | 1,5 | 3 | 4,5 |
+|---|---|---|---|---|
+| Rodapié | 12 | 11,9 → 11,9 | 12,0 → 11,9 | 12,0 → 11,9 |
+| Marco | 15 | 14,1 → 14,1 | 13,7 → 13,7 | 13,4 → 13,4 |
+| Cuadro | 20 | 19,8 → 19,8 | 19,4 → 19,4 | 19,1 → 19,1 |
+| Hueco | −10 | −9,4 → −9,4 | −9,1 → −9,0 | −8,7 → −8,7 |
+| Enchufe | 8 | 8,0 → 7,2 | 7,4 → 7,2 | 8,6 → 8,2 |
+| Placa | 5 | 2,3 → **1,0** | 3,0 → 2,5 | 4,0 → 2,9 |
+| Papel | 1 | 0 → 0 | 0 → 0 | 0,1 → 0 |
+
+- **Lo que empeora:** una placa de 5 mm, que `aplanar` ya dejaba a medias, se hunde más. Un papel ya se perdía con la tolerancia de 6 mm.
+- **A ojo, en MuSHRoom:** se van casi todas las líneas dentadas de la pared; un panel rectangular y las lamas de un mueble siguen con sus cantos.
+- **Quedan** 2,2 m/m² en la sala real: donde la malla ya se inclina 10° o más no se distingue de un canto de verdad.
+- No se juntan en uno los planos casi iguales: se pasa de uno a otro. Una pared entera puede conservar una rampa suave.
+
+## 2026-12-27 11:01 UTC · Repaso del borde: fuera flecos y dientes de sierra (`limpieza.h`)
+
+`esc_mesh_repasa_borde(m, voxel)` = `esc_mesh_flecos` (lenguas de menos de 2 vóxeles, cortas, llanas y pegadas a algo ancho) + `esc_mesh_quita` + `esc_mesh_contorno` (alisa el borde, 0,8 vóxeles como mucho, sin mover las esquinas). Va antes de aplanar y aligerar.
+
+Nueve capturas virtuales con forma exacta, cadena entera. «Fino»: partes de menos de 12 mm de grueso.
+
+| | Objeto a 5 mm | Fino a 5 / 10 mm | Escena a 10 mm | Error | Borde | Triángulos |
+|---|---|---|---|---|---|---|
+| Espacio, hoy | 59,74 % | 52,73 / 80,12 % | 93,73 % | 5,81 mm | 120 m | 36,7 mil |
+| Espacio, con repaso | 59,71 | 52,71 / 80,11 | 93,66 | 5,77 | **97** | 35,0 |
+| Objeto, hoy | 72,70 % | 67,54 / 86,01 % | 92,50 % | 5,51 mm | 362 m | 208 mil |
+| Objeto, con repaso | 72,68 | 67,35 / 85,82 | 92,33 | 5,46 | **285** | 199 |
+
+- **Lo que quita:** con 2 vóxeles, solo del 8 al 21 % está a menos de 5 mm de lo real.
+- **MobileBrick, LiDAR** (versión anterior, con un freno algo más estricto): cobertura ±0,1; fino a 5 mm, −0,7 con vóxel de 5 mm y +0,4 con 3 mm. Es del orden de lo que cambia al aligerar de otra manera.
+- **A ojo:** en la malla de ARKit de una sala de ARKitScenes, los dientes de 2–3 cm casi desaparecen. En MuSHRoom el contorno queda limpio. En la captura con cable, el cable sigue entero.
+- **`.esc3d`:** `esc_modelo_recorta` con margen 0,003 (con 0,015 quedan restos de lengua) y después `esc_modelo_mueve`: a 0,04 mm de la malla.
+- **Coste:** 0,6 s en las salas virtuales, 4 s en modo objeto, 21 s en la sala de MuSHRoom completa (5,2 millones de triángulos).
+- **Propuesta:** en `lightened` solo en modo espacio. En objetos, −0,2 en escena y en lo fino: propuesto en Editar.
+- **No arregla** las hilachas cerradas, como las de debajo de la mesa de MuSHRoom: son superficie sin borde.
+
+## 2026-12-27 10:20 UTC · Limpiar antes de aligerar, en la cadena final: no entra
+
+Regla: solo entra lo que no empeore nada. Mejora la escena, pero lo pequeño pierde un poco de forma. La cadena final sigue como está. Sin código nuevo.
+
+Nueve capturas virtuales con forma exacta (LiDAR simulado, 3 mm de deriva), con `aligerar` al final en todas las filas. «Objeto»: error de forma y parte cubierta a 5 mm. «Normales»: media en toda la escena. «Planos»: RMS de paredes, suelo y mesas.
+
+| Modo espacio, vóxel 10 mm | Objeto | Escena | Normales | Dobles | Planos | Triángulos |
+|---|---|---|---|---|---|---|
+| Hoy: aplanar | **4,04 mm · 62,7 %** | 4,79 mm | 5,8° | 0,7 % | 4,06 mm | 37 mil |
+| Solo limpiar 0,5 | 4,08 · 62,9 | 5,15 | 6,3° | **0,3** | 4,62 | **27** |
+| Limpiar 0,25 + aplanar | 4,08 · 62,1 | 4,77 | 5,1° | 0,5 | **4,04** | 32 |
+| Limpiar 0,5 + aplanar | 4,10 · 61,8 | **4,76** | **4,8°** | 0,4 | 4,05 | 30 |
+
+| Modo objeto, vóxel 5 mm | Objeto | Escena | Normales | Dobles | Planos | Triángulos |
+|---|---|---|---|---|---|---|
+| Hoy: aplanar | **2,66 mm · 75,6 %** | 4,87 mm | 14,0° | 2,4 % | 4,38 mm | 208 mil |
+| Solo limpiar 0,5 | 2,81 · 72,9 | 5,04 | 12,2° | **0,9** | 4,68 | **171** |
+| Limpiar 0,25 + aplanar | 2,72 · 74,6 | 4,83 | 11,6° | 1,4 | **4,34** | 187 |
+| Limpiar 0,5 + aplanar | 2,77 · 74,0 | **4,82** | **11,0°** | 1,2 | **4,34** | 184 |
+
+- **En lugar de aplanar, no:** paredes y mesas pierden rectitud (4,06 → 4,62 mm). Esto corrige lo que apunté al medir el mapa de normales.
+- **Sala real de MuSHRoom** (sin forma exacta), limpiar 0,25 + aplanar: normales de los planos 3,8 → 3,3°, RMS 7,01 → 7,04 mm, 1.368 → 1.136 miles de triángulos.
+- **MobileBrick:** distancia igual, ±0,02 mm.
+- **Limpiar solo donde no se curva** (tres variantes, seis capturas): lo pequeño pierde lo mismo, 3,23 → 3,27–3,29 mm.
+- **Limpiar después de aplanar** casi no cambia nada.
+- **Límites:** en las capturas virtuales el ruido es simulado. No se ha medido la malla ya con fotos encima (`.esc3d`), solo la que se le entrega.
+
+## 2026-12-27 09:05 UTC · Cerrar agujeros desde Editar; y el mapa de normales, medido, no compensa
+
+**Agujeros** (`limpieza.h`): `esc_mesh_huecos` los propone con su nota y una malla de parches para enseñarlos; `esc_mesh_cierra` cierra los elegidos, con lo de antes intacto y delante; `esc_modelo_cierra` los lleva al `.esc3d`, con el color de la orilla.
+
+- Sala de MuSHRoom aligerada (58 mil triángulos): 293 propuestos, 242 seguros, 0,05 s. Borde total 144 → 128 m. Con `lado` 0,15 se cierra también el hueco que se ve en el tablero.
+- La completa: 4.161 propuestos, 3.431 seguros, 6 s.
+- El `.esc3d` pasa de 1,06 a 1,07 MB. La imagen se guarda con la calidad que traía (también en `esc_modelo_recorta`, que usaba siempre 92).
+
+Agujeros hechos adrede en la malla completa, 250 de cada tamaño:
+
+| Diámetro | Propuestos | Seguros | Parche a lo que había: mediana / p95 |
+|---|---|---|---|
+| 4 cm | 76 % | 73 % | 0,4 / 2,0 mm |
+| 7 cm | 64 % | 60 % | 0,6 / 3,5 mm |
+| 9 cm | 59 % | 52 % | 0,7 / 4,4 mm |
+
+No cierra lo que llega al borde de la malla ni lo que rodea un objeto. Que no tape un hueco de verdad solo está probado con un tubo sintético (boca de 6 cm: nota menor de 0,5); con asas reales, no.
+
+**Mapa de normales: no hecho.** Dos mallas de la misma zona (mesa y sillas de MuSHRoom), con fotogramas pares e impares: el detalle real sale en las dos y el ruido, no. Ángulo con la otra mitad, mediana:
+
+| Fuente | Aligerada, sin mapa | Mapa de la completa | Mapa de la completa limpia |
+|---|---|---|---|
+| Densa, 3 mm | 11,2° | 13,4° | 11,3–11,7° |
+| LiDAR, 12 mm | 6,6° | 7,1° | 6,5° |
+| LiDAR, 6 mm | 14,8° | 16,9° | 13,9° |
+
+Con la forma exacta de MobileBrick (fotogrametría): aligerada 27,8°, completa 27,4°, completa limpia 26,4°. Límite: cada mitad lleva 14 o 15 fotos, la mitad que un escaneo entero, y no hay un primer plano de tela.
+En LiDAR, limpiar **antes** de aligerar da 6,4° (6,6 hoy) y 13,1° (14,8 hoy), con un 16–27 % menos de triángulos, sin mapa.
+
 ## 2026-12-27 08:42 UTC · `esc_rehace`: las fotos se leen por lotes de 4 a la vez
 
 `odometria/escaneo.rs`: `de_fotos`, `de_grabacion` y el principio de `pon`. Se abre, se reduce y se hace la pirámide en paralelo; el alta sigue en orden. Las mallas de antes y de después salen **idénticas byte a byte** por los dos caminos.

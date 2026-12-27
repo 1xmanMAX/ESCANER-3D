@@ -598,6 +598,13 @@ fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>, on
             nuevo[i] = if vuelta < 2 && z != NADA { (planos[z as usize].proyectar(pos[i]), [z, NADA, NADA]) } else if z == NADA || vuelta == 3 { (pos[i], [NADA; 3]) } else { nuevo[i] };
         }
     }
+    if ondas == usize::MAX {
+        let antes: Vec<Vec3> = nuevo.iter().map(|x| x.0).collect();
+        suaviza_fronteras(c, &planos, &mut nuevo);
+        // Ningún triángulo se da la vuelta por esto.
+        let mal: Vec<u32> = mesh.indices.par_chunks_exact(3).filter(|t| normal(t, &|i| antes[i]).dot(normal(t, &|i| nuevo[i].0)) < 0.0).flat_map_iter(|t| t.iter().copied()).collect();
+        mal.into_iter().for_each(|i| nuevo[i as usize].0 = antes[i as usize]);
+    }
     if ondas < planos.len() {
         mesh.indices = mesh.indices.par_chunks_exact(3).flat_map_iter(|t| {
             let z = nuevo[t[0] as usize].1[0];
@@ -608,6 +615,99 @@ fn aplicar(mesh: &mut Mesh, c: &Contexto, planos: Vec<Plano>, zona: Vec<u32>, on
     mesh.positions = nuevo.into_iter().map(|(p, _)| p.to_array()).collect();
     mesh.recompute_normals();
     planos
+}
+
+/// En cuánto se reparte un escalón que ha hecho el aplanado (m).
+const ALCANCE: f32 = 0.05;
+/// Inclinación media de la malla en la frontera desde la que el escalón es de verdad (grados). Medido: con 8 quedan más escalones falsos (2,6 en vez de 2,1 m por m²);
+/// sin mirarla, se borra el lado de un panel de pared.
+const CANTO: f32 = 10.0;
+
+/// Donde acaba lo aplanado, el vecino se quedaba en su sitio y el plano, hasta una tolerancia más allá: un corte dentado que el escaneo no tenía. Se reparte:
+/// lo de fuera acompaña al plano y se va soltando en `ALCANCE` metros, y entre dos planos casi iguales se pasa de uno a otro a lo largo de lo mismo.
+/// Donde el escaneo ya tenía ese escalón (un marco, un enchufe, un panel) no se toca.
+fn suaviza_fronteras(c: &Contexto, planos: &[Plano], nuevo: &mut [(Vec3, [u32; 3])]) {
+    let n = c.pos.len();
+    let alcance = ALCANCE.max(5.0 * c.arista);
+    let baja = |d: f32| { let x = (1.0 - d / alcance).clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
+    let zona: Vec<u32> = nuevo.iter().map(|x| x.1[0]).collect();
+    let canto: Vec<bool> = nuevo.iter().map(|x| x.1[1] != NADA).collect();
+    let vueltas = (alcance / c.arista * 1.5).ceil() as usize;
+    let paralelos = |a: u32, b: u32| planos[a as usize].normal.dot(planos[b as usize].normal) > 0.99;
+    // En cada vértice de la frontera, lo que sube la superficie del lado de su plano al otro: antes y después de aplanar. En medias a 2 cm, que el ruido no cuenta.
+    let cerca = ((0.02 / c.arista).round() as usize).clamp(2, 5);
+    let vecino = |z: u32, j: usize| !canto[j] && zona[j] != z && (zona[j] == NADA || paralelos(z, zona[j]));
+    let mut salto: Vec<Vec3> = (0..n).into_par_iter().map(|i| {
+        let z = zona[i];
+        if z == NADA || canto[i] || !c.vec.de(i).iter().any(|&j| vecino(z, j as usize)) { return Vec3::NAN }
+        let (mut v, mut de) = (vec![i as u32], 0);
+        for _ in 0..cerca {
+            let hasta = v.len();
+            for k in de..hasta { for &j in c.vec.de(v[k] as usize) { if !v.contains(&j) { v.push(j) } } }
+            de = hasta;
+        }
+        let d = planos[z as usize].normal;
+        let (mut a, mut b, mut na, mut nb) = (Vec2::ZERO, Vec2::ZERO, 0.0, 0.0);
+        for j in v {
+            let j = j as usize;
+            let h = Vec2::new((c.pos[j] - c.pos[i]).dot(d), (nuevo[j].0 - c.pos[i]).dot(d));
+            if zona[j] == z { a += h; na += 1.0 } else if vecino(z, j) { b += h; nb += 1.0 }
+        }
+        // Y cuánto se inclina la malla justo ahí: en un canto de verdad, más que en una ondulación.
+        let w = c.vec.de(i);
+        let incl = (w.iter().map(|&j| c.nor[j as usize].dot(d).clamp(-1.0, 1.0).acos()).sum::<f32>() + c.nor[i].dot(d).clamp(-1.0, 1.0).acos()) / (w.len() + 1) as f32;
+        (b / nb - a / na).extend(incl.to_degrees())
+    }).collect();
+    for _ in 0..4 {
+        salto = (0..n).into_par_iter().map(|i| {
+            if salto[i].is_nan() { return salto[i] }
+            let (s, k) = c.vec.de(i).iter().map(|&j| j as usize).filter(|&j| zona[j] == zona[i] && !salto[j].is_nan()).fold((salto[i], 1.0), |(s, k), j| (s + salto[j], k + 1.0));
+            s / k
+        }).collect();
+    }
+    // Ya estaba en el escaneo, o casi.
+    let ya: Vec<bool> = salto.iter().map(|s| s.x.abs() > 0.0015 && s.x * s.y > 0.0 && (s.x.abs() > 0.6 * s.y.abs() || s.z > CANTO && s.x.abs() > 0.25 * s.y.abs())).collect();
+    // Entre planos: desde el contacto, hacia dentro de cada uno. Qué otro plano hay cerca y a cuánto.
+    let mut otro: Vec<(u32, f32)> = (0..n).into_par_iter().map(|i| {
+        let z = zona[i];
+        if z == NADA || canto[i] || ya[i] { return (NADA, f32::MAX) }
+        c.vec.de(i).iter().map(|&j| j as usize).filter(|&j| zona[j] != NADA && zona[j] != z && !canto[j] && paralelos(z, zona[j]))
+            .map(|j| (zona[j], 0.5 * c.pos[i].distance(c.pos[j]))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((NADA, f32::MAX))
+    }).collect();
+    for _ in 0..vueltas {
+        otro = (0..n).into_par_iter().map(|i| {
+            if zona[i] == NADA || canto[i] { return otro[i] }
+            c.vec.de(i).iter().map(|&j| j as usize).filter(|&j| zona[j] == zona[i] && otro[j].0 != NADA).map(|j| (otro[j].0, otro[j].1 + c.pos[i].distance(c.pos[j])))
+                .filter(|x| x.1 < alcance).chain([otro[i]]).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
+        }).collect();
+    }
+    // Hacia fuera: lo que se movió el plano en su orilla, si la superficie sigue sin doblarse.
+    let mut va: Vec<(Vec3, f32)> = (0..n).into_par_iter().map(|i| if zona[i] != NADA && !canto[i] { (nuevo[i].0 - c.pos[i], 0.0) } else { (Vec3::ZERO, f32::MAX) }).collect();
+    let mut de: Vec<Vec3> = zona.iter().map(|z| if *z == NADA { Vec3::ZERO } else { planos[*z as usize].normal }).collect();
+    for _ in 0..vueltas {
+        let r: Vec<((Vec3, f32), Vec3)> = (0..n).into_par_iter().map(|i| {
+            if zona[i] != NADA { return (va[i], de[i]) }
+            let (mut s, mut w, mut d, mut m) = (Vec3::ZERO, 0.0, f32::MAX, Vec3::ZERO);
+            for &j in c.vec.de(i) {
+                let j = j as usize;
+                if va[j].1 >= alcance || ya[j] || c.nor[i].dot(de[j]) < 0.95 { continue }
+                let e = va[j].1 + c.pos[i].distance(c.pos[j]);
+                let k = 1.0 / (e * e + 1e-8);
+                (s, w, m) = (s + va[j].0 * k, w + k, m + de[j] * k);
+                d = d.min(e);
+            }
+            if w > 0.0 { ((s / w, d), m.normalize_or_zero()) } else { (va[i], de[i]) }
+        }).collect();
+        (va, de) = r.into_iter().unzip();
+    }
+    nuevo.par_iter_mut().enumerate().for_each(|(i, q)| {
+        if zona[i] == NADA {
+            if va[i].1 < alcance { q.0 = c.pos[i] + va[i].0 * baja(va[i].1) }
+        } else if otro[i].0 != NADA && !canto[i] {
+            let o = planos[otro[i].0 as usize].proyectar(c.pos[i]);
+            q.0 = q.0.lerp(o, 0.5 * baja(otro[i].1));
+        }
+    });
 }
 
 // ───────────────────────────── Objetos: planos con ondas (pantallas) ─────────────────────────────
@@ -1216,6 +1316,33 @@ mod tests {
         let mut mom = Momentos::new(Vec3::ZERO);
         m.indices.iter().for_each(|&i| mom.mas(m.positions[i as usize].into(), 1.0));
         mom.plano(Vec3::Z).0.rms * 1000.0
+    }
+
+    /// Una pared de 1,6 × 1,2 m que ondula 9 mm, con un enchufe de 8 mm: el aplanado no deja cortes que no estaban, y el enchufe sigue ahí.
+    #[test]
+    fn aplanar_no_deja_escalones_y_respeta_el_enchufe() {
+        let (nx, ny) = (161usize, 121usize);
+        let mut m = Mesh::default();
+        let enchufe = |x: f32, y: f32| (x - 0.8).abs().max((y - 0.6).abs());
+        for j in 0..ny { for i in 0..nx {
+            let (x, y) = (i as f32 * 0.01, j as f32 * 0.01);
+            let relieve = 0.008 * ((0.05 - enchufe(x, y)) / 0.015 + 0.5).clamp(0.0, 1.0);
+            m.positions.push([x, y, 0.009 * (x * 5.0).sin() * (y * 4.0 + 0.5).cos() + relieve]);
+            m.colors.push([180; 3]);
+        } }
+        for j in 0..ny - 1 { for i in 0..nx - 1 { let a = (j * nx + i) as u32; let b = a + nx as u32; m.indices.extend([a, a + 1, b, a + 1, b + 1, b]) } }
+        m.recompute_normals();
+        let antes = m.clone();
+        let planos = aplanar(&mut m, ParamsPlanos { tolerancia: 0.006, ..Default::default() });
+        assert!(!planos.is_empty());
+        let z = |m: &Mesh, x: f32, y: f32| m.positions[(y * 100.0).round() as usize * nx + (x * 100.0).round() as usize][2];
+        // Fuera del enchufe, entre un vértice y el siguiente no hay más de 3,5 mm; sin repartir eran 6,7.
+        let peor = m.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| { let p = m.positions[i as usize]; enchufe(p[0], p[1]) > 0.08 }))
+            .map(|t| { let h = [0, 1, 2].map(|k| m.positions[t[k] as usize][2]); h[0].max(h[1]).max(h[2]) - h[0].min(h[1]).min(h[2]) }).fold(0.0, f32::max);
+        assert!(peor < 0.0035, "salto de {:.1} mm", peor * 1000.0);
+        let sale = |m: &Mesh| z(m, 0.8, 0.6) - 0.25 * (z(m, 0.71, 0.6) + z(m, 0.89, 0.6) + z(m, 0.8, 0.51) + z(m, 0.8, 0.69));
+        // Con esta pared, el aplanado solo ya lo cambia en 2,4 mm. Aquí importa que no se borre.
+        assert!((0.0065..0.012).contains(&sale(&m)), "{} {}", sale(&m), sale(&antes));
     }
 
     #[test]

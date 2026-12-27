@@ -1,6 +1,6 @@
 """Mesa con dibujo y dos cajas, fotografiadas alrededor, con cámaras conocidas: para probar el puente sin datos de nadie.
   python escena.py CARPETA              escribe images/ (24 fotos de 1200×900) y verdad.npz
-  python escena.py CARPETA --comprueba  compara sparse/0 con la verdad (hasta 2 % de la distancia y 1 % de la focal); falla si no cumple"""
+  python escena.py CARPETA --comprueba  compara sparse/0 con la verdad (hasta 2 mm a 1 m y 0,2 % de la focal; en Linux salen 0,3 mm y 0,0 %); falla si no cumple"""
 import sys
 from pathlib import Path
 import numpy as np
@@ -38,8 +38,12 @@ if "--comprueba" in sys.argv:
         q = l.split()
         if len(q) == 10 and q[0] != "#": w, x, y, z = map(float, q[1:5]); R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]]); c[int(q[9][:5])] = -R.T @ np.array(q[5:8], float)
     k = sorted(c); a, b = np.array([c[i] for i in k]), g[k]; A, B = a - a.mean(0), b - b.mean(0); U, S, V = np.linalg.svd(A.T @ B); s = np.array([1, 1, np.sign(np.linalg.det(U @ V))]); R = (U * s) @ V; e = np.linalg.norm((S * s).sum() / (A**2).sum() * A @ R - B, axis=1).max(); f = float((D / "sparse/0/cameras.txt").read_text().split()[4])
-    print(f"{len(k)} de {N} fotos, peor cámara a {1000 * e:.2f} mm de su sitio (a ~1 m), focal {f:.1f} (es {F:.0f})"); sys.exit(0 if len(k) == N and e < .02 and abs(f / F - 1) < .01 else 1)
+    print(f"{len(k)} de {N} fotos, peor cámara a {1000 * e:.2f} mm de su sitio (a ~1 m), focal {f:.1f} (es {F:.0f})"); sys.exit(0 if len(k) == N and e < .002 and abs(f / F - 1) < .002 else 1)
 
 from PIL import Image
+HUELLA = [[128.13, 7.49], [127.63, 6.49], [127.31, 6.47], [127.12, 6.66], [127.66, 7.74], [117.51, 7.6], [110.28, 6.56], [117.59, 7.62], [127.61, 7.7], [128.31, 6.64], [128.18, 6.44], [128.01, 6.49], [127.55, 7.49], [118.61, 7.49], [111.71, 6.85], [118.11, 7.72], [127.63, 7.66], [127.35, 6.44], [127.31, 6.15], [127.6, 6.47], [127.65, 7.71], [118.32, 7.74], [111.73, 6.89], [118.48, 7.5]]
 (D / "images").mkdir(parents=True, exist_ok=True); u, v = np.meshgrid((np.arange(W) + .5 - W / 2) / F, (np.arange(H) + .5 - H / 2) / F)
-for i, (o, R) in enumerate(camaras()): Image.fromarray((255 * pinta(o, np.stack([u, v, np.ones_like(u)], -1) @ R)).astype(np.uint8)).convert("RGB").save(D / f"images/{i:05}.jpg", quality=95)
+s = []
+for i, (o, R) in enumerate(camaras()): c = 255 * pinta(o, np.stack([u, v, np.ones_like(u)], -1) @ R); s.append([c.mean(), np.abs(np.diff(c)).mean()]); Image.fromarray(c.astype(np.uint8)).convert("RGB").save(D / f"images/{i:05}.jpg", quality=95)
+# Si el ordenador no pinta lo mismo (brillo y dibujo medios de cada foto, como salen en Linux), el fallo no es de COLMAP.
+q = np.max(np.abs(np.array(s) - HUELLA), axis=1) if len(HUELLA) else [0]; print("escena:", np.round(s, 2).tolist() if max(q) > .02 else "la de siempre"); sys.exit(4 if max(q) > .02 else 0)

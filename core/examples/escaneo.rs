@@ -16,7 +16,7 @@ fn main() {
         let f: f32 = v.parse().unwrap();
         match k { "contrasta" | "metro" | "malla" | "pistas" | "spista" => {} "focal" => o.s_lente[0] = f, "caras" => o.caras.1 = f, "scaras" => o.caras.0 = f, "px" => o.s_px = f, "puntos" => o.puntos = f as usize, "giro" => o.s_giro.0 = f, "paso" => o.s_paso.0 = f, "paso2" => o.s_paso.1 = f, _ => panic!("no conozco {k}") }
     }
-    let mut e = Escaneo::lee(Path::new(&a[1]), o, if objeto { !a.iter().any(|x| x == "pistas=0") } else { a.iter().any(|x| x == "pistas=1") }).unwrap();
+    let mut e = Escaneo::lee(Path::new(&a[1]), o, a.iter().any(|x| x == "pistas=1")).unwrap();
     if let Some(x) = a.iter().find_map(|x| x.strip_prefix("lente=")) { let v: Vec<f32> = x.split(',').map(|x| x.parse().unwrap()).collect(); e.s_lente = [v[0], v[1], v[2]] }
     if let Some(x) = a.iter().find_map(|x| x.strip_prefix("spista=")) { e.s_pista = x.parse().unwrap() }
     e.contrasta = !a.iter().any(|x| x == "contrasta=0");
@@ -34,6 +34,8 @@ fn main() {
     let txt: String = ahora.iter().zip(&e.nombres).map(|(m, n)| format!("{n} {}\n", m.transpose().to_cols_array().map(|x| format!("{x:.7}")).join(" "))).collect();
     std::fs::write(out.join("poses.txt"), txt).unwrap();
     std::fs::write(out.join("puntos.f32"), e.puntos().iter().flat_map(|p| p.to_array()).flat_map(f32::to_le_bytes).collect::<Vec<u8>>()).unwrap();
+    // Las poses corregidas, cámara a mundo, por filas (para paredes.py).
+    std::fs::write(out.join("poses.f32"), ahora.iter().flat_map(|m| m.transpose().to_cols_array()).flat_map(f32::to_le_bytes).collect::<Vec<u8>>()).unwrap();
     if a.iter().any(|x| x == "malla=0") { return }
     m0.write_ply(out.join("antes.ply")).unwrap();
     e.funde(&ahora, voxel, objeto).write_ply(out.join("despues.ply")).unwrap();

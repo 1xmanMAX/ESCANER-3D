@@ -1,4 +1,5 @@
 //! cargo run --release --features densa --example densa -- <dataset> <salida> [lado=1008] [fotos=5,20] [clave=valor …]
+//! `mide=1`: además `q_NNN.u8` (quién ha puesto cada píxel contrastado: 1 las fotos, 2 plano liso, 3 guía) y `g_NNN.f32` (la malla final vista desde la foto), para paredes.py.
 //! Escribe la malla y, de cada foto, `z_NNN.f32` (profundidad contrastada), `b_NNN.f32` (sin contrastar) y `m_NNN.bin` (Mapa::escribe). `lee=1` repite solo la fusión.
 use escaner_core::densa::{Ajustes, Mapa, contrasta_en_caja, corrige_poses, funde, gpu::Gpu, lee_fotos, lee_guias, profundidades};
 use std::{io::Write, path::Path, time::Instant};
@@ -6,6 +7,7 @@ use std::{io::Write, path::Path, time::Instant};
 fn main() {
     let v: Vec<String> = std::env::args().skip(1).collect();
     let (mut a, mut cuales, mut guia, mut lee, mut por) = (Ajustes::default(), vec![], None, false, false);
+    let (mut mide, mut escala) = (false, 1.0f32);
     let (mut canto, mut zetas, mut cc, mut saca) = (false, false, escaner_core::densa::cantos::Cantos::default(), v[1].clone());
     for x in &v[2..] {
         let (c, n) = x.split_once('=').expect("clave=valor");
@@ -19,15 +21,31 @@ fn main() {
             "v1" => a.vueltas.1 = f() as u32,
             "geo" => a.geometricas = f() as usize,
             "pgeo" => a.peso_geo = f(),
+            // 0 = la fusión de antes del 27-12 (con piel=0).
+            "nuevo" => a.si_mandan = (f() > 0.0).then_some(escaner_core::densa::Fusion::OBJETO),
+            "dudoso" => a.dudoso = f(),
+            "repite" => a.repite = f() as u8,
+            "piel" => a.una_piel = f(),
+            "seguir" => a.seguir = f(),
+            "falta" => a.falta = f(),
             "pprevio" => a.peso_previo = f(),
             "pliso" => a.peso_liso = f(),
+            "previo" => a.previo = f(),
+            "textura" => a.textura = f(),
+            "escala" => escala = f(),
+            "juntas" => a.juntas = f() > 0.0,
+            "vguia" => a.vecinas_guia = f() > 0.0,
+            "tapadas" => a.tapadas = f() > 0.0,
+            "largo" => a.largo = f() > 0.0,
+            "encaja" => a.encaja_guia = f() > 0.0,
             "menor" => a.menor = f() as usize,
             "lejos" => a.lejos = f(),
             "cmax" => a.coste_max = f(),
             "acuerdo" => a.acuerdo = f() as usize,
             "margen" => a.margen = f(),
             "caja" => { let q: Vec<f32> = n.split(',').map(|n| n.parse().unwrap()).collect(); a.caja = Some((glam::Vec3::from_slice(&q), glam::Vec3::from_slice(&q[3..]))) }
-            "pesos" => a.pesos = std::array::from_fn(|i| n.split(',').nth(i).unwrap().parse().unwrap()),
+            // También con barras: las comas separan opciones en densa_reales.py.
+            "pesos" => a.pesos = std::array::from_fn(|i| n.split([',', '/']).nth(i).unwrap().parse().unwrap()),
             "pmin" => a.peso_min = f(),
             "focal" => a.ajusta_focal = f() > 0.0,
             "poses" => a.ajusta_poses = f() > 0.0,
@@ -46,6 +64,7 @@ fn main() {
             "cs" => cc.salto = f(),
             "cm" => cc.ventaja = f(),
             "saca" => saca = n.to_string(),
+            "mide" => mide = f() > 0.0,
             "huecos" => a.huecos = f(),
             _ => panic!("{c}"),
         }
@@ -53,6 +72,11 @@ fn main() {
     let (t, sal) = (Instant::now(), Path::new(&v[1]));
     std::fs::create_dir_all(sal).unwrap();
     let mut fotos = lee_fotos(Path::new(&v[0]), a.lado).unwrap();
+    // Para probar qué pasa si el LiDAR mide de más: la guía, agrandada desde el centro de las cámaras.
+    if let Some(g) = guia.as_mut().filter(|_| escala != 1.0) {
+        let c = fotos.iter().map(|f| f.cam_a_mundo.w_axis.truncate()).sum::<glam::Vec3>() / fotos.len() as f32;
+        g.positions.iter_mut().for_each(|p| *p = (c + (glam::Vec3::from(*p) - c) * escala).to_array());
+    }
     let (mut m, vec): (Vec<Mapa>, Vec<Vec<usize>>) = if lee {
         (0..fotos.len()).map(|i| {
             let v: Vec<f32> = bytemuck::pod_collect_to_vec(&std::fs::read(sal.join(format!("v_{i:03}.f32"))).unwrap());
@@ -90,6 +114,14 @@ fn main() {
         let malla = funde(&fotos, &m, &vec, guia.as_ref(), &a, &|_| true).unwrap();
         malla.write_ply(&sal.join("malla.ply")).unwrap();
         println!("fundido en {:.1} s: {} triángulos", t.elapsed().as_secs_f32(), malla.indices.len() / 3);
+        if mide {
+            for (i, f) in fotos.iter().enumerate() {
+                let z = escaner_core::densa::mira_malla(&malla, f, m[i].w, m[i].h);
+                std::fs::write(sal.join(format!("g_{i:03}.f32")), bytemuck::cast_slice(&z)).unwrap();
+                let q: Vec<u8> = contrasta_en_caja(&fotos, &m, &vec, i, &a).iter().enumerate().map(|(p, z)| if z.1 as usize >= a.acuerdo.min(if m[i].de(p) == 3 { 2 } else { 9 }) { m[i].de(p) } else { 0 }).collect();
+                std::fs::write(sal.join(format!("q_{i:03}.u8")), q).unwrap();
+            }
+        }
     }
     let guarda = |n: String, z: &[f32]| std::fs::File::create(sal.join(n)).unwrap().write_all(bytemuck::cast_slice(z)).unwrap();
     for i in 0..m.len() {

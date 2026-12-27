@@ -192,6 +192,8 @@ pub struct TsdfVolume {
     pub stamps: Vec<u64>,
     /// Distinto en cada volumen y tras cada `reset`: con otro, lo recordado de antes no vale.
     pub id: u64,
+    /// Si no está vacío, solo se funde en estos bloques: para rehacer un trozo (`cierre`).
+    pub(crate) solo: FxHashSet<IVec3>,
 }
 
 fn new_id() -> u64 {
@@ -201,7 +203,7 @@ fn new_id() -> u64 {
 
 impl TsdfVolume {
     pub fn new(params: TsdfParams) -> Self {
-        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0, options: FusionOptions::default(), sides: Vec::new(), changes: 0, stamps: Vec::new(), id: new_id() }
+        Self { params, blocks: Vec::new(), coords: Vec::new(), index: FxHashMap::default(), frames_integrated: 0, depth_offset: 0.0, options: FusionOptions::default(), sides: Vec::new(), changes: 0, stamps: Vec::new(), id: new_id(), solo: FxHashSet::default() }
     }
 
     pub fn reset(&mut self) {
@@ -256,6 +258,9 @@ impl TsdfVolume {
             touched[*i as usize] = true;
         }
         for b in bands.into_iter().flat_map(|b| b.1) {
+            if !self.solo.is_empty() && !self.solo.contains(&b) {
+                continue;
+            }
             let i = self.get_or_alloc(b);
             if touched.len() <= i {
                 touched.resize(i + 1, false);
@@ -311,6 +316,43 @@ impl TsdfVolume {
         });
         self.frames_integrated += 1;
         work.len()
+    }
+
+    /// Los bloques que tocaría `integrate`.
+    pub(crate) fn banda(p: TsdfParams, o: &FusionOptions, f: &DepthFrame) -> FxHashSet<IVec3> {
+        let px = weigh(f, 0.0, (p.min_depth, p.max_depth), o);
+        Self::new(p).band_blocks(f, &px).into_iter().flat_map(|b| b.1).collect()
+    }
+
+    /// Quita el bloque `c` si está vacío y no ha cambiado desde `antes` (que la miniatura lo haya visto ya vacío). Falso si aún no se puede.
+    pub(crate) fn quita_vacio(&mut self, c: &IVec3, antes: u64) -> bool {
+        let Some(i) = self.index.get(c).map(|i| *i as usize) else { return true };
+        if self.blocks[i].weight.iter().any(|w| *w != 0) { return true }
+        if self.stamps[i] >= antes { return false }
+        self.index.remove(c);
+        self.blocks.swap_remove(i);
+        self.coords.swap_remove(i);
+        self.stamps.swap_remove(i);
+        self.sides.swap_remove(i);
+        if i < self.blocks.len() {
+            // El que ocupa su sitio, como cambiado: quien recuerde algo por índice lo vuelve a mirar.
+            self.index.insert(self.coords[i], i as u32);
+            self.stamps[i] = self.changes;
+        }
+        true
+    }
+
+    /// Pone el bloque `c` como en `de`; si allí no está, vacío.
+    /// Verdadero: ha quedado vacío.
+    pub(crate) fn cambia(&mut self, c: IVec3, de: &mut Self) -> bool {
+        let nuevo = de.index.get(&c).map(|i| std::mem::replace(&mut de.blocks[*i as usize], Block::new()));
+        if nuevo.is_none() && !self.index.contains_key(&c) { return false }
+        let vacio = nuevo.is_none();
+        let i = self.get_or_alloc(c);
+        self.blocks[i] = nuevo.unwrap_or_else(Block::new);
+        self.sides[i] = None;
+        self.stamps[i] = self.changes;
+        vacio
     }
 
     /// Bloques en la banda ±truncación de los píxeles válidos, por franjas de filas: índices de los ya reservados y coordenadas
@@ -893,7 +935,7 @@ pub(crate) fn weigh(f: &DepthFrame, offset: f32, (near, far): (f32, f32), o: &Fu
 
 /// ¿Está a medio camino entre dos superficies de su entorno de 3×3? Lo de delante no se toca, así que las piezas finas siguen.
 /// Medido en pruebas/escaneo_virtual: mejora cuatro de cinco objetos y empata en el quinto.
-fn flying(f: &DepthFrame, u: usize, v: usize) -> bool {
+pub(crate) fn flying(f: &DepthFrame, u: usize, v: usize) -> bool {
     let (mut lo, mut hi) = (f32::MAX, 0.0f32);
     for y in v.saturating_sub(1)..(v + 2).min(f.height) {
         for d in &f.depth[y * f.stride + u.saturating_sub(1)..y * f.stride + (u + 2).min(f.width)] {

@@ -33,7 +33,7 @@ sed -i.bak 's/^if (IOS)/if (FALSE)/' "$F/ceres/CMakeLists.txt"
 compila() { # carpeta opciones…
   local B="$T/$1" P="$T/$1/prefijo"; shift
   local C=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$P" -DCMAKE_INSTALL_PREFIX="$P" -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH "$@")
-  uno() { local n="$1" s="$2"; shift 2; cmake -S "$s" -B "$B/$n" "${C[@]}" "$@" >"$B/$n.log" 2>&1 || { tail -40 "$B/$n.log"; return 1; }; cmake --build "$B/$n" -j "$N" >>"$B/$n.log" 2>&1 || { grep -nE "error|Error" "$B/$n.log" | head -40; return 1; }; }
+  uno() { local n="$1" s="$2"; shift 2; cmake -S "$s" -B "$B/$n" "${C[@]}" "$@" >"$B/$n.log" 2>&1 || { tail -40 "$B/$n.log"; return 1; }; cmake --build "$B/$n" -j "$N" >>"$B/$n.log" 2>&1 || { grep -nE "error|Error|Undefined|referenced from|^  \"" "$B/$n.log" | head -40; return 1; }; }
   mkdir -p "$B"
   [ -f "$P/share/eigen3/cmake/Eigen3Config.cmake" ] || { uno eigen "$F/eigen" -DBUILD_TESTING=OFF -DEIGEN_BUILD_DOC=OFF -DEIGEN_BUILD_PKGCONFIG=OFF -DCMAKE_Fortran_COMPILER=NOTFOUND; cmake --install "$B/eigen" >/dev/null; }
   [ -f "$P/lib/cmake/glog/glog-config.cmake" ] || { uno glog "$F/glog" -DBUILD_TESTING=OFF -DWITH_GFLAGS=OFF -DWITH_GTEST=OFF -DWITH_UNWIND=none -DWITH_SYMBOLIZE=OFF -DCMAKE_INSTALL_LIBDIR=lib; cmake --install "$B/glog" >/dev/null; }

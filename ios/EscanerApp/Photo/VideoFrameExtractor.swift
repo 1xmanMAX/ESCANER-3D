@@ -6,7 +6,7 @@ enum VideoFrameExtractor {
     struct Options {
         var framesPerSecond: Double = 3     // fotos objetivo por segundo de vídeo
         var candidatesPerWindow = 5         // se elige el más nítido de cada ventana
-        var maxFrames = 300
+        var maxFrames = 240                // con más, un tramo entero puede quedar corrido sin que se note
     }
 
     static func extract(video: URL, to folder: URL, options: Options = .init(),
@@ -26,7 +26,8 @@ enum VideoFrameExtractor {
         let transform = try await track.load(.preferredTransform)
         let meter = SharpnessMeter()
         let ci = CIContext()
-        let window = 1.0 / options.framesPerSecond
+        // Un vídeo largo, con las fotos algo más separadas antes que perder el final.
+        let window = max(1.0 / options.framesPerSecond, duration / Double(options.maxFrames))
         let nominalFPS = Double(try await track.load(.nominalFrameRate))
         let stride = max(1, Int(nominalFPS * window) / options.candidatesPerWindow)
 

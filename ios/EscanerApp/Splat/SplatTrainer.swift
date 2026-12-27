@@ -1,5 +1,6 @@
 import EscanerCore
 import Foundation
+import Metal
 import UIKit
 
 /// Entrena un Gaussian Splat con Brush (en Rust, GPU vía Metal) en un hilo en segundo plano.
@@ -87,6 +88,11 @@ final class SplatTrainer {
     /// `scanFolder` contiene `dataset/` (fotos + poses + init.ply) y `puntos.ply` (nube LiDAR).
     func start(scanFolder: URL, preset: Preset, pruneWithLiDAR: Bool = true, useLiDARGuide: Bool = true) {
         guard state != .running else { return }
+        // Sin Metal 3 el entrenador cierra la app entera, sin un error que se pueda recoger.
+        guard MTLCreateSystemDefaultDevice()?.supportsFamily(.metal3) == true else {
+            state = .failed("Este iPhone no puede entrenar escenas: hace falta Metal 3.")
+            return
+        }
         _ = Self.watchBackground
         let job = Job()
         self.job = job

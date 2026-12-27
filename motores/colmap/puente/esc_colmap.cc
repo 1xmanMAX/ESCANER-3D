@@ -114,7 +114,7 @@ EscColmapInforme trabaja(const fs::path& d, int metodo, double focal, int lado, 
         std::vector<std::pair<colmap::image_t, colmap::image_t>> t, l; for (size_t i = 0; i < ids.size(); i++) for (size_t j = 0; j < i; j++) t.emplace_back(ids[j], ids[i]);
         for (size_t i = 0; i < t.size(); i += 32) { l.assign(t.begin() + i, t.begin() + std::min(i + 32, t.size())); { colmap::DatabaseTransaction tr(db.get()); m.Match(l); } if (!sigue(0.3f + 0.4f * float(i) / float(t.size()))) throw Cancelado(); }
     }
-    r.s_parejas = segundos(t0); t0 = Reloj::now();
+    r.rasgos = uint32_t(db->NumKeypoints()); r.parejas = uint32_t(db->NumMatches()); r.buenas = uint32_t(db->NumInlierMatches()); r.s_parejas = segundos(t0); t0 = Reloj::now();
 
     // 4. Colocar.
     auto rs = std::make_shared<colmap::ReconstructionManager>(); float v = 0.7f; auto parado = [&] { return !sigue(v); };

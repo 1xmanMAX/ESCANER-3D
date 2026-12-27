@@ -39,7 +39,8 @@ struct PhotoScanView: View {
                 } footer: { Text("Rodea lo que quieras escanear. La app dispara sola, te enseña qué lados faltan y saca las medidas del movimiento del iPhone. Son aproximadas: para medir, usa «Escanear un objeto».") }
                 Section {
                     PhotosPicker(selection: $items, maxSelectionCount: 200, matching: .any(of: [.videos, .images])) { Label("Traer fotos o un vídeo", systemImage: "photo.on.rectangle") }
-                } footer: { Text("Al menos 20 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. Sin medidas reales.") }
+                } footer: { Text(object ? "De 30 a 60 fotos del mismo objeto desde todos los lados, o un vídeo rodeándolo despacio. El tamaño real se pone después, en «Medir»."
+                    : "A prueba: con solo fotos, una habitación sale casi vacía, porque las paredes lisas no se pueden medir. Usa «Escanear un espacio», con el LiDAR.") }
             }
             if progress == nil {
                 Section {
@@ -139,6 +140,11 @@ struct PhotoScanView: View {
                 let (m, note) = try await Task.detached { try PhotogrammetryReconstructor.adopt(out, folder: folder, arkit: arkit) }.value
                 report.events.append("\(out.poses.count) de \(photos) fotos colocadas. \(note)")
                 mesh = m
+            } catch let failure where !arkit && !(failure is CancellationError) {
+                report.events.append("Fotogrametría de Apple: \(failure.localizedDescription)")
+                let made = try await PhotoEngine.own.run(folder, object: object, ordered: ordered) { text, p in Task { @MainActor in if progress != nil { (status, progress) = (text, 0.15 + p * 0.8) } } }
+                report.events.append("Hecho con el motor propio: \(made.note)")
+                mesh = made.mesh
             } catch let failure where arkit && !(failure is CancellationError) {
                 // Lo de Apple no ha salido, pero las fotos tienen posición: se intenta con el motor propio, sin guía.
                 report.events.append("Fotogrametría de Apple: \(failure.localizedDescription)")

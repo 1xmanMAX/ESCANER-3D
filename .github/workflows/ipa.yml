@@ -9,6 +9,9 @@ on:
       da3:
         description: "Redes de Depth Anything 3, p. ej. DA3-BASE:da3-base; vacío = sin ellas"
         default: ""
+      colmap:
+        description: "COLMAP para «Probar otros motores»: número de la ejecución de colmap.yml ya revisada; vacío = sin él"
+        default: ""
   push:
     branches: [claude/admiring-babbage-4kjctf] # las demás ramas solo pasan CI: macOS admite pocos a la vez
     paths: [".github/workflows/ipa.yml"]
@@ -43,11 +46,12 @@ jobs:
         run: ./scripts/build-ios.sh
       - run: brew install xcodegen
       - name: COLMAP ya compilado (colmap.yml), para «Probar otros motores»
-        # Si no hay ninguno, la app sale sin él.
-        env: { GH_TOKEN: "${{ github.token }}" }
+        # Solo con una ejecución revisada a mano: que haya acabado bien no basta (una coloreada de verde colocaba mal las fotos).
+        if: inputs.colmap != ''
+        env: { GH_TOKEN: "${{ github.token }}", ID: "${{ inputs.colmap }}" }
         run: |
-          ID=$(gh run list -w colmap.yml -s success -L 1 --json databaseId -q '.[0].databaseId')
-          if [ -n "$ID" ] && gh run download "$ID" -n EscanerColmap-xcframework -D ios/Frameworks/EscanerColmap.xcframework; then
+          case "$ID" in *[!0-9]*) echo "número no válido"; exit 1;; esac
+          if gh run download "$ID" -n EscanerColmap-xcframework -D ios/Frameworks/EscanerColmap.xcframework; then
             perl -0pi -e 's{(      - framework: Frameworks/EscanerCore.xcframework\n        embed: false\n)}{$1      - framework: Frameworks/EscanerColmap.xcframework\n        embed: false\n      - sdk: libsqlite3.tbd\n      - sdk: libc++.tbd\n      - sdk: Accelerate.framework\n}' ios/project.yml
             grep -A3 EscanerColmap ios/project.yml
           else rm -rf ios/Frameworks/EscanerColmap.xcframework; fi

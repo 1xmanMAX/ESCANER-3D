@@ -44,6 +44,9 @@ target_include_directories(esc_colmap PUBLIC puente)
 target_compile_definitions(esc_colmap PRIVATE COLMAP_HASH_BOOST GLOG_VERSION_MAJOR=0 GLOG_VERSION_MINOR=7 EIGEN_MPL2_ONLY ESC_COLMAP_VERSION="${ESC_COLMAP_VERSION}")
 target_compile_options(esc_colmap PRIVATE -w)
 target_link_libraries(esc_colmap PUBLIC Ceres::ceres glog::glog SQLite::SQLite3 Eigen3::Eigen Threads::Threads)
+if(APPLE)
+    target_link_libraries(esc_colmap PUBLIC "-framework Accelerate") # faltas.cc
+endif()
 
 if(NOT IOS)
     add_executable(probar_colmap probar.c)

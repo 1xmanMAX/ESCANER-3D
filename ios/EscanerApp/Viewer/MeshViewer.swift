@@ -92,8 +92,8 @@ struct MeshResultView: View {
     @State private var finalizing = false
     /// Versión de la malla a la que corresponde el modelo con fotos guardado, cuando ya no hay fotos con las que rehacerlo.
     @State private var trimmed = 0
-    /// La malla limpia y la misma antes de limpiarla.
-    @State private var cleaned: (now: ScanMesh, rough: ScanMesh)?
+    /// Lo hecho en «Editar» desde que se abrió, para repetirlo en ese modelo.
+    @State private var edits: [MeshEdit] = []
     @State private var finalProblem = ""
     @State private var savings = 0
     @State private var chrome = true
@@ -135,9 +135,12 @@ struct MeshResultView: View {
         .buttonStyle(.plain)
         .navigationDestination(item: $destination) { d in
             switch d {
-            case .tools: Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder) }
-            case .editor: Lazy { MeshEditorView(mesh: mesh, focus: FinalVersion.focus(result.folder)) { new, rough in
-                cleaned = new === rough ? nil : (new, rough)
+            case .tools: Lazy { MeshToolsView(mesh: $mesh, version: $version, folder: result.folder, resized: { k, old, new in
+                edits.append(MeshEdit(kind: .scale(k), before: old, after: new))
+                beforeRefining = nil // era del otro tamaño
+            }) }
+            case .editor: Lazy { MeshEditorView(mesh: mesh, focus: FinalVersion.focus(result.folder), object: ScanFolder(url: result.folder).isObject) { new, steps in
+                edits += steps
                 replace(new)
             } }
             case .splat: Lazy { SplatTrainView(scanFolder: result.folder) }
@@ -204,18 +207,13 @@ struct MeshResultView: View {
     /// Con fotos es como se aprecia el detalle: se hace solo. Tras cambiar la malla hay que repetirlo.
     private func dress() async {
         if version != trimmed, !hasDataset, let model = ScanFolder(url: result.folder).photoModel, model.pathExtension == CompactModel.fileExtension {
-            let (m, v, original, rough) = (mesh, version, result.folder.appending(path: "modelo_antes.esc3d"), cleaned?.now === mesh ? cleaned?.rough : nil)
+            // Si se ha vuelto atrás, solo hasta ahí; si se ha recortado con «Medir», un corte más.
+            if let i = edits.lastIndex(where: { $0.after === mesh }) { edits.removeSubrange((i + 1)...) } else if mesh === result.mesh { edits = [] } else { edits.append(MeshEdit(kind: .cut, before: mesh, after: mesh)) }
+            let (v, original, steps) = (version, result.folder.appending(path: "modelo_antes.esc3d"), edits)
             let ok = await Task.detached { () -> Bool in
                 // Siempre desde el modelo entero: así «Deshacer» también lo recupera.
                 if !FileManager.default.fileExists(atPath: original.path) { try? FileManager.default.copyItem(at: model, to: original) }
-                return original.path.withCString { a in
-                    model.path.withCString { b in
-                        guard esc_modelo_recorta(a, (rough ?? m).handle, 0.015, b, nil, nil, 0) == 0 else { return false }
-                        // Si no se puede mover, vale sin alisar.
-                        if let rough { _ = esc_modelo_mueve(b, rough.handle, m.handle, b, nil, 0) }
-                        return true
-                    }
-                }
+                return MeshEdit.replay(steps, from: original, to: model)
             }.value
             if ok { trimmed = v } else { outcome = "No se ha podido recortar el modelo con fotos: se queda el de antes." }
             drawThumbnail()

@@ -24,6 +24,9 @@ int32_t esc_modelo_recorta(const char *esc3d, const EscMesh *queda, float margen
 // orden). `salida` puede ser el mismo archivo. 0 = bien, -1 = no se ha podido (`error` dice por qué) y el archivo sigue como estaba.
 int32_t esc_modelo_mueve(const char *esc3d, const EscMesh *antes, const EscMesh *ahora, const char *salida, char *error, size_t cabe);
 
+// Cambia el tamaño del modelo con fotos, para darle el de verdad cuando se sabe una distancia. `salida` puede ser el mismo archivo. 0 = bien, -1 = no se ha podido.
+int32_t esc_modelo_escala(const char *esc3d, float escala, const char *salida, char *error, size_t cabe);
+
 // Malla sin los triángulos marcados. NULL si no queda ninguno.
 EscMesh *esc_mesh_quita(const EscMesh *m, const uint8_t *marcas);
 
@@ -32,6 +35,8 @@ enum {
     ESC_SOBRA_MOTA = 1,   // muy pequeño y suelto. Todas juntas, como mucho en dos trozos: las claras y las dudosas
     ESC_SOBRA_SUELTO = 2, // suelto, pero dentro de lo escaneado: puede ser un mueble mal unido
     ESC_SOBRA_LEJOS = 3,  // fuera de lo escaneado: lo que se vio por una puerta o una ventana, suelto o unido solo por un cuello
+    ESC_SOBRA_HILACHA = 4, // lengua o pellejo delgado que cuelga de algo. Siempre con `seguro` < 0,25, sin marcar: un asa o un cable a medio escanear son iguales. Van al
+                          // final, 40 como mucho, y solo con menos de 400.000 triángulos. En un escaneo de objeto aciertan poco: mejor no enseñarlas
 };
 typedef struct {
     uint32_t motivo;      // ESC_SOBRA_…
@@ -58,6 +63,39 @@ int32_t esc_mesh_trozo(const EscMesh *m, const float punto[3], float tamano, uin
 //   solo_visible 1 = no atraviesa: lo tapado se queda.
 // Devuelve los triángulos marcados, o -1.
 int32_t esc_mesh_lazo(const EscMesh *m, const float viewproj[16], const float *poligono, uint32_t puntos, uint8_t solo_visible, uint8_t suma, uint8_t *marcas);
+
+// Agujeros del escaneo que se pueden cerrar siguiendo la superficie. No cambia nada: es para proponerlo, como los sobrantes. No propone lo que parece un hueco de
+// verdad: un asa, el espacio entre dos patas, una puerta.
+//   lado     hasta qué tamaño, de punta a punta (m). 0 = 10 cm.
+//   parches  si no es NULL, una malla con todos los parches, para enseñarlos en naranja (esc_mesh_free; NULL si no hay ninguno), y
+//   de       si no es NULL, un número por triángulo de esa malla: n = salida[n − 1]. Se libera con esc_huecos_free.
+typedef struct {
+    float seguro;     // 0 a 1. Desde 0,5 conviene proponerlo ya marcado
+    float lado;       // de punta a punta (m)
+    float area;       // m²
+    float centro[3], normal[3];
+} EscHueco;
+// Devuelve cuántos hay (como mucho `cabe`, del más al menos seguro), o -1. Siempre salen los mismos y en el mismo orden para la misma malla y `lado`.
+int32_t esc_mesh_huecos(const EscMesh *m, float lado, EscHueco *salida, uint32_t cabe, EscMesh **parches, uint32_t **de);
+void esc_huecos_free(uint32_t *de);
+
+// Malla nueva con los agujeros elegidos cerrados. `cuales`: un byte por agujero de esc_mesh_huecos con el mismo `lado`, 1 = cerrar. Los vértices y triángulos de
+// antes van primero y no cambian: para deshacer, quedarse con la de antes. NULL si no hay nada que cerrar.
+EscMesh *esc_mesh_cierra(const EscMesh *m, float lado, const uint8_t *cuales, uint32_t cuantos);
+
+// Añade al modelo con fotos los parches que `ahora` tiene de más respecto a `antes` (la de esc_mesh_cierra), con el color de la imagen en su orilla.
+// `salida` puede ser el mismo archivo. 0 = bien, -1 = no se ha podido (`error` dice por qué) y el archivo sigue como estaba.
+int32_t esc_modelo_cierra(const char *esc3d, const EscMesh *antes, const EscMesh *ahora, const char *salida, char *error, size_t cabe);
+
+// El borde del escaneo, sin flecos ni dientes de sierra, antes de aplanar y aligerar. `voxel`: con el que se fundió (m); 0 = 1 cm. NULL si no hay borde: vale la de antes.
+// Es esc_mesh_flecos con 2 vóxeles, esc_mesh_quita y esc_mesh_contorno con 0,8 vóxeles.
+EscMesh *esc_mesh_repasa_borde(const EscMesh *m, float voxel);
+// Marca (1) los triángulos de las lenguas más estrechas que `ancho` (m; 0 = 2 cm), cortas y llanas, que salen de algo ancho. No marca lo largo, lo redondo ni lo que mira a
+// otra parte que lo que lo sujeta: cables, patas, asas. `marcas`: un byte por triángulo. Devuelve cuántos, o -1. Para el modelo con fotos: esc_modelo_recorta con margen 0,003.
+int64_t esc_mesh_flecos(const EscMesh *m, float ancho, uint8_t *marcas);
+// Alisa el borde moviendo cada vértice como mucho `tope` (m; 0 = 8 mm); las esquinas de verdad se quedan. Mismos vértices y triángulos en el mismo orden: para el modelo con
+// fotos, esc_modelo_mueve. NULL si no hay borde.
+EscMesh *esc_mesh_contorno(const EscMesh *m, float tope);
 
 // Quita ruido sin redondear cantos. Mismos vértices y triángulos, movidos; el color no cambia.
 //   fuerza   0 a 1; 0,5 = lo recomendado.

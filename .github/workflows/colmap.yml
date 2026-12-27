@@ -13,10 +13,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Código fuente y dependencias ya compiladas
-        uses: actions/cache@v4
+        id: guardado
+        uses: actions/cache/restore@v4
         with:
           path: .colmap
-          key: colmap-${{ runner.arch }}-${{ hashFiles('scripts/build-colmap-ios.sh', 'motores/colmap/**') }}
+          key: colmap-${{ runner.arch }}-${{ hashFiles('scripts/build-colmap-ios.sh', 'motores/colmap/CMakeLists.txt', 'motores/colmap/puente/**', 'motores/colmap/sustitutos/**') }}
+          restore-keys: colmap-${{ runner.arch }}-
       - name: Para iPhone
         run: ./scripts/build-colmap-ios.sh
       - name: Enlazarlo como lo hará la app
@@ -25,15 +27,31 @@ jobs:
           A=ios/Frameworks/EscanerColmap.xcframework/ios-arm64
           xcrun --sdk iphoneos clang -arch arm64 -mios-version-min=17.0 -I "$A/Headers/EscanerColmap" motores/colmap/probar.c "$A/libescanercolmap.a" -lsqlite3 -lc++ -framework Accelerate -Wl,-dead_strip -o prueba-iphone
           ls -la prueba-iphone "$A/libescanercolmap.a"
+      - name: Para el propio Mac
+        run: AQUI=1 ./scripts/build-colmap-ios.sh
+      - uses: actions/cache/save@v4
+        if: steps.guardado.outputs.cache-hit != 'true'
+        with: { path: .colmap, key: "${{ steps.guardado.outputs.cache-primary-key }}" }
+      - uses: actions/setup-python@v5 # con numpy ya compilado: el que se compila solo para 3.15 pinta mal la escena
+        with: { python-version: "3.13" }
       - name: En el propio Mac, con una escena pintada
         run: |
-          python3 -m venv venv && ./venv/bin/pip install -q numpy==2.2.6 pillow==11.3.0
-          AQUI=1 ./scripts/build-colmap-ios.sh
+          python3 -m venv venv && ./venv/bin/pip install -q --only-binary :all: numpy==2.2.6 pillow==11.3.0
+          ./venv/bin/python -VV; ./venv/bin/python -c "import numpy, PIL; print(numpy.__version__, PIL.__version__)"
           ./venv/bin/python motores/colmap/escena.py escena
-          for m in 0 1; do
+          mal=0
+          prueba() { # método
             rm -rf escena/sparse
-            /usr/bin/time -l "$TRABAJO/aqui/colmap/probar_colmap" escena "$m" 2> t.txt; grep -E "real|maximum resident" t.txt
-            ./venv/bin/python motores/colmap/escena.py escena --comprueba
-          done
+            /usr/bin/time -l "$TRABAJO/aqui/colmap/probar_colmap" escena "$1" 2> t.txt || mal=1; grep -E "real|maximum resident" t.txt
+            ./venv/bin/python motores/colmap/escena.py escena --comprueba || mal=1
+          }
+          prueba 0; prueba 1
+          echo "Sin Accelerate:"; ESC_SIN_ACCELERATE=1 prueba 0
+          (cd core && cargo build --release --example coloca 2>&1 | tail -1)
+          rm -rf escena/sparse; echo "Nuestro motor:"; /usr/bin/time -l core/target/release/examples/coloca carpeta=1 escena 0 2> t.txt || true; grep -E "real|maximum resident" t.txt; ./venv/bin/python motores/colmap/escena.py escena --comprueba || true
+          exit $mal
       - uses: actions/upload-artifact@v4
         with: { name: EscanerColmap-xcframework, path: ios/Frameworks/EscanerColmap.xcframework, retention-days: 30 }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: escena-pintada, path: escena, retention-days: 3 }

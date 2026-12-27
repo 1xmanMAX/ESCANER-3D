@@ -24,6 +24,10 @@ struct MeshToolsView: View {
     let folder: URL
     @State var tool = Tool.distance
     @State var points: [SIMD3<Float>] = []
+    /// Al darle el tamaño de verdad: cuánto, antes y después.
+    var resized: ((Float, ScanMesh, ScanMesh) -> Void)?
+    @State private var real = ""
+    @State private var resizing = false
     /// Para la captura de pantalla de las pruebas: toque simulado al abrir.
     var pickAtStart: SIMD3<Float>?
     @State private var history: [ScanMesh] = []
@@ -161,7 +165,56 @@ struct MeshToolsView: View {
             LabeledContent("Horizontal · Desnivel", value: "\(metres(simd_length(SIMD2(d.x, d.z)))) · \(metres(abs(d.y)))")
             if points.count > 2 { LabeledContent("Recorrido total", value: metres(total)) }
         }
+        // Con fotos no se sabe el tamaño: hace falta una distancia conocida.
+        if points.count == 2, folder.lastPathComponent.hasPrefix("fotos") {
+            HStack {
+                TextField("Mide de verdad", text: $real).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                Text("cm")
+                Button("Ajustar el tamaño") { resize() }.buttonStyle(.borderedProminent).disabled(resizing || realCM == nil)
+            }
+            Text("Elige una distancia larga y toca bien los dos extremos: el error se reparte por todo el modelo.").font(.caption).foregroundStyle(.secondary)
+        }
         pointButtons
+    }
+
+    private var realCM: Float? { Float(real.replacingOccurrences(of: ",", with: ".")).flatMap { $0 > 0.1 && $0 < 100_000 ? $0 : nil } }
+
+    /// Todo a la vez: la malla, las copias guardadas y los sitios de las cámaras.
+    private func resize() {
+        guard let cm = realCM, points.count == 2 else { return }
+        let d = simd_distance(points[0], points[1])
+        guard d > 1e-5 else { return }
+        let (k, old, folder) = (cm / 100 / d, mesh, folder)
+        resizing = true
+        Task {
+            let new = await Task.detached(priority: .userInitiated) { () -> ScanMesh? in
+                guard let new = old.scaled(by: k) else { return nil }
+                let dataset = folder.appending(path: "dataset"), first = folder.appending(path: "malla.ply")
+                if let photos = KeyframeRecorder.read(dataset) {
+                    let moved = photos.map { p -> KeyframeRecorder.Keyframe in
+                        var m = p.camToWorld
+                        m.columns.3 = SIMD4(m.columns.3.x * k, m.columns.3.y * k, m.columns.3.z * k, 1)
+                        return .init(name: p.name, camToWorld: m, fx: p.fx, fy: p.fy, cx: p.cx, cy: p.cy, width: p.width, height: p.height)
+                    }
+                    guard (try? KeyframeRecorder.write(moved, to: dataset)) != nil else { return nil }
+                    for f in ["sparse/0/images_densa.txt", "sparse/0/images_arkit.txt"] { try? FileManager.default.removeItem(at: dataset.appending(path: f)) }
+                    try? new.export(to: dataset.appending(path: "init.ply"), format: .gaussianPLY)
+                }
+                if let m = ScanMesh.load(first)?.scaled(by: k) { try? m.export(to: first, format: .meshPLY) }
+                let cloud = folder.appending(path: "puntos.ply")
+                if FileManager.default.fileExists(atPath: cloud.path) { try? new.export(to: cloud, format: .pointsPLY) }
+                return new
+            }.value
+            resizing = false
+            guard let new else { note = "No se ha podido cambiar el tamaño."; return }
+            ScanReport.note(folder, String(format: "Tamaño real puesto por el usuario: ×%.4f, con una distancia de %.1f cm", k, cm))
+            resized?(k, old, new)
+            history = [] // eran del otro tamaño
+            mesh = new
+            real = ""
+            finishEdit()
+            note = "Hecho: el modelo ya tiene su tamaño real."
+        }
     }
 
     @ViewBuilder private var areaPanel: some View {
