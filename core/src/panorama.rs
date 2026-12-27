@@ -1032,7 +1032,18 @@ fn con_giros(dataset: &Path, fotos: &[Photo], camaras: &[Vec3], malla: &Mesh, sa
     const RADIO: f32 = 0.7;
     let miran: Vec<(Vec3, Vec3)> = fotos.iter().zip(camaras).map(|(f, c)| (*c, f.cam_to_world.z_axis.truncate())).collect();
     // Lados mirados desde alrededor de un sitio, de 12.
-    let lados = |g: &[usize]| { let mut l = [false; 12]; for &i in g { let d = miran[i].1; if d.y.abs() < 0.8 { l[((angulos(d).0 / (2.0 * PI) + 0.5) * 12.0) as usize % 12] = true } } l.iter().filter(|l| **l).count() };
+    let lados = |g: &[usize]| {
+        let mut l = [false; 12];
+        for &i in g {
+            let d = miran[i].1;
+            if d.y.abs() >= 0.8 { continue }
+            // Con pocas fotos y mucho ángulo, cuenta lo que abarca cada una, no solo hacia dónde apunta.
+            let (f, u) = (&fotos[i], angulos(d).0 / (2.0 * PI) + 0.5);
+            let medio = 0.7 * (0.5 * (f.width.min(f.height)) as f32 / f.intrinsics.fx).atan() / (2.0 * PI);
+            for k in -4..=4 { l[((u + medio * k as f32 / 4.0).rem_euclid(1.0) * 12.0) as usize % 12] = true }
+        }
+        l.iter().filter(|l| **l).count()
+    };
     let sitios: Vec<Vec3> = paradas(&miran, paso.max(1.0)).into_iter().map(|i| camaras[i]).collect();
     let grupos: Vec<Vec<usize>> = (0..sitios.len()).map(|s| (0..fotos.len()).filter(|&i| {
         let d = camaras[i].distance(sitios[s]);
