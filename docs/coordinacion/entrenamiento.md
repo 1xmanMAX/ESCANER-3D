@@ -1,5 +1,20 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 15:25 UTC · Una habitación solo con vídeo SÍ es enseñable como escena de gaussianas
+
+`escena.py`, sala computer de MuSHRoom, 120 fotos cada 33 cm, 1 de cada 8 apartada (15). Preajuste de vista previa (3.000 pasos) a **640** de lado; la app usa 960. Semilla: los 23.801 puntos SIFT de `colocar`. Aquí, en CPU.
+
+| Poses | PSNR (peor cuarto) | SSIM | LPIPS | Gaussianas, archivo | Tiempo |
+|---|---|---|---|---|---|
+| **`colocar`** | **22,9 (17,5)** | **0,806** | **0,275** | 82.807, 7,6 MB | 27 min |
+| Polycam | 21,7 (16,2) | 0,770 | 0,323 | 77.808, 7,2 MB | 25 min |
+
+- A simple vista: el cartel se lee, y mesas, sillas y teclados están en su sitio. Falla donde pocas fotos ven algo: la columna y el suelo del final salen negros o borrosos.
+- El mismo tramo como malla solo con fotos cubría el 14–19 % (60 fotos, a 5 cm).
+- Las fotos de prueba se colocaron junto con las demás y están en el mismo recorrido: mide lo que se ve **por donde se pasó**, no desde cualquier sitio.
+- **No sirve para medir**: la escala es arbitraria.
+- Es una sola sala. Sin comprobar en ningún iPhone: ni tiempo, ni memoria, ni si termina. En los Mac de Actions no se puede (52116815652: Brush pide Metal 3 y su GPU virtual no lo tiene).
+
 ## 2026-12-27 14:30 UTC · `colocar` sin fotos mal puestas: lista para unir, con un límite
 
 Qué cambia en `core/src/colocar`:
