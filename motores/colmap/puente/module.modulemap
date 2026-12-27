@@ -1,0 +1,4 @@
+module EscanerColmap {
+    header "esc_colmap.h"
+    export *
+}

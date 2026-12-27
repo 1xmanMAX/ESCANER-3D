@@ -1,0 +1,39 @@
+name: COLMAP para iPhone
+# Compila COLMAP con versión fijada (scripts/build-colmap-ios.sh), prueba el puente en el propio Mac y deja el xcframework como artefacto. Solo a mano.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  colmap:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env: { TRABAJO: "${{ github.workspace }}/.colmap" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Código fuente y dependencias ya compiladas
+        uses: actions/cache@v4
+        with:
+          path: .colmap
+          key: colmap-${{ runner.arch }}-${{ hashFiles('scripts/build-colmap-ios.sh', 'motores/colmap/**') }}
+      - name: Para iPhone
+        run: ./scripts/build-colmap-ios.sh
+      - name: Enlazarlo como lo hará la app
+        # Una biblioteca estática se crea aunque le falten piezas: solo al enlazar se nota.
+        run: |
+          A=ios/Frameworks/EscanerColmap.xcframework/ios-arm64
+          xcrun --sdk iphoneos clang -arch arm64 -mios-version-min=17.0 -I "$A/Headers/EscanerColmap" motores/colmap/probar.c "$A/libescanercolmap.a" -lsqlite3 -lc++ -Wl,-dead_strip -o prueba-iphone
+          ls -la prueba-iphone "$A/libescanercolmap.a"
+      - name: En el propio Mac, con una escena pintada
+        run: |
+          python3 -m venv venv && ./venv/bin/pip install -q numpy==2.2.6 pillow==11.3.0
+          AQUI=1 ./scripts/build-colmap-ios.sh
+          ./venv/bin/python motores/colmap/escena.py escena
+          for m in 0 1; do
+            rm -rf escena/sparse
+            /usr/bin/time -l "$TRABAJO/aqui/colmap/probar_colmap" escena "$m" 2> t.txt; grep -E "real|maximum resident" t.txt
+            ./venv/bin/python motores/colmap/escena.py escena --comprueba
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: EscanerColmap-xcframework, path: ios/Frameworks/EscanerColmap.xcframework, retention-days: 30 }

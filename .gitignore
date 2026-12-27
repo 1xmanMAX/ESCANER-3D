@@ -16,3 +16,4 @@ __pycache__/
 ml/**/*.pt
 ml/**/*.pth
 ml/**/*.mlpackage/
+/motores/colmap/.trabajo/

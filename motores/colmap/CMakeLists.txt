@@ -1,0 +1,45 @@
+# Las partes de COLMAP que hacen falta para colocar fotos (puntos, parejas, incremental y GLOMAP), en una biblioteca estática. Lo llama scripts/build-colmap-ios.sh.
+# Fuera a propósito: SiftGPU (no comercial), LSD (AGPL), CHOLMOD (GPL en parte), CGAL (GPL), y lo que no se usa: Qt, OpenGL, CUDA, ONNX, faiss, metis, OpenImageIO, OpenMP.
+cmake_minimum_required(VERSION 3.24)
+project(esc_colmap C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(COLMAP "" CACHE PATH "Código de COLMAP")
+set(FUENTES "" CACHE PATH "Carpeta con boost/, PoseLib/ y stb_image.h")
+set(ESC_COLMAP_VERSION "" CACHE STRING "Versión")
+
+find_package(Eigen3 3.4 REQUIRED NO_MODULE)
+find_package(glog REQUIRED)
+find_package(Ceres REQUIRED)
+find_package(SQLite3 REQUIRED)
+find_package(Threads REQUIRED)
+
+file(GLOB VL ${COLMAP}/src/thirdparty/VLFeat/*.c)
+list(FILTER VL EXCLUDE REGEX "(avx|sse2|getopt_long)\\.c$")
+add_library(vl OBJECT ${VL})
+target_compile_definitions(vl PRIVATE VL_DISABLE_AVX VL_DISABLE_SSE2 VL_DISABLE_OPENMP)
+target_compile_options(vl PRIVATE -w)
+
+file(GLOB_RECURSE PL ${FUENTES}/PoseLib/PoseLib/*.cc)
+add_library(poselib OBJECT ${PL})
+target_include_directories(poselib PRIVATE ${FUENTES}/PoseLib)
+target_link_libraries(poselib PRIVATE Eigen3::Eigen)
+target_compile_options(poselib PRIVATE -w)
+
+set(D ${COLMAP}/src/colmap)
+file(GLOB CM ${D}/util/*.cc ${D}/math/*.cc ${D}/geometry/*.cc ${D}/optim/*.cc ${D}/sensor/*.cc ${D}/scene/*.cc ${D}/feature/*.cc ${D}/estimators/*.cc
+    ${D}/estimators/solvers/*.cc ${D}/estimators/cost_functions/*.cc ${D}/image/*.cc ${D}/sfm/*.cc)
+list(APPEND CM ${D}/controllers/incremental_pipeline.cc ${D}/controllers/global_pipeline.cc ${D}/controllers/feature_matching_utils.cc ${D}/controllers/matcher_cache.cc)
+list(FILTER CM EXCLUDE REGEX "(_test|_caspar|/testing|/gtest_main|/oiio_utils|/cuda|/cudacc|/opengl_utils|/bitmap|/sparse_cholesky|/graph_cut|/scene_clustering|/synthetic|/feature/index|/loma|/line|/warp|/undistortion)\\.cc$")
+add_library(esc_colmap STATIC ${CM} puente/esc_colmap.cc puente/faltas.cc $<TARGET_OBJECTS:vl> $<TARGET_OBJECTS:poselib>)
+target_include_directories(esc_colmap BEFORE PRIVATE sustitutos ${COLMAP}/src ${COLMAP}/src/thirdparty ${FUENTES}/PoseLib ${FUENTES}/boost ${FUENTES})
+target_include_directories(esc_colmap PUBLIC puente)
+target_compile_definitions(esc_colmap PRIVATE COLMAP_HASH_BOOST GLOG_VERSION_MAJOR=0 GLOG_VERSION_MINOR=7 EIGEN_MPL2_ONLY ESC_COLMAP_VERSION="${ESC_COLMAP_VERSION}")
+target_compile_options(esc_colmap PRIVATE -w)
+target_link_libraries(esc_colmap PUBLIC Ceres::ceres glog::glog SQLite::SQLite3 Eigen3::Eigen Threads::Threads)
+
+if(NOT IOS)
+    add_executable(probar_colmap probar.c)
+    target_link_libraries(probar_colmap esc_colmap)
+    set_target_properties(probar_colmap PROPERTIES LINKER_LANGUAGE CXX)
+endif()
