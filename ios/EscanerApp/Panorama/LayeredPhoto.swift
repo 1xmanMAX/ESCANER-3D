@@ -21,25 +21,27 @@ final class LayeredPhotoStage: PhotoStage {
     /// De atrás a delante, y cuánto se encoge cada una hacia la cámara: se ve igual, pero queda entera por delante de la anterior y no se cortan entre sí.
     private var layers: [(node: SCNNode, scale: Float)] = []
 
-    static func exists(_ scan: URL) -> Bool { FileManager.default.fileExists(atPath: Photo3D.folder(scan).appending(path: "capas.json").path) }
+    /// Todo en un solo archivo.
+    static func file(_ scan: URL) -> URL { scan.appending(path: "foto.foto3d") }
+    static func exists(_ scan: URL) -> Bool { FileManager.default.fileExists(atPath: file(scan).path) }
 
     /// nil si falta algo. Lee el disco: fuera del hilo principal.
     init?(_ scan: URL) {
-        let folder = Photo3D.folder(scan)
-        guard let file = folder.path.withCString({ esc_capas_abre($0) }) else { return nil }
+        guard let file = Self.file(scan).path.withCString({ esc_capas_abre($0) }) else { return nil }
         defer { esc_capas_free(file) }
         var info = EscCapasInfo()
         esc_capas_info(file, &info)
         let eye = SIMD3(info.ojo.0, info.ojo.1, info.ojo.2)
         subject = SIMD3(info.sujeto.0, info.sujeto.1, info.sujeto.2)
-        turn = info.giro
+        // Más allá de unos 6° se estira lo que pasa por delante de otra cosa, como un brazo o el canto de una mesa.
+        turn = min(info.giro, 0.105)
         let d = eye - subject, r = simd_length(d)
         guard info.capas > 0, r > 0.05 else { return nil }
         base = (atan2(d.x, -d.z), asin(max(-1, min(1, d.y / r))), r)
         var before: (near: Float, scale: Float)?
         for i in 0..<info.capas {
             var layer = EscCapa()
-            guard esc_capas_capa(file, i, &layer) == 1, let node = Self.node(layer, folder) else { return nil }
+            guard esc_capas_capa(file, i, &layer) == 1, let node = Self.node(layer) else { return nil }
             var (near, far) = (Float.infinity, Float(0))
             for v in 0..<Int(layer.vertices) {
                 let l = simd_distance(SIMD3(layer.posiciones[3 * v], layer.posiciones[3 * v + 1], layer.posiciones[3 * v + 2]), eye)
@@ -65,9 +67,9 @@ final class LayeredPhotoStage: PhotoStage {
         look(0, 0, 1)
     }
 
-    private static func node(_ l: EscCapa, _ folder: URL) -> SCNNode? {
-        guard let name = l.imagen, let p = l.posiciones, let t = l.uv, let x = l.indices, l.vertices > 2, l.triangulos > 0,
-              let picture = UIImage(contentsOfFile: folder.appending(path: String(cString: name)).path) else { return nil }
+    private static func node(_ l: EscCapa) -> SCNNode? {
+        guard let p = l.posiciones, let t = l.uv, let x = l.indices, l.vertices > 2, l.triangulos > 0,
+              let picture = image(l) else { return nil }
         let n = Int(l.vertices)
         let points = SCNGeometrySource(data: Data(bytes: p, count: n * 12), semantic: .vertex, vectorCount: n, usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
         let uvs = SCNGeometrySource(data: Data(bytes: t, count: n * 8), semantic: .texcoord, vectorCount: n, usesFloatComponents: true, componentsPerVector: 2, bytesPerComponent: 4, dataOffset: 0, dataStride: 8)
@@ -79,13 +81,25 @@ final class LayeredPhotoStage: PhotoStage {
         m.diffuse.mipFilter = .linear
         m.diffuse.maxAnisotropy = 8
         m.isDoubleSided = true
-        if l.transparente == 1 {
+        if l.alfa != nil {
             m.blendMode = .alpha
             // Lo transparente del todo no debe tapar lo que tiene detrás en su misma capa.
             m.shaderModifiers = [.fragment: "if (_output.color.a < 0.02) { discard_fragment(); }"]
         }
         geometry.materials = [m]
         return SCNNode(geometry: geometry)
+    }
+
+    /// El color, con su transparencia ya aplicada si la tiene.
+    private static func image(_ l: EscCapa) -> CGImage? {
+        guard let b = l.imagen, let color = UIImage(data: Data(bytes: b, count: l.imagen_bytes))?.cgImage else { return nil }
+        guard let a = l.alfa else { return color }
+        guard let mask = UIImage(data: Data(bytes: a, count: l.alfa_bytes))?.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let c = CGContext(data: nil, width: color.width, height: color.height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let all = CGRect(x: 0, y: 0, width: color.width, height: color.height)
+        c.clip(to: all, mask: mask)
+        c.draw(color, in: all)
+        return c.makeImage()
     }
 
     func look(_ x: Float, _ y: Float, _ zoom: Float) {

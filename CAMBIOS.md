@@ -2,6 +2,9 @@
 
 ## 0.14.0 (en preparación)
 
+- **Foto 3D rehecha desde cero:** la foto principal se ve tal cual, con la figura en relieve delante y el fondo completo detrás. Las demás fotos solo rellenan lo tapado, y
+  si no encajan se descartan. Ocupa un solo archivo, `.foto3d` (0,6 MB en una prueba con fotos de baja resolución). Las antiguas se pueden rehacer, y un botón
+  borra las fotos de origen.
 - **Los modelos con fotos ocupan unas seis veces menos:** se guardan en un formato propio, `.esc3d`. Un escaneo real de 237 000 triángulos pasa de 22,8 a 3,65 MB sin
   perder triángulos. Para compartir se convierte a USDZ o GLB en el momento.
 - **Los escaneos oscuros se aclaran:** con una pantalla encendida delante, el iPhone baja la exposición y el resto salía casi negro.
