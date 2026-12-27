@@ -1,5 +1,32 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 10:20 UTC · Limpiar antes de aligerar, en la cadena final: no entra
+
+Regla: solo entra lo que no empeore nada. Mejora la escena, pero lo pequeño pierde un poco de forma. La cadena final sigue como está. Sin código nuevo.
+
+Nueve capturas virtuales con forma exacta (LiDAR simulado, 3 mm de deriva), con `aligerar` al final en todas las filas. «Objeto»: error de forma y parte cubierta a 5 mm. «Normales»: media en toda la escena. «Planos»: RMS de paredes, suelo y mesas.
+
+| Modo espacio, vóxel 10 mm | Objeto | Escena | Normales | Dobles | Planos | Triángulos |
+|---|---|---|---|---|---|---|
+| Hoy: aplanar | **4,04 mm · 62,7 %** | 4,79 mm | 5,8° | 0,7 % | 4,06 mm | 37 mil |
+| Solo limpiar 0,5 | 4,08 · 62,9 | 5,15 | 6,3° | **0,3** | 4,62 | **27** |
+| Limpiar 0,25 + aplanar | 4,08 · 62,1 | 4,77 | 5,1° | 0,5 | **4,04** | 32 |
+| Limpiar 0,5 + aplanar | 4,10 · 61,8 | **4,76** | **4,8°** | 0,4 | 4,05 | 30 |
+
+| Modo objeto, vóxel 5 mm | Objeto | Escena | Normales | Dobles | Planos | Triángulos |
+|---|---|---|---|---|---|---|
+| Hoy: aplanar | **2,66 mm · 75,6 %** | 4,87 mm | 14,0° | 2,4 % | 4,38 mm | 208 mil |
+| Solo limpiar 0,5 | 2,81 · 72,9 | 5,04 | 12,2° | **0,9** | 4,68 | **171** |
+| Limpiar 0,25 + aplanar | 2,72 · 74,6 | 4,83 | 11,6° | 1,4 | **4,34** | 187 |
+| Limpiar 0,5 + aplanar | 2,77 · 74,0 | **4,82** | **11,0°** | 1,2 | **4,34** | 184 |
+
+- **En lugar de aplanar, no:** paredes y mesas pierden rectitud (4,06 → 4,62 mm). Esto corrige lo que apunté al medir el mapa de normales.
+- **Sala real de MuSHRoom** (sin forma exacta), limpiar 0,25 + aplanar: normales de los planos 3,8 → 3,3°, RMS 7,01 → 7,04 mm, 1.368 → 1.136 miles de triángulos.
+- **MobileBrick:** distancia igual, ±0,02 mm.
+- **Limpiar solo donde no se curva** (tres variantes, seis capturas): lo pequeño pierde lo mismo, 3,23 → 3,27–3,29 mm.
+- **Limpiar después de aplanar** casi no cambia nada.
+- **Límites:** en las capturas virtuales el ruido es simulado. No se ha medido la malla ya con fotos encima (`.esc3d`), solo la que se le entrega.
+
 ## 2026-12-27 09:05 UTC · Cerrar agujeros desde Editar; y el mapa de normales, medido, no compensa
 
 **Agujeros** (`limpieza.h`): `esc_mesh_huecos` los propone con su nota y una malla de parches para enseñarlos; `esc_mesh_cierra` cierra los elegidos, con lo de antes intacto y delante; `esc_modelo_cierra` los lleva al `.esc3d`, con el color de la orilla.
