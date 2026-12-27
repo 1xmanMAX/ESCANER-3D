@@ -4,6 +4,8 @@
 
 - **Todo se ve a pantalla completa, como una foto en el iPhone:** modelos, fotos 3D, recorridos 360 y escenas comparten el mismo visor. Al tocar, aparecen o se esconden
   los botones, a los lados: a la izquierda, cómo verlo; a la derecha, qué hacer con ello. Lo técnico está en «Más».
+- **Foto 3D con mejor contorno:** la foto principal se recorta con BiRefNet_lite, que en personas simuladas deja el borde a 0,7 píxeles en lugar de 1,6. Añade 50 MB. Si no
+  hay memoria libre, se usa el recorte de Apple.
 
 ## 0.14.0 (en preparación)
 

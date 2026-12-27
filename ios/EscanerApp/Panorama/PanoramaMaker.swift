@@ -157,6 +157,9 @@ enum Relief {
         // Qué es lo de delante, foto a foto. Sin ello también sale, solo con las distancias del LiDAR.
         _ = try? await ObjectMasker.generateMasks(images: images, masks: dataset.appending(path: "masks")) { v in say("Separando lo de delante del fondo…", v * 0.2) }
         if job.cancelled { return "" }
+        say("Afinando el contorno…", 0.2)
+        let main = FineCutout.refine(dataset: dataset)
+        if job.cancelled { return "" }
         track(job, "Colocando las fotos…", 0.2, 0.35, say)
         align(folder, job)
         if job.cancelled { return "" }
@@ -166,7 +169,7 @@ enum Relief {
         defer { try? FileManager.default.removeItem(at: new) }
         try? FileManager.default.removeItem(at: new)
         try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
-        var settings = EscCapasAjustes(central: -1, lado: os_proc_available_memory() > 2_500_000_000 ? 2048 : 1440, margen: -1), error = [CChar](repeating: 0, count: 512)
+        var settings = EscCapasAjustes(central: main ?? -1, lado: os_proc_available_memory() > 2_500_000_000 ? 2048 : 1440, margen: -1), error = [CChar](repeating: 0, count: 512)
         let code = withExtendedLifetime((mesh, job)) {
             dataset.path.withCString { d in new.path.withCString { o in
                 esc_foto_capas(d, mesh.handle, &settings, o, step, Unmanaged.passUnretained(job).toOpaque(), &error, error.count)
