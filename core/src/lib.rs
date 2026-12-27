@@ -59,6 +59,7 @@ pub mod notas;
 pub mod odometria;
 pub mod compacto;
 pub mod html;
+pub mod escena_html;
 pub mod esfera;
 pub mod panorama;
 pub mod object;

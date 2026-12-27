@@ -16,7 +16,10 @@ button{font:inherit;color:#fff;border:0;border-radius:50%;width:48px;height:48px
 button:focus-visible,canvas:focus-visible{outline:3px solid #4da3ff;outline-offset:-3px}
 #lado{position:fixed;right:12px;top:50%;transform:translateY(-50%);display:grid;gap:14px;transition:opacity .2s}
 .flecha{position:fixed;left:0;top:0;width:60px;height:60px;margin:-30px 0 0 -30px}
-.sin .ui,.sin #lado{opacity:0!important}.sin #lado button{pointer-events:none}
+.sin .ui,.sin #lado{opacity:0!important}.sin #lado button,.sin #paseo *{pointer-events:none}
+#paseo{display:flex;align-items:center;gap:12px;max-width:560px;margin:0 auto 10px}
+#paseo input{flex:1;height:44px;margin:0;pointer-events:auto;accent-color:#fff;touch-action:none;cursor:pointer}
+#paseo input:focus-visible{outline:3px solid #4da3ff;border-radius:22px}
 #aviso{position:fixed;inset:0;display:grid;place-items:center;padding:30px;text-align:center}
 #cartel{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;opacity:.55;pointer-events:none}
 svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -68,7 +71,7 @@ const lente=(alto,asp,n,f)=>{const t=1/Math.tan(alto/2);return[t/asp,0,0,0,0,t,0
 const por=(a,b)=>{const o=Array(16).fill(0);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o};
 
 // ───── WebGL ─────
-const gl=lienzo.getContext("webgl2",{antialias:true,alpha:false,preserveDrawingBuffer:false});
+const gl=lienzo.getContext("webgl2",{antialias:TIPO!=="escena",alpha:false,preserveDrawingBuffer:false});
 function programa(v,f){const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){const h=gl.createShader(t);gl.shaderSource(h,"#version 300 es\nprecision highp float;\n"+s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}gl.linkProgram(p);return{p,u:n=>gl.getUniformLocation(p,n)}}
 async function imagen(bytes,tipo){const u=URL.createObjectURL(new Blob([bytes],{type:tipo})),i=new Image();i.src=u;await i.decode();URL.revokeObjectURL(u);const m=gl.getParameter(gl.MAX_TEXTURE_SIZE);if(i.width<=m&&i.height<=m)return i;
   const k=m/Math.max(i.width,i.height),c=document.createElement("canvas");c.width=i.width*k|0;c.height=i.height*k|0;c.getContext("2d").drawImage(i,0,0,c.width,c.height);return c}
@@ -208,13 +211,84 @@ async function abreRecorrido(){
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,antes||hechas.get(aqui));gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,hechas.get(aqui));gl.bindVertexArray(vacio);gl.drawArrays(gl.TRIANGLES,0,3);
       for(const f of F){const d=dir(f.lon-vista.a,-.5),y=d[1]*c(vista.b)+d[2]*s(vista.b),z=-d[1]*s(vista.b)+d[2]*c(vista.b),v=z<-.1;f.b.style.display=v?"":"none";if(v)f.b.style.transform=`translate(${(d[0]/-z/tx+1)/2*innerWidth}px,${(1-y/-z/ty)/2*innerHeight}px) rotate(${Math.atan2(d[0],-d[2])*.8}rad)`}}};
 }
+// Una escena de gaussianas (core/src/escena_html.rs): se pasea por donde se grabó y se mira hacia donde se miró. Volar libre no: fuera de ahí se ve mal.
+async function abreEscena(){
+  const b=dato("d0"),v=new DataView(b.buffer),u=i=>v.getUint32(i,true),fl=i=>v.getFloat32(i,true);
+  if(String.fromCharCode(...b.subarray(0,7))!=="ESCENA1")throw Error("no es una escena");
+  const n=u(8),np=u(12),nc=u(16),lejos=fl(20),larga=Math.min(fl(24),.75),s0=fl(28),ds=fl(32),d=infla(b.subarray(40),u(36)),q=new DataView(d.buffer),f=i=>q.getFloat32(i,true);
+  const P=[];for(let i=0;i<np;i++)P.push(Array.from({length:9},(_,k)=>f(i*36+k*4)));
+  // A dos texturas: centro y color; giro y tamaño, tal como viajan.
+  const W=2048,H=Math.ceil(n/W),A=new Uint32Array(W*H*4),B=new Uint32Array(W*H*2),Af=new Float32Array(A.buffer),pos=new Float32Array(n*3),cajas=(np+nc)*36,g=cajas+Math.ceil(n/256)*24;
+  for(let i=0;i<n;i++){const x=k=>d[g+k*n+i],o=cajas+(i>>8)*24;
+    for(let k=0;k<3;k++)Af[i*4+k]=pos[i*3+k]=f(o+4*k)+f(o+12+4*k)*(x(2*k)|x(2*k+1)<<8)/65535;
+    A[i*4+3]=x(13)|x(14)<<8|x(15)<<16|x(16)<<24;B[i*2]=x(9)|x(10)<<8|x(11)<<16|x(12)<<24;B[i*2+1]=x(6)|x(7)<<8|x(8)<<16}
+  const tex=(dentro,fuera,m)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,dentro,W,H,0,fuera,gl.UNSIGNED_INT,m);for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);return t},tA=tex(gl.RGBA32UI,gl.RGBA_INTEGER,A),tB=tex(gl.RG32UI,gl.RG_INTEGER,B);
+  // Cada gaussiana, su elipse en la pantalla (EWA, Zwicker 2001; Kerbl 2023), como en Splats.metal.
+  const S=programa(`precision highp usampler2D;layout(location=0)in uint i;uniform usampler2D a,b;uniform mat4 m;uniform vec2 foco,pan;uniform vec3 esc;out vec2 l;out vec4 c;
+void main(){ivec2 t=ivec2(int(i)&2047,int(i)>>11);uvec4 x=texelFetch(a,t,0);uvec2 y=texelFetch(b,t,0).xy;c=vec4(x.w&255u,x.w>>8&255u,x.w>>16&255u,x.w>>24)/255.;l=vec2(0.);gl_Position=vec4(0.,0.,2.,1.);
+vec3 p=(m*vec4(uintBitsToFloat(x.xyz),1.)).xyz;float z=-p.z;vec2 n=p.xy*foco/z*2./pan;if(z<esc.z||abs(n.x)>1.3||abs(n.y)>1.3)return;
+uint k=y.x>>30;vec3 r=(vec3(y.x>>20&1023u,y.x>>10&1023u,y.x&1023u)/1023.-.5)*1.41421356;float w=sqrt(max(0.,1.-dot(r,r)));vec4 q=k==0u?vec4(w,r):k==1u?vec4(r.x,w,r.yz):k==2u?vec4(r.xy,w,r.z):vec4(r,w);
+mat3 R=mat3(1.-2.*(q.y*q.y+q.z*q.z),2.*(q.x*q.y+q.w*q.z),2.*(q.x*q.z-q.w*q.y),2.*(q.x*q.y-q.w*q.z),1.-2.*(q.x*q.x+q.z*q.z),2.*(q.y*q.z+q.w*q.x),2.*(q.x*q.z+q.w*q.y),2.*(q.y*q.z-q.w*q.x),1.-2.*(q.x*q.x+q.y*q.y));
+vec3 s=exp(esc.x+esc.y*vec3(y.y&255u,y.y>>8&255u,y.y>>16&255u)/255.);mat3 E=transpose(mat3(m)*R*mat3(s.x,0.,0.,0.,s.y,0.,0.,0.,s.z));
+vec3 u=E*vec3(foco.x/z,0.,foco.x*p.x/(z*z)),v=E*vec3(0.,foco.y/z,foco.y*p.y/(z*z));float A=dot(u,u)+.3,B=dot(u,v),D=dot(v,v)+.3,h=.5*(A+D),e=sqrt(max(.25*(A-D)*(A-D)+B*B,1e-12));
+vec2 e1=abs(B)>1e-6?normalize(vec2(B,h+e-A)):A>=D?vec2(1.,0.):vec2(0.,1.);
+// Solo hasta donde aún se nota: las transparentes, más pequeñas.
+float g=min(3.,sqrt(2.*log(max(1.01,c.a*255.))));l=(vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.)*g;gl_Position=vec4(n+(l.x*e1*sqrt(h+e)+l.y*vec2(-e1.y,e1.x)*sqrt(max(h-e,0.)))*2./pan,0.,1.);}`,
+  "in vec2 l;in vec4 c;out vec4 o;void main(){float r=dot(l,l);if(r>9.)discard;float a=c.a*exp(-.5*r);o=vec4(c.rgb*a,a);}");
+  const va=gl.createVertexArray(),bo=gl.createBuffer();gl.bindVertexArray(va);gl.bindBuffer(gl.ARRAY_BUFFER,bo);gl.bufferData(gl.ARRAY_BUFFER,n*4,gl.DYNAMIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribIPointer(0,1,gl.UNSIGNED_INT,0,0);gl.vertexAttribDivisor(0,1);gl.bindVertexArray(null);
+  // De atrás a delante, por cubos de profundidad; lo que queda claramente a la espalda no se dibuja. En otro hilo, y si el navegador no deja (archivo del disco), en este.
+  const ordena=()=>{let P,n,z,c;return m=>{if(m.pos){P=m.pos;n=P.length/3;z=new Uint16Array(n);c=new Uint32Array(65537)}
+    const[ex,ey,ez,x,y,w]=m.v,C=65535;let lo=1/0,hi=-1/0;const D=new Float32Array(n);
+    for(let i=0,j=0;i<n;i++,j+=3){const a=P[j]-ex,b=P[j+1]-ey,e=P[j+2]-ez,p=a*x+b*y+e*w;if(p>-.2*Math.sqrt(a*a+b*b+e*e)){D[i]=p;if(p<lo)lo=p;if(p>hi)hi=p}else D[i]=NaN}
+    // Más finos cerca, que es donde se nota: por el logaritmo.
+    const l0=Math.log(Math.max(lo,m.cerca)),k=(C-1)/Math.max(Math.log(Math.max(hi,m.cerca*2))-l0,1e-9);c.fill(0);
+    for(let i=0;i<n;i++){const p=D[i];if(p!==p){z[i]=C;continue}const q=C-1-(p<=m.cerca?0:Math.max(0,(Math.log(p)-l0)*k)|0);z[i]=q;c[q+1]++}
+    for(let i=0;i<C;i++)c[i+1]+=c[i];const o=new Uint32Array(c[C-1]);for(let i=0;i<n;i++)if(z[i]!==C)o[c[z[i]]++]=i;return o}};
+  let cuantas=0,libre=true,orden=null,quiere=null,ahi=null,hilo=null;const aqui=ordena(),cerca=lejos*.02;
+  const llega=o=>{gl.bindBuffer(gl.ARRAY_BUFFER,bo);gl.bufferSubData(gl.ARRAY_BUFFER,0,o);cuantas=o.length;ahi=orden;libre=true;pide()};
+  const enEste=()=>{hilo=null;let primera=true;return m=>setTimeout(()=>{llega(aqui(primera?{...m,pos}:m));primera=false},0)};
+  let manda=enEste();
+  try{const k=new Worker(URL.createObjectURL(new Blob([`const f=(${ordena})();onmessage=e=>{const o=f(e.data);postMessage(o,[o.buffer])}`],{type:"text/javascript"})));
+    hilo=k;let primera=true;k.onmessage=e=>llega(e.data);k.onerror=e=>{e.preventDefault?.();if(hilo!==k)return;manda=enEste();if(!libre)manda({v:orden,cerca})};manda=m=>{k.postMessage(primera?{...m,pos}:m);primera=false}}catch{}
+  const reordena=v=>{quiere=v;if(!libre||ahi&&Math.hypot(v[0]-ahi[0],v[1]-ahi[1],v[2]-ahi[2])<lejos*.002&&v[3]*ahi[3]+v[4]*ahi[4]+v[5]*ahi[5]>.9998)return;libre=false;orden=v;manda({v,cerca})};
+
+  // ── el paseo ──
+  $("ayuda").insertAdjacentHTML("afterbegin",'<div id="paseo"><button id="anda" aria-label="Pasear solo"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></button><input id="donde" type="range" min="0" max="1000" step="1" value="0" aria-label="Pasear por donde se grabó"></div>');
+  $("ayuda").append(matchMedia("(pointer:coarse)").matches?"Desliza para pasear · Arrastra para mirar":"Desliza para pasear · Arrastra para mirar · Rueda: acercar");
+  const donde=$("donde"),anda=$("anda");let solo=0;
+  if(np<2)$("paseo").remove();
+  donde.oninput=()=>{para();meta.s=donde.value/1000;pide()};
+  const para=()=>{solo=0;anda.setAttribute("aria-label","Pasear solo");anda.querySelector("path").setAttribute("d","M7 4l13 8-13 8z")};
+  anda.onclick=()=>{if(solo)return para();if(meta.s>.999)meta.s=vista.s=0;solo=performance.now();anda.setAttribute("aria-label","Parar");anda.querySelector("path").setAttribute("d","M8 5v14M16 5v14");pide()};
+  const punto=s=>{const x=tope(s,0,1)*(np-1),i=Math.min(x|0,Math.max(np-2,0)),k=x-i,a=P[i],c=P[Math.min(i+1,np-1)];return a.map((v,j)=>v+(c[j]-v)*k)};
+  // Hasta donde miraron las fotos, y un poco de goma al arrastrar.
+  const dentro=(m,goma)=>{const p=punto(m.s);if(p[6]-p[5]<6.1)m.a=tope(m.a,p[5]-goma,p[6]+goma);m.b=tope(m.b,p[7]-p[4]-goma*.6,p[8]-p[4]+goma*.6)};
+  // Resolución: baja si va a tirones y vuelve entera al parar.
+  let nivel=1,antes=0,media=16,quieto=0;
+  escena={fondo:[0,0,0],inicio(){para();meta={s:0,a:0,b:0,z:1};donde.value=0},
+    mueve(x,y){const k=.75*vista.z;meta.a-=x*k;meta.b+=y*k;dentro(meta,.12)},
+    acerca(k){meta.z=tope(meta.z*k,.4,1.1)},
+    corre(dx,dy){para();meta.s=tope(meta.s+dy/innerHeight*12/np,0,1);donde.value=meta.s*1000},
+    nitidez(){const t=performance.now(),d=t-antes;antes=t;clearTimeout(quieto);if(d<1500&&!this.parado){media+=(tope(d,4,300)-media)*.15;if(media>36&&nivel>.45){nivel*=.8;media=20}}
+      const k=this.parado?1:nivel;this.parado=false;if(nivel<1&&k<1)quieto=setTimeout(()=>{this.parado=true;pide()},220);return k},
+    camara(){const p=punto(vista.s),lon=p[3]+vista.a,lat=tope(p[4]+vista.b,-1.45,1.45);return{ojo:p.slice(0,3),d:dir(lon,lat)}},
+    pinta(w,h){
+      if(solo){const t=performance.now();meta.s=Math.min(1,meta.s+Math.min(t-solo,100)/1000*2.2/np);solo=t;donde.value=meta.s*1000;if(meta.s>=1)para();pide()}
+      if(!dedos.size)dentro(meta,0);
+      const{ojo,d}=this.camara(),M=mira(ojo,ojo.map((v,i)=>v+d[i])),F=Math.max(w,h)/2/(larga*vista.z);reordena([...ojo,...d]);
+      this.dibuja(M,F,F,w,h)},
+    dibuja(M,fx,fy,w,h){gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.useProgram(S.p);gl.uniformMatrix4fv(S.u("m"),false,M);gl.uniform2f(S.u("foco"),fx,fy);gl.uniform2f(S.u("pan"),w,h);gl.uniform3f(S.u("esc"),s0,ds,cerca);gl.uniform1i(S.u("a"),0);gl.uniform1i(S.u("b"),1);
+      gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,tB);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tA);gl.bindVertexArray(va);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,cuantas);gl.bindVertexArray(null);gl.disable(gl.BLEND)},
+    // Para las pruebas.
+    estado:()=>({n,np,cuantas,hilo:!!hilo,listo:libre&&cuantas>0,nivel}),ordena:v=>aqui({v,cerca,pos})}
+}
 (async()=>{try{
   if(!gl)return falla("Este navegador no puede mostrar 3D. Prueba con una versión reciente de Chrome, Safari, Edge o Firefox.");
   await new Promise(r=>setTimeout(r,30));
-  await({modelo:abreModelo,malla:abreMalla,foto:abreFoto,recorrido:abreRecorrido})[TIPO]();
+  await({modelo:abreModelo,malla:abreMalla,foto:abreFoto,recorrido:abreRecorrido,escena:abreEscena})[TIPO]();
   escena.inicio();vista={...meta};aviso.style.display="none";$("cartel")?.remove();
   let quedan=0;pide=()=>{if(quedan++===0)requestAnimationFrame(bucle)};
-  function bucle(){quedan=0;const k=Math.min(devicePixelRatio||1,2),w=Math.round(innerWidth*k),h=Math.round(innerHeight*k);if(lienzo.width!==w||lienzo.height!==h){lienzo.width=w;lienzo.height=h}
+  function bucle(){quedan=0;const k=Math.min(devicePixelRatio||1,2)*(escena.nitidez?.()??1),w=Math.round(innerWidth*k),h=Math.round(innerHeight*k);if(lienzo.width!==w||lienzo.height!==h){lienzo.width=w;lienzo.height=h}
     if(!dedos.size){if(Math.abs(velo[0])+Math.abs(velo[1])>2e-4){escena.mueve(...velo);velo=velo.map(v=>v*.92)}if(escena.suelta){meta.a=tope(meta.a,-1,1);meta.b=tope(meta.b,-1,1)}}
     let falta=0;for(const i in meta){const d=meta[i]-vista[i];vista[i]+=d*.25;falta+=Math.abs(d)}
     gl.viewport(0,0,w,h);gl.clearColor(...escena.fondo,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);escena.pinta(w,h);
