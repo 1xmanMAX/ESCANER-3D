@@ -1,5 +1,6 @@
 import EscanerCore
 import Foundation
+import os
 
 /// Rehacer un escaneo de ARKit con las posiciones corregidas (core/src/odometria/escaneo.rs). ARKit se desvía unos centímetros y el LiDAR mide algo de más: de ahí
 /// salen las paredes dobles.
@@ -28,6 +29,8 @@ enum ScanRefit {
 
     /// Bloqueante. Texto vacío = cancelado.
     static func run(_ mesh: ScanMesh, _ folder: URL, _ progress: @escaping (Double) -> Bool) -> (ScanMesh?, String) {
+        // Un escaneo largo pide algo más de 1 GB. Sin marcarlo como hecho: se puede volver a intentar.
+        guard os_proc_available_memory() > 1_600_000_000 else { return (nil, "Falta memoria para corregir la posición. Cierra otras apps y pulsa «Mejorar».") }
         let fm = FileManager.default
         SplatTrainer.restorePoses(folder)
         undo(folder)
