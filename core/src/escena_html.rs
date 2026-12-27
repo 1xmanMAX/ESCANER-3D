@@ -4,7 +4,7 @@
 //!    demás, las que más ponen (idea de LightGaussian, Fan y otros 2024, y RadSplat, Niemeyer y otros 2024; código propio).
 //! 2. El color deja de depender del ángulo: se toma el que tiene, de media, desde donde se ve.
 //! 3. Orden de Morton, bloques de 256 con su caja, y por gaussiana 17 bytes antes de deflate.
-//! 4. El paseo: el recorrido suavizado y, en cada punto, hasta dónde miraron las fotos de alrededor. Fuera de ahí la escena no se entrenó y se ve mal.
+//! 4. El paseo: el recorrido suavizado como en la app (SplatWalk.swift). Fuera de ahí la escena no se entrenó y se ve mal.
 
 use crate::splat_ply::{PlyVertices, sigmoid};
 use glam::{Mat3, Quat, Vec3};
@@ -29,14 +29,12 @@ pub struct Camara {
     pub media: [f32; 2],
 }
 
-/// Un punto del paseo. Ángulos en radianes, con lon = 0 hacia −z; `gira` y `cabecea`: hasta dónde se puede mirar a cada lado del rumbo.
+/// Un punto del paseo. Ángulos en radianes, con lon = 0 hacia −z.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Paso {
     pub ojo: [f32; 3],
     pub lon: f32,
     pub lat: f32,
-    pub gira: [f32; 2],
-    pub cabecea: [f32; 2],
 }
 
 pub struct Escena {
@@ -80,7 +78,7 @@ fn lee_camaras(images: &str, cameras: &str) -> Result<Vec<Camara>, String> {
         let fy = if t[1].starts_with("SIMPLE") || t[1] == "RADIAL" { n[2] } else { *n.get(3).unwrap_or(&n[2]) };
         if n[2] > 0.0 && fy > 0.0 { lentes.insert(id, [n[0] / 2.0 / n[2], n[1] / 2.0 / fy]); }
     }
-    let mut o: Vec<(bool, Camara)> = Vec::new();
+    let mut o: Vec<((String, u64, String), bool, Camara)> = Vec::new();
     // Las líneas de puntos de COLMAP no llevan nombre de foto al final.
     for l in images.lines().filter(|l| !l.starts_with('#')) {
         let t: Vec<&str> = l.split_whitespace().collect();
@@ -90,12 +88,16 @@ fn lee_camaras(images: &str, cameras: &str) -> Result<Vec<Camara>, String> {
         let w2c = Quat::from_xyzw(v[1], v[2], v[3], v[0]);
         if w2c.length() < 0.5 { continue }
         let r = w2c.normalize().inverse();
-        o.push((t[9].starts_with('u'), Camara { ojo: r * -Vec3::new(v[4], v[5], v[6]), r, media: *lentes.get(t[8]).unwrap_or(&[0.46, 0.62]) }));
+        // Por nombre, con el número como número: foto10 va detrás de foto9.
+        let (a, resto) = t[9].split_at(t[9].find(|c: char| c.is_ascii_digit()).unwrap_or(t[9].len()));
+        let (num, b) = resto.split_at(resto.find(|c: char| !c.is_ascii_digit()).unwrap_or(resto.len()));
+        o.push(((a.into(), num.parse().unwrap_or(0), b.into()), t[9].starts_with('u'), Camara { ojo: r * -Vec3::new(v[4], v[5], v[6]), r, media: *lentes.get(t[8]).unwrap_or(&[0.46, 0.62]) }));
     }
     // Con dos cámaras a la vez, el recorrido es el de la principal.
-    if o.iter().any(|c| !c.0) { o.retain(|c| !c.0) }
+    if o.iter().any(|c| !c.1) { o.retain(|c| !c.1) }
     if o.is_empty() { return Err("el recorrido de las cámaras está vacío".into()) }
-    Ok(o.into_iter().map(|c| c.1).collect())
+    o.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(o.into_iter().map(|c| c.2).collect())
 }
 
 /// Armónicos esféricos de orden 1 a 3, con los signos de 3DGS.
@@ -237,74 +239,31 @@ fn vuelta(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
-/// Media de gauss de una lista, en unidades de su índice.
-fn suaviza<T: Copy + std::ops::Mul<f32, Output = T> + std::ops::Add<Output = T>>(v: &[T], s: f32) -> Vec<T> {
-    let r = (3.0 * s).ceil() as usize;
-    (0..v.len()).map(|i| {
-        // La ventana se acorta igual por los dos lados: así los extremos no se encogen hacia dentro.
-        let r = r.min(i).min(v.len() - 1 - i);
-        let (mut o, mut p) = (v[i], 1.0);
-        for k in 1..=r {
-            let w = (-0.5 * (k as f32 / s).powi(2)).exp();
-            o = o + (v[i - k] + v[i + k]) * w;
-            p += 2.0 * w;
-        }
-        o * (1.0 / p)
-    }).collect()
-}
-
-/// El recorrido de las fotos, suave y a paso constante (andar y girar cuentan los dos), con los límites para mirar.
+/// El recorrido de las fotos, suave y a paso constante. Las mismas cuentas que SplatWalk.swift, para que la app y la página paseen igual.
 pub fn paseo(c: &[Camara]) -> Vec<Paso> {
-    let delante: Vec<Vec3> = c.iter().map(|c| c.r * Vec3::Z).collect();
-    let mut saltos: Vec<f32> = c.windows(2).map(|c| c[0].ojo.distance(c[1].ojo)).collect();
-    let trozo = { let mut s = saltos.clone(); s.sort_unstable_by(f32::total_cmp); s.get(s.len() * 3 / 4).copied().unwrap_or(0.0).max(1e-6) };
-    let (ojos, ejes) = (suaviza(&c.iter().map(|c| c.ojo).collect::<Vec<_>>(), 3.0), suaviza(&delante, 3.0));
-    let ejes: Vec<Vec3> = ejes.iter().zip(&delante).map(|(e, d)| e.try_normalize().unwrap_or(*d)).collect();
-    for (i, s) in saltos.iter_mut().enumerate() { *s = ojos[i].distance(ojos[i + 1]) / trozo + ejes[i].angle_between(ejes[i + 1]) / 0.35 }
-    let total: f32 = saltos.iter().sum();
-    let n = if total > 1e-3 { ((total * 2.0) as usize).clamp(2, 400) } else { 1 };
-    let (mut i, mut antes) = (0, 0.0);
+    let w = (c.len() / 40).max(2);
+    let media = |i: usize, w: usize, v: &dyn Fn(&Camara) -> Vec3| {
+        let r = &c[i.saturating_sub(w)..(i + w + 1).min(c.len())];
+        r.iter().map(v).sum::<Vec3>() / r.len() as f32
+    };
+    let ojos: Vec<Vec3> = (0..c.len()).map(|i| media(i, w, &|c| c.ojo)).collect();
+    let ejes: Vec<Vec3> = (0..c.len()).map(|i| { let e = media(i, 2 * w, &|c| c.r * Vec3::Z); if e.length() > 0.1 { e.normalize() } else { c[i].r * Vec3::Z } }).collect();
+    // Lo andado hasta cada uno. Girar sin moverse también cuenta: si no, un giro parado pasaría de golpe.
+    let mut hasta = vec![0.0f32];
+    for i in 1..c.len() { hasta.push(hasta[i - 1] + ojos[i].distance(ojos[i - 1]) + 0.3 * ejes[i].dot(ejes[i - 1]).clamp(-1.0, 1.0).acos()) }
+    let total = hasta[hasta.len() - 1];
+    let n = if total > 1e-4 { (2 * c.len()).clamp(2, 600) } else { 1 };
+    let mut j = 1;
     let mut o: Vec<Paso> = (0..n).map(|k| {
-        let t = total * k as f32 / (n - 1).max(1) as f32;
-        while i + 1 < saltos.len() && antes + saltos[i] < t { antes += saltos[i]; i += 1 }
-        let (a, b) = (i, (i + 1).min(c.len() - 1));
-        let f = if a < b && saltos[a] > 0.0 { ((t - antes) / saltos[a]).clamp(0.0, 1.0) } else { 0.0 };
-        let (ojo, eje) = (ojos[a].lerp(ojos[b], f), ejes[a].lerp(ejes[b], f).try_normalize().unwrap_or(ejes[a]));
-        let (lon, lat) = angulos(eje);
-        // Las fotos de alrededor: las cercanas, y al menos las cinco más próximas.
-        let mut d: Vec<(f32, usize)> = c.iter().enumerate().map(|(i, c)| (c.ojo.distance(ojo), i)).collect();
-        d.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let cerca = d.iter().enumerate().take_while(|(k, d)| *k < 5 || d.0 < 4.0 * trozo).map(|x| x.1.1);
-        let mut visto = [false; 72];
-        let (mut bajo, mut alto) = (lat, lat);
-        for j in cerca {
-            let (l, a) = angulos(delante[j]);
-            let m = c[j].media[0].min(c[j].media[1]).atan();
-            bajo = bajo.min(a - 0.3 * m);
-            alto = alto.max(a + 0.3 * m);
-            // Mirando muy arriba o abajo el rumbo no dice nada.
-            if a.abs() > 1.2 { continue }
-            let (m, l) = (0.6 * m / a.cos(), vuelta(l - lon));
-            for (k, v) in visto.iter_mut().enumerate() { if vuelta((k as f32 + 0.5) * std::f32::consts::TAU / 72.0 - l).abs() < m { *v = true } }
-        }
-        // Desde el rumbo hacia cada lado, hasta un hueco de más de 15°.
-        let hasta = |signo: i32| {
-            let (mut ultimo, mut hueco) = (0, 0);
-            for k in 0..72 {
-                if visto[(if signo > 0 { k } else { 71 - k }) as usize] { ultimo = k + 1; hueco = 0 } else { hueco += 1; if hueco > 3 { break } }
-            }
-            (ultimo as f32 * std::f32::consts::TAU / 72.0).max(0.25)
-        };
-        let gira = [-hasta(-1), hasta(1)];
-        Paso { ojo: ojo.to_array(), lon, lat, gira, cabecea: [bajo.max(-1.3), alto.min(1.3)] }
+        if n == 1 { let (lon, lat) = angulos(ejes[0]); return Paso { ojo: ojos[0].to_array(), lon, lat } }
+        let t = total * k as f32 / (n - 1) as f32;
+        while j + 1 < c.len() && hasta[j] < t { j += 1 }
+        let f = if hasta[j] > hasta[j - 1] { ((t - hasta[j - 1]) / (hasta[j] - hasta[j - 1])).clamp(0.0, 1.0) } else { 0.0 };
+        let (lon, lat) = angulos(ejes[j - 1].lerp(ejes[j], f).try_normalize().unwrap_or(ejes[j - 1]));
+        Paso { ojo: ojos[j - 1].lerp(ojos[j], f).to_array(), lon, lat }
     }).collect();
-    // Rumbo sin saltos de una vuelta, y límites que no cambian de golpe.
-    for k in 1..o.len() { o[k].lon = o[k - 1].lon + vuelta(o[k].lon - o[k - 1].lon) }
-    for e in 0..2 {
-        let g = suaviza(&o.iter().map(|p| p.gira[e]).collect::<Vec<_>>(), 4.0);
-        let b = suaviza(&o.iter().map(|p| p.cabecea[e]).collect::<Vec<_>>(), 4.0);
-        for (p, (g, b)) in o.iter_mut().zip(g.into_iter().zip(b)) { p.gira[e] = g; p.cabecea[e] = b }
-    }
+    // Rumbo sin saltos de una vuelta.
+    for k in 1..n { o[k].lon = o[k - 1].lon + vuelta(o[k].lon - o[k - 1].lon) }
     o
 }
 
@@ -336,7 +295,7 @@ fn de_giro32(v: u32) -> Quat {
 }
 
 /// Cabecera (u32 gaussianas, pasos y fotos; f32 distancia típica, media lente del lado largo, tamaño mínimo y su margen; u32 largo abierto) y, con deflate:
-/// los pasos (9 f32), las fotos (9 f32), las cajas de cada bloque de 256 (6 f32) y las gaussianas por planos de bytes: posición (6), tamaño (3), giro (4), RGBA (4).
+/// los pasos (5 f32), las fotos (9 f32), las cajas de cada bloque de 256 (6 f32) y las gaussianas por planos de bytes: posición (6), tamaño (3), giro (4), RGBA (4).
 pub fn empaqueta(e: &Escena) -> Vec<u8> {
     let (lo, hi) = e.g.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), g| (a.min(g.p), b.max(g.p)));
     let mut orden: Vec<(u64, u32)> = e.g.iter().enumerate().map(|(i, g)| (morton(((g.p - lo) / (hi - lo).max_element().max(1e-9) * 2_097_151.0).to_array().map(|x| x as u32)), i as u32)).collect();
@@ -346,7 +305,7 @@ pub fn empaqueta(e: &Escena) -> Vec<u8> {
     let ds = (s1 - s0).max(1e-6);
     let mut d: Vec<u8> = Vec::new();
     let mut f = |v: &[f32]| v.iter().for_each(|x| d.extend(x.to_le_bytes()));
-    for p in &e.paseo { f(&p.ojo); f(&[p.lon, p.lat, p.gira[0], p.gira[1], p.cabecea[0], p.cabecea[1]]) }
+    for p in &e.paseo { f(&p.ojo); f(&[p.lon, p.lat]) }
     for c in &e.camaras { f(&c.ojo.to_array()); f(&c.r.to_array()); f(&c.media) }
     let cajas: Vec<(Vec3, Vec3)> = g.chunks(256).map(|b| { let (a, b) = b.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), g| (a.min(g.p), b.max(g.p))); (a, b - a) }).collect();
     for c in &cajas { f(&c.0.to_array()); f(&c.1.to_array()) }
@@ -375,14 +334,14 @@ pub fn desempaqueta(b: &[u8]) -> Option<Escena> {
     let (n, np, nc) = (u(8)? as usize, u(12)? as usize, u(16)? as usize);
     if n == 0 || n > 20_000_000 || np > 10_000 || nc > 100_000 { return None }
     let (lejos, s0, ds, largo) = (r(20)?, r(28)?, r(32)?, u(36)? as usize);
-    let (de_c, de_b) = (np * 36, (np + nc) * 36);
+    let (de_c, de_b) = (np * 20, np * 20 + nc * 36);
     let de_g = de_b + n.div_ceil(256) * 24;
     if largo != de_g + n * 17 { return None }
     let d = miniz_oxide::inflate::decompress_to_vec_with_limit(b.get(40..)?, largo).ok().filter(|d| d.len() == largo)?;
     let f = |i: usize| f32::from_le_bytes(d[i..i + 4].try_into().unwrap());
     let nueve = |o: usize| -> [f32; 9] { std::array::from_fn(|k| f(o + 4 * k)) };
     if (0..de_g / 4).any(|i| !f(4 * i).is_finite()) { return None }
-    let paseo = (0..np).map(|i| { let v = nueve(i * 36); Paso { ojo: [v[0], v[1], v[2]], lon: v[3], lat: v[4], gira: [v[5], v[6]], cabecea: [v[7], v[8]] } }).collect();
+    let paseo = (0..np).map(|i| { let o = i * 20; Paso { ojo: [f(o), f(o + 4), f(o + 8)], lon: f(o + 12), lat: f(o + 16) } }).collect();
     let camaras = (0..nc).map(|i| { let v = nueve(de_c + i * 36); Camara { ojo: Vec3::new(v[0], v[1], v[2]), r: Quat::from_xyzw(v[3], v[4], v[5], v[6]).normalize(), media: [v[7], v[8]] } }).collect();
     let g = (0..n).map(|i| {
         let (x, o) = (|k: usize| d[de_g + k * n + i], de_b + i / 256 * 24);
@@ -467,21 +426,25 @@ mod tests {
     }
 
     #[test]
-    fn el_paseo_va_por_donde_se_paso_y_mira_hasta_donde_se_miro() {
-        let e = pasillo();
-        let p = &e.paseo;
-        assert!(p.len() > 10);
-        assert!(p.iter().all(|p| p.ojo[0].abs() < 0.01 && p.ojo[2] <= 0.01 && p.ojo[2] >= -4.36));
-        assert!((p[0].ojo[2]).abs() < 0.01 && (p[p.len() - 1].ojo[2] + 4.35).abs() < 0.01);
-        // Se miró al frente y 0,4 rad a la izquierda: hacia ahí deja girar más, y nunca la vuelta entera.
-        let m = p[p.len() / 2];
-        assert!(-m.gira[0] > m.gira[1] && m.gira[1] < 1.0 && -m.gira[0] < 1.6, "{m:?}");
-        assert!(p.windows(2).all(|p| (p[0].lon - p[1].lon).abs() < 0.3));
-        // Dando la vuelta sin moverse, se puede mirar a todas partes.
-        let c: Vec<Camara> = (0..24).map(|i| Camara { ojo: Vec3::ZERO, r: Quat::from_rotation_y(i as f32 * std::f32::consts::TAU / 24.0) * Quat::from_rotation_x(std::f32::consts::PI), media: [0.5, 0.65] }).collect();
+    fn el_paseo_va_por_donde_se_paso() {
+        let p = pasillo().paseo;
+        assert_eq!(p.len(), 60);
+        assert!(p.iter().all(|p| p.ojo[0].abs() < 0.01 && (0.0..0.06).contains(&p.ojo[1]) && p.ojo[2] <= 0.0 && p.ojo[2] >= -4.36));
+        // A paso constante, hacia delante y sin tirones.
+        assert!(p.windows(2).all(|p| p[1].ojo[2] <= p[0].ojo[2] && p[0].ojo[2] - p[1].ojo[2] < 0.12 && (p[0].lon - p[1].lon).abs() < 0.2));
+        // Dando la vuelta sin moverse, se gira la vuelta entera poco a poco.
+        let c: Vec<Camara> = (0..48).map(|i| Camara { ojo: Vec3::ZERO, r: Quat::from_rotation_y(i as f32 * std::f32::consts::TAU / 48.0) * Quat::from_rotation_x(std::f32::consts::PI), media: [0.5, 0.65] }).collect();
         let p = paseo(&c);
-        assert!(p.iter().all(|p| p.gira[1] - p.gira[0] > 6.2), "{:?}", p[3]);
+        assert!((p[0].lon - p[p.len() - 1].lon).abs() > 5.0 && p.windows(2).all(|p| (p[0].lon - p[1].lon).abs() < 0.12));
         assert_eq!(paseo(&c[..1]).len(), 1);
+    }
+
+    #[test]
+    fn las_fotos_van_por_numero_y_manda_la_principal() {
+        let l = |n: &str, x: f32| format!("1 1 0 0 0 {x} 0 0 1 {n}\n12.5 3.0 -1\n");
+        let c = lee_camaras(&[l("f10.jpg", -10.0), l("uf2.jpg", -99.0), l("f9.jpg", -9.0), l("f2.jpg", -2.0)].concat(), "1 PINHOLE 100 200 100 100 50 100\n").unwrap();
+        assert_eq!(c.iter().map(|c| c.ojo.x).collect::<Vec<_>>(), [2.0, 9.0, 10.0]);
+        assert_eq!(c[0].media, [0.5, 1.0]);
     }
 
     #[test]

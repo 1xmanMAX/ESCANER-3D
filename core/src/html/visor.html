@@ -216,9 +216,9 @@ async function abreEscena(){
   const b=dato("d0"),v=new DataView(b.buffer),u=i=>v.getUint32(i,true),fl=i=>v.getFloat32(i,true);
   if(String.fromCharCode(...b.subarray(0,7))!=="ESCENA1")throw Error("no es una escena");
   const n=u(8),np=u(12),nc=u(16),lejos=fl(20),larga=Math.min(fl(24),.75),s0=fl(28),ds=fl(32),d=infla(b.subarray(40),u(36)),q=new DataView(d.buffer),f=i=>q.getFloat32(i,true);
-  const P=[];for(let i=0;i<np;i++)P.push(Array.from({length:9},(_,k)=>f(i*36+k*4)));
+  const P=[];for(let i=0;i<np;i++)P.push(Array.from({length:5},(_,k)=>f(i*20+k*4)));
   // A dos texturas: centro y color; giro y tamaño, tal como viajan.
-  const W=2048,H=Math.ceil(n/W),A=new Uint32Array(W*H*4),B=new Uint32Array(W*H*2),Af=new Float32Array(A.buffer),pos=new Float32Array(n*3),cajas=(np+nc)*36,g=cajas+Math.ceil(n/256)*24;
+  const W=2048,H=Math.ceil(n/W),A=new Uint32Array(W*H*4),B=new Uint32Array(W*H*2),Af=new Float32Array(A.buffer),pos=new Float32Array(n*3),cajas=np*20+nc*36,g=cajas+Math.ceil(n/256)*24;
   for(let i=0;i<n;i++){const x=k=>d[g+k*n+i],o=cajas+(i>>8)*24;
     for(let k=0;k<3;k++)Af[i*4+k]=pos[i*3+k]=f(o+4*k)+f(o+12+4*k)*(x(2*k)|x(2*k+1)<<8)/65535;
     A[i*4+3]=x(13)|x(14)<<8|x(15)<<16|x(16)<<24;B[i*2]=x(9)|x(10)<<8|x(11)<<16|x(12)<<24;B[i*2+1]=x(6)|x(7)<<8|x(8)<<16}
@@ -261,8 +261,8 @@ float g=min(3.,sqrt(2.*log(max(1.01,c.a*255.))));l=(vec2(gl_VertexID&1,gl_Vertex
   const para=()=>{solo=0;anda.setAttribute("aria-label","Pasear solo");anda.querySelector("path").setAttribute("d","M7 4l13 8-13 8z")};
   anda.onclick=()=>{if(solo)return para();if(meta.s>.999)meta.s=vista.s=0;solo=performance.now();anda.setAttribute("aria-label","Parar");anda.querySelector("path").setAttribute("d","M8 5v14M16 5v14");pide()};
   const punto=s=>{const x=tope(s,0,1)*(np-1),i=Math.min(x|0,Math.max(np-2,0)),k=x-i,a=P[i],c=P[Math.min(i+1,np-1)];return a.map((v,j)=>v+(c[j]-v)*k)};
-  // Hasta donde miraron las fotos, y un poco de goma al arrastrar.
-  const dentro=(m,goma)=>{const p=punto(m.s);if(p[6]-p[5]<6.1)m.a=tope(m.a,p[5]-goma,p[6]+goma);m.b=tope(m.b,p[7]-p[4]-goma*.6,p[8]-p[4]+goma*.6)};
+  // Hasta dónde se puede mirar a cada lado y arriba o abajo, como en la app (SplatWalk.swift), y un poco de goma al arrastrar.
+  const LADO=.9,ALTO=.45,dentro=(m,goma)=>{m.a=tope(m.a,-LADO-goma,LADO+goma);m.b=tope(m.b,-ALTO-goma*.5,ALTO+goma*.5)};
   // Resolución: baja si va a tirones y vuelve entera al parar.
   let nivel=1,antes=0,media=16,quieto=0;
   escena={fondo:[0,0,0],inicio(){para();meta={s:0,a:0,b:0,z:1};donde.value=0},
@@ -273,15 +273,14 @@ float g=min(3.,sqrt(2.*log(max(1.01,c.a*255.))));l=(vec2(gl_VertexID&1,gl_Vertex
       const k=this.parado?1:nivel;this.parado=false;if(nivel<1&&k<1)quieto=setTimeout(()=>{this.parado=true;pide()},220);return k},
     camara(){const p=punto(vista.s),lon=p[3]+vista.a,lat=tope(p[4]+vista.b,-1.45,1.45);return{ojo:p.slice(0,3),d:dir(lon,lat)}},
     pinta(w,h){
-      if(solo){const t=performance.now();meta.s=Math.min(1,meta.s+Math.min(t-solo,100)/1000*2.2/np);solo=t;donde.value=meta.s*1000;if(meta.s>=1)para();pide()}
+      if(solo){const t=performance.now();meta.s=Math.min(1,meta.s+Math.min(t-solo,100)/1000*4/np);solo=t;donde.value=meta.s*1000;if(meta.s>=1)para();pide()}
       if(!dedos.size)dentro(meta,0);
       const{ojo,d}=this.camara(),M=mira(ojo,ojo.map((v,i)=>v+d[i])),F=Math.max(w,h)/2/(larga*vista.z);reordena([...ojo,...d]);
       this.dibuja(M,F,F,w,h)},
     dibuja(M,fx,fy,w,h){gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.useProgram(S.p);gl.uniformMatrix4fv(S.u("m"),false,M);gl.uniform2f(S.u("foco"),fx,fy);gl.uniform2f(S.u("pan"),w,h);gl.uniform3f(S.u("esc"),s0,ds,cerca);gl.uniform1i(S.u("a"),0);gl.uniform1i(S.u("b"),1);
       gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,tB);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tA);gl.bindVertexArray(va);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,cuantas);gl.bindVertexArray(null);gl.disable(gl.BLEND)},
     // Para las pruebas.
-    sitios:pos,estado:()=>({n,np,cuantas,hilo:!!hilo,listo:libre&&cuantas>0,nivel}),ordena:v=>aqui({v,cerca,pos}),pon(v){libre=false;const o=aqui({v,cerca,pos});gl.bindBuffer(gl.ARRAY_BUFFER,bo);gl.bufferSubData(gl.ARRAY_BUFFER,0,o);cuantas=o.length},
-    limites(){const p=punto(vista.s);return[p[5],p[6],p[7]-p[4],p[8]-p[4]]}}
+    sitios:pos,estado:()=>({n,np,cuantas,hilo:!!hilo,listo:libre&&cuantas>0,nivel}),ordena:v=>aqui({v,cerca,pos}),pon(v){libre=false;const o=aqui({v,cerca,pos});gl.bindBuffer(gl.ARRAY_BUFFER,bo);gl.bufferSubData(gl.ARRAY_BUFFER,0,o);cuantas=o.length},limites:[LADO,ALTO]}
 }
 (async()=>{try{
   if(!gl)return falla("Este navegador no puede mostrar 3D. Prueba con una versión reciente de Chrome, Safari, Edge o Firefox.");

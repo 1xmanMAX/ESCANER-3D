@@ -33,9 +33,8 @@ async function abre(b, opciones, antes) {
   // Arrastrar mucho no pasa de los límites.
   for (let k = 0; k < 8; k++) { await p.mouse.move(60, 300); await p.mouse.down(); await p.mouse.move(400, 420, { steps: 4 }); await p.mouse.up() }
   await p.waitForTimeout(2500); await espera();
-  const g = await p.evaluate(() => { const q = escena.limites(); return { ...meta, q } });
-  mira(g.q[1] - g.q[0] > 6 || g.a >= g.q[0] - 1e-3 && g.a <= g.q[1] + 1e-3, `la mirada se queda en lo grabado: ${g.a.toFixed(2)} en [${g.q.slice(0, 2).map(v => v.toFixed(2))}]`);
-  mira(g.b >= g.q[2] - 1e-3 && g.b <= g.q[3] + 1e-3, 'y de arriba abajo también');
+  const g = await p.evaluate(() => ({ ...meta, l: escena.limites }));
+  mira(cerca(Math.abs(g.a), g.l[0], 1e-3) && cerca(Math.abs(g.b), g.l[1], 1e-3), `la mirada se queda en lo grabado: ${g.a.toFixed(2)} y ${g.b.toFixed(2)}`);
   await p.locator('#inicio').tap(); await espera();
   mira(cerca(await p.evaluate(() => vista.s), 0, 1e-3), 'el botón de la casa vuelve al principio');
   await p.locator('#anda').tap(); await p.waitForTimeout(3000); await p.locator('#anda').tap();
