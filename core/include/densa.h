@@ -28,6 +28,9 @@ int32_t esc_densa(const char *dataset, const EscMesh *guia, const float *caja, u
 // 1 = `ahora` puede sustituir a `antes`; 0 = no: tiene paredes dobles, más ruido o le falta superficie. `medidas` (puede ser NULL) recibe 4 números: parte de la
 // superficie con capa doble y rugosidad (m) de antes, y las de ahora. Siempre está, también sin la función `densa`.
 uint8_t esc_mesh_vale(const EscMesh *antes, const EscMesh *ahora, float *medidas);
+// Copia de `nueva` con los colores de `vieja` (lo más cercano, a menos de 12 cm). `cubierto` (puede ser NULL): parte de `vieja` que `nueva` también tiene, de 0 a 1.
+// NULL si alguna está vacía. Se libera con esc_mesh_free.
+EscMesh *esc_mesh_releva(const EscMesh *vieja, const EscMesh *nueva, float *cubierto);
 
 #ifdef __cplusplus
 }

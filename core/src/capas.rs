@@ -104,6 +104,51 @@ pub unsafe extern "C" fn esc_mesh_vale(antes: *const crate::ffi::EscMesh, ahora:
     vale(&a, &b) as u8
 }
 
+/// `nueva`, con los colores del vértice de `vieja` más cercano (a menos de unos 12 cm; si no, gris), y qué parte de `vieja` queda cubierta por ella.
+pub fn releva(vieja: &Mesh, nueva: &Mesh) -> (Mesh, f32) {
+    const CELDA: f32 = 0.06;
+    let clave = |p: &[f32; 3]| p.map(|v| (v / CELDA).floor() as i32);
+    let indice = |m: &Mesh| {
+        let mut h: FxHashMap<[i32; 3], Vec<u32>> = FxHashMap::default();
+        m.positions.iter().enumerate().for_each(|(i, p)| h.entry(clave(p)).or_default().push(i as u32));
+        h
+    };
+    let cerca = |h: &FxHashMap<[i32; 3], Vec<u32>>, m: &Mesh, p: &[f32; 3]| {
+        let c = clave(p);
+        let mut mejor = (f32::MAX, None);
+        for d in 0..125 {
+            let Some(l) = h.get(&[c[0] + d % 5 - 2, c[1] + d / 5 % 5 - 2, c[2] + d / 25 - 2]) else { continue };
+            for &i in l {
+                let q = &m.positions[i as usize];
+                let e: f32 = (0..3).map(|k| (q[k] - p[k]).powi(2)).sum();
+                if e < mejor.0 { mejor = (e, Some(i as usize)) }
+            }
+        }
+        mejor.1.filter(|_| mejor.0 < 0.0144)
+    };
+    let (hv, hn) = (indice(vieja), indice(nueva));
+    let mut sale = nueva.clone();
+    sale.colors = nueva.positions.par_iter().map(|p| cerca(&hv, vieja, p).and_then(|i| vieja.colors.get(i).copied()).unwrap_or([150; 3])).collect();
+    // Cubierto: por celdas ocupadas, para que cuente igual una zona con muchos vértices que otra aligerada con pocos.
+    let celdas: Vec<u32> = hv.values().map(|l| l[0]).collect();
+    let si = celdas.par_iter().filter(|&&i| cerca(&hn, nueva, &vieja.positions[i as usize]).is_some()).count();
+    (sale, si as f32 / celdas.len().max(1) as f32)
+}
+
+/// Malla nueva: `nueva` con los colores de `vieja`. `cubierto` (puede ser NULL): parte de `vieja` que `nueva` también tiene (0 a 1). NULL si alguna está vacía.
+///
+/// # Safety
+/// Las mallas son de este núcleo; `cubierto` se puede escribir o es NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_releva(vieja: *const crate::ffi::EscMesh, nueva: *const crate::ffi::EscMesh, cubierto: *mut f32) -> *mut crate::ffi::EscMesh {
+    if vieja.is_null() || nueva.is_null() { return std::ptr::null_mut() }
+    let (a, b) = unsafe { (&(*vieja).mesh, &(*nueva).mesh) };
+    if a.positions.is_empty() || b.indices.is_empty() { return std::ptr::null_mut() }
+    let (mesh, c) = releva(a, b);
+    if !cubierto.is_null() { unsafe { cubierto.write(c) } }
+    Box::into_raw(Box::new(crate::ffi::EscMesh { mesh }))
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -117,6 +162,18 @@ mod pruebas {
             m.colors.push([128; 3]);
         } }
         for i in 0..n { for j in 0..n { let q = b + i * (n + 1) + j; m.indices.extend([q, q + n + 1, q + 1, q + 1, q + n + 1, q + n + 2]) } }
+    }
+
+    #[test]
+    fn releva_pasa_el_color_y_nota_lo_que_falta() {
+        let (mut a, mut b) = (Mesh::default(), Mesh::default());
+        pared(&mut a, 0.0, 0.0);
+        pared(&mut a, 2.0, 0.0);
+        a.colors.fill([200, 10, 10]);
+        pared(&mut b, 0.05, 0.0);
+        let (m, c) = releva(&a, &b);
+        assert!(m.colors.iter().all(|c| *c == [200, 10, 10]) && (c - 0.5).abs() < 0.02, "{c}");
+        assert!(releva(&a, &a).1 > 0.99);
     }
 
     #[test]

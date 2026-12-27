@@ -77,6 +77,17 @@ import simd
         return refined
     }
 
+    /// Corrige por dónde se movió el iPhone y vuelve a fundir lo que midió el LiDAR. nil si no mejora; `note` vacía si se ha cancelado.
+    func refit(_ mesh: ScanMesh, folder: URL) async -> ScanMesh? {
+        guard progress == nil else { return nil }
+        (progress, note, stage) = (0, "", "Corrigiendo la posición de lo escaneado…")
+        let job = Job { v in Task { @MainActor [weak self] in if self?.progress != nil { self?.progress = v } } }
+        self.job = job
+        let (made, message) = await Task.detached(priority: .userInitiated) { ScanRefit.run(mesh, folder, { job.report($0); return !job.cancelled }) }.value
+        (progress, note, self.job) = (nil, message, nil)
+        return made
+    }
+
     private nonisolated static func run(_ mesh: ScanMesh, _ folder: URL, _ job: Job) -> (ScanMesh?, String) {
         let dataset = folder.appending(path: "dataset").path
         let ply = FileManager.default.temporaryDirectory.appending(path: "afinar-\(UUID().uuidString).ply")

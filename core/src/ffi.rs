@@ -18,7 +18,7 @@ pub struct EscScanner {
 }
 
 pub struct EscMesh {
-    mesh: Mesh,
+    pub(crate) mesh: Mesh,
 }
 
 /// Plano de imagen de color. `format`: 0 = sin color, 1 = YCbCr 4:2:0 bi-planar, 2 = BGRA8.

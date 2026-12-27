@@ -116,7 +116,7 @@ struct MeshResultView: View {
         } right: {
             shareButton
             Button { destination = .tools } label: { SideLabel("Medir", "ruler") }.disabled(improving)
-            if hasDataset, !improving, !bestSteps.isEmpty, !ScanFolder(url: result.folder).improved {
+            if hasDataset, !improving, !bestSteps.isEmpty, canRefit || !ScanFolder(url: result.folder).improved {
                 Button { improve(bestSteps) } label: { SideLabel("Mejorar", "wand.and.stars") }
             }
             Button { showReport = true } label: { SideLabel("Informe", "checklist", badge: ScanReport.load(result.folder)?.problems.count ?? 0) }
@@ -271,7 +271,7 @@ struct MeshResultView: View {
                 }
                 if !improved, !bestSteps.isEmpty {
                     Button { improve(bestSteps) } label: { Label("Mejorar la calidad", systemImage: "wand.and.stars") }
-                    Text("Usa todas las fotos para afinar la forma. Tarda unos minutos y se puede deshacer.").font(.caption).foregroundStyle(.secondary)
+    Text("Corrige la posición de lo escaneado y afina la forma con las fotos. Se puede deshacer.").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -355,13 +355,15 @@ struct MeshResultView: View {
 
     // MARK: - Mejora
 
-    private enum Step { case multiview, photos, ai, dense, elements }
+    private enum Step { case refit, multiview, photos, ai, dense, elements }
+
+    private var canRefit: Bool { ScanRefit.possible(result.folder) }
 
     /// Lo que mejor resultado da de lo que hay puesto en esta versión.
     private var bestSteps: [Step] {
         // En una habitación manda el LiDAR y las fotos ponen el color: rehacer la forma con ellas dejaba paredes dobles y ruido.
-        guard ScanFolder(url: result.folder).isObject else { return [] }
-        var steps: [Step] = []
+        var steps: [Step] = canRefit ? [.refit] : []
+        guard ScanFolder(url: result.folder).isObject else { return steps }
         if ScanSettings.shared.denseEngine { steps.append(.dense) }
         if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil { steps.append(.elements) }
         return steps
@@ -393,12 +395,22 @@ struct MeshResultView: View {
             await texture.stop() // comparten las poses de las fotos y la memoria
             if !gone { UIApplication.shared.isIdleTimerDisabled = true }
             var current = before, fixed = ScanFolder(url: result.folder).elementsFixed
-            var steps = steps, faces: [EscCara] = [], corrected: ScanMesh?
+            var steps = steps, faces: [EscCara] = [], corrected: ScanMesh?, moved = ""
+            // Primero, por dónde se movió el iPhone: todo lo demás parte de ahí.
+            if steps.first == .refit {
+                steps.removeFirst()
+                stepRange = steps.isEmpty ? 0.0...1.0 : 0.0...0.15
+                let made = await refiner.refit(current, folder: result.folder)
+                ScanReport.note(result.folder, "Corregir la posición: \(refiner.note.isEmpty ? "cancelado" : refiner.note)")
+                if refiner.note.isEmpty { stopped = true }
+                if let made { (current, moved, fixed) = (made, refiner.note, false) }
+            }
+            let base = current, first = stepRange.upperBound < 1 ? stepRange.upperBound : 0
             // Las pantallas se reconocen mejor en lo que midió el LiDAR, y las fotos no miden lo liso y negro: primero se buscan ahí sus caras
             // planas y luego se ponen en la malla de las fotos (cinco de cinco monitores reales planos; al revés, uno).
             if steps == [.dense, .elements] {
-                stepRange = 0.0...0.12
-                let flat = await elements.correct(before, folder: result.folder)
+                stepRange = first...(first + 0.12)
+                let flat = stopped ? nil : await elements.correct(base, folder: result.folder)
                 if !elements.note.isEmpty { ScanReport.note(result.folder, "Buscar pantallas y tapas: \(elements.note)") }
                 if flat != nil, !elements.faces.isEmpty { (faces, steps, corrected) = (elements.faces, [.dense], flat) }
             }
@@ -426,7 +438,7 @@ struct MeshResultView: View {
                 if note.isEmpty { stopped = true }
             }
             // Si las fotos no han dado para más, al menos las pantallas quedan planas.
-            if current === before, !stopped, let corrected { (current, fixed) = (corrected, true) }
+            if current === base, !stopped, let corrected { (current, fixed) = (corrected, true) }
             improving = false
             guard !gone else { return }
             UIApplication.shared.isIdleTimerDisabled = false
@@ -435,7 +447,7 @@ struct MeshResultView: View {
                 await dress()
                 return
             }
-            outcome = stopped ? "Has parado la mejora. Se queda lo hecho hasta ese momento." : "Calidad mejorada con las fotos."
+            outcome = stopped ? "Has parado la mejora. Se queda lo hecho hasta ese momento." : moved.isEmpty ? "Calidad mejorada con las fotos." : moved
             beforeRefining = beforeRefining ?? before
             ScanFolder(url: result.folder).markElements(fixed)
             ScanFolder(url: result.folder).markImproved(true)
@@ -450,6 +462,7 @@ struct MeshResultView: View {
             var found = old
             if found == nil { found = await Task.detached { ScanMesh.load(folder.appending(path: "malla.ply")) }.value }
             guard let original = found, !improving, !gone else { return }
+            ScanRefit.undo(folder)
             ScanFolder(url: folder).markElements(false)
             ScanFolder(url: folder).markImproved(false)
             (beforeRefining, outcome) = (nil, "")

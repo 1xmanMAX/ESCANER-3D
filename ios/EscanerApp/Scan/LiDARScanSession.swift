@@ -484,6 +484,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     @MainActor func addMoreData() {
         guard canResume else { return }
         (worldMap, relocalized, restart, finished) = (resumeMap, false, true, false)
+        ScanRefit.undo(folder) // el volumen sigue en las posiciones de ARKit
         // Lo hecho con la malla anterior ya no vale. El splat se conserva: cuesta minutos y se puede volver a entrenar.
         for f in ["modelo_fotos.esc3d", "modelo_fotos.usdz", "modelo_fotos.glb", "modelo.usdz", "malla_editada.ply", "elementos.txt"] {
             try? FileManager.default.removeItem(at: folder.appending(path: f))
