@@ -22,7 +22,8 @@ Error de las cámaras frente a la verdad de MobileBrick, los cinco objetos de aj
 - **Soltar más la lente tampoco** (0,78–0,81 en cabin, 1,05 en audi). Es una lente común sobre los intrínsecos de cada foto que da ARKit; **no he probado una focal libre por foto**.
 - **Habitaciones: ninguna ganancia.** MuSHRoom «computer», contra COLMAP: ARKit 1,18 cm, con pistas 1,30; doble capa 0,5 % sin pistas y 0,7 con ellas. Con `objeto = 0` no se usan y todo queda como estaba.
 - **La malla del LiDAR no mejora por esto.** A 2 mm, sin rehacer → rehecha: audi 50 → 46, jeep 56 → 52, camera 56 → 50, cabin 32 → **40**. Sigue la regla de no tocar un objeto que ya casa bien: esos tres se quedan como estaban.
-- **Lo que decide es la densa con estas cámaras, y aún no está:** la de cabin está corriendo. Hasta entonces, no cuentes con ganancia en la malla final. La nitidez de la textura no está medida.
+- **La densa de cabin con estas cámaras empata: 81 % a 2 mm frente a 80** (forma 1,07 mm las dos; 960 px, vóxel de 1 mm). Sale un 0,9 % pequeña, y hay una causa probable: `esc_rehace` escribe las poses corregidas, pero **no la lente** con la que
+  se calcularon, y la densa usa la focal de ARKit. Se está repitiendo con la focal corregida. Hasta entonces, no cuentes con ganancia en la malla final. La nitidez de la textura no está medida.
 
 - **La focal sale un 1,0–1,3 % más larga que la de ARKit** (audi 1,0; cabin 1,1; camera 1,3), partiendo de ella y con LiDAR. A `colocar`, solo con fotos, le sale un 1,4–1,8.
 - **08:55 UTC:** unido con la lectura en paralelo de malla ligera; los puntos se sacan en esa misma lectura. Mismas cámaras (camera 0,41, cabin 0,77). Vale con los descriptores SIFT de 16 bits y con los nuevos de 8 de entrenamiento.
