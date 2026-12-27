@@ -20,8 +20,10 @@ fn main() {
     let m = (v[1] != "-").then(|| { let mut m = Mesh::read_ply(&v[1]).unwrap(); m.recompute_normals(); m });
     let t = std::time::Instant::now();
     let f = de_dataset(d, m.as_ref(), &a, &mira, &|_| true).unwrap().unwrap();
-    println!("foto {} de {}x{} · {:.1} s · de otras fotos {:.0} % · giro {:.1}° · triángulos {:?}", f.central, f.w, f.h, t.elapsed().as_secs_f32(), 100.0 * f.visto, f.giro.to_degrees(), f.capas.iter().map(|c| c.ix.len() / 3).collect::<Vec<_>>());
+    println!("foto {} de {}x{} · {:.1} s · de otras fotos {:.0} % · casan {} · giro {:.1}° · triángulos {:?}", f.central, f.w, f.h, t.elapsed().as_secs_f32(), 100.0 * f.visto, f.casan, f.giro.to_degrees(), f.capas.iter().map(|c| c.ix.len() / 3).collect::<Vec<_>>());
     escribe(&f, s).unwrap();
+    empaqueta(s, &s.join("foto.foto3d")).unwrap();
+    println!("archivo {:.2} MB", std::fs::metadata(s.join("foto.foto3d")).unwrap().len() as f32 / 1e6);
     for c in &f.capas { png(&s.join(format!("capa_{}.png", c.nombre.split('.').next().unwrap())), c.w, c.h, &c.rgba.chunks_exact(4).map(|c| [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32 / 255.0]).collect::<Vec<_>>()) }
     let arriba = f.cam_a_mundo.transform_vector3(-glam::Vec3::Y);
     let gira = |g: i32| Mat4::from_translation(f.sujeto) * Mat4::from_quat(Quat::from_axis_angle(arriba, (g as f32).to_radians())) * Mat4::from_translation(-f.sujeto) * f.cam_a_mundo;

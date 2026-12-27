@@ -37,6 +37,8 @@ pub struct Capa {
     pub h: usize,
     pub rgba: Vec<u8>,
     pub transparente: bool,
+    /// Dónde cae su esquina en el lienzo (píxeles).
+    pub en: (usize, usize),
     pub pos: Vec<[f32; 3]>,
     pub uv: Vec<[f32; 2]>,
     pub ix: Vec<u32>,
@@ -47,10 +49,14 @@ pub struct Foto {
     pub k: Intrinsics,
     pub w: usize,
     pub h: usize,
+    /// Lo que asoma el lienzo por cada lado de la foto (píxeles).
+    pub margen: usize,
     pub cam_a_mundo: Mat4,
     pub sujeto: Vec3,
     pub giro: f32,
     pub visto: f32,
+    /// Fotos que casan con la central: las que se han usado.
+    pub casan: usize,
     pub capas: Vec<Capa>,
 }
 
@@ -371,14 +377,15 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     cb = sin_islas(&cb, corta, 40, gw, gh);
     let cb: Vec<f32> = (0..gw * gh).map(|i| vecinas(i, gw, gh).map(|j| cb[j]).filter(|v| *v > cb[i] + corta).fold(cb[i], f32::max)).collect();
     let todo = vec![false; gw * gh];
-    let Some((fondo, visto)) = completa(d, c, &base, &falta, &todo, &cb, celda, k, pose, w, h, &|x| sigue(0.3 + 0.35 * x))? else { return Ok(None) };
+    let Some(casan) = encajes(d, c, &base, &falta, &cb, celda, k, pose, w, h, &|x| sigue(0.3 + 0.2 * x))? else { return Ok(None) };
+    let Some((fondo, visto)) = completa(d, c, &base, &falta, &todo, &casan, &cb, celda, k, pose, w, h, &|x| sigue(0.5 + 0.25 * x))? else { return Ok(None) };
     // Detrás de los muebles: la superficie del fondo sigue unos centímetros por debajo de ellos.
     let (bajo, crece) = prolonga(&cb, corta, gw, gh, gw.max(gh) / 16);
     let tras = if crece.iter().filter(|c| **c).count() > 20 {
         let falta: Vec<bool> = (0..w * h).map(|i| crece[i / w / celda * gw + i % w / celda]).collect();
         // Lo de encima no sirve ni como borde ni como color.
         let ajeno: Vec<bool> = (0..gw * gh).map(|i| !crece[i] && vecinas(i, gw, gh).any(|j| crece[j] && cb[i] > bajo[j] + corta)).collect();
-        let Some((c, _)) = completa(d, c, &fondo, &falta, &ajeno, &bajo, celda, k, pose, w, h, &|x| sigue(0.65 + 0.25 * x))? else { return Ok(None) };
+        let Some((c, _)) = completa(d, c, &fondo, &falta, &ajeno, &casan, &bajo, celda, k, pose, w, h, &|x| sigue(0.75 + 0.2 * x))? else { return Ok(None) };
         Some(c)
     } else { None };
 
@@ -404,39 +411,54 @@ pub fn hace(d: &Datos, a: &Ajustes, sigue: &dyn Fn(f32) -> bool) -> Result<Optio
     let opaca = |n: &str, v: &[C3]| Capa { nombre: n.into(), w, h, rgba: v.par_iter().flat_map_iter(|c| [c[0].round() as u8, c[1].round() as u8, c[2].round() as u8, 255]).collect(), ..Default::default() };
     let mut capas = vec![];
     if let Some(t) = &tras {
-        let mut q = opaca("detras.jpg", t);
+        // Solo se ve junto a los saltos; lo demás, liso, no ocupa.
+        let lejos = distancia(|i| crece[i], gw, gh);
+        let liso = caja(&reduce(t, w, h, gw, gh), gw, gh, 3);
+        let t: Vec<C3> = (0..w * h).into_par_iter().map(|i| {
+            let (x, y) = (i % w, i / w);
+            let d = lejos[y / celda * gw + x / celda];
+            if d <= 3.0 { t[i] } else { mezcla(t[i], lee_en(&liso, gw, gh, (x as f32 + 0.5) / celda as f32, (y as f32 + 0.5) / celda as f32), ((d - 3.0) / 4.0).min(1.0)) }
+        }).collect();
+        let mut q = opaca("detras.jpg", &t);
         // Entera y sin cortes: así no queda ningún agujero.
-        relieve(&mut q, &bajo, gw, gh, 0, 0, gw, gh, f32::MAX, &kg, pose, |_| true);
+        relieve(&mut q, &bajo, gw, gh, 0, 0, gw, gh, f32::MAX, &kg, pose, |_| true, 0.0);
+        aligera(&mut q, k, pose, medio, 20_000);
         capas.push(q);
     }
     let mut q = opaca("fondo.jpg", &fondo);
-    relieve(&mut q, &cb, gw, gh, 0, 0, gw, gh, corta, &kg, pose, |_| true);
+    // Un cuarto de píxel de lo que se mueve al girar 12 grados, a 1000 píxeles.
+    let liso = 0.25 * (fw.max(fh) as f32 / 1000.0).max(1.0) * medio / (k.fx * 12f32.to_radians().tan());
+    relieve(&mut q, &cb, gw, gh, 0, 0, gw, gh, corta, &kg, pose, |_| true, liso);
     let giro = cabe(&q, kf, pose, pose.transform_point3(Vec3::Z / medio), fw, fh);
     capas.push(q);
-    let mut fig = Capa { nombre: "figura.png".into(), w: cw, h: ch, rgba, transparente: true, ..Default::default() };
+    let mut fig = Capa { nombre: "figura.jpg".into(), en: (x0, y0), w: cw, h: ch, rgba, transparente: true, ..Default::default() };
     let hay = distancia(|i| ag[i][0] > 0.0, gw, gh);
-    relieve(&mut fig, &cf, gw, gh, x0 / celda, y0 / celda, cw / celda, ch / celda, f32::MAX, &kg, pose, |i| hay[i] <= 1.5);
+    relieve(&mut fig, &cf, gw, gh, x0 / celda, y0 / celda, cw / celda, ch / celda, f32::MAX, &kg, pose, |i| hay[i] <= 1.5, 0.0);
+    aligera(&mut fig, k, pose, medio, 30_000);
     capas.push(fig);
     let sujeto = pose.transform_point3(Vec3::Z / medio);
     if !sigue(1.0) { return Ok(None) }
-    Ok(Some(Foto { central: c, k: kf, w: fw, h: fh, cam_a_mundo: pose, sujeto, giro, visto, capas }))
+    Ok(Some(Foto { central: c, k: kf, w: fw, h: fh, margen: mar, cam_a_mundo: pose, sujeto, giro, visto, casan: casan.iter().flatten().count(), capas }))
 }
 
 /// Malla de una capa: un vértice por esquina de celda, a la cercanía media de las que la rodean. Entre dos celdas a más de `corta` no hay unión.
 #[allow(clippy::too_many_arguments)]
-fn relieve(c: &mut Capa, d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, cw: usize, ch: usize, corta: f32, k: &Intrinsics, pose: Mat4, hay: impl Fn(usize) -> bool) {
+fn relieve(c: &mut Capa, d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, cw: usize, ch: usize, corta: f32, k: &Intrinsics, pose: Mat4, hay: impl Fn(usize) -> bool, liso: f32) {
     let mut de = vec![[u32::MAX; 4]; (cw + 1) * (ch + 1)];
+    let lado = if liso > 0.0 { bloques_lisos(d, gw, gh, x0, y0, cw, ch, corta, liso, &hay) } else { vec![1; cw * ch] };
     for j in 0..ch {
         for i in 0..cw {
             let yo = (y0 + j) * gw + x0 + i;
-            if !hay(yo) { continue }
-            let v = [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)].map(|(i, j)| {
+            let l = lado[j * cw + i] as usize;
+            if l == 0 || !hay(yo) { continue }
+            let v = [(i, j), (i + l, j), (i, j + l), (i + l, j + l)].map(|(i, j)| {
                 // Las cuatro celdas de la esquina que son de la misma superficie que esta.
                 let mut suyas = [false; 4];
                 let (mut s, mut n) = (0.0, 0.0);
                 for (q, si) in suyas.iter_mut().enumerate() {
                     let (p, q) = ((x0 + i + q % 2).wrapping_sub(1), (y0 + j + q / 2).wrapping_sub(1));
-                    if p < gw && q < gh && (d[q * gw + p] - d[yo]).abs() <= corta && (hay(q * gw + p) || corta == f32::MAX) { *si = true; s += d[q * gw + p]; n += 1.0 }
+                    // En un bloque no hay saltos: su esquina lejana puede ser muy distinta de su primera celda solo por la cuesta.
+                    if p < gw && q < gh && (l > 1 || (d[q * gw + p] - d[yo]).abs() <= corta) && (hay(q * gw + p) || corta == f32::MAX) { *si = true; s += d[q * gw + p]; n += 1.0 }
                 }
                 let e = j * (cw + 1) + i;
                 let g = suyas.iter().position(|s| *s).unwrap();
@@ -450,6 +472,55 @@ fn relieve(c: &mut Capa, d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, 
             c.ix.extend([v[0], v[2], v[1], v[1], v[2], v[3]]);
         }
     }
+}
+
+/// Celdas que se pueden pintar juntas, en cuadrados de hasta 16: sin saltos dentro ni alrededor, y sin apartarse más de `liso` de un plano. Los vértices que
+/// quedan no se mueven: vista de frente, la foto sigue exacta. Devuelve el lado del cuadrado en su primera celda y 0 en las demás.
+#[allow(clippy::too_many_arguments)]
+fn bloques_lisos(d: &[f32], gw: usize, gh: usize, x0: usize, y0: usize, cw: usize, ch: usize, corta: f32, liso: f32, hay: &impl Fn(usize) -> bool) -> Vec<u8> {
+    let mut l = vec![1u8; cw * ch];
+    let esquina = |x: usize, y: usize| -> f32 {
+        let (mut s, mut n) = (0.0, 0.0);
+        for q in 0..4 { let (p, q) = ((x + q % 2).wrapping_sub(1), (y + q / 2).wrapping_sub(1)); if p < gw && q < gh { s += d[q * gw + p]; n += 1.0 } }
+        s / n
+    };
+    for t in [16usize, 8, 4, 2] {
+        for j in (0..(ch + 1).saturating_sub(t)).step_by(t) {
+            for i in (0..(cw + 1).saturating_sub(t)).step_by(t) {
+                if (0..t * t).any(|q| l[(j + q / t) * cw + i + q % t] != 1) { continue }
+                let (x, y) = (x0 + i, y0 + j);
+                let junto = (y.saturating_sub(1)..(y + t + 1).min(gh)).all(|b| (x.saturating_sub(1)..(x + t + 1).min(gw)).all(|a| {
+                    let q = b * gw + a;
+                    hay(q) && (a + 1 >= gw || (d[q + 1] - d[q]).abs() <= 0.5 * corta) && (b + 1 >= gh || (d[q + gw] - d[q]).abs() <= 0.5 * corta)
+                }));
+                if !junto { continue }
+                let e = [esquina(x, y), esquina(x + t, y), esquina(x, y + t), esquina(x + t, y + t)];
+                // Los dos triángulos, como los pinta `relieve`: la diagonal une la segunda y la tercera.
+                let plano = |a: usize, b: usize| { let (u, v) = (a as f32 / t as f32, b as f32 / t as f32); if u + v <= 1.0 { e[0] + (e[1] - e[0]) * u + (e[2] - e[0]) * v } else { e[3] + (e[2] - e[3]) * (1.0 - u) + (e[1] - e[3]) * (1.0 - v) } };
+                if !(0..=t).all(|b| (0..=t).all(|a| (esquina(x + a, y + b) - plano(a, b)).abs() <= liso)) { continue }
+                (0..t * t).for_each(|q| l[(j + q / t) * cw + i + q % t] = 0);
+                l[j * cw + i] = t as u8;
+            }
+        }
+    }
+    l
+}
+
+/// Quita los triángulos que no hacen falta. Se mide en la vista: píxeles, y lo que se movería cada punto al girar 12 grados.
+fn aligera(c: &mut Capa, k: Intrinsics, pose: Mat4, sujeto: f32, tope: u32) {
+    let (inv, fondo) = (pose.inverse(), k.fx / sujeto * 12f32.to_radians().tan());
+    // En milésimas: el aligerado está pensado para metros.
+    let mut m = Mesh { positions: c.pos.iter().map(|p| { let q = inv.transform_point3((*p).into()); let (x, y) = k.project(q).unwrap_or_default(); [x * 1e-3, y * 1e-3, fondo / q.z * 1e-3] }).collect(), indices: c.ix.clone(), ..Default::default() };
+    m.colors = vec![[128; 3]; m.positions.len()];
+    m.recompute_normals();
+    let error = 0.3e-3 * (c.w.max(c.h) as f32 / 1300.0).max(0.5);
+    let m = crate::simplificar::simplificar(&m, crate::simplificar::ParamsLigera { error_max: error, color_max: -1.0, triangulos: 0, angulo_canto: 0.0 });
+    // Si aún son muchos, más error: el tope manda.
+    let m = if m.indices.len() / 3 > tope as usize { crate::simplificar::simplificar(&m, crate::simplificar::ParamsLigera { error_max: 4.0 * error, color_max: -1.0, triangulos: tope, angulo_canto: 0.0 }) } else { m };
+    let (ex, ey) = (c.en.0 as f32, c.en.1 as f32);
+    c.uv = m.positions.iter().map(|p| [((p[0] * 1e3 - ex) / c.w as f32).clamp(0.0, 1.0), ((p[1] * 1e3 - ey) / c.h as f32).clamp(0.0, 1.0)]).collect();
+    c.pos = m.positions.iter().zip(&c.uv).map(|(p, u)| pose.transform_point3(k.unproject(u[0] * c.w as f32 + ex, u[1] * c.h as f32 + ey, fondo / (p[2] * 1e3))).to_array()).collect();
+    c.ix = m.indices;
 }
 
 /// Los trozos sueltos de menos de `min` celdas pasan a la superficie que los rodea.
@@ -501,7 +572,7 @@ fn prolonga(d: &[f32], corta: f32, w: usize, h: usize, pasos: usize) -> (Vec<f32
 
 /// Cuánto se puede girar alrededor del sujeto, a los lados y arriba y abajo, sin que se acabe el fondo: de 3 a 12 grados.
 fn cabe(c: &Capa, k: Intrinsics, pose: Mat4, sujeto: Vec3, w: usize, h: usize) -> f32 {
-    let e: Vec<Vec3> = c.uv.iter().zip(&c.pos).filter(|(u, _)| u[0] == 0.0 || u[1] == 0.0 || u[0] == 1.0 || u[1] == 1.0).map(|(_, p)| (*p).into()).collect();
+    let e: Vec<Vec3> = c.uv.iter().zip(&c.pos).filter(|(u, _)| u[0] < 0.004 || u[1] < 0.004 || u[0] > 0.996 || u[1] > 0.996).map(|(_, p)| (*p).into()).collect();
     let bien = |g: f32| [(Vec3::X, g), (Vec3::X, -g), (Vec3::Y, g), (Vec3::Y, -g)].iter().all(|(eje, g)| {
         let r = Mat4::from_translation(sujeto) * Mat4::from_axis_angle(pose.transform_vector3(*eje).normalize(), *g) * Mat4::from_translation(-sujeto) * pose;
         let inv = r.inverse();
@@ -511,20 +582,150 @@ fn cabe(c: &Capa, k: Intrinsics, pose: Mat4, sujeto: Vec3, w: usize, h: usize) -
     (6..=24).map(|g| (g as f32 * 0.5).to_radians()).take_while(|g| bien(*g)).last().unwrap_or(3f32.to_radians())
 }
 
+/// Lo que hay que mover, en cada celda, lo que trae una foto para que case con la central (píxeles del lienzo), y lo que se apartan ahí los puntos comunes unos
+/// de otros después de moverlos. Por zonas: el error de la profundidad no es igual en una mesa que en la pared de detrás.
+struct Encaje {
+    mueve: Vec<[f32; 2]>,
+    error: Vec<f32>,
+}
+
+/// Lo que puede quedar desplazado un trozo de otra foto respecto a la central, ya encajado (píxeles de la capa), y lo distinto que puede ser su tono (0–255).
+const CASA: (f32, f32) = (1.5, 12.0);
+
+/// Puntos comunes entre la central (`a`) y otra foto ya puesta en su sitio (`b`), en gris y NaN donde no hay nada: x, y, cuánto hay que mover, y diferencia de tono.
+fn comunes(a: &[f32], b: &[f32], w: usize, h: usize) -> Vec<[f32; 5]> {
+    const R: isize = 6;
+    const B: isize = 9;
+    let paso = (w.max(h) / 64).max(8);
+    // Parche sin media y de norma 1.
+    let parche = |v: &[f32], x: isize, y: isize| -> Option<([f32; 169], f32, f32)> {
+        if x < R || y < R || x + R >= w as isize || y + R >= h as isize { return None }
+        let mut p = [0f32; 169];
+        for (n, q) in p.iter_mut().enumerate() { *q = v[(y - R + n as isize / 13) as usize * w + (x - R + n as isize % 13) as usize] }
+        let m = p.iter().sum::<f32>() / 169.0;
+        if !m.is_finite() { return None }
+        p.iter_mut().for_each(|q| *q -= m);
+        let n = p.iter().map(|q| q * q).sum::<f32>().sqrt();
+        if n < 13.0 * 4.0 { return None }
+        p.iter_mut().for_each(|q| *q /= n);
+        Some((p, m, n))
+    };
+    let sitios: Vec<(isize, isize)> = (0..h / paso).flat_map(|y| (0..w / paso).map(move |x| ((x * paso + paso / 2) as isize, (y * paso + paso / 2) as isize))).collect();
+    sitios.par_iter().filter_map(|&(x, y)| {
+        let (q, m, _) = parche(a, x, y)?;
+        // Un canto recto casa igual a lo largo: hace falta dibujo en las dos direcciones.
+        let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+        for j in 1..12 { for i in 1..12 { let n = j * 13 + i; let (gx, gy) = (q[n + 1] - q[n - 1], q[n + 13] - q[n - 13]); xx += gx * gx; xy += gx * gy; yy += gy * gy } }
+        let menor = 0.5 * (xx + yy - ((xx - yy).powi(2) + 4.0 * xy * xy).sqrt());
+        if menor < 0.08 { return None }
+        let nota = |i: isize, j: isize| parche(b, x + i, y + j).map(|(r, n, _)| (q.iter().zip(&r).map(|(a, b)| a * b).sum::<f32>(), n));
+        let mut mejor = (0.0f32, 0isize, 0isize, 0.0f32);
+        for j in -B..=B { for i in -B..=B { if let Some((s, n)) = nota(i, j) && s > mejor.0 { mejor = (s, i, j, n) } } }
+        if mejor.0 < 0.8 || mejor.1.abs() == B || mejor.2.abs() == B { return None }
+        // Entre píxeles: el vértice de la parábola.
+        let fino = |a: Option<(f32, f32)>, c: Option<(f32, f32)>| match (a, c) { (Some(a), Some(c)) => (0.5 * (a.0 - c.0) / (a.0 - 2.0 * mejor.0 + c.0).min(-1e-6)).clamp(-0.5, 0.5), _ => 0.0 };
+        let (dx, dy) = (fino(nota(mejor.1 - 1, mejor.2), nota(mejor.1 + 1, mejor.2)), fino(nota(mejor.1, mejor.2 - 1), nota(mejor.1, mejor.2 + 1)));
+        Some([x as f32 + 0.5, y as f32 + 0.5, mejor.1 as f32 + dx, mejor.2 as f32 + dy, mejor.3 - m])
+    }).collect()
+}
+
+
+/// Campo de correcciones en una rejilla de `gw`×`gh` con celdas de `lado` píxeles. `None` = no hay puntos para saberlo.
+fn campo(p: &[[f32; 5]], gw: usize, gh: usize, lado: f32) -> Option<Encaje> {
+    const VECINOS: usize = 9;
+    if p.len() < 12 { return None }
+    let med = |v: &mut Vec<f32>| { v.sort_by(f32::total_cmp); v[v.len() / 2] };
+    let tono = med(&mut p.iter().map(|p| p[4]).collect());
+    let cercanos = |x: f32, y: f32, salvo: usize| -> Vec<(f32, usize)> {
+        let mut v: Vec<(f32, usize)> = p.iter().enumerate().filter(|q| q.0 != salvo).map(|(i, q)| ((q[0] - x).hypot(q[1] - y), i)).collect();
+        let n = VECINOS.min(v.len()) - 1;
+        v.select_nth_unstable_by(n, |a, b| a.0.total_cmp(&b.0));
+        v.truncate(n + 1);
+        v
+    };
+    // Lo que se aparta cada punto de lo que dicen sus vecinos. Uno de tono distinto es otra cosa.
+    let error: Vec<f32> = p.par_iter().enumerate().map(|(i, q)| {
+        let v = cercanos(q[0], q[1], i);
+        let m = |k: usize| med(&mut v.iter().map(|v| p[v.1][k]).collect());
+        (q[2] - m(2)).hypot(q[3] - m(3)) + if (q[4] - tono).abs() > 3.0 * CASA.1 { 10.0 } else { 0.0 }
+    }).collect();
+    let c: Vec<([f32; 2], f32)> = (0..gw * gh).into_par_iter().map(|i| {
+        let (x, y) = (((i % gw) as f32 + 0.5) * lado, ((i / gw) as f32 + 0.5) * lado);
+        let v = cercanos(x, y, usize::MAX);
+        let e = med(&mut v.iter().map(|v| error[v.1]).collect());
+        // Media de los que coinciden, más la de los más cercanos.
+        let s = med(&mut v.iter().map(|v| v.0).collect()).max(lado);
+        let (mut d, mut t) = ([0f32; 2], 1e-9f32);
+        for (l, j) in v {
+            let g = (-0.5 * (l / s).powi(2)).exp() / (1.0 + (error[j] / CASA.0).powi(4));
+            t += g;
+            d[0] += g * p[j][2];
+            d[1] += g * p[j][3];
+        }
+        (d.map(|d| d / t), e)
+    }).collect();
+    // Sin escalones entre celdas.
+    let n = (gw.max(gh) / 64).max(1);
+    let mueve = caja(&caja(&c.iter().map(|c| c.0).collect::<Vec<_>>(), gw, gh, n), gw, gh, n);
+    Some(Encaje { mueve, error: c.into_iter().map(|c| c.1).collect() })
+}
+
+/// Encaje de cada foto con la central, por puntos comunes de lo que ven las dos. `None` = no usarla: mejor un relleno liso que un trozo movido.
+#[allow(clippy::too_many_arguments)]
+fn encajes(d: &Datos, central: usize, base: &[C3], falta: &[bool], cerca: &[f32], celda: usize, k: Intrinsics, pose: Mat4, w: usize, h: usize, sigue: &dyn Fn(f32) -> bool) -> Result<Option<Vec<Option<Encaje>>>, String> {
+    // A unos 1000 píxeles basta: se afina por debajo del píxel.
+    let r = (w.max(h) / 1000).max(1);
+    let (a, b) = (w / r, h / r);
+    let gris = |c: C3| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    let g = reduce(base, w, h, a, b);
+    let fuera: Vec<bool> = (0..a * b).map(|i| { let (x, y) = (i % a * r, i / a * r); (0..r * r).any(|q| falta[(y + q / r).min(h - 1) * w + (x + q % r).min(w - 1)]) }).collect();
+    let ga: Vec<f32> = g.iter().zip(&fuera).map(|(c, f)| if *f { f32::NAN } else { gris(*c) }).collect();
+    let (gw, gh) = (w / celda, h / celda);
+    let d1: Vec<[f32; 1]> = cerca.iter().map(|c| [*c]).collect();
+    let mut out: Vec<Option<Encaje>> = d.fotos.iter().map(|_| None).collect();
+    for (n, f) in d.fotos.iter().enumerate() {
+        if n == central { continue }
+        if !sigue(n as f32 / d.fotos.len() as f32) { return Ok(None) }
+        let img = (d.imagen)(n)?;
+        let (c, sw, sh) = color(&img, ((f.intrinsics.fx * img.w as f32 / f.width as f32 / k.fx * r as f32) as usize).max(1));
+        drop(img);
+        let ks = f.intrinsics.scaled(sw as f32 / f.width as f32, sh as f32 / f.height as f32);
+        let mas = (d.mascara)(n);
+        let inv = f.cam_to_world.inverse() * pose;
+        let gb: Vec<f32> = (0..a * b).into_par_iter().map(|i| {
+            let (x, y) = (((i % a) as f32 + 0.5) * r as f32, ((i / a) as f32 + 0.5) * r as f32);
+            let z = 1.0 / lee_en(&d1, gw, gh, x / celda as f32, y / celda as f32)[0];
+            let Some((u, v)) = ks.project(inv.transform_point3(k.unproject(x, y, z))) else { return f32::NAN };
+            if u < 1.0 || v < 1.0 || u > sw as f32 - 1.0 || v > sh as f32 - 1.0 { return f32::NAN }
+            if let Some((m, mw, mh)) = &mas && m[(v / sh as f32 * *mh as f32) as usize * mw + (u / sw as f32 * *mw as f32) as usize] > 60 { return f32::NAN }
+            gris(lee_en(&c, sw, sh, u, v))
+        }).collect();
+        out[n] = campo(&comunes(&ga, &gb, a, b), gw, gh, celda as f32 / r as f32).map(|mut e| {
+            e.mueve.iter_mut().for_each(|m| *m = m.map(|m| m * r as f32));
+            e.error.iter_mut().for_each(|e| *e *= r as f32);
+            e
+        }).filter(|e| e.error.iter().any(|e| *e <= CASA.0));
+    }
+    Ok(Some(out))
+}
+
 /// Rellena `falta` con lo que las demás fotos ven de esa superficie. Devuelve la imagen entera y la parte de lo rellenado que sale de fotos.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn completa(d: &Datos, central: usize, base: &[C3], falta: &[bool], ajeno: &[bool], cerca: &[f32], celda: usize, k: Intrinsics, pose: Mat4, w: usize, h: usize, sigue: &dyn Fn(f32) -> bool) -> Result<Option<(Vec<C3>, f32)>, String> {
+fn completa(d: &Datos, central: usize, base: &[C3], falta: &[bool], ajeno: &[bool], casan: &[Option<Encaje>], cerca: &[f32], celda: usize, k: Intrinsics, pose: Mat4, w: usize, h: usize, sigue: &dyn Fn(f32) -> bool) -> Result<Option<(Vec<C3>, f32)>, String> {
     let (gw, gh) = (w / celda, h / celda);
     let ojo = pose.w_axis.truncate();
     let d1: Vec<[f32; 1]> = cerca.iter().map(|c| [*c]).collect();
-    let punto = |x: f32, y: f32| pose.transform_point3(k.unproject(x, y, 1.0 / lee_en(&d1, gw, gh, x / celda as f32, y / celda as f32)[0]));
+    // Dónde buscar en la foto lo que va en (x, y): con su encaje, y a la distancia que hay ahí.
+    let punto = |x: f32, y: f32, e: &Encaje| {
+        let [dx, dy] = lee_en(&e.mueve, gw, gh, x / celda as f32, y / celda as f32);
+        pose.transform_point3(k.unproject(x + dx, y + dy, 1.0 / lee_en(&d1, gw, gh, x / celda as f32, y / celda as f32)[0]))
+    };
     let quiere: Vec<bool> = (0..gw * gh).map(|i| (0..celda * celda).any(|q| falta[(i / gw * celda + q / celda) * w + i % gw * celda + q % celda])).collect();
     let foto_g = reduce(base, w, h, gw, gh);
     let sabe: Vec<bool> = (0..gw * gh).map(|i| !quiere[i] && !ajeno[i]).collect();
     let borde = distancia(|i| quiere[i], gw, gh);
-    let puntos: Vec<Vec3> = (0..gw * gh).into_par_iter().map(|i| punto((i % gw * celda) as f32 + 0.5 * celda as f32, (i / gw * celda) as f32 + 0.5 * celda as f32)).collect();
     // Qué ve cada foto de cada celda: color reducido, a la escala de la celda.
-    let mut otras: Vec<Otra> = d.fotos.iter().enumerate().filter(|(n, _)| *n != central).map(|(n, foto)| Otra { foto, n }).collect();
+    let mut otras: Vec<Otra> = d.fotos.iter().enumerate().filter(|(n, _)| *n != central && casan[*n].is_some()).map(|(n, foto)| Otra { foto, n }).collect();
     otras.sort_by(|a, b| a.foto.cam_to_world.w_axis.truncate().distance(ojo).total_cmp(&b.foto.cam_to_world.w_axis.truncate().distance(ojo)));
     let total = otras.len().max(1) as f32;
     let mut ven: Vec<Option<(Vec<Option<C3>>, C3)>> = vec![];
@@ -546,8 +747,10 @@ fn completa(d: &Datos, central: usize, base: &[C3], falta: &[bool], ajeno: &[boo
         };
         let inv = f.cam_to_world.inverse();
         let ancho = (sw.max(sh) as f32 * 0.012).max(2.0);
-        let v: Vec<Option<C3>> = puntos.par_iter().map(|p| {
-            let q = inv.transform_point3(*p);
+        let (e, c2) = (casan[o.n].as_ref().unwrap(), 0.5 * celda as f32);
+        let v: Vec<Option<C3>> = (0..gw * gh).into_par_iter().map(|i| {
+            if e.error[i] > CASA.0 { return None }
+            let q = inv.transform_point3(punto((i % gw * celda) as f32 + c2, (i / gw * celda) as f32 + c2, e));
             let (x, y) = ks.project(q)?;
             if x < 1.0 || y < 1.0 || x > sw as f32 - 1.0 || y > sh as f32 - 1.0 { return None }
             let i = y as usize * sw + x as usize;
@@ -573,10 +776,13 @@ fn completa(d: &Datos, central: usize, base: &[C3], falta: &[bool], ajeno: &[boo
         let mut c: Vec<(u16, C3)> = ven.iter().enumerate().filter_map(|(j, v)| { let (v, g) = v.as_ref()?; v[i].map(|c| (j as u16, std::array::from_fn(|k| c[k] * g[k]))) }).collect();
         c.truncate(24);
         let med: C3 = std::array::from_fn(|k| { let mut v: Vec<f32> = c.iter().map(|c| c.1[k]).collect(); if v.is_empty() { return 0.0 } v.sort_by(f32::total_cmp); v[v.len() / 2] });
-        (i, c.iter().map(|(j, c)| {
+        let tres = c.len() > 2;
+        (i, c.iter().filter_map(|(j, c)| {
             let e: f32 = (0..3).map(|k| (c[k] - med[k]).abs()).sum::<f32>() / 3.0;
+            // Las demás dicen otra cosa: algo que se ha movido.
+            if tres && e > 30.0 { return None }
             let lejos = otras[*j as usize].foto.cam_to_world.w_axis.truncate().distance(ojo);
-            ((e / 12.0).min(3.0) + lejos * 1.5, *j)
+            Some(((e / 12.0).min(3.0) + lejos * 1.5 + casan[otras[*j as usize].n].as_ref().unwrap().error[i], *j))
         }).collect())
     }).collect();
     const NADIE: u16 = u16::MAX;
@@ -606,11 +812,11 @@ fn completa(d: &Datos, central: usize, base: &[C3], falta: &[bool], ajeno: &[boo
         let (c, sw, sh) = color(&img, ((f.intrinsics.fx * img.w as f32 / f.width as f32 / k.fx) as usize).max(1));
         drop(img);
         let ks = f.intrinsics.scaled(sw as f32 / f.width as f32, sh as f32 / f.height as f32);
-        let (inv, g) = (f.cam_to_world.inverse(), ven[j].as_ref().unwrap().1);
+        let (inv, g, enc) = (f.cam_to_world.inverse(), ven[j].as_ref().unwrap().1, casan[otras[j].n].as_ref().unwrap());
         out.par_iter_mut().enumerate().for_each(|(i, o)| {
             let (x, y) = (i % w, i / w);
             if !falta[i] || quien[y / celda * gw + x / celda] != j as u16 { return }
-            let Some((u, v)) = ks.project(inv.transform_point3(punto(x as f32 + 0.5, y as f32 + 0.5))) else { return };
+            let Some((u, v)) = ks.project(inv.transform_point3(punto(x as f32 + 0.5, y as f32 + 0.5, enc))) else { return };
             // La corrección, entre celdas de la misma foto.
             let (a, b) = ((x as f32 + 0.5) / celda as f32 - 0.5, (y as f32 + 0.5) / celda as f32 - 0.5);
             let (mut s, mut t) = ([0f32; 3], 0f32);
@@ -742,48 +948,152 @@ pub fn de_dataset(dataset: &Path, malla: Option<&Mesh>, a: &Ajustes, salvo: &[us
     Ok(r.map(|mut r| { r.central = cuales[r.central]; r }))
 }
 
-/// Escribe las capas en una carpeta: imágenes, `capas.bin` (relieves) y `capas.json`.
+/// Marca y versión del archivo `.foto3d`. Detrás: cuántos bloques (u32) y, de cada uno, nombre (24 bytes), modo (u32: 1 = comprimido con deflate), dónde empieza,
+/// cuánto ocupa y cuánto ocupa ya abierto (u64). Todo en orden little-endian. Los bloques que no se conozcan se saltan, así que se pueden añadir otros.
+///
+/// `foto`: 21 f32 (ojo, derecha, arriba, delante, sujeto, campo ×2, giro, visto, y la cámara del lienzo fx, fy, cx, cy… ver `escribe`) y u32 capas.
+/// `N.relieve`: u32 vértices, triángulos, ancho, alto, x, y (de la imagen en el lienzo) y f32 cercanía máxima; luego x, y (de 0 a 65535 en la imagen), cercanía
+/// (1/z) e índices, cada uno como diferencia con el anterior, en zigzag y por planos de bytes. `N.color`: JPEG. `N.alfa`: PNG de grises, si la capa es transparente.
+const MARCA: &[u8; 8] = b"FOTO3D1\n";
+const VERSION: u32 = 1;
+
+type Bloque = (String, bool, Vec<u8>);
+
+fn difs(v: impl Iterator<Item = u32>, bytes: usize) -> Vec<u8> {
+    let mut antes = 0u32;
+    let z: Vec<u32> = v.map(|v| { let d = v.wrapping_sub(antes) as i32; antes = v; ((d << 1) ^ (d >> 31)) as u32 }).collect();
+    (0..bytes).flat_map(|b| z.iter().map(move |z| (z >> (8 * b)) as u8)).collect()
+}
+
+fn sin_difs(b: &[u8], n: usize, bytes: usize) -> Vec<u32> {
+    let mut a = 0u32;
+    (0..n).map(|i| {
+        let z = (0..bytes).fold(0u32, |z, k| z | (b[k * n + i] as u32) << (8 * k));
+        a = a.wrapping_add((z >> 1) ^ (z & 1).wrapping_neg());
+        a
+    }).collect()
+}
+
+fn bloques(f: &Foto) -> Result<Vec<Bloque>, String> {
+    let m = f.cam_a_mundo;
+    let kl = Intrinsics { cx: f.k.cx + f.margen as f32, cy: f.k.cy + f.margen as f32, ..f.k };
+    let campo = [2.0 * (0.5 * f.w as f32 / f.k.fx).atan(), 2.0 * (0.5 * f.h as f32 / f.k.fy).atan()];
+    let mut b: Vec<u8> = vec![];
+    for v in [m.w_axis.truncate(), m.x_axis.truncate(), -m.y_axis.truncate(), m.z_axis.truncate(), f.sujeto] { b.extend(v.to_array().iter().flat_map(|v| v.to_le_bytes())) }
+    b.extend([campo[0], campo[1], f.giro, f.visto, kl.fx, kl.fy, kl.cx, kl.cy].iter().flat_map(|v| v.to_le_bytes()));
+    b.extend((f.capas.len() as u32).to_le_bytes());
+    let mut out = vec![("foto".to_string(), true, b)];
+    let inv = m.inverse();
+    for (n, c) in f.capas.iter().enumerate() {
+        // Vértices en el orden en que los usan los triángulos: así las diferencias son pequeñas.
+        let (mut de, mut orden, mut ix) = (vec![u32::MAX; c.pos.len()], vec![], Vec::with_capacity(c.ix.len()));
+        for &i in &c.ix {
+            if de[i as usize] == u32::MAX { de[i as usize] = orden.len() as u32; orden.push(i as usize) }
+            ix.push(de[i as usize]);
+        }
+        let cerca: Vec<f32> = orden.iter().map(|&i| 1.0 / inv.transform_point3(c.pos[i].into()).z).collect();
+        let tope = cerca.iter().copied().fold(1e-6, f32::max);
+        let u = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u32;
+        let mut b: Vec<u8> = [orden.len(), ix.len() / 3, c.w, c.h, c.en.0, c.en.1].iter().flat_map(|v| (*v as u32).to_le_bytes()).collect();
+        b.extend(tope.to_le_bytes());
+        // La diferencia de dos valores de 16 bits, en zigzag, ocupa 17.
+        b.extend(difs(orden.iter().map(|&i| u(c.uv[i][0])), 3));
+        b.extend(difs(orden.iter().map(|&i| u(c.uv[i][1])), 3));
+        b.extend(difs(cerca.iter().map(|v| u(v / tope)), 3));
+        b.extend(difs(ix.into_iter(), 4));
+        out.push((format!("{n}.relieve"), true, b));
+        let rgb: Vec<u8> = c.rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
+        out.push((format!("{n}.color"), false, crate::glb::jpeg(&rgb, c.w, c.h, 90).map_err(|e| e.to_string())?));
+        if c.transparente {
+            let mut b = vec![];
+            let mut e = png::Encoder::new(&mut b, c.w as u32, c.h as u32);
+            e.set_color(png::ColorType::Grayscale);
+            e.set_compression(png::Compression::High);
+            e.write_header().and_then(|mut w| w.write_image_data(&c.rgba.iter().skip(3).step_by(4).copied().collect::<Vec<_>>())).map_err(|e| e.to_string())?;
+            out.push((format!("{n}.alfa"), false, b));
+        }
+    }
+    Ok(out)
+}
+
+fn junta(b: &[Bloque]) -> Vec<u8> {
+    let datos: Vec<Vec<u8>> = b.iter().map(|b| if b.1 { miniz_oxide::deflate::compress_to_vec(&b.2, 9) } else { b.2.clone() }).collect();
+    let mut out = MARCA.to_vec();
+    out.extend(VERSION.to_le_bytes());
+    out.extend((b.len() as u32).to_le_bytes());
+    let mut en = (16 + b.len() * 52) as u64;
+    for (b, d) in b.iter().zip(&datos) {
+        let mut n = [0u8; 24];
+        n[..b.0.len()].copy_from_slice(b.0.as_bytes());
+        out.extend(n);
+        out.extend((b.1 as u32).to_le_bytes());
+        for v in [en, d.len() as u64, b.2.len() as u64] { out.extend(v.to_le_bytes()) }
+        en += d.len() as u64;
+    }
+    datos.iter().for_each(|d| out.extend(d));
+    out
+}
+
+fn separa(b: &[u8]) -> Option<Vec<Bloque>> {
+    let u = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let l = |i: usize| Some(u64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?) as usize);
+    if !b.starts_with(MARCA) || u(8)? > VERSION { return None }
+    let n = u(12)? as usize;
+    if n > 1000 { return None }
+    (0..n).map(|i| {
+        let i = 16 + 52 * i;
+        let nombre = CStr::from_bytes_until_nul(b.get(i..i + 24)?).ok()?.to_str().ok()?.to_string();
+        let (en, largo, abierto) = (l(i + 28)?, l(i + 36)?, l(i + 44)?);
+        let d = b.get(en..en.checked_add(largo)?)?;
+        // Un archivo roto no puede pedir memoria sin límite.
+        if abierto > 1 << 28 { return None }
+        let d = if u(i + 24)? == 1 { miniz_oxide::inflate::decompress_to_vec_with_limit(d, abierto).ok().filter(|v| v.len() == abierto)? } else { d.to_vec() };
+        Some((nombre, false, d))
+    }).collect()
+}
+
+/// Deja en la carpeta las imágenes sueltas, `capas.bin` (el índice y los relieves) y `capas.json`.
 pub fn escribe(f: &Foto, dir: &Path) -> Result<(), String> {
     let mal = |e: std::io::Error| e.to_string();
     std::fs::create_dir_all(dir).map_err(mal)?;
-    let mut b: Vec<u8> = b"ESCCAPA1".to_vec();
-    let mut n = |v: &[f32]| b.extend(v.iter().flat_map(|v| v.to_le_bytes()));
-    let m = f.cam_a_mundo;
-    n(&m.w_axis.truncate().to_array());
-    n(&m.x_axis.truncate().to_array());
-    n(&(-m.y_axis.truncate()).to_array());
-    n(&m.z_axis.truncate().to_array());
-    n(&f.sujeto.to_array());
-    // El campo, con el centro de la foto en medio: la app no puede descentrarlo.
-    n(&[2.0 * (0.5 * f.w as f32 / f.k.fx).atan(), 2.0 * (0.5 * f.h as f32 / f.k.fy).atan(), f.giro, f.visto]);
-    b.extend((f.capas.len() as u32).to_le_bytes());
-    for c in &f.capas {
-        let mut nombre = [0u8; 32];
-        nombre[..c.nombre.len()].copy_from_slice(c.nombre.as_bytes());
-        b.extend(nombre);
-        b.extend([c.transparente as u32, c.pos.len() as u32, c.ix.len() as u32].iter().flat_map(|v| v.to_le_bytes()));
-        b.extend(c.pos.iter().flatten().flat_map(|v| v.to_le_bytes()));
-        b.extend(c.uv.iter().flatten().flat_map(|v| v.to_le_bytes()));
-        b.extend(c.ix.iter().flat_map(|v| v.to_le_bytes()));
-        let ruta = dir.join(&c.nombre);
-        if c.transparente {
-            let mut e = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(&ruta).map_err(mal)?), c.w as u32, c.h as u32);
-            e.set_color(png::ColorType::Rgba);
-            e.set_compression(png::Compression::Fast);
-            e.write_header().and_then(|mut w| w.write_image_data(&c.rgba)).map_err(|e| e.to_string())?;
-        } else {
-            let rgb: Vec<u8> = c.rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
-            std::fs::write(&ruta, crate::glb::jpeg(&rgb, c.w, c.h, 93).map_err(mal)?).map_err(mal)?;
-        }
+    let (mut dentro, mut q) = (vec![], vec![]);
+    for b in bloques(f)? {
+        let Some((n, t)) = b.0.split_once('.').filter(|t| t.1 != "relieve") else { dentro.push(b); continue };
+        std::fs::write(dir.join(archivo_de(n, t)), &b.2).map_err(mal)?;
+        q.push(format!("\"{}\"", archivo_de(n, t)));
     }
-    std::fs::write(dir.join("capas.bin"), b).map_err(mal)?;
-    let q: Vec<String> = f.capas.iter().map(|c| format!("\"{}\"", c.nombre)).collect();
-    std::fs::write(dir.join("capas.json"), format!("{{\"version\":1,\"central\":{},\"ancho\":{},\"alto\":{},\"giro\":{},\"visto\":{},\"capas\":[{}]}}", f.central, f.w, f.h, f.giro, f.visto, q.join(","))).map_err(mal)
+    std::fs::write(dir.join("capas.bin"), junta(&dentro)).map_err(mal)?;
+    std::fs::write(dir.join("capas.json"), format!("{{\"version\":{VERSION},\"central\":{},\"ancho\":{},\"alto\":{},\"giro\":{},\"visto\":{},\"imagenes\":[{}]}}", f.central, f.w, f.h, f.giro, f.visto, q.join(","))).map_err(mal)
+}
+
+fn archivo_de(capa: &str, tipo: &str) -> String {
+    format!("capa{capa}.{}", if tipo == "alfa" { "png" } else { "jpg" })
+}
+
+fn lee_carpeta(dir: &Path) -> Option<Vec<Bloque>> {
+    let mut b = separa(&std::fs::read(dir.join("capas.bin")).ok()?)?;
+    let n = b.iter().filter(|b| b.0.ends_with(".relieve")).count();
+    for i in 0..n {
+        let lee = |t: &str| std::fs::read(dir.join(archivo_de(&i.to_string(), t))).ok();
+        b.push((format!("{i}.color"), false, lee("color")?));
+        if let Some(a) = lee("alfa") { b.push((format!("{i}.alfa"), false, a)) }
+    }
+    Some(b)
+}
+
+/// Todo en un solo archivo.
+pub fn empaqueta(dir: &Path, archivo: &Path) -> Result<(), String> {
+    let mut b = lee_carpeta(dir).ok_or("en la carpeta no hay una foto 3D")?;
+    abre(b.clone()).ok_or("la foto 3D de la carpeta está incompleta")?;
+    b.iter_mut().for_each(|b| b.1 = b.0 == "foto" || b.0.ends_with(".relieve"));
+    // Que nunca quede un archivo a medias con el nombre bueno.
+    let tmp = archivo.with_extension("parte");
+    std::fs::write(&tmp, junta(&b)).and_then(|_| std::fs::rename(&tmp, archivo)).map_err(|e| e.to_string())
 }
 
 // ───────────────────────────── Para Swift (include/foto_capas.h) ─────────────────────────────
 
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -809,8 +1119,10 @@ pub struct EscCapasInfo {
 
 #[repr(C)]
 pub struct EscCapa {
-    imagen: *const c_char,
-    transparente: u8,
+    imagen: *const u8,
+    imagen_bytes: usize,
+    alfa: *const u8,
+    alfa_bytes: usize,
     posiciones: *const f32,
     uv: *const f32,
     indices: *const u32,
@@ -819,8 +1131,8 @@ pub struct EscCapa {
 }
 
 struct Abierta {
-    imagen: CString,
-    transparente: bool,
+    imagen: Vec<u8>,
+    alfa: Vec<u8>,
     pos: Vec<f32>,
     uv: Vec<f32>,
     ix: Vec<u32>,
@@ -831,25 +1143,55 @@ pub struct EscCapas {
     capas: Vec<Abierta>,
 }
 
-fn abre(b: &[u8]) -> Option<EscCapas> {
-    let mut b = b.strip_prefix(b"ESCCAPA1")?;
-    let mut toma = |n: usize| { let r = b.get(..n)?; b = &b[n..]; Some(r) };
-    let u = |b: &[u8]| -> Vec<u32> { b.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect() };
-    let v: Vec<f32> = u(toma(76)?).into_iter().map(f32::from_bits).collect();
-    let t = |i: usize| [v[i], v[i + 1], v[i + 2]];
-    let n = u(toma(4)?)[0];
-    let info = EscCapasInfo { ojo: t(0), derecha: t(3), arriba: t(6), delante: t(9), sujeto: t(12), campo: [v[15], v[16]], giro: v[17], visto: v[18], capas: n };
+fn abre(mut b: Vec<Bloque>) -> Option<EscCapas> {
+    let mut toma = |n: &str| b.iter_mut().find(|b| b.0 == n).map(|b| std::mem::take(&mut b.2));
+    let foto = toma("foto").filter(|f| f.len() >= 96)?;
+    let f = |b: &[u8], i: usize| f32::from_le_bytes([b[4 * i], b[4 * i + 1], b[4 * i + 2], b[4 * i + 3]]);
+    let u = |b: &[u8], i: usize| f(b, i).to_bits() as usize;
+    let t = |i: usize| [f(&foto, i), f(&foto, i + 1), f(&foto, i + 2)];
+    let n = u(&foto, 23);
+    let info = EscCapasInfo { ojo: t(0), derecha: t(3), arriba: t(6), delante: t(9), sujeto: t(12), campo: [f(&foto, 15), f(&foto, 16)], giro: f(&foto, 17), visto: f(&foto, 18), capas: n as u32 };
+    let k = Intrinsics { fx: f(&foto, 19), fy: f(&foto, 20), cx: f(&foto, 21), cy: f(&foto, 22) };
+    let (ojo, x, y, z) = (Vec3::from(t(0)), Vec3::from(t(3)), -Vec3::from(t(6)), Vec3::from(t(9)));
     let mut capas = vec![];
-    for _ in 0..n {
-        let imagen = CStr::from_bytes_until_nul(toma(32)?).ok()?.to_owned();
-        let c = u(toma(12)?);
-        let (nv, ni) = (c[1] as usize, c[2] as usize);
-        let f = |b: &[u8]| u(b).into_iter().map(f32::from_bits).collect();
-        let a = Abierta { imagen, transparente: c[0] != 0, pos: f(toma(nv.checked_mul(12)?)?), uv: f(toma(nv.checked_mul(8)?)?), ix: u(toma(ni.checked_mul(4)?)?) };
-        if a.ix.iter().any(|i| *i as usize >= nv) { return None }
-        capas.push(a);
+    for i in 0..n.min(16) {
+        let r = toma(&format!("{i}.relieve")).filter(|r| r.len() >= 28)?;
+        let (nv, nt) = (u(&r, 0), u(&r, 1));
+        let q = [2, 3, 4, 5].map(|i| u(&r, i) as f32);
+        let tope = f(&r, 6);
+        let r = &r[28..];
+        if r.len() != nv.checked_mul(9)?.checked_add(nt.checked_mul(12)?)? { return None }
+        let [a, b, c] = [0, 1, 2].map(|i| sin_difs(&r[3 * nv * i..], nv, 3));
+        let ix = sin_difs(&r[9 * nv..], 3 * nt, 4);
+        if ix.iter().any(|i| *i as usize >= nv) { return None }
+        let uv: Vec<f32> = a.iter().zip(&b).flat_map(|(a, b)| [*a as f32 / 65535.0, *b as f32 / 65535.0]).collect();
+        let pos = uv.chunks_exact(2).zip(&c).flat_map(|(uv, c)| {
+            let p = k.unproject(uv[0] * q[0] + q[2], uv[1] * q[1] + q[3], 1.0 / (*c as f32 / 65535.0 * tope).max(1e-4));
+            (ojo + x * p.x + y * p.y + z * p.z).to_array()
+        }).collect();
+        capas.push(Abierta { imagen: toma(&format!("{i}.color"))?, alfa: toma(&format!("{i}.alfa")).unwrap_or_default(), pos, uv, ix });
     }
-    Some(EscCapas { info, capas })
+    (capas.len() == n && n > 0).then_some(EscCapas { info, capas })
+}
+
+unsafe fn avisa(error: *mut c_char, cabe: usize, t: &str) -> i32 {
+    if !error.is_null() && cabe > 0 {
+        let n = (0..=t.len().min(cabe - 1)).rev().find(|n| t.is_char_boundary(*n)).unwrap_or(0);
+        unsafe {
+            std::ptr::copy_nonoverlapping(t.as_ptr(), error.cast(), n);
+            *error.add(n) = 0;
+        }
+    }
+    -1
+}
+
+/// # Safety
+/// Punteros como dice `foto_capas.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_capas_empaqueta(carpeta: *const c_char, archivo: *const c_char, error: *mut c_char, cabe: usize) -> i32 {
+    if carpeta.is_null() || archivo.is_null() { return unsafe { avisa(error, cabe, "faltan datos") } }
+    let (Ok(c), Ok(a)) = (unsafe { CStr::from_ptr(carpeta) }.to_str(), unsafe { CStr::from_ptr(archivo) }.to_str()) else { return unsafe { avisa(error, cabe, "faltan datos") } };
+    match empaqueta(Path::new(c), Path::new(a)) { Ok(()) => 0, Err(e) => unsafe { avisa(error, cabe, &e) } }
 }
 
 /// # Safety
@@ -859,16 +1201,7 @@ pub unsafe extern "C" fn esc_foto_capas(
     dataset: *const c_char, malla: *const crate::ffi::EscMesh, ajustes: *const EscCapasAjustes, salida: *const c_char, progreso: crate::textura_ffi::EscTexturaProgreso,
     usuario: *mut c_void, error: *mut c_char, cabe: usize,
 ) -> i32 {
-    let falla = |t: &str| {
-        if !error.is_null() && cabe > 0 {
-            let n = (0..=t.len().min(cabe - 1)).rev().find(|n| t.is_char_boundary(*n)).unwrap_or(0);
-            unsafe {
-                std::ptr::copy_nonoverlapping(t.as_ptr(), error.cast(), n);
-                *error.add(n) = 0;
-            }
-        }
-        -1
-    };
+    let falla = |t: &str| unsafe { avisa(error, cabe, t) };
     if dataset.is_null() || salida.is_null() { return falla("faltan datos") }
     let (Ok(d), Ok(s)) = (unsafe { CStr::from_ptr(dataset) }.to_str(), unsafe { CStr::from_ptr(salida) }.to_str()) else { return falla("faltan datos") };
     let mut a = Ajustes::default();
@@ -892,7 +1225,9 @@ pub unsafe extern "C" fn esc_foto_capas(
 pub unsafe extern "C" fn esc_capas_abre(carpeta: *const c_char) -> *mut EscCapas {
     if carpeta.is_null() { return std::ptr::null_mut() }
     let Ok(d) = unsafe { CStr::from_ptr(carpeta) }.to_str() else { return std::ptr::null_mut() };
-    std::fs::read(Path::new(d).join("capas.bin")).ok().and_then(|b| abre(&b)).map_or(std::ptr::null_mut(), |c| Box::into_raw(Box::new(c)))
+    let d = Path::new(d);
+    let b = if d.is_dir() { lee_carpeta(d) } else { std::fs::read(d).ok().and_then(|b| separa(&b)) };
+    b.and_then(abre).map_or(std::ptr::null_mut(), |c| Box::into_raw(Box::new(c)))
 }
 
 /// # Safety
@@ -915,7 +1250,10 @@ pub unsafe extern "C" fn esc_capas_info(c: *const EscCapas, salida: *mut EscCapa
 pub unsafe extern "C" fn esc_capas_capa(c: *const EscCapas, i: u32, salida: *mut EscCapa) -> u8 {
     let (Some(c), Some(s)) = (unsafe { (c.as_ref(), salida.as_mut()) }) else { return 0 };
     let Some(a) = c.capas.get(i as usize) else { return 0 };
-    *s = EscCapa { imagen: a.imagen.as_ptr(), transparente: a.transparente as u8, posiciones: a.pos.as_ptr(), uv: a.uv.as_ptr(), indices: a.ix.as_ptr(), vertices: a.pos.len() as u32 / 3, triangulos: a.ix.len() as u32 / 3 };
+    *s = EscCapa {
+        imagen: a.imagen.as_ptr(), imagen_bytes: a.imagen.len(), alfa: if a.alfa.is_empty() { std::ptr::null() } else { a.alfa.as_ptr() }, alfa_bytes: a.alfa.len(),
+        posiciones: a.pos.as_ptr(), uv: a.uv.as_ptr(), indices: a.ix.as_ptr(), vertices: a.pos.len() as u32 / 3, triangulos: a.ix.len() as u32 / 3,
+    };
     1
 }
 
@@ -973,14 +1311,23 @@ mod tests {
         assert!(dif(3, true) < 5.0 && dif(5, false) < 4.0, "de lado {} {}", dif(3, true), dif(5, false));
         // Arriba y abajo del margen no lo ve ninguna: solo cuenta lo de los lados y lo de detrás.
         assert!(f.visto > 0.25 && f.giro > 0.05, "{} {}", f.visto, f.giro);
-        // Se guarda y se vuelve a abrir igual.
+        // Se guarda y se vuelve a abrir igual, suelta o en un archivo.
         let dir = std::env::temp_dir().join(format!("escaner_capas_{}", std::process::id()));
         escribe(&f, &dir).unwrap();
-        let b = std::fs::read(dir.join("capas.bin")).unwrap();
-        let q = abre(&b).unwrap();
-        assert!(q.capas.len() == f.capas.len() && q.info.capas as usize == f.capas.len() && (q.info.giro - f.giro).abs() < 1e-6);
-        assert!(q.capas.iter().zip(&f.capas).all(|(a, b)| a.pos.len() == 3 * b.pos.len() && a.ix == b.ix && a.imagen.to_str() == Ok(&b.nombre) && dir.join(&b.nombre).is_file()));
-        assert!(q.capas.last().unwrap().transparente && abre(&b[..b.len() - 4]).is_none());
+        let uno = dir.join("a.foto3d");
+        empaqueta(&dir, &uno).unwrap();
+        let b = std::fs::read(&uno).unwrap();
+        for q in [abre(lee_carpeta(&dir).unwrap()).unwrap(), abre(separa(&b).unwrap()).unwrap()] {
+            assert!(q.capas.len() == f.capas.len() && (q.info.giro - f.giro).abs() < 1e-6 && (Vec3::from(q.info.sujeto) - f.sujeto).length() < 1e-6);
+            for (a, c) in q.capas.iter().zip(&f.capas) {
+                assert!(a.ix.len() == c.ix.len() && a.alfa.is_empty() != c.transparente && !a.imagen.is_empty());
+                let d = a.ix.iter().zip(&c.ix).map(|(i, j)| { let i = *i as usize; Vec3::new(a.pos[3 * i], a.pos[3 * i + 1], a.pos[3 * i + 2]).distance(c.pos[*j as usize].into()) }).fold(0.0, f32::max);
+                assert!(d < 0.001, "{d}");
+            }
+        }
+        // Un archivo cortado, de otra versión o de otra cosa, no se abre ni hace caer la app.
+        assert!((0..b.len()).step_by(997).all(|n| separa(&b[..n]).and_then(abre).is_none()));
+        assert!(separa(&{ let mut c = b.clone(); c[8] = 9; c }).is_none() && separa(b"hola").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(hace(&d, &Ajustes::default(), &|_| false).unwrap().is_none());
     }
@@ -988,12 +1335,36 @@ mod tests {
     #[test]
     fn corta_en_los_saltos_y_no_en_las_cuestas() {
         let k = Intrinsics { fx: 50.0, fy: 50.0, cx: 10.0, cy: 5.0 };
-        let hace = |d: &dyn Fn(usize) -> f32| { let mut c = Capa::default(); relieve(&mut c, &(0..200).map(|i| d(i % 20)).collect::<Vec<_>>(), 20, 10, 0, 0, 20, 10, 0.05, &k, Mat4::IDENTITY, |_| true); c };
-        assert_eq!(hace(&|x| 0.5 + 0.01 * x as f32).pos.len(), 21 * 11);
-        let c = hace(&|x| if x < 10 { 0.5 } else { 1.0 });
+        let hace = |d: &dyn Fn(usize) -> f32, liso: f32| { let mut c = Capa::default(); relieve(&mut c, &(0..200).map(|i| d(i % 20)).collect::<Vec<_>>(), 20, 10, 0, 0, 20, 10, 0.05, &k, Mat4::IDENTITY, |_| true, liso); c };
+        assert_eq!(hace(&|x| 0.5 + 0.01 * x as f32, 0.0).pos.len(), 21 * 11);
+        let c = hace(&|x| if x < 10 { 0.5 } else { 1.0 }, 0.0);
         assert_eq!((c.pos.len(), c.ix.len()), (22 * 11, 200 * 6));
+        // En bloques: menos triángulos, sin perder superficie ni juntar los dos lados del salto.
+        let area = |c: &Capa| c.ix.chunks_exact(3).map(|t| { let u = |i: usize| Vec2::from(c.uv[t[i] as usize]); (u(1) - u(0)).perp_dot(u(2) - u(0)).abs() * 0.5 }).sum::<f32>();
+        let l = hace(&|x| if x < 10 { 0.5 } else { 1.0 }, 0.001);
+        assert!(l.ix.len() < c.ix.len() / 2 && (area(&l) - 1.0).abs() < 1e-4, "{} {}", l.ix.len(), area(&l));
+        assert!(l.ix.chunks_exact(3).all(|t| (l.pos[t[0] as usize][2] - l.pos[t[1] as usize][2]).abs() < 0.1));
+        // Una cuesta: en un bloque cambia más que un salto, y sigue entera.
+        let l = hace(&|x| 0.5 + 0.02 * x as f32, 0.02);
+        assert!(l.ix.len() < 200 * 3 && (area(&l) - 1.0).abs() < 1e-4 && l.pos.iter().flatten().all(|v| v.is_finite()), "{} {}", l.ix.len(), area(&l));
         // Lo alargado pasa por debajo de lo de delante, y solo los pasos pedidos.
         let (v, es) = prolonga(&(0..200).map(|i| if i % 20 < 10 { 0.5 } else { 1.0 }).collect::<Vec<_>>(), 0.05, 20, 10, 4);
         assert!((0..200).all(|i| es[i] == (10..14).contains(&(i % 20)) && (!es[i] || v[i] == 0.5)));
+    }
+
+    #[test]
+    fn encaja_lo_movido_y_rechaza_lo_que_no_casa() {
+        let (w, h) = (400, 300);
+        let t = |x: f32, y: f32| 128.0 + 50.0 * (x * 0.21).sin() * (y * 0.17).cos() + 40.0 * (x * 0.07 + 0.9 * (y * 0.11).sin()).cos();
+        let hace = |f: &dyn Fn(f32, f32) -> (f32, f32)| -> Vec<f32> { (0..w * h).map(|i| { let (x, y) = f((i % w) as f32, (i / w) as f32); t(x, y) }).collect() };
+        let a = hace(&|x, y| (x, y));
+        let bien = |b: &[f32]| campo(&comunes(&a, b, w, h), w / 4, h / 4, 4.0).map(|e| (e.error.iter().filter(|e| **e < CASA.0).count() as f32 / e.error.len() as f32, e.mueve[75 * w / 8 / 2 + 50]));
+        let (parte, m) = bien(&hace(&|x, y| (x - 3.3, y + 1.6))).unwrap();
+        assert!(parte > 0.95 && (m[0] - 3.3).abs() < 0.3 && (m[1] + 1.6).abs() < 0.3, "{parte} {m:?}");
+        // Movida distinto en cada sitio, pero poco a poco: se sigue.
+        assert!(bien(&hace(&|x, y| (x + 0.02 * x - 3.0, y - 0.015 * x))).unwrap().0 > 0.9);
+        // Otra imagen, o una pared lisa: fuera.
+        assert!(bien(&hace(&|x, y| (y * 1.3, x * 0.7))).is_none_or(|b| b.0 < 0.1));
+        assert!(bien(&vec![100.0; w * h]).is_none());
     }
 }

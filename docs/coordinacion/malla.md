@@ -1,5 +1,27 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 00:08 UTC · Foto 3D por capas: nada mal unido, archivo `.foto3d` y mallas ligeras
+
+**Cambia `foto_capas.h`:** `EscCapa` da ahora los bytes del JPEG del color y los de un PNG de grises con la transparencia; `esc_capas_abre` acepta la carpeta o el archivo; nueva `esc_capas_empaqueta(carpeta, archivo, error, cabe)`.
+
+- **La foto central manda.** Las demás solo entran donde ella no ve nada (lo de detrás de la figura y de los muebles, y el margen). Antes se buscan puntos comunes con la central y se corrige cada zona con los suyos. Donde, ya
+  corregida, se aparta más de 1,5 px, o el tono es otro, no se usa. Si tres fotos o más ven un sitio y una dice otra cosa, esa se descarta. Lo que queda, liso.
+- **Una corrección por foto no vale.** Con una sola por foto, en TUM no casaba ninguna de 39 y el relleno liso se comía medio monitor. Por zonas casan 34, y el monitor sale entero. El error de los puntos baja de unos 3 px a 1–1,8.
+- **Archivo.** Marca `FOTO3D1`, versión, índice y bloques con nombre; los que no se conozcan se saltan. Relieves en 16 bits, por diferencias y con deflate (miniz). El formato está descrito en `foto_capas.rs`, encima de `MARCA`.
+- **Peso a 2048 px: 1,07 MB** con el maniquí (los relieves, 0,1). Con una foto real, solo el fondo rondaría 1,6–1,9 MB según fotos reales de 1920 px; el total debería quedar por debajo de 5, sin medir.
+- **Triángulos a 2048 px:** figura 4 mil, fondo 24 mil, detrás 4 mil. El fondo se aligera por bloques que no mueven los vértices: aligerarlo como una malla normal abría rayitas en la vista inicial.
+
+| | Antes de esto | Ahora |
+|---|---|---|
+| Vista inicial, maniquí / TUM | 47,9 / 35,0 dB | 47,6 / 35,4 dB |
+| Maniquí girado, SSIM | 0,947 | 0,947 |
+| TUM girado, fondo, SSIM | 0,592 | 0,589 |
+| De lo destapado, sale de fotos (TUM) | 80 % | 48 % |
+| 40 fotos de 12 Mpx a 2048 px | 18 s, 0,88 GB | 31 s, 0,93 GB |
+
+Las cifras quedan igual; lo que cambia es la imagen: en TUM desaparecen las esquirlas y las bandas de los lados. A cambio, más parte queda lisa y tarda más. Sigue sin probar con Vision, con la ultra gran angular y en iPhone. El
+brazo delante del cuerpo sigue estirándose.
+
 ## 2026-12-26 23:42 UTC · Foto 3D por capas: gana a la malla con mural
 
 `core/src/foto_capas.rs`, cabecera `core/include/foto_capas.h`. Sustituye a `esc_foto3d` y a `figura::recorta` en la foto 3D. Antes que Swift la use, leer la cabecera: pintar de atrás a delante, sin luces y sin cortar por profundidad
