@@ -1,5 +1,36 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 10:47 UTC · ¿Textura más nítida con las cámaras del ajuste conjunto de precisión? No: empate
+
+Pregunta de la principal para decidir si entra `claude/precision-lidar` (9e056b0, `esc_rehace` con objeto = 1). Cinco objetos de ajuste de MobileBrick, fotos de 1920×1440, LiDAR real, deriva puesta de 3 mm y 0,18°.
+«Hoy» = su mismo programa con `pistas=0`. Alineado de la textura encendido en los dos casos, misma malla, `examples/textura_real.rs`. El error de sitio de las cámaras sale como el suyo (audi 1,12 → 1,08 mm; bridge 0,92 → 0,58).
+
+**Con la malla de la app** (densa), 120 fotos apartadas, cada una juzgada con las dos:
+
+| | PSNR | SSIM | LPIPS | Nitidez |
+|---|---|---|---|---|
+| Diferencia, pistas − hoy | −0,08 ± 0,02 | −0,006 ± 0,001 | +0,005 ± 0,000 | −0,00 ± 0,01 |
+
+Un pelo peor en LPIPS en los cinco objetos (de +0,002 a +0,006); no se ve.
+
+**Con la pieza exacta como malla**, por si la de densa favorecía a las de hoy, y cada juego de cámaras en su mejor encaje; 60 fotos apartadas. PSNR / LPIPS:
+
+| | Hoy | Pistas | Cámaras de los autores |
+|---|---|---|---|
+| audi | 18,53 / 0,236 | 18,57 / 0,238 | 17,68 / 0,259 |
+| camera | 18,50 / 0,299 | 18,87 / 0,294 | 18,72 / 0,294 |
+| bridge | 15,97 / 0,282 | 16,03 / 0,279 | 15,94 / 0,280 |
+| cabin | **20,67 / 0,196** | 20,00 / 0,216 | 20,69 / 0,195 |
+| jeep | 19,05 / 0,311 | **19,77 / 0,297** | 19,51 / 0,290 |
+| Diferencia media con hoy | | +0,08 ± 0,07 / +0,000 ± 0,002 | −0,05 ± 0,08 / −0,001 ± 0,002 |
+
+Gana en jeep y algo en camera, pierde en cabin. Las cámaras de los autores, que son la verdad con la que se mide, tampoco ganan: el alineado de la textura ya se queda con lo que había que ganar.
+En bridge y cabin las pistas mejoran el sitio pero empeoran el giro (0,24 → 0,30° y 0,27 → 0,30°, medianas); en los otros tres también mejora el giro.
+
+**A la vista:** «Audi Team», la matrícula y los tacos salen igual de nítidos con las tres.
+
+**Límites:** cinco objetos de piezas, muy dibujados. La lente que calcula su ajuste no se pasa a la textura (tampoco hoy). No dice nada de objetos lisos, donde el alineado tiene menos a lo que agarrarse.
+
 ## 2026-12-27 09:59 UTC · Color con las dos cámaras: la deriva ya se iguala, la ganancia por zonas no gana, y fuera las motas negras
 
 **1. Aclarado con rampa.** Entero con mediana ≤ 25, nada desde 45. Con «gris» (solo principal) oscurecida en luz lineal, brillo mediano de 9 fotos apartadas y del modelo:
