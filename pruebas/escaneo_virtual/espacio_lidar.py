@@ -75,18 +75,18 @@ def lidar(T, sel, sal, corr=(1., 0.)):
 
 
 def juzga(f, T, sel, nombre):
-    juzga_(f, T, sel, nombre, 0); juzga_(f, T, sel, "   con el láser en su sitio", ATRAS)
+    juzga_(f, T, sel, nombre, 0); juzga_(f, T, sel, "   con el láser en su sitio", ATRAS); juzga_(f, T, sel, "   sin el desfase de cada foto", None)
 
 
 def juzga_(f, T, sel, nombre, atras):
-    """T: poses (mundo←cámara, sin girar) de los fotogramas de sel. atras: ver ATRAS."""
-    m = trimesh.load(f, process=False); va = mueve(T, sel); E, B, capas, n = [], [], 0, 0; ray = trimesh.ray.ray_pyembree.RayMeshIntersector(m)
+    """T: poses (mundo←cámara, sin girar) de los fotogramas de sel. atras: ver ATRAS; OJO, sale de suponer que el LiDAR no tiene error de escala, así que no sirve para juzgar escalas. None: a cada foto y malla se le quita su desfase mediano; solo queda la forma."""
+    suelto, atras = atras is None, atras or 0; m = trimesh.load(f, process=False); va = mueve(T, sel); E, B, capas, n = [], [], 0, 0; ray = trimesh.ray.ray_pyembree.RayMeshIntersector(m)
     for g in sorted((U_ / "highres_depth").glob("*.png")):
         x = float(g.stem.split("_")[1])
         M = va(x)
         if M is None: continue
         d = np.asarray(Image.open(g)).astype(np.float32) / 1000; h, w = d.shape; k, cx, cy = centro(x, w); borde = maximum_filter(d, 25) - minimum_filter(np.where(d > 0, d, 99), 25) > .06; y, u = np.mgrid[4:h:8, 4:w:8]; z = d[y, u]; v = (z > .2) & (z < 4); y, u, z = y[v], u[v], z[v]; r = np.stack([(u + .5 - cx) / k, (y + .5 - cy) / k, np.ones(len(u))], 1); zc = z - atras * np.median(z); r[:, :2] *= (z / zc / (1 + atras))[:, None]; z = zc; largo = np.linalg.norm(r, axis=1); R, o = M[:3, :3], M[:3, 3]
-        p, ir, it = ray.intersects_location(np.tile(o, (len(r), 1)), (r / largo[:, None]) @ R.T, multiple_hits=True); s = np.linalg.norm(p - o, axis=1) / largo[ir]; frente = ((m.face_normals[it] * (r[ir] @ R.T)).sum(1) < 0); e = np.full(len(r), np.inf); orden = np.lexsort((s, ir)); ir, s, frente = ir[orden], s[orden], frente[orden]; pr = np.flatnonzero(np.r_[True, ir[1:] != ir[:-1]]); e[ir[pr]] = np.abs(s[pr] - z[ir[pr]]); q = np.flatnonzero(frente); q1 = q[:-1][(ir[q[1:]] == ir[q[:-1]]) & (s[q[1:]] - s[q[:-1]] < .06) & (s[q[1:]] - s[q[:-1]] > .008)]; capas += len(np.unique(ir[q1])); n += len(r); E.append(e); B.append(borde[y, u])
+        p, ir, it = ray.intersects_location(np.tile(o, (len(r), 1)), (r / largo[:, None]) @ R.T, multiple_hits=True); s = np.linalg.norm(p - o, axis=1) / largo[ir]; frente = ((m.face_normals[it] * (r[ir] @ R.T)).sum(1) < 0); e = np.full(len(r), np.inf); orden = np.lexsort((s, ir)); ir, s, frente = ir[orden], s[orden], frente[orden]; pr = np.flatnonzero(np.r_[True, ir[1:] != ir[:-1]]); x_ = s[pr] - z[ir[pr]]; x_ -= np.median(x_) if suelto else 0; e[ir[pr]] = np.abs(x_); q = np.flatnonzero(frente); q1 = q[:-1][(ir[q[1:]] == ir[q[:-1]]) & (s[q[1:]] - s[q[:-1]] < .06) & (s[q[1:]] - s[q[:-1]] > .008)]; capas += len(np.unique(ir[q1])); n += len(r); E.append(e); B.append(borde[y, u])
     e, b = np.concatenate(E), np.concatenate(B); v = np.isfinite(e); print(f"  {nombre:34s} hay {100 * v.mean():3.0f} %, falla {np.median(e[v]) * 1000:5.1f} mm (p90 {np.percentile(e[v], 90) * 1000:4.0f}); a 1 cm {100 * (e < .01).mean():4.1f} %, a 2 cm {100 * (e < .02).mean():4.1f} %, a 5 cm {100 * (e < .05).mean():4.1f} %; cantos a 2 cm {100 * (e[b] < .02).mean():4.1f} %; capas {100 * capas / n:4.1f} %; {len(E)} fotogramas", flush=True)
 
 
