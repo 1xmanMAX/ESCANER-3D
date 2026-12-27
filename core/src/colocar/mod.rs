@@ -18,6 +18,7 @@ use rayon::prelude::*;
 use sift::Puntos;
 use vistas::{Azar, Pose, cruza, descompone, esencial5, pose3, sampson};
 
+#[derive(Clone)]
 pub struct Par { pub a: usize, pub b: usize, pub m: Vec<(u32, u32)>, pub e: DMat3 }
 
 pub struct Resultado { pub lente: Lente, pub poses: Vec<Option<Pose>>, pub pistas: Vec<Pista>, /// Error mediano en píxeles.
@@ -49,12 +50,13 @@ fn comprueba(l: &Lente, u: f64, pa: &Puntos, pb: &Puntos, m: Vec<(u32, u32)>, se
     Some((m.iter().zip(&q).filter(|(_, (a, b))| sampson(&mejor.1, *a, *b) < tope).map(|(m, _)| *m).collect(), mejor.1))
 }
 
-/// Qué parejas de fotos merece la pena comparar enteras: con muchas, solo cada una con las `VECINAS` con las que más tiene en común.
-pub fn candidatas(puntos: &[Puntos]) -> Vec<(usize, usize)> {
+/// Qué parejas de fotos merece la pena comparar enteras: con muchas, cada una con las `VECINAS` con las que más tiene en común (ahí entran las vueltas al mismo
+/// sitio) y con las `seguidas` que van detrás.
+pub fn candidatas(puntos: &[Puntos], seguidas: usize) -> Vec<(usize, usize)> {
     const VECINAS: usize = 12;
     let n = puntos.len(); let todas: Vec<(usize, usize)> = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect(); if n <= VECINAS + 1 { return todas; }
     let c: Vec<usize> = todas.par_iter().map(|&(a, b)| sift::comun(&puntos[a], &puntos[b])).collect(); let mut suyas = vec![Vec::new(); n]; for (&(a, b), &c) in todas.iter().zip(&c) { if c >= 4 { suyas[a].push((c, b)); suyas[b].push((c, a)); } }
-    let mut o: Vec<(usize, usize)> = suyas.into_iter().enumerate().flat_map(|(a, mut v)| { v.sort_by(|x, y| y.cmp(x)); v.truncate(VECINAS); v.into_iter().map(move |(_, b)| (a.min(b), a.max(b))) }).collect(); o.sort_unstable(); o.dedup(); o
+    let mut o: Vec<(usize, usize)> = suyas.into_iter().enumerate().flat_map(|(a, mut v)| { v.sort_by(|x, y| y.cmp(x)); v.truncate(VECINAS); v.into_iter().map(move |(_, b)| (a.min(b), a.max(b))) }).collect(); o.extend(todas.iter().filter(|p| p.1 - p.0 <= seguidas)); o.sort_unstable(); o.dedup(); o
 }
 
 /// Busca y comprueba parejas entre las fotos dadas.

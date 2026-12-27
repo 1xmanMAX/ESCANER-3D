@@ -1,4 +1,4 @@
-//! Coloca fotos sin poses:  coloca CARPETA_DE_FOTOS focal_en_píxeles SALIDA.txt [poses_iniciales.txt] [maximo=5000] [k=1] [todas=1] [afina=2]
+//! Coloca fotos sin poses:  coloca CARPETA_DE_FOTOS focal_en_píxeles SALIDA.txt [poses_iniciales.txt] [maximo=5000] [k=1] [todas=1] [afina=2] [seguidas=4]
 //! Como la app, escribiendo sparse/0 dentro de la carpeta que tiene images/:  coloca carpeta=1 DATASET focal_o_0
 //! SALIDA: «focal k error_px»; y por foto, «nombre r00 … r22 tx ty tz» (mundo a cámara) o «nombre -». Las iniciales, en ese mismo formato y sin la primera línea.
 use escaner_core::colocar::{afina::Gris, candidatas, coloca, empareja, repasa, haces::Lente, sift, vistas::Pose};
@@ -19,7 +19,7 @@ fn main() {
         let g: Vec<u8> = v.chunks(n).map(|p| if n >= 3 { ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114 + 500) / 1000) as u8 } else { p[0] }).collect(); let s = sift::puntos(&g, w, h, op("maximo", 5000)); (s, w, h, Gris { w, h, paso: 1.0, v: g })
     }).collect();
     let (w, h) = (fotos[0].1 as f64, fotos[0].2 as f64); let (puntos, grises): (Vec<_>, Vec<_>) = fotos.into_iter().map(|f| (f.0, f.3)).unzip(); let t1 = t.elapsed().as_secs_f32();
-    let l = Lente { f: sueltos[1].parse().unwrap(), k: 0.0, cx: w / 2.0, cy: h / 2.0 }; let n = puntos.len(); let todas: Vec<(usize, usize)> = if op("todas", 0) == 1 { (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect() } else { candidatas(&puntos) }; let pares = empareja(&l, &puntos, &todas, &|_| true).unwrap(); let t2 = t.elapsed().as_secs_f32();
+    let l = Lente { f: sueltos[1].parse().unwrap(), k: 0.0, cx: w / 2.0, cy: h / 2.0 }; let n = puntos.len(); let todas: Vec<(usize, usize)> = if op("todas", 0) == 1 { (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect() } else { candidatas(&puntos, op("seguidas", 4)) }; let pares = empareja(&l, &puntos, &todas, &|_| true).unwrap(); let t2 = t.elapsed().as_secs_f32();
     let ini: Option<Vec<Pose>> = sueltos.get(3).map(|f| std::fs::read_to_string(f).unwrap().lines().map(|l| { let v: Vec<f64> = l.split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect(); Pose { r: DMat3::from_cols_slice(&v[..9]).transpose(), t: DVec3::from_slice(&v[9..]) } }).collect());
     let mut r = coloca(&puntos, &pares, l, ini.as_deref(), op("k", 0) == 1, &|_| true);
     if let (Some(r), n @ 1..) = (&mut r, op("afina", 0)) { let (t, e) = (Instant::now(), r.error); let p = repasa(r, &grises, l.f, op("k", 0) == 1, n); println!("afinar: encaja el {:.0} %, error {e:.2} → {:.2} px, {:.1} s", 100.0 * p, r.error, t.elapsed().as_secs_f32()); }
