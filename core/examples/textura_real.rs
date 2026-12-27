@@ -4,78 +4,12 @@
 //! La pose de la foto apartada tampoco se sabe con exactitud: en cada variante se recoloca contra su propio modelo, igual para todas.
 mod comun;
 use comun::*;
-use escaner_core::camera::Intrinsics;
 use escaner_core::colmap::{Photo, read_photos};
-use escaner_core::glb::MallaTexturizada;
 use escaner_core::mesh::Mesh;
-use escaner_core::notas;
 use escaner_core::textura::{Imagen, Opciones, lee_jpeg, poses_alineadas, texturiza};
-use glam::{Mat4, Quat, Vec3};
+use glam::Mat4;
 use rayon::prelude::*;
 use std::path::Path;
-
-fn mitad(i: &Imagen) -> Imagen {
-    let (w, h) = (i.w / 2, i.h / 2);
-    let g = |x: usize, y: usize, c: usize| i.rgb[(y * i.w + x) * 3 + c] as u32;
-    Imagen { w, h, rgb: (0..w * h * 3).map(|k| { let (c, x, y) = (k % 3, k / 3 % w * 2, k / 3 / w * 2); ((g(x, y, c) + g(x + 1, y, c) + g(x, y + 1, c) + g(x + 1, y + 1, c) + 2) / 4) as u8 }).collect() }
-}
-
-/// Mueve la cámara hasta que el modelo dibujado coincide con la foto (Gauss-Newton sobre el color, de borroso a nítido).
-fn recoloca(m: &MallaTexturizada, foto: &Imagen, k: Intrinsics, mut pose: Mat4) -> Mat4 {
-    let mut niveles = vec![(Imagen { w: foto.w, h: foto.h, rgb: foto.rgb.clone() }, k)];
-    for _ in 0..3 { let (i, k) = niveles.last().unwrap(); let n = (mitad(i), k.scaled(0.5, 0.5)); niveles.push(n) }
-    for (img, k) in niveles[1..].iter().rev() {
-        for _ in 0..12 {
-            let mapa = notas::dibuja(&m.posiciones, &m.indices, pose, *k, img.w, img.h);
-            let c = |i: usize| Vec3::new(img.rgb[i * 3] as f32, img.rgb[i * 3 + 1] as f32, img.rgb[i * 3 + 2] as f32);
-            let pares: Vec<(usize, Vec3)> = (0..img.w * img.h).into_par_iter().filter_map(|i| {
-                let (x, y) = (i % img.w, i / img.w);
-                (x > 0 && y > 0 && x + 1 < img.w && y + 1 < img.h).then(|| textura(m, &mapa, i, pose, *k).map(|c| (i, c))).flatten()
-            }).collect();
-            let (a, b) = pares.iter().fold((Vec3::ZERO, Vec3::splat(1e-3)), |s, (i, r)| (s.0 + *r * c(*i), s.1 + *r * *r));
-            let g = a / b;
-            let (h, v) = pares.par_iter().fold(|| ([[0f64; 6]; 6], [0f64; 6]), |mut s, (i, r)| {
-                let p = k.unproject((i % img.w) as f32 + 0.5, (i / img.w) as f32 + 0.5, mapa.z[*i]);
-                let (gx, gy, e) = ((c(i + 1) - c(i - 1)) * 0.5, (c(i + img.w) - c(i - img.w)) * 0.5, c(*i) - *r * g);
-                for q in 0..3 {
-                    let (u, w) = (gx[q] * k.fx / p.z, gy[q] * k.fy / p.z);
-                    let n = Vec3::new(u, w, -(u * p.x + w * p.y) / p.z);
-                    let t = p.cross(n);
-                    let j = [t.x, t.y, t.z, n.x, n.y, n.z].map(|x| x as f64);
-                    let peso = 1.0 / (1.0 + (e[q] / 12.0).powi(2)) as f64;
-                    for a in 0..6 { s.1[a] -= peso * j[a] * e[q] as f64; for b in 0..6 { s.0[a][b] += peso * j[a] * j[b] } }
-                }
-                s
-            }).reduce(|| ([[0f64; 6]; 6], [0f64; 6]), |mut a, b| { for i in 0..6 { a.1[i] += b.1[i]; for j in 0..6 { a.0[i][j] += b.0[i][j] } } a });
-            let Some(d) = resuelve(h, v) else { break };
-            // Los puntos se mueven ξ respecto a la cámara: la cámara, al revés.
-            let w = Vec3::new(d[0] as f32, d[1] as f32, d[2] as f32);
-            let t = Vec3::new(d[3] as f32, d[4] as f32, d[5] as f32);
-            pose *= Mat4::from_rotation_translation(Quat::from_scaled_axis(w), t).inverse();
-            if w.length() < 1e-5 && t.length() < 1e-5 { break }
-        }
-    }
-    pose
-}
-
-fn resuelve(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
-    for i in 0..6 { a[i][i] *= 1.0 + 1e-4 }
-    for i in 0..6 {
-        let p = (i..6).max_by(|x, y| a[*x][i].abs().total_cmp(&a[*y][i].abs()))?;
-        if a[p][i].abs() < 1e-9 { return None }
-        a.swap(i, p);
-        b.swap(i, p);
-        for j in i + 1..6 { let f = a[j][i] / a[i][i]; for k in i..6 { a[j][k] -= f * a[i][k] } b[j] -= f * b[i] }
-    }
-    for i in (0..6).rev() { b[i] = (b[i] - (i + 1..6).map(|k| a[i][k] * b[k]).sum::<f64>()) / a[i][i] }
-    Some(b)
-}
-
-fn guarda(p: &Path, w: usize, h: usize, rgb: &[u8]) {
-    let mut o = format!("P6\n{w} {h}\n255\n").into_bytes();
-    o.extend(rgb);
-    std::fs::write(p, o).unwrap();
-}
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
