@@ -11,7 +11,7 @@ pub struct Punto { pub x: f32, pub y: f32, pub escala: f32, pub giro: f32 }
 
 #[derive(Clone, Default)]
 pub struct Puntos { pub p: Vec<Punto>, /// 128 por punto.
-    pub d: Vec<i16> }
+    pub d: Vec<i8> }
 
 #[derive(Clone)]
 struct Capa { w: usize, h: usize, v: Vec<f32> }
@@ -76,36 +76,33 @@ pub fn puntos(gris: &[u8], w: usize, h: usize, maximo: usize) -> Puntos {
     let doble = w.max(h) < 1300;
     let (mut capa, mut paso) = if doble { (base.doble().borrosa((SIGMA * SIGMA - 1.0).sqrt()), 0.5f32) } else { (base.borrosa((SIGMA * SIGMA - 0.25).sqrt()), 1.0) };
     let cero = 0.5 * paso; let k = 2f32.powf(1.0 / ESCALAS as f32);
-    let mut todos: Vec<(Punto, [i16; LARGO])> = Vec::new();
+    // Primero se buscan todos y después se describen solo los que se van a quedar, de mayor a menor escala.
+    let mut octavas: Vec<(Vec<Capa>, f32)> = Vec::new(); let mut todos: Vec<(usize, f32, f32, f32, f32)> = Vec::new();
     while capa.w.min(capa.h) >= 24 {
         let mut g = vec![capa];
         for i in 1..ESCALAS + 3 { let s = SIGMA * k.powi(i as i32 - 1); let n = g[i - 1].borrosa(s * (k * k - 1.0).sqrt()); g.push(n); }
         let d: Vec<Capa> = (0..ESCALAS + 2).map(|i| Capa { w: g[0].w, h: g[0].h, v: g[i + 1].v.iter().zip(&g[i].v).map(|(a, b)| a - b).collect() }).collect();
-        let (w, h) = (g[0].w, g[0].h);
-        // Todos los niveles, de abajo arriba: con muchos puntos, los de la escala fina sobran.
-        let hechos: Vec<(Punto, [i16; LARGO])> = (1..=ESCALAS).flat_map(|s| {
-            let (g, d) = (&g, &d);
-            (5..h - 5).into_par_iter().flat_map_iter(move |y| {
-                let mut o = Vec::new();
-                for x in 5..w - 5 {
-                    let v = d[s].en(x, y);
-                    if v.abs() < 0.8 * CONTRASTE || !extremo(d, s, x, y, v) { continue; }
-                    let Some((fx, fy, fs)) = refina(d, s, x, y) else { continue };
-                    let sg = SIGMA * k.powf(fs); let c = &g[(fs.round() as usize).clamp(0, ESCALAS + 2)];
-                    for a in orienta(c, fx, fy, sg) {
-                        if let Some(q) = describe(c, fx, fy, sg, a) { o.push((Punto { x: fx * paso + cero, y: fy * paso + cero, escala: sg * paso, giro: a }, q)); }
-                    }
-                }
-                o
-            }).collect::<Vec<_>>()
-        }).collect();
-        todos.extend(hechos);
-        capa = g[ESCALAS].mitad();
+        let (w, h) = (g[0].w, g[0].h); let q = octavas.len();
+        for s in 1..=ESCALAS {
+            let d = &d; let v: Vec<_> = (5..h - 5).into_par_iter().flat_map_iter(move |y| (5..w - 5).filter_map(move |x| {
+                let v = d[s].en(x, y); if v.abs() < 0.8 * CONTRASTE || !extremo(d, s, x, y, v) { return None; }
+                refina(d, s, x, y).map(|(fx, fy, fs)| (q, fx, fy, fs, SIGMA * k.powf(fs) * paso))
+            })).collect();
+            todos.extend(v);
+        }
+        let mitad = g[ESCALAS].mitad(); octavas.push((g, paso)); capa = mitad;
         paso *= 2.0; // se queda uno de cada dos píxeles, empezando por el 0: el píxel 0 no se mueve
     }
-    todos.sort_by(|a, b| b.0.escala.total_cmp(&a.0.escala));
-    todos.truncate(maximo);
-    Puntos { p: todos.iter().map(|t| t.0).collect(), d: todos.iter().flat_map(|t| t.1).collect() }
+    todos.sort_by(|a, b| b.4.total_cmp(&a.4)); let mut o = Puntos::default();
+    for t in todos.chunks(1024) {
+        let v: Vec<(Punto, [i8; LARGO])> = t.par_iter().flat_map_iter(|&(q, fx, fy, fs, e)| {
+            let (g, paso) = &octavas[q]; let c = &g[(fs.round() as usize).clamp(0, ESCALAS + 2)]; let sg = e / paso;
+            orienta(c, fx, fy, sg).into_iter().filter_map(move |a| describe(c, fx, fy, sg, a).map(|d| (Punto { x: fx * paso + cero, y: fy * paso + cero, escala: e, giro: a }, d)))
+        }).collect();
+        for (p, d) in v { if o.p.len() < maximo { o.p.push(p); o.d.extend(d); } }
+        if o.p.len() >= maximo { break; }
+    }
+    o
 }
 
 fn extremo(d: &[Capa], s: usize, x: usize, y: usize, v: f32) -> bool {
@@ -166,7 +163,7 @@ fn orienta(c: &Capa, x: f32, y: f32, s: f32) -> Vec<f32> {
     o.sort_by(|a, b| b.0.total_cmp(&a.0)); o.truncate(2); o.into_iter().map(|t| t.1).collect()
 }
 
-fn describe(c: &Capa, x: f32, y: f32, s: f32, giro: f32) -> Option<[i16; LARGO]> {
+fn describe(c: &Capa, x: f32, y: f32, s: f32, giro: f32) -> Option<[i8; LARGO]> {
     let celda = 3.0 * s; let r = ((celda * 5.0 * 0.5f32.sqrt()).round() as i32).min(c.w.max(c.h) as i32); let (cx, cy) = (x.round() as i32, y.round() as i32); let (sn, cs) = giro.sin_cos();
     let mut h = [0f32; 6 * 6 * 8];
     for j in (cy - r).max(1)..=(cy + r).min(c.h as i32 - 2) {
@@ -191,28 +188,51 @@ fn describe(c: &Capa, x: f32, y: f32, s: f32, giro: f32) -> Option<[i16; LARGO]>
     if n < 1e-9 { return None; }
     d.iter_mut().for_each(|x| *x = (*x / n).min(0.2));
     let n = d.iter().sum::<f32>();
-    let mut o = [0i16; LARGO];
-    for (o, d) in o.iter_mut().zip(&d) { *o = ((d / n).sqrt() * 512.0).round().min(511.0) as i16; }
+    let mut o = [0i8; LARGO];
+    for (o, d) in o.iter_mut().zip(&d) { *o = ((d / n).sqrt() * 256.0).round().min(127.0) as i8; }
     Some(o)
 }
 
-#[inline]
-fn producto(a: &[i16; LARGO], b: &[i16; LARGO]) -> i32 { let mut s = 0i32; for i in 0..LARGO { s += a[i] as i32 * b[i] as i32; } s }
+/// El producto de un descriptor con varios seguidos. Con las instrucciones que tenga el procesador: es casi todo el tiempo de emparejar.
+#[inline(always)]
+fn productos(a: &[i8; LARGO], b: &[i8], v: &mut [i32; 64]) { for (v, d) in v.iter_mut().zip(b.chunks_exact(LARGO)) { let mut s = 0i32; for i in 0..LARGO { s += a[i] as i32 * d[i] as i32; } *v = s; } }
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon,dotprod")]
+fn productos_dot(a: &[i8; LARGO], b: &[i8], v: &mut [i32; 64]) { productos(a, b, v) }
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn productos_avx2(a: &[i8; LARGO], b: &[i8], v: &mut [i32; 64]) {
+    use std::arch::x86_64::*;
+    for (v, d) in v.iter_mut().zip(b.chunks_exact(LARGO)) {
+        let mut s = _mm256_setzero_si256();
+        for i in (0..LARGO).step_by(16) { let (x, y) = unsafe { (_mm_loadu_si128(a.as_ptr().add(i).cast()), _mm_loadu_si128(d.as_ptr().add(i).cast())) }; s = _mm256_add_epi32(s, _mm256_madd_epi16(_mm256_cvtepi8_epi16(x), _mm256_cvtepi8_epi16(y))); }
+        let mut o = [0i32; 8]; unsafe { _mm256_storeu_si256(o.as_mut_ptr().cast(), s) }; *v = o.iter().sum();
+    }
+}
 
-/// ¿Merece la pena comparar dos fotos enteras? Se prueban antes los puntos de mayor escala, que son pocos y los más estables (Wu, «Towards Linear-Time Incremental
-/// Structure from Motion», 3DV 2013). Los puntos vienen ordenados por escala.
-pub fn se_parecen(a: &Puntos, b: &Puntos) -> bool { let corta = |p: &Puntos| { let n = p.p.len().min(800); Puntos { p: p.p[..n].to_vec(), d: p.d[..n * LARGO].to_vec() } }; parejas(&corta(a), &corta(b)).len() >= 4 }
+type Productos = fn(&[i8; LARGO], &[i8], &mut [i32; 64]);
+fn mejor_productos() -> Productos {
+    #[cfg(target_arch = "aarch64")]
+    if std::arch::is_aarch64_feature_detected!("dotprod") { return |a, b, v| unsafe { productos_dot(a, b, v) }; }
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") { return |a, b, v| unsafe { productos_avx2(a, b, v) }; }
+    |a, b, v| productos(a, b, v)
+}
+
+/// Cuánto tienen en común dos fotos, a ojo: parejas entre sus 800 puntos de mayor escala, que son los más estables (Wu, «Towards Linear-Time Incremental Structure
+/// from Motion», 3DV 2013). Los puntos vienen ordenados por escala. Cuesta un 3 % de compararlas enteras.
+pub fn comun(a: &Puntos, b: &Puntos) -> usize { let corta = |p: &Puntos| { let n = p.p.len().min(800); Puntos { p: p.p[..n].to_vec(), d: p.d[..n * LARGO].to_vec() } }; parejas(&corta(a), &corta(b)).len() }
 
 /// Parejas (punto de `a`, punto de `b`): cada uno es el mejor del otro, y claramente mejor que el segundo (0,8 en ángulo).
 pub fn parejas(a: &Puntos, b: &Puntos) -> Vec<(u32, u32)> {
     let (na, nb) = (a.p.len(), b.p.len());
     if na < 2 || nb < 2 { return Vec::new(); }
-    let mut fa = vec![(0i32, 0i32, 0u32); na]; let mut fb = vec![(0i32, 0i32, 0u32); nb];
+    let por = mejor_productos(); let mut fa = vec![(0i32, 0i32, 0u32); na]; let mut fb = vec![(0i32, 0i32, 0u32); nb];
     for i0 in (0..na).step_by(64) {
         for j0 in (0..nb).step_by(64) {
             for i in i0..(i0 + 64).min(na) {
-                let da: &[i16; LARGO] = a.d[i * LARGO..][..LARGO].try_into().unwrap(); let j1 = (j0 + 64).min(nb); let mut v = [0i32; 64];
-                for (v, d) in v.iter_mut().zip(b.d[j0 * LARGO..j1 * LARGO].chunks_exact(LARGO)) { *v = producto(da, d.try_into().unwrap()); }
+                let da: &[i8; LARGO] = a.d[i * LARGO..][..LARGO].try_into().unwrap(); let j1 = (j0 + 64).min(nb); let mut v = [0i32; 64];
+                por(da, &b.d[j0 * LARGO..j1 * LARGO], &mut v);
                 for (j, &s) in (j0..j1).zip(&v) {
                     let q = &mut fa[i]; if s > q.0 { *q = (s, q.0, j as u32); } else if s > q.1 { q.1 = s; }
                     let q = &mut fb[j]; if s > q.0 { *q = (s, q.0, i as u32); } else if s > q.1 { q.1 = s; }
@@ -220,7 +240,7 @@ pub fn parejas(a: &Puntos, b: &Puntos) -> Vec<(u32, u32)> {
             }
         }
     }
-    let ang = |s: i32| (s as f32 / (512.0 * 512.0)).min(1.0).acos();
+    let ang = |s: i32| (s as f32 / (256.0 * 256.0)).min(1.0).acos();
     let claro = |q: &(i32, i32, u32)| { let d = ang(q.0); d < 0.7 && d < 0.8 * ang(q.1) };
     (0..na).filter(|&i| claro(&fa[i]) && fb[fa[i].2 as usize].2 == i as u32 && claro(&fb[fa[i].2 as usize])).map(|i| (i as u32, fa[i].2)).collect()
 }
