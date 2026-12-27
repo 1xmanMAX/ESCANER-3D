@@ -141,6 +141,17 @@ struct DualTestView: View {
 /// Lo que ve la ultra gran angular.
 struct UltraPreview: UIViewRepresentable {
     let camera: DualCamera
+    /// Para saber dónde cae en la pantalla un punto de la imagen.
+    var box: Box?
+    @MainActor final class Box {
+        fileprivate weak var layer: AVCaptureVideoPreviewLayer?
+        /// De 0 a 1 con los ejes del sensor. nil si queda fuera o aún no hay imagen.
+        func screen(_ p: CGPoint) -> CGPoint? {
+            guard let layer, layer.bounds.width > 0 else { return nil }
+            let s = layer.layerPointConverted(fromCaptureDevicePoint: p)
+            return s.x.isFinite && s.y.isFinite && layer.bounds.insetBy(dx: -40, dy: -40).contains(s) ? s : nil
+        }
+    }
     final class View: UIView { override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self } }
     func makeUIView(context: Context) -> View {
         let v = View()
@@ -148,6 +159,7 @@ struct UltraPreview: UIViewRepresentable {
             layer.setSessionWithNoConnection(camera.session)
             layer.videoGravity = .resizeAspectFill
             camera.connect(layer)
+            box?.layer = layer
         }
         return v
     }

@@ -74,6 +74,9 @@ import SwiftUI
 struct TourCaptureView: View {
     @State private var session: LiDARScanSession?
     @State private var dual: DualTour?
+    @State private var sphere = SphereGuide()
+    @State private var box = UltraPreview.Box()
+    @State private var leaving = false
     /// Con una sola cámara y ARKit, si las dos dan problemas.
     @State private var single = false
     @State private var guide = TourGuide()
@@ -90,8 +93,21 @@ struct TourCaptureView: View {
             if working || problem != nil {
                 PanoramaWorkView(maker: maker, problem: problem, title: "Preparando el recorrido")
             } else if let dual {
-                UltraPreview(camera: dual.camera).ignoresSafeArea()
-                controls(dual.stopped ?? dual.warning, dual.photos) { finish(dual) }
+                UltraPreview(camera: dual.camera, box: box).ignoresSafeArea()
+                SphereOverlay(guide: sphere, shooting: dual.shooting) { box.screen($0) }.ignoresSafeArea()
+                VStack(spacing: 14) {
+                    if let warning = dual.stopped ?? dual.warning { Text(warning).font(.callout.bold()).multilineTextAlignment(.center).padding(10).background(.yellow.opacity(0.9), in: Capsule()).foregroundStyle(.black) }
+                    Text(dual.shooting ? "Quieto, haciendo las fotos…" : sphere.message).font(.headline).multilineTextAlignment(.center).padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    ProgressView(value: Double(sphere.targets.count - sphere.left), total: Double(max(1, sphere.targets.count))).tint(.green).frame(width: 220).accessibilityLabel("Fotos de este punto")
+                    Button("Terminar") { if sphere.canFinish { finish(dual) } else { leaving = true } }
+                        .buttonStyle(.borderedProminent).controlSize(.large).disabled(dual.photos < 8 || dual.shooting)
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 30)
+                .confirmationDialog("Faltan \(sphere.left) puntos", isPresented: $leaving, titleVisibility: .visible) {
+                    Button("Terminar así", role: .destructive) { finish(dual) }
+                    Button("Seguir", role: .cancel) {}
+                } message: { Text("Lo que no se fotografíe saldrá difuminado.") }
             } else if let session {
                 ARPreview(session: session.arSession, showMesh: false).ignoresSafeArea()
                 let advice = session.advice == "Muévete más despacio" || session.advice.hasPrefix("Hay poca luz") ? session.advice : nil
@@ -103,15 +119,18 @@ struct TourCaptureView: View {
         .navigationTitle("Recorrido 360")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .toolbar { if dual != nil, !working { Button("Una cámara") { dual?.close(); (dual, guide, single) = (nil, TourGuide(), true) } } }
+        .toolbar { if dual != nil, !working { Button("Una cámara") { dual?.close(); (dual, guide, sphere, single) = (nil, TourGuide(), SphereGuide(), true) } } }
         .task(id: single) {
             guard session == nil, dual == nil, !shown, problem == nil else { return }
             await Task.yield()
             if !single, let made = await DualTour.open() {
                 if Task.isCancelled { made.close(); return }
-                guide.ultra = true
                 dual = made
-                made.start { [guide] in guide.update($0, time: $1, photos: $2) }
+                made.start { [sphere] camera, time, turn in
+                    guard sphere.update(camera, time: time, turn: turn, lens: made.ultra, busy: made.shooting), !made.shooting else { return }
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    Task { sphere.shot(await made.shoot()) }
+                }
                 return
             }
             let s = LiDARScanSession(voxelSize: 0.02, recordKeyframes: true, photos: .tour, folder: ScanStorage.newScanFolder(prefix: "recorrido"))

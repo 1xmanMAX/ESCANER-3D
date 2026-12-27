@@ -147,8 +147,9 @@ enum Relief {
         track(job, "Preparando cada punto del recorrido…", 0.3, 1, say)
         let out = Tour.folder(folder)
         try? FileManager.default.removeItem(at: out)
-        // 5120 de ancho son 14 píxeles por grado, lo que da el vídeo de la cámara.
-        let width: UInt32 = os_proc_available_memory() > 2_500_000_000 ? 5120 : 4096
+        // El vídeo da para 5120 (14 píxeles por grado). Las fotos completas, para mucho más: 8192, lo que admite cualquier visor.
+        let full = names.contains { $0.hasPrefix("uf") }
+        let width: UInt32 = os_proc_available_memory() > 3_000_000_000 && full ? 8192 : os_proc_available_memory() > 2_500_000_000 ? 5120 : 4096
         var info = EscRecorridoInforme(), error = [CChar](repeating: 0, count: 512)
         let code = withExtendedLifetime((mesh, job)) {
             folder.appending(path: "dataset").path.withCString { d in out.path.withCString { o in

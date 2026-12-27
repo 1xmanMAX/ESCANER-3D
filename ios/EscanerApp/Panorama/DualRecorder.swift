@@ -1,4 +1,5 @@
 import CoreImage
+import EscanerCore
 import ImageIO
 import simd
 import UIKit
@@ -17,6 +18,30 @@ final class DualRecorder {
     private(set) var frames = 0, photos = 0
     /// Tamaño de las fotos de cada cámara.
     private(set) var size = CGSize.zero, ultraSize = CGSize.zero
+    /// Las fotos las pide quien captura (`shot` o `takeNext`), no el giro.
+    var manual = false
+    private var next = false
+    /// Fotos completas de las dos cámaras: nombre, tiempos, tamaños e intrínsecos ya a ese tamaño.
+    struct Full { let name: String, time: TimeInterval, ultraTime: TimeInterval, k: EscIntrinsics, ultraK: EscIntrinsics, size: CGSize, ultraSize: CGSize }
+    private(set) var full: [Full] = []
+    private var lastK: (wide: simd_float3x3, ultra: simd_float3x3)?
+
+    /// Guardar el siguiente fotograma como foto: cuando la cámara no puede hacer fotos de verdad.
+    func takeNext() { next = true }
+
+    /// Guarda un disparo. false si aún no ha llegado ningún fotograma.
+    func shot(_ s: DualShot) -> Bool {
+        guard let k = lastK, size.width > 0, ultraSize.width > 0 else { return false }
+        let name = String(format: "f%04d", full.count)
+        full.append(Full(name: name, time: s.wide.time, ultraTime: s.ultra.time, k: k.wide.scaled(sx: Float(s.wide.size.width / size.width), sy: Float(s.wide.size.height / size.height)),
+                         ultraK: k.ultra.scaled(sx: Float(s.ultra.size.width / ultraSize.width), sy: Float(s.ultra.size.height / ultraSize.height)), size: s.wide.size, ultraSize: s.ultra.size))
+        photos += 1
+        writer.async { [self] in
+            try? s.wide.jpeg.write(to: folder.appending(path: "images/\(name).jpg"))
+            try? s.ultra.jpeg.write(to: folder.appending(path: "images/u\(name).jpg"))
+        }
+        return true
+    }
     private var shots = "n,t,t_ultra,fx,fy,cx,cy,ufx,ufy,ucx,ucy,foto\n", moves = "t,qx,qy,qz,qw,wx,wy,wz,gx,gy,gz,ax,ay,az\n"
     private let ci = CIContext(options: [.cacheIntermediates: false])
     private let writer = DispatchQueue(label: "escaner.dos-camaras.disco", qos: .utility, autoreleaseFrequency: .workItem)
@@ -47,6 +72,7 @@ final class DualRecorder {
 
     /// Diez tomas por segundo. La foto completa, cada 12° de giro o cada segundo, y solo si el iPhone no se mueve deprisa. true = se ha hecho.
     @discardableResult func add(_ f: DualFrame) -> Bool {
+        lastK = (f.wideK, f.ultraK)
         guard f.time - lastFrame > 0.095, slots.wait(timeout: .now()) == .success else { return false }
         lastFrame = f.time
         let n = frames
@@ -56,7 +82,7 @@ final class DualRecorder {
             ultraSize = CGSize(width: CVPixelBufferGetWidth(f.ultra), height: CVPixelBufferGetHeight(f.ultra))
         }
         var photo = false
-        if let a = attitude, a.speed < 0.4 {
+        if manual { (photo, next) = (next, false) } else if let a = attitude, a.speed < 0.4 {
             let turned = lastPhoto.map { 2 * acos(min(1, abs(simd_dot($0.vector, a.q.vector)))) } ?? .infinity
             if turned > 0.21 || (f.time - lastPhotoTime > 1 && turned > 0.02) { (photo, lastPhoto, lastPhotoTime) = (true, a.q, f.time) }
         }

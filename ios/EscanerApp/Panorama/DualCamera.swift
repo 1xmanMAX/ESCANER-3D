@@ -14,6 +14,12 @@ struct DualFrame {
     let ultra: CVPixelBuffer, ultraK: simd_float3x3, ultraTime: TimeInterval
 }
 
+/// Las dos fotos de un disparo, con el procesado completo del iPhone. Los intrínsecos, a su tamaño.
+struct DualShot {
+    struct Side { let jpeg: Data, size: CGSize, time: TimeInterval }
+    let wide: Side, ultra: Side
+}
+
 /// Medida de los sensores de movimiento.
 struct MotionSample {
     let time: TimeInterval
@@ -52,6 +58,11 @@ final class DualCamera: NSObject {
     private let motionQueue = OperationQueue()
     private var wideDevice: AVCaptureDevice?, ultraDevice: AVCaptureDevice?
     private let wideOutput = AVCaptureVideoDataOutput(), ultraOutput = AVCaptureVideoDataOutput(), depthOutput = AVCaptureDepthDataOutput()
+    private let widePhoto = AVCapturePhotoOutput(), ultraPhoto = AVCapturePhotoOutput()
+    /// Puede hacer fotos de verdad, no solo fotogramas de vídeo.
+    private(set) var takesPhotos = false
+    /// Lo que se está disparando: AVFoundation no retiene a su delegado.
+    private var shots: [ObjectIdentifier: PhotoCatcher] = [:]
     private var pairs: AVCaptureDataOutputSynchronizer?
     /// Las dos últimas de la ultra gran angular, para casar por tiempo.
     private var ultras: [(buffer: CVPixelBuffer, k: simd_float3x3, time: TimeInterval)] = []
@@ -65,7 +76,8 @@ final class DualCamera: NSObject {
     }
 
     /// Bloqueante. Fuera del hilo principal.
-    func open() throws {
+    /// `photos`: preparar también las fotos completas de las dos cámaras.
+    func open(photos: Bool = false) throws {
         guard Self.isSupported, let wide = AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back),
               let ultra = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) else { throw Problem.unsupported }
         (wideDevice, ultraDevice) = (wide, ultra)
@@ -75,8 +87,16 @@ final class DualCamera: NSObject {
 
         try connect(wide, wideOutput, depth: true)
         try connect(ultra, ultraOutput, depth: false)
+        if photos { takesPhotos = connectPhotos() }
         session.commitConfiguration()
         open = false
+        if takesPhotos, session.hardwareCost > 1 {
+            // No caben: se queda el vídeo.
+            session.beginConfiguration()
+            [widePhoto, ultraPhoto].forEach(session.removeOutput)
+            session.commitConfiguration()
+            takesPhotos = false
+        }
         guard session.hardwareCost <= 1 else { throw Problem.busy("piden demasiado al iPhone (\(session.hardwareCost))") }
 
         if let data = AVCaptureDevice.extrinsicMatrix(from: wide, to: ultra), data.count >= MemoryLayout<matrix_float4x3>.size {
@@ -85,7 +105,7 @@ final class DualCamera: NSObject {
             let t = m.columns.3 / 1000
             extrinsics = simd_float4x4(SIMD4(m.columns.0, 0), SIMD4(m.columns.1, 0), SIMD4(m.columns.2, 0), SIMD4(t, 1))
         }
-        summary = "principal \(Self.size(wide)), profundidad \(wide.activeDepthDataFormat.map { Self.size($0) } ?? "no"), ultra \(Self.size(ultra)), coste \(session.hardwareCost)"
+        summary = "principal \(Self.size(wide)), profundidad \(wide.activeDepthDataFormat.map { Self.size($0) } ?? "no"), ultra \(Self.size(ultra)), coste \(session.hardwareCost), fotos \(takesPhotos ? "\(widePhoto.maxPhotoDimensions.width)×\(widePhoto.maxPhotoDimensions.height) y \(ultraPhoto.maxPhotoDimensions.width)×\(ultraPhoto.maxPhotoDimensions.height)" : "no")"
         ultraOutput.setSampleBufferDelegate(self, queue: queue)
         let pairs = AVCaptureDataOutputSynchronizer(dataOutputs: [wideOutput, depthOutput])
         pairs.setDelegate(self, queue: queue)
@@ -151,6 +171,56 @@ final class DualCamera: NSObject {
         session.addConnection(distance)
     }
 
+    /// Salidas de foto de las dos cámaras, al tamaño más grande que dé cada una.
+    private func connectPhotos() -> Bool {
+        for (device, output) in [(wideDevice, widePhoto), (ultraDevice, ultraPhoto)] {
+            guard let device, let input = session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first(where: { $0.device == device }),
+                  let port = input.ports(for: .video, sourceDeviceType: device.deviceType, sourceDevicePosition: .back).first, session.canAddOutput(output) else { return drop() }
+            session.addOutputWithNoConnections(output)
+            let c = AVCaptureConnection(inputPorts: [port], output: output)
+            guard session.canAddConnection(c) else { return drop() }
+            session.addConnection(c)
+            if c.isVideoRotationAngleSupported(0) { c.videoRotationAngle = 0 } // como sale del sensor, igual que el vídeo
+            output.maxPhotoQualityPrioritization = .quality
+            // Hasta 12 MP: a más, cada disparo pesa y tarda mucho, y la esfera no lo aprovecha.
+            if let best = device.activeFormat.supportedMaxPhotoDimensions.filter({ $0.width <= 4224 }).max(by: { $0.width < $1.width }) { output.maxPhotoDimensions = best }
+        }
+        return true
+    }
+    private func drop() -> Bool {
+        [widePhoto, ultraPhoto].filter(session.outputs.contains).forEach(session.removeOutput)
+        return false
+    }
+
+    /// Dispara las dos a la vez. nil si alguna falla. Con el iPhone quieto.
+    func shoot() async -> DualShot? {
+        guard takesPhotos else { return nil }
+        async let a = capture(widePhoto)
+        async let b = capture(ultraPhoto)
+        guard let w = await a, let u = await b else { return nil }
+        return DualShot(wide: w, ultra: u)
+    }
+
+    private func capture(_ output: AVCapturePhotoOutput) async -> DualShot.Side? {
+        await withCheckedContinuation { done in
+            queue.async { [self] in
+                guard session.isRunning, output.connection(with: .video)?.isActive == true else { done.resume(returning: nil); return }
+                let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+                settings.photoQualityPrioritization = .quality
+                settings.maxPhotoDimensions = output.maxPhotoDimensions
+                settings.flashMode = .off
+                let catcher = PhotoCatcher()
+                let id = ObjectIdentifier(catcher)
+                catcher.done = { [weak self] side in
+                    self?.queue.async { self?.shots[id] = nil }
+                    done.resume(returning: side)
+                }
+                shots[id] = catcher
+                output.capturePhoto(with: settings, delegate: catcher)
+            }
+        }
+    }
+
     /// Enseñar la ultra gran angular en esa capa.
     func connect(_ layer: AVCaptureVideoPreviewLayer) {
         guard let input = session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first(where: { $0.device == ultraDevice }),
@@ -187,11 +257,12 @@ final class DualCamera: NSObject {
     }
 
     /// Que el tono no cambie de una foto a otra. `exposure` false: solo el blanco, para pasar de un sitio oscuro a otro con ventanas.
-    func lockLook(exposure: Bool) {
+    /// `focus` false: que enfoque en cada foto; los intrínsecos de cada fotograma ya cuentan lo que cambia el campo de visión.
+    func lockLook(exposure: Bool, focus: Bool = true) {
         for d in [wideDevice, ultraDevice].compactMap({ $0 }) where (try? d.lockForConfiguration()) != nil {
             if d.isWhiteBalanceModeSupported(.locked) { d.whiteBalanceMode = .locked }
             // Al enfocar cambia un poco el campo de visión, y las fotos dejan de casar.
-            if d.isFocusModeSupported(.locked) { d.focusMode = .locked }
+            if focus, d.isFocusModeSupported(.locked) { d.focusMode = .locked }
             if exposure, d.isExposureModeSupported(.locked) { d.exposureMode = .locked }
             d.unlockForConfiguration()
         }
@@ -206,6 +277,22 @@ final class DualCamera: NSObject {
         let corrected = device?.isGeometricDistortionCorrectionEnabled == true ? device?.activeFormat.geometricDistortionCorrectedVideoFieldOfView : device?.activeFormat.videoFieldOfView
         let f = w / 2 / tan((corrected ?? 65) * .pi / 360)
         return simd_float3x3(SIMD3(f, 0, 0), SIMD3(0, f, 0), SIMD3(w / 2, h / 2, 1))
+    }
+}
+
+/// Recoge una foto. Responde una sola vez, pase lo que pase.
+private final class PhotoCatcher: NSObject, AVCapturePhotoCaptureDelegate {
+    var done: ((DualShot.Side?) -> Void)?
+    private var side: DualShot.Side?
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        guard error == nil, let data = photo.fileDataRepresentation() else { return }
+        let d = photo.resolvedSettings.photoDimensions
+        side = DualShot.Side(jpeg: data, size: CGSize(width: Int(d.width), height: Int(d.height)), time: photo.timestamp.seconds)
+    }
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        done?(side)
+        done = nil
     }
 }
 

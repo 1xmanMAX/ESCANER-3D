@@ -20,7 +20,7 @@ import UIKit
         guard DualCamera.isSupported else { return nil }
         let camera = DualCamera()
         let ok = await Task.detached(priority: .userInitiated) { () -> Bool in
-            do { try camera.open(); camera.start(); return true } catch { return false }
+            do { try camera.open(photos: true); camera.start(); return true } catch { return false }
         }.value
         guard ok, let odometry = Odometry(extrinsics: camera.extrinsics) else {
             if ok { Task.detached { camera.stop() } }
@@ -34,8 +34,31 @@ import UIKit
         recorder = DualRecorder(folder: folder, camera: camera)
     }
 
-    /// `onPose`: posición, tiempo y fotos hechas, unas quince veces por segundo.
-    func start(_ onPose: @escaping @MainActor (simd_float4x4, TimeInterval, Int) -> Void) {
+    /// Un disparo en marcha: que no se mueva.
+    private(set) var shooting = false
+    /// Intrínsecos y tamaño de la ultra gran angular, para poner los puntos sobre su imagen.
+    @ObservationIgnored private(set) var ultra: (k: simd_float3x3, size: CGSize)?
+
+    /// Las dos fotos, a la vez. true si se han guardado.
+    func shoot() async -> Bool {
+        guard !shooting, !closed else { return false }
+        shooting = true
+        defer { shooting = false }
+        let (camera, r) = (camera, recorder)
+        guard camera.takesPhotos else {
+            let before = camera.queue.sync { () -> Int in r.takeNext(); return r.photos }
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if camera.queue.sync(execute: { r.photos }) > before { return true }
+            }
+            return false
+        }
+        guard let s = await camera.shoot(), !closed else { return false }
+        return camera.queue.sync { r.shot(s) }
+    }
+
+    /// `onPose`: posición, tiempo y velocidad de giro, unas quince veces por segundo.
+    func start(_ onPose: @escaping @MainActor (simd_float4x4, TimeInterval, Float) -> Void) {
         UIApplication.shared.isIdleTimerDisabled = true
         camera.onStop = { [weak self] m in MainActor.assumeIsolated { self?.stopped = m } }
         let (r, odo, camera) = (recorder, odometry, camera)
@@ -43,8 +66,10 @@ import UIKit
         Task {
             try? await Task.sleep(for: .milliseconds(900))
             guard !closed else { return }
-            camera.lockLook(exposure: false)
+            // Enfocar en cada foto: con el foco fijo, lo que no esté a la misma distancia que al empezar sale borroso.
+            camera.lockLook(exposure: false, focus: false)
             camera.queue.async { [weak self] in
+                r.manual = true
                 var speed: Float = 0
                 camera.onMotion = { m in
                     r.motion(m)
@@ -55,13 +80,14 @@ import UIKit
                     let pose = odo.add(f)
                     r.add(f)
                     guard let pose else { return }
-                    let (n, fast) = (r.photos, speed > 0.4)
+                    let (n, turn) = (r.photos, speed), lens = (f.ultraK, CGSize(width: CVPixelBufferGetWidth(f.ultra), height: CVPixelBufferGetHeight(f.ultra)))
                     Task { @MainActor [weak self] in
                         guard let self, !closed else { return }
-                        let text = fast ? "Muévete más despacio" : pose.state == .lost ? "He perdido la posición: vuelve a mirar hacia donde ya has estado" : pose.state == .unsure ? "Ve despacio: cuesta ver dónde estás" : nil
+                        ultra = lens
+                        let text = turn > 0.9 ? "Muévete más despacio" : pose.state == .lost ? "He perdido la posición: vuelve a mirar hacia donde ya has estado" : pose.state == .unsure ? "Ve despacio: cuesta ver dónde estás" : nil
                         if warning != text { warning = text }
                         if photos != n { photos = n }
-                        if pose.state != .starting { onPose(pose.camera, pose.time, n) }
+                        if pose.state != .starting { onPose(pose.camera, pose.time, turn) }
                     }
                 }
             }
@@ -129,6 +155,14 @@ import UIKit
             // La ultra gran angular va fija a la principal, pero dispara en otro instante.
             if let e = extrinsics, let then = track.at(v[1]) {
                 keyframes.append(.init(name: "u\(name).jpg", camToWorld: Pose.arkitToOpenCV(then) * e.inverse, fx: k[4], fy: k[5], cx: k[6], cy: k[7], width: Int(r.ultraSize.width), height: Int(r.ultraSize.height)))
+            }
+        }
+        for f in r.full {
+            guard let pose = track.at(f.time), let then = track.at(f.ultraTime) else { continue }
+            keyframes.append(.init(name: f.name + ".jpg", camToWorld: Pose.arkitToOpenCV(pose), fx: f.k.fx, fy: f.k.fy, cx: f.k.cx, cy: f.k.cy, width: Int(f.size.width), height: Int(f.size.height)))
+            if let e = extrinsics {
+                keyframes.append(.init(name: "u\(f.name).jpg", camToWorld: Pose.arkitToOpenCV(then) * e.inverse, fx: f.ultraK.fx, fy: f.ultraK.fy, cx: f.ultraK.cx, cy: f.ultraK.cy,
+                                       width: Int(f.ultraSize.width), height: Int(f.ultraSize.height)))
             }
         }
         guard total > 0, placed * 3 > total * 2 else { return fail("No se ha podido seguir la posición del iPhone. Prueba con más luz y girando más despacio.") }
