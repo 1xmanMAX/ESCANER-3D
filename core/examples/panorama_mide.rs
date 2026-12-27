@@ -19,7 +19,7 @@ fn main() {
     let t = std::time::Instant::now();
     let (mut visto, mut n) = (0.0, 0);
     let radio = f("radio", 8.0);
-    let aj = |ancho| Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: f("por_foto", 1.0) > 0.0 };
+    let aj = |ancho| Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: f("por_foto", 1.0) > 0.0, negro: false };
     // Las fotos, en memoria: aquí se releen muchas veces.
     let imgs: Vec<Imagen> = dentro.par_iter().map(|f| lee_jpeg(&d.join("images").join(&f.name)).unwrap()).collect();
     let vistas = prepara(&dentro, &|j| Ok(imgs[j].clone()), &|_| None, &malla, &aj(0), &|_| true).unwrap().unwrap();
