@@ -32,6 +32,7 @@ final class RustScanner {
     deinit {
         esc_scanner_free(handle)
         esc_refiner_free(refiner)
+        esc_cierre_free(closer)
     }
 
     /// Corrige la pose de cada fotograma contra lo ya escaneado (nil = se funde con la de ARKit).
@@ -39,9 +40,34 @@ final class RustScanner {
     /// Pose en el modelo = `correction` · pose de ARKit. Todo lo que use poses junto a la malla (fotos, marcadores) la necesita.
     private(set) var correction = matrix_identity_float4x4
 
-    func refinePoses() { if refiner == nil { refiner = esc_refiner_new() } }
+    func refinePoses() { if refiner == nil, closer == nil { refiner = esc_refiner_new() } }
 
-    private func fuse(lidar: UnsafePointer<EscDepthFrame>, enhanced: UnsafePointer<EscDepthFrame>?) -> Int64 {
+    /// Coloca cada fotograma contra lo que se vio antes de esa zona y, en segundo plano, corrige todo el recorrido y rehace lo que se haya movido: así, al volver, no sale una
+    /// segunda capa. En lugar de `refinePoses`.
+    private var closer: OpaquePointer?
+    private(set) var closing = EscCierreInforme()
+    var closesLoops: Bool { closer != nil }
+    func closeLoops() { if closer == nil { closer = esc_cierre_new() } }
+
+    /// Dónde está ahora en el modelo una pose de ARKit de esa hora. Las correcciones mueven también lo ya hecho.
+    func place(_ arkit: simd_float4x4, at time: TimeInterval) -> simd_float4x4? {
+        guard let closer else { return nil }
+        let from = Pose.arkitToOpenCV(arkit).columnMajor
+        var to = [Float](repeating: 0, count: 16)
+        guard esc_cierre_pose(closer, time, from, &to) == 0 else { return nil }
+        return simd_float4x4(SIMD4(to[0...3]), SIMD4(to[4...7]), SIMD4(to[8...11]), SIMD4(to[12...15]))
+    }
+
+    /// Último ajuste con todo, antes de sacar la malla. Bloqueante, unos segundos.
+    func finishClosing() { if let closer { _ = esc_cierre_terminar(closer, handle, &closing) } }
+
+    private func fuse(lidar: UnsafePointer<EscDepthFrame>, enhanced: UnsafePointer<EscDepthFrame>?, time: TimeInterval) -> Int64 {
+        if let closer {
+            var c = [Float](repeating: 0, count: 16)
+            let n = esc_cierre_integrate(closer, handle, lidar, enhanced, time, Float(ScanSettings.shared.lidarOffset), &c, &closing)
+            if n >= 0 { correction = simd_float4x4(SIMD4(c[0...3]), SIMD4(c[4...7]), SIMD4(c[8...11]), SIMD4(c[12...15])) }
+            return Int64(n)
+        }
         guard let refiner else { return esc_scanner_integrate(handle, enhanced ?? lidar) }
         var c = [Float](repeating: 0, count: 16)
         let n = esc_refiner_integrate(refiner, handle, lidar, enhanced, Float(ScanSettings.shared.lidarOffset), &c, nil)
@@ -71,10 +97,13 @@ final class RustScanner {
 
     func reset() {
         esc_scanner_reset(handle)
-        forgetCorrection()
+        if let closer { esc_cierre_reset(closer) }
+        correction = matrix_identity_float4x4
+        if let refiner { esc_refiner_reset(refiner) }
     }
     /// ARKit ha cambiado de marco (relocalización).
     func forgetCorrection() {
+        guard closer == nil else { return } // se da cuenta sola
         if let refiner { esc_refiner_reset(refiner) }
         correction = matrix_identity_float4x4
     }
@@ -101,13 +130,13 @@ final class RustScanner {
             esc_scanner_set_depth_offset(handle, ScanSettings.shared.aiFollowsLidar ? 0 : Float(ScanSettings.shared.aiOffset))
             // La pose se corrige con el LiDAR; se funde la profundidad de la red.
             guard let conf = enhanced.confidence else {
-                return withLidar(frame, .medium) { [f] lidar in withUnsafePointer(to: f) { fuse(lidar: lidar, enhanced: $0) } } ?? esc_scanner_integrate(handle, &f)
+                return withLidar(frame, .medium) { [f] lidar in withUnsafePointer(to: f) { fuse(lidar: lidar, enhanced: $0, time: frame.timestamp) } } ?? esc_scanner_integrate(handle, &f)
             }
             return conf.withUnsafeBufferPointer { c in
                 f.confidence = c.baseAddress
                 f.confidence_stride = UInt32(enhanced.width)
                 f.min_confidence = 1
-                return withLidar(frame, .medium) { [f] lidar in withUnsafePointer(to: f) { fuse(lidar: lidar, enhanced: $0) } } ?? esc_scanner_integrate(handle, &f)
+                return withLidar(frame, .medium) { [f] lidar in withUnsafePointer(to: f) { fuse(lidar: lidar, enhanced: $0, time: frame.timestamp) } } ?? esc_scanner_integrate(handle, &f)
             }
         }
     }
@@ -127,7 +156,7 @@ final class RustScanner {
     @discardableResult
     func integrate(_ frame: ARFrame, minConfidence: ARConfidenceLevel = .medium) -> Int64 {
         esc_scanner_set_depth_offset(handle, Float(ScanSettings.shared.lidarOffset))
-        return withLidar(frame, minConfidence) { fuse(lidar: $0, enhanced: nil) } ?? 0
+        return withLidar(frame, minConfidence) { fuse(lidar: $0, enhanced: nil, time: frame.timestamp) } ?? 0
     }
 
     private func withLidar(_ frame: ARFrame, _ minConfidence: ARConfidenceLevel, _ body: (UnsafePointer<EscDepthFrame>) -> Int64) -> Int64? {

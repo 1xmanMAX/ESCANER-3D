@@ -63,6 +63,10 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     /// Volver a empezar ARKit desde `worldMap` aunque ya haya fotogramas.
     @ObservationIgnored private var restart = false
     @ObservationIgnored private let objectMode: Bool
+    /// En un proyecto los puntos de control se miden sobre la marcha: ahí no se mueve lo ya hecho.
+    @ObservationIgnored private let inProject: Bool
+    /// Se corrige el recorrido entero al volver a una zona.
+    @ObservationIgnored private var closesLoops = false
     // Movimiento entre fotogramas seguidos, se fundan o no. Hilo principal.
     @ObservationIgnored private var previous: (pose: simd_float4x4, time: TimeInterval)?
     @ObservationIgnored private var holdUntil: TimeInterval = 0
@@ -85,6 +89,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         self.photos = photos
         self.voxelSize = voxelSize
         objectMode = object
+        inProject = folder != nil
         self.worldMap = worldMap
         relocalized = worldMap == nil
         // Un objeto se rodea de cerca: fundir el fondo a 5 mm llenaría la memoria.
@@ -93,7 +98,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         scanner?.setObjectMode(object)
         live.findMissing = object
         // Con las pocas fotos del escaneo rápido no compensa (docs/coordinacion/precision.md).
-        if photos != .quick, ScanSettings.shared.refinePoses { scanner?.refinePoses() }
+        correctPoses()
         if object { try? Data("Modo objeto\n".utf8).write(to: self.folder.appending(path: "objeto.txt")) }
         // Hace falta para corregir la posición al terminar. Si no se quiere guardar, se borra después (ScanRecording.tidy).
         if folder == nil {
@@ -101,6 +106,12 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         }
         if recordKeyframes { recorder = newRecorder(self.folder) }
         arSession.delegate = self
+    }
+
+    /// En un espacio se vuelve a sitios ya vistos, y ahí es donde sale la segunda capa.
+    private func correctPoses() {
+        guard photos != .quick, ScanSettings.shared.refinePoses else { return }
+        if objectMode || inProject { scanner?.refinePoses() } else { scanner?.closeLoops(); closesLoops = true }
     }
 
     private func newRecorder(_ folder: URL) -> KeyframeRecorder {
@@ -268,7 +279,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         guard isScanning, relocalized else { return }
         updateAdvice(frame, turn, steady)
         if case .normal = frame.camera.trackingState {} else { return } // poses poco fiables: no fusionar
-        guard steady else { return }
+        // Los movimientos bruscos no se funden, pero quien corrige las poses tiene que saber que los ha habido.
+        guard steady || closesLoops else { return }
         // En un recorrido se pasa de sitios oscuros a ventanas: ahí la exposición sigue libre y se iguala después.
         if !exposureLocked, photos != .tour {
             exposureLocked = true
@@ -291,9 +303,9 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             guard let self else { return }
             guard let scanner = self.scanner else { return DispatchQueue.main.async { self.busy = false } }
             var ai: Double?
-            self.recording?.lidar(frame, turn: turn, fused: true)
+            if steady { self.recording?.lidar(frame, turn: turn, fused: true) }
             let t0 = CACurrentMediaTime()
-            if useAI, let enhancer = self.enhancer, let hd = enhancer.enhance(frame, scene: scanner) {
+            if steady, useAI, let enhancer = self.enhancer, let hd = enhancer.enhance(frame, scene: scanner) {
                 scanner.integrate(frame, enhanced: hd)
                 ai = enhancer.lastSeconds
                 self.cost.ai += enhancer.lastSeconds
@@ -306,7 +318,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             self.report.fused(correction: scanner.correction, camera: frame.camera.transform)
             let found = self.markers.observe(frame, correction: scanner.correction).map { _ in self.markers.solve().count }
             var added = false
-            if let rec = self.recorder, !self.highResPending, rec.shouldCapture(frame, speed: turn, depth: self.centerDepth(frame)) {
+            if steady, let rec = self.recorder, !self.highResPending, rec.shouldCapture(frame, speed: turn, depth: self.centerDepth(frame)) {
                 self.recording?.photo(frame)
                 if self.highResAvailable {
                     self.highResPending = true
@@ -423,6 +435,10 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     /// En la cola de fusión: guarda malla, nube, TSDF y dataset de la sección actual.
     private func saveCurrent(smoothIterations: UInt32 = 3) -> ScanMesh? {
+        if let scanner, scanner.closesLoops {
+            scanner.finishClosing()
+            recorder?.move { scanner.place($0, at: $1) }
+        }
         let mesh = scanner?.extractMesh(smoothIterations: smoothIterations)
         if let mesh {
             try? mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
@@ -494,7 +510,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
             if scanner == nil {
                 scanner = RustScanner.load(folder.appending(path: "tsdf.bin"), voxelSize: voxelSize)
                 scanner?.setObjectMode(objectMode)
-                if photos != .quick, ScanSettings.shared.refinePoses { scanner?.refinePoses() }
+                correctPoses()
             }
         }
         start()
