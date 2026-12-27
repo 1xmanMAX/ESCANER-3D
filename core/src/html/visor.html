@@ -18,6 +18,7 @@ button:focus-visible,canvas:focus-visible{outline:3px solid #4da3ff;outline-offs
 .flecha{position:fixed;left:0;top:0;width:60px;height:60px;margin:-30px 0 0 -30px}
 .sin .ui,.sin #lado{opacity:0!important}.sin #lado button{pointer-events:none}
 #aviso{position:fixed;inset:0;display:grid;place-items:center;padding:30px;text-align:center}
+#cartel{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;opacity:.55;pointer-events:none}
 svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 </style>
 </head>
@@ -26,6 +27,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 <div id="titulo" class="ui">{{TITULO}}</div>
 <div id="ayuda" class="ui"></div>
 <div id="lado"><button id="inicio" aria-label="Volver a la vista inicial"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v10h12V10"/></svg></button><button id="todo" aria-label="Pantalla completa"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
+{{CARTEL}}
 <div id="aviso" role="status">Para verlo en 3D, abre este archivo con un navegador: Chrome, Edge, Firefox o Safari.</div>
 {{DATOS}}
 <script>
@@ -113,15 +115,23 @@ function foto(b){
   return r}
 
 // ───── mirar ─────
+// Un dedo gira; dos desplazan y acercan a la vez; doble toque centra. Con ratón: botón derecho, central o Mayús para desplazar, y la rueda acerca hacia el puntero.
 let pide=()=>{},vista={a:0,b:0,z:1},meta={a:0,b:0,z:1},velo=[0,0],escena;
-const dedos=new Map();let movido=0,sep=0;
-const mide=()=>{const d=[...dedos.values()];return d.length<2?0:Math.hypot(d[0][0]-d[1][0],d[0][1]-d[1][1])};
-lienzo.onpointerdown=e=>{lienzo.setPointerCapture(e.pointerId);dedos.set(e.pointerId,[e.clientX,e.clientY]);movido=dedos.size>1?99:0;sep=mide();velo=[0,0]};
+const dedos=new Map();let movido=0,pareja=null,plano=false,toque=0;
+const junta=()=>{const d=[...dedos.values()];return d.length<2?null:{x:(d[0][0]+d[1][0])/2,y:(d[0][1]+d[1][1])/2,l:Math.hypot(d[0][0]-d[1][0],d[0][1]-d[1][1])||1}};
+lienzo.onpointerdown=e=>{lienzo.setPointerCapture(e.pointerId);if(!dedos.size){movido=0;plano=e.button>0||e.shiftKey||e.ctrlKey||e.metaKey}dedos.set(e.pointerId,[e.clientX,e.clientY]);if(dedos.size>1)movido=99;pareja=junta();velo=[0,0]};
 lienzo.onpointermove=e=>{const d=dedos.get(e.pointerId);if(!d)return;const dx=e.clientX-d[0],dy=e.clientY-d[1];dedos.set(e.pointerId,[e.clientX,e.clientY]);movido+=Math.abs(dx)+Math.abs(dy);
-  if(dedos.size>1){const s=mide();if(sep)escena.acerca(sep/s);sep=s}else{const k=2/Math.min(innerWidth,innerHeight);velo=[dx*k,dy*k];escena.mueve(...velo)}pide()};
-lienzo.onpointerup=lienzo.onpointercancel=e=>{const solo=dedos.size===1;dedos.delete(e.pointerId);sep=mide();if(solo&&movido<6&&e.type==="pointerup"){velo=[0,0];if(!escena.toca?.(e.clientX,e.clientY))document.body.classList.toggle("sin")}pide()};
-lienzo.addEventListener("wheel",e=>{e.preventDefault();escena.acerca(Math.exp(tope(e.deltaY,-60,60)*.004));pide()},{passive:false});
-lienzo.onkeydown=e=>{const k={ArrowLeft:[.12,0],ArrowRight:[-.12,0],ArrowUp:[0,.12],ArrowDown:[0,-.12]}[e.key];if(k)escena.mueve(...k);else if(e.key==="+"||e.key==="=")escena.acerca(.9);else if(e.key==="-")escena.acerca(1.1);else return;e.preventDefault();pide()};
+  if(dedos.size>1){const n=junta(),v=pareja;pareja=n;if(!v)return;escena.corre?.(n.x-v.x,n.y-v.y);escena.acerca(tope(v.l/n.l,.7,1.4),n.x,n.y)}
+  else if(plano&&escena.corre)escena.corre(dx,dy);
+  else{const k=2/Math.min(innerWidth,innerHeight);velo=[dx*k,dy*k];escena.mueve(...velo)}pide()};
+lienzo.onpointerup=lienzo.onpointercancel=e=>{const solo=dedos.size===1;dedos.delete(e.pointerId);pareja=junta();
+  if(solo&&movido<8&&e.type==="pointerup"&&!plano){velo=[0,0];const x=e.clientX,y=e.clientY;
+    if(toque&&escena.centra){clearTimeout(toque);toque=0;escena.centra(x,y)}else{clearTimeout(toque);toque=setTimeout(()=>{toque=0;document.body.classList.toggle("sin")},escena.centra?260:0)}}
+  if(plano||movido>=99)velo=[0,0];pide()};
+lienzo.oncontextmenu=e=>e.preventDefault();
+for(const t of["gesturestart","gesturechange"])document.addEventListener(t,e=>e.preventDefault()); // que Safari no amplíe la página
+lienzo.addEventListener("wheel",e=>{e.preventDefault();const u=e.deltaMode===1?16:1;if(e.shiftKey&&escena.corre)escena.corre(-(e.deltaX||e.deltaY)*u,0);else escena.acerca(Math.exp(tope(e.deltaY*u,-80,80)*(e.ctrlKey?.012:.0035)),e.clientX,e.clientY);pide()},{passive:false});
+lienzo.onkeydown=e=>{const f={ArrowLeft:[1,0],ArrowRight:[-1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[e.key];if(f)e.shiftKey&&escena.corre?escena.corre(f[0]*40,f[1]*40):escena.mueve(f[0]*.12,f[1]*.12);else if(e.key==="+"||e.key==="=")escena.acerca(.88);else if(e.key==="-")escena.acerca(1.13);else if(e.key==="0"||e.key==="Home")escena.inicio();else return;e.preventDefault();pide()};
 $("inicio").onclick=()=>{escena.inicio();pide()};
 $("todo").onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();
 if(!document.documentElement.requestFullscreen)$("todo").remove();
@@ -129,17 +139,34 @@ if(!document.documentElement.requestFullscreen)$("todo").remove();
 async function abreModelo(){
   const m=modelo(dato("d0")),g=malla(m.pos,m.uv,m.ix),t=textura(await imagen(m.jpg,"image/jpeg"),true);
   const P=programa(V,"in vec2 q;uniform sampler2D s;out vec4 o;void main(){o=vec4(texture(s,q).rgb,1.);}");
-  gira(m.pos,M=>{gl.useProgram(P.p);gl.uniformMatrix4fv(P.u("m"),false,M);gl.bindTexture(gl.TEXTURE_2D,t);gl.bindVertexArray(g.a);gl.drawElements(gl.TRIANGLES,g.n,gl.UNSIGNED_INT,0)})
+  gira(m.pos,m.ix,M=>{gl.useProgram(P.p);gl.uniformMatrix4fv(P.u("m"),false,M);gl.bindTexture(gl.TEXTURE_2D,t);gl.bindVertexArray(g.a);gl.drawElements(gl.TRIANGLES,g.n,gl.UNSIGNED_INT,0)})
 }
 // Dar vueltas alrededor de un modelo.
-function gira(pos,dibuja){
+function gira(pos,ix,dibuja){
   // Centro y tamaño sin contar motas sueltas.
   const lo=[],hi=[];for(let k=0;k<3;k++){const v=[],s=Math.max(1,pos.length/60000|0);for(let i=k;i<pos.length;i+=3*s)v.push(pos[i]);v.sort((a,b)=>a-b);lo.push(v[v.length*.005|0]);hi.push(v[Math.min(v.length-1,v.length*.995|0)])}
   const c=lo.map((v,i)=>(v+hi[i])/2),r=Math.hypot(...resta(hi,lo))/2||1;
-  $("ayuda").textContent="Arrastra para girar · Pellizca o usa la rueda para acercarte · Toca para esconder los botones";
-  escena={fondo:[.24,.25,.28],inicio(){meta={a:.6,b:.35,z:1}},mueve(x,y){meta.a-=x*1.6;meta.b=tope(meta.b+y*1.2,-1.5,1.5)},acerca(k){meta.z=tope(meta.z*k,.08,4)},
-    pinta(w,h){const al=.8,as=w/h,d=r/Math.sin(Math.min(al,2*Math.atan(Math.tan(al/2)*as))/2)*vista.z,o=[Math.cos(vista.b)*Math.sin(vista.a),Math.sin(vista.b),Math.cos(vista.b)*Math.cos(vista.a)].map((v,i)=>c[i]+v*d);
-      gl.enable(gl.DEPTH_TEST);dibuja(por(lente(al,as,Math.max(d-r*2,d*.02),d+r*3),mira(o,c)),o)}};
+  $("ayuda").textContent=matchMedia("(pointer:coarse)").matches?"Un dedo: girar · Dos dedos: desplazar y acercar · Doble toque: centrar ahí":"Arrastra: girar · Botón derecho o Mayús: desplazar · Rueda: acercar · Doble clic: centrar";
+  const al=.8;
+  // De los ángulos, los ejes de la cámara: hacia el ojo, derecha y arriba.
+  const ejes=v=>{const n=[Math.cos(v.b)*Math.sin(v.a),Math.sin(v.b),Math.cos(v.b)*Math.cos(v.a)],x=[Math.cos(v.a),0,-Math.sin(v.a)];return{n,x,y:cruz(n,x)}};
+  const lejos=v=>r/Math.sin(Math.min(al,2*Math.atan(Math.tan(al/2)*innerWidth/innerHeight))/2)*v.z;
+  const suma=(e,x,y,n)=>["x","y","w"].forEach((q,i)=>meta[q]+=e.x[i]*x+e.y[i]*y+e.n[i]*n);
+  // Metros por píxel a la distancia del centro.
+  const escala=()=>2*Math.tan(al/2)*lejos(meta)/innerHeight;
+  // Primer triángulo bajo ese punto de la pantalla.
+  const pincha=(px,py)=>{const e=ejes(vista),d=lejos(vista),o=[vista.x,vista.y,vista.w].map((v,i)=>v+e.n[i]*d),t=Math.tan(al/2),u=(px/innerWidth*2-1)*t*innerWidth/innerHeight,w=(1-py/innerHeight*2)*t,q=uni(e.x.map((v,i)=>v*u+e.y[i]*w-e.n[i]));let mejor=Infinity;
+    for(let i=0;i<ix.length;i+=3){const a=ix[i]*3,b=ix[i+1]*3,c=ix[i+2]*3,x=pos[a],y=pos[a+1],z=pos[a+2],e1x=pos[b]-x,e1y=pos[b+1]-y,e1z=pos[b+2]-z,e2x=pos[c]-x,e2y=pos[c+1]-y,e2z=pos[c+2]-z,hx=q[1]*e2z-q[2]*e2y,hy=q[2]*e2x-q[0]*e2z,hz=q[0]*e2y-q[1]*e2x,k=e1x*hx+e1y*hy+e1z*hz;if(k>-1e-12&&k<1e-12)continue;
+      const sx=o[0]-x,sy=o[1]-y,sz=o[2]-z,U=(sx*hx+sy*hy+sz*hz)/k;if(U<0||U>1)continue;const gx=sy*e1z-sz*e1y,gy=sz*e1x-sx*e1z,gz=sx*e1y-sy*e1x,V=(q[0]*gx+q[1]*gy+q[2]*gz)/k;if(V<0||U+V>1)continue;const T=(e2x*gx+e2y*gy+e2z*gz)/k;if(T>1e-4&&T<mejor)mejor=T}
+    return mejor===Infinity?null:o.map((v,i)=>v+q[i]*mejor)};
+  escena={fondo:[.24,.25,.28],inicio(){meta={a:.6,b:.35,z:1,x:c[0],y:c[1],w:c[2]}},mueve(x,y){meta.a-=x*1.6;meta.b=tope(meta.b+y*1.2,-1.55,1.55)},
+    corre(dx,dy){const k=escala();suma(ejes(meta),-dx*k,dy*k,0)},
+    acerca(k,px=innerWidth/2,py=innerHeight/2){const e=ejes(meta),m=escala(),antes=meta.z;meta.z=tope(meta.z*k,.02,5);const f=1-meta.z/antes;suma(e,(px-innerWidth/2)*m*f,(innerHeight/2-py)*m*f,0);
+      // Al llegar al tope se sigue avanzando: así se entra en una habitación.
+      if(k<1&&meta.z<=.02)suma(e,0,0,-lejos(meta)*(1-k)*3)},
+    centra(px,py){const q=pincha(px,py);if(!q)return;[meta.x,meta.y,meta.w]=q;meta.z=Math.min(meta.z,Math.max(meta.z*.6,.05))},
+    pinta(w,h){const e=ejes(vista),d=lejos(vista),C=[vista.x,vista.y,vista.w],o=C.map((v,i)=>v+e.n[i]*d),far=Math.hypot(...resta(o,c))+r*2.5;
+      gl.enable(gl.DEPTH_TEST);dibuja(por(lente(al,w/h,Math.max(d*.02,.003),far),mira(o,C)),o)}};
 }
 async function abreMalla(){
   const b=dato("d0"),v=new DataView(b.buffer),n=v.getUint32(0,true),nt=v.getUint32(4,true),lo=[8,12,16].map(i=>v.getFloat32(i,true)),s=v.getFloat32(20,true),d=infla(b.subarray(32,32+v.getUint32(28,true)),v.getUint32(24,true)),q=new DataView(d.buffer),pos=new Float32Array(n*3),col=new Uint8Array(n*3);
@@ -147,7 +174,7 @@ async function abreMalla(){
   const ix=new Uint32Array(d.slice(n*9,n*9+nt*12).buffer),g=malla(pos,new Float32Array(n*2),ix);
   gl.bindVertexArray(g.a);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,col,gl.STATIC_DRAW);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.UNSIGNED_BYTE,true,0,0);gl.bindVertexArray(null);
   const P=programa("layout(location=0)in vec3 p;layout(location=1)in vec3 t;uniform mat4 m;out vec3 q,w;void main(){q=t;w=p;gl_Position=m*vec4(p,1.);}","in vec3 q,w;uniform vec3 e;out vec4 o;void main(){vec3 n=normalize(cross(dFdx(w),dFdy(w)));o=vec4(q*(.45+.65*abs(dot(n,normalize(e-w)))),1.);}");
-  gira(pos,(M,ojo)=>{gl.useProgram(P.p);gl.uniformMatrix4fv(P.u("m"),false,M);gl.uniform3f(P.u("e"),...ojo);gl.bindVertexArray(g.a);gl.drawElements(gl.TRIANGLES,g.n,gl.UNSIGNED_INT,0)})
+  gira(pos,ix,(M,ojo)=>{gl.useProgram(P.p);gl.uniformMatrix4fv(P.u("m"),false,M);gl.uniform3f(P.u("e"),...ojo);gl.bindVertexArray(g.a);gl.drawElements(gl.TRIANGLES,g.n,gl.UNSIGNED_INT,0)})
 }
 async function abreFoto(){
   const f=foto(dato("d0")),capas=[];
@@ -185,11 +212,11 @@ async function abreRecorrido(){
   if(!gl)return falla("Este navegador no puede mostrar 3D. Prueba con una versión reciente de Chrome, Safari, Edge o Firefox.");
   await new Promise(r=>setTimeout(r,30));
   await({modelo:abreModelo,malla:abreMalla,foto:abreFoto,recorrido:abreRecorrido})[TIPO]();
-  escena.inicio();vista={...meta};aviso.style.display="none";
+  escena.inicio();vista={...meta};aviso.style.display="none";$("cartel")?.remove();
   let quedan=0;pide=()=>{if(quedan++===0)requestAnimationFrame(bucle)};
   function bucle(){quedan=0;const k=Math.min(devicePixelRatio||1,2),w=Math.round(innerWidth*k),h=Math.round(innerHeight*k);if(lienzo.width!==w||lienzo.height!==h){lienzo.width=w;lienzo.height=h}
     if(!dedos.size){if(Math.abs(velo[0])+Math.abs(velo[1])>2e-4){escena.mueve(...velo);velo=velo.map(v=>v*.92)}if(escena.suelta){meta.a=tope(meta.a,-1,1);meta.b=tope(meta.b,-1,1)}}
-    let falta=0;for(const i of["a","b","z"]){const d=meta[i]-vista[i];vista[i]+=d*.25;falta+=Math.abs(d)}
+    let falta=0;for(const i in meta){const d=meta[i]-vista[i];vista[i]+=d*.25;falta+=Math.abs(d)}
     gl.viewport(0,0,w,h);gl.clearColor(...escena.fondo,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);escena.pinta(w,h);
     document.body.dataset.listo="1";if(falta>1e-4||dedos.size===0&&Math.abs(velo[0])+Math.abs(velo[1])>2e-4)pide()}
   addEventListener("resize",()=>pide());pide();
