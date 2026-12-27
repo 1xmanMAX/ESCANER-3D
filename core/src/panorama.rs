@@ -113,7 +113,7 @@ impl Cubo {
 
 /// Profundidad de la malla vista por una cámara; infinito donde no hay. Recorta los triángulos que cruzan el plano de la cámara: en una
 /// panorámica las paredes pasan pegadas a los lados.
-fn profundidad(m: &Mesh, a_camara: &dyn Fn(Vec3) -> Vec3, k: Intrinsics, w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn profundidad(m: &Mesh, a_camara: &dyn Fn(Vec3) -> Vec3, k: Intrinsics, w: usize, h: usize) -> Vec<f32> {
     const CERCA: f32 = 0.05;
     let mut z = vec![f32::INFINITY; w * h];
     let c: Vec<Vec3> = m.positions.iter().map(|&p| a_camara(Vec3::from(p))).collect();
@@ -140,7 +140,7 @@ fn profundidad(m: &Mesh, a_camara: &dyn Fn(Vec3) -> Vec3, k: Intrinsics, w: usiz
 
 /// Completa los huecos de una rejilla con lo de alrededor, de lejos a cerca. `ciclico`: el borde derecho sigue en el izquierdo.
 /// `v`: `N` valores por celda; `c`: cuánto se sabe de cada una (0 a 1).
-fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usize, ciclico: bool) {
+pub(crate) fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usize, ciclico: bool) {
     if w < 2 || h < 2 { return }
     let (w2, h2) = (w.div_ceil(2), h.div_ceil(2));
     let (mut v2, mut c2) = (vec![[0.0; N]; w2 * h2], vec![0.0f32; w2 * h2]);
@@ -177,7 +177,7 @@ fn completa<const N: usize>(v: &mut [[f32; N]], c: &mut [f32], w: usize, h: usiz
 }
 
 /// Distancia en cada dirección de la zona, a `w` de ancho. Donde la malla no llega, la de alrededor si está cerca; si no, `lejos`.
-fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32, w: usize) -> (usize, usize, Vec<f32>) {
+pub(crate) fn distancias(m: &Mesh, c: Vec3, z: Zona, lejos: f32, w: usize) -> (usize, usize, Vec<f32>) {
     let h = tamano(w, z);
     // Una cara del cubo abarca un cuarto de vuelta.
     let cubo = Cubo::nuevo(m, c, ((w as f32 / (z.lon.1 - z.lon.0) * FRAC_PI_2) as usize).clamp(256, 1024));
@@ -276,7 +276,7 @@ pub struct Vista {
     apura: bool,
 }
 
-fn reduce(i: &Imagen, w: usize) -> Imagen {
+pub(crate) fn reduce(i: &Imagen, w: usize) -> Imagen {
     let h = (i.h * w / i.w).max(1);
     let mut rgb = vec![0u8; w * h * 3];
     rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, f)| {
@@ -321,8 +321,8 @@ fn cinye(z: &[f32], img: &Imagen, w: usize, h: usize, lejos: f32) -> Vec<f32> {
     completa(&mut v, &mut hay, w, h, false);
     let d: Vec<f32> = v.iter().map(|v| 1.0 / v[0].max(1.0 / lejos.max(0.1) * 0.25)).collect();
     let color: Vec<[f32; 3]> = (0..w * h).map(|i| { let (x, y) = ((i % w) * img.w / w, ((i / w) * img.h / h).min(img.h - 1)); let o = (y * img.w + x) * 3; [img.rgb[o] as f32, img.rgb[o + 1] as f32, img.rgb[o + 2] as f32] }).collect();
-    let (radio, sigma) = (8isize, 14.0f32);
     let gauss: Vec<f32> = (0..256).map(|i| (-(i as f32 / 8.0)).exp()).collect();
+    let (radio, sigma) = (8isize, 14.0f32);
     (0..w * h).map(|i| {
         let (x, y) = ((i % w) as isize, (i / w) as isize);
         // Lejos de un salto no hay nada que mover.
@@ -348,9 +348,35 @@ fn cinye(z: &[f32], img: &Imagen, w: usize, h: usize, lejos: f32) -> Vec<f32> {
     }).collect()
 }
 
+/// Altura del suelo bajo un punto: la más repetida entre 0,6 y 2,2 m por debajo, si ocupa bastante.
+fn busca_suelo(p: &Punto, (w, h, d): &(usize, usize, Vec<f32>)) -> Option<f32> {
+    let mut n = [0.0f32; 160];
+    let mut total = 0.0;
+    for i in 0..w * h {
+        let dir = p.zona.direccion(((i % w) as f32 + 0.5) / *w as f32, ((i / w) as f32 + 0.5) / *h as f32);
+        if dir.y > -0.35 { continue }
+        let peso = (1.0 - dir.y * dir.y).max(0.0).sqrt();
+        total += peso;
+        let b = (-dir.y * d[i] - 0.6) * 100.0;
+        if b >= 0.0 && b < 160.0 { n[b as usize] += peso }
+    }
+    let s = |i: usize| -> f32 { n[i.saturating_sub(2)..(i + 3).min(160)].iter().sum() };
+    let i = (0..160).max_by(|&a, &b| s(a).total_cmp(&s(b)))?;
+    if s(i) < 0.2 * total { return None }
+    let (mut a, mut b) = (0.0, 0.0);
+    for k in i.saturating_sub(2)..(i + 3).min(160) { a += n[k] * (k as f32 + 0.5); b += n[k] }
+    Some(p.centro.y - 0.6 - a / b * 0.01)
+}
+
+/// Cuánto alargar el rayo de `c` a `q` para que acabe en el suelo, si `q` está casi en él: lo que ondula la malla se nota mucho a los pies.
+fn al_suelo(c: Vec3, q: Vec3, suelo: f32) -> Option<f32> {
+    let dy = c.y - q.y;
+    ((q.y - suelo).abs() < 0.05 && dy > 0.3).then(|| ((c.y - suelo) / dy).clamp(0.8, 1.25))
+}
+
 /// Distancia al punto de vista de lo que ve una foto, en cada celda de la panorámica (infinito donde no llega). Se rompe en los saltos: entre lo
 /// de delante y lo de detrás no hay superficie.
-fn proyecta(v: &Vista, p: &Punto, w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn proyecta(v: &Vista, p: &Punto, suelo: Option<f32>, w: usize, h: usize) -> Vec<f32> {
     let mut o = vec![f32::INFINITY; w * h];
     let paso = 2usize;
     let (nx, ny) = ((v.tw - 1) / paso + 1, (v.th - 1) / paso + 1);
@@ -362,18 +388,22 @@ fn proyecta(v: &Vista, p: &Punto, w: usize, h: usize) -> Vec<f32> {
     let g: Vec<(Vec2, f32, f32)> = (0..nx * ny).map(|i| {
         let (x, y) = ((i % nx) * paso, (i / nx) * paso);
         let z = v.z[y * v.tw + x] as f32 * 1e-3;
-        let q = a_mundo.transform_point3(k.unproject(x as f32 + 0.5, y as f32 + 0.5, z)) - p.centro;
+        let mut q = a_mundo.transform_point3(k.unproject(x as f32 + 0.5, y as f32 + 0.5, z));
+        if let Some(s) = suelo && let Some(t) = al_suelo(v.centro, q, s) { q = v.centro + (q - v.centro) * t }
+        let q = q - p.centro;
         let (lon, lat) = angulos(q);
         let l = (lon - medio + PI).rem_euclid(2.0 * PI) - PI;
         (Vec2::new((l + 0.5 * ancho) / ancho * w as f32, (p.zona.lat.1 - lat) / alto * h as f32), q.length(), z)
     }).collect();
     let vuelta = 2.0 * PI / ancho * w as f32;
+    let lado = v.centro.distance(p.centro);
     for y in 0..ny - 1 {
         for x in 0..nx - 1 {
             let i = y * nx + x;
             let q = [i, i + 1, i + nx, i + nx + 1].map(|i| g[i]);
             let (lo, hi) = q.iter().fold((f32::MAX, 0.0f32), |m, q| (m.0.min(q.2), m.1.max(q.2)));
-            if hi > lo * 1.12 + 0.02 { continue }
+            // Desde casi el mismo sitio, un salto no abre hueco: si apenas se estira, la foto sigue entera.
+            if hi > lo * 1.12 + 0.02 && lado * (1.0 / lo - 1.0 / hi) > 0.06 { continue }
             for t in [[q[0], q[1], q[2]], [q[1], q[3], q[2]]] {
                 let mut c = t.map(|t| t.0);
                 let (a, b) = (c.iter().map(|c| c.x).fold(f32::MAX, f32::min), c.iter().map(|c| c.x).fold(f32::MIN, f32::max));
@@ -395,7 +425,7 @@ fn proyecta(v: &Vista, p: &Punto, w: usize, h: usize) -> Vec<f32> {
 }
 
 impl Vista {
-    fn nueva(f: &Photo, img: &Imagen, tapa: &Mesh, mascara: Option<&Path>, a: &Ajustes) -> Self {
+    pub(crate) fn nueva(f: &Photo, img: &Imagen, tapa: &Mesh, mascara: Option<&Path>, a: &Ajustes) -> Self {
         let k = f.intrinsics.scaled(img.w as f32 / f.width.max(1) as f32, img.h as f32 / f.height.max(1) as f32);
         let a_camara = f.cam_to_world.inverse();
         let e = W_TAPA as f32 / img.w as f32;
@@ -532,7 +562,15 @@ pub fn pinta(puntos: &[Punto], vistas: &[&Vista], lee: &(dyn Fn(usize) -> Result
         (0..w * h).step_by((w * h / 760).clamp(1, 97)).map(move |i| (p.centro + p.zona.direccion(((i % w) as f32 + 0.5) / *w as f32, ((i / w) as f32 + 0.5) / *h as f32) * d[i], p.centro))
     }).collect();
     let ganancia = iguala(vistas, &muestras);
-    let prof: Vec<(usize, usize, Vec<f32>)> = malla;
+    let suelos: Vec<Option<f32>> = puntos.iter().zip(&malla).map(|(p, m)| if a.por_foto { busca_suelo(p, m) } else { None }).collect();
+    let mut prof: Vec<(usize, usize, Vec<f32>)> = malla;
+    for ((p, (w, h, d)), s) in puntos.iter().zip(&mut prof).zip(&suelos) {
+        let Some(s) = *s else { continue };
+        for (i, d) in d.iter_mut().enumerate() {
+            let dir = p.zona.direccion(((i % *w) as f32 + 0.5) / *w as f32, ((i / *w) as f32 + 0.5) / *h as f32);
+            if let Some(t) = al_suelo(Vec3::ZERO, dir * *d, s - p.centro.y) { *d *= t }
+        }
+    }
 
     // Quién pinta cada píxel (el detalle) y con qué tono. A un tercio de resolución: las notas cambian despacio.
     struct Mapa { w: usize, h: usize, quien: Vec<u16>, tono: Vec<[f32; 3]>, dist: Vec<f32> }
@@ -552,7 +590,7 @@ pub fn pinta(puntos: &[Punto], vistas: &[&Vista], lee: &(dyn Fn(usize) -> Result
         cerca.truncate(60);
         let mut c: Vec<[(f32, u16, f32); N]> = vec![[(0.0, SIN, 0.0); N]; w * h];
         for g in cerca.chunks(8) {
-            let pr: Vec<Vec<f32>> = g.par_iter().map(|&f| proyecta(vistas[f], p, w, h)).collect();
+            let pr: Vec<Vec<f32>> = g.par_iter().map(|&f| proyecta(vistas[f], p, suelos[j], w, h)).collect();
             c.par_iter_mut().enumerate().for_each(|(i, c)| {
                 let dir = p.zona.direccion(((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32);
                 for (d, &f) in pr.iter().zip(g) {
@@ -577,13 +615,14 @@ pub fn pinta(puntos: &[Punto], vistas: &[&Vista], lee: &(dyn Fn(usize) -> Result
                 l.sort_unstable_by(|a, b| a.2.total_cmp(&b.2));
                 let d = l.iter().find(|q| { let s: f32 = l.iter().filter(|o| (o.2 / q.2 - 1.0).abs() < 0.12).map(|o| o.0).sum(); s > 0.35 * total }).map_or(c[i][0].2, |q| q.2);
                 let mut e = 0;
-                for q in c[i].iter().filter(|q| q.0 > 0.0 && q.2 < d * 1.25 && q.2 > d * 0.95) { if e < K { m[e] = (q.0, q.1 as usize, q.2); e += 1 } }
+                for q in c[i].iter().filter(|q| q.0 > 0.0 && (q.2 < d * 1.25 && q.2 > d * 0.95 || vistas[q.1 as usize].centro.distance(p.centro) * (1.0 / d - 1.0 / q.2).abs() < 0.06)) { if e < K { m[e] = (q.0, q.1 as usize, q.2); e += 1 } }
             }
             if m[0].0 <= 0.0 {
                 // Ninguna foto cercana llega aquí: con la malla.
                 let q = punto(j, u, t);
                 let d = q.distance(p.centro);
                 for (f, v) in vistas.iter().enumerate() {
+                    if a.por_foto && p.centro.y - q.y > 0.7 * d && d < 1.7 && v.centro.distance(q) > 2.4 { continue }
                     let Some((_, _, s)) = v.nota(q, p.centro, por_rad) else { continue };
                     if s <= m[K - 1].0 { continue }
                     m[K - 1] = (s, f, d);
@@ -604,8 +643,13 @@ pub fn pinta(puntos: &[Punto], vistas: &[&Vista], lee: &(dyn Fn(usize) -> Result
         }).collect();
         drop(c);
         let cand: Vec<[(u16, f32); K]> = v.iter().map(|v| v.0).collect();
-        let quien = reparte(&cand, w, h, p.zona == Zona::ENTERA);
-        let dist = v.iter().zip(&quien).map(|(v, q)| (0..K).find(|&k| v.0[k].0 == *q && *q != SIN).map_or(0.0, |k| v.2[k])).collect();
+        let mut quien = reparte(&cand, w, h, p.zona == Zona::ENTERA);
+        let mut dist: Vec<f32> = v.iter().zip(&quien).map(|(v, q)| (0..K).find(|&k| v.0[k].0 == *q && *q != SIN).map_or(0.0, |k| v.2[k])).collect();
+        if a.por_foto {
+            // Celdas por grado cuadrado.
+            let grado = (w as f32 / (p.zona.lon.1 - p.zona.lon.0).to_degrees()).powi(2);
+            for _ in 0..2 { remienda(p, vistas, &mut quien, &mut dist, w, h, grado) }
+        }
         Mapa { w, h, quien, tono: v.iter().map(|v| v.1).collect(), dist }
     }).collect();
     if !sigue(0.25) { return Ok(None) }
@@ -676,6 +720,63 @@ fn reparte(cand: &[[(u16, f32); K]], w: usize, h: usize, ciclico: bool) -> Vec<u
         });
     }
     q
+}
+
+/// Quita los trocitos. El que está rodeado por una sola foto (lo negro, donde el LiDAR no ve, y esa foto quedó mal colocada) lo pinta ella, con la
+/// distancia de su borde. El suelto y visto desde un sitio muy distinto se deja sin pintar: mejor un difuminado que un mosaico de añicos.
+fn remienda(p: &Punto, vistas: &[&Vista], quien: &mut [u16], dist: &mut [f32], w: usize, h: usize, grado: f32) {
+    let ciclico = p.zona == Zona::ENTERA;
+    let vecinas = |i: usize| {
+        let (x, y) = (i % w, i / w);
+        [if x > 0 { i - 1 } else if ciclico { i + w - 1 } else { i }, if x + 1 < w { i + 1 } else if ciclico { i + 1 - w } else { i }, if y > 0 { i - w } else { i }, if y + 1 < h { i + w } else { i }]
+    };
+    let (chico, suelto, lejos) = (30.0 * grado, 30.0 * grado, 0.35);
+    let mut visto = vec![false; w * h];
+    let mut trozo = Vec::new();
+    for i in 0..w * h {
+        if visto[i] || quien[i] == SIN { continue }
+        visto[i] = true;
+        trozo.clear();
+        trozo.push(i);
+        let q = quien[i];
+        // Lo que lo rodea: celda y foto.
+        let mut borde: Vec<usize> = Vec::new();
+        let mut n = 0;
+        while n < trozo.len() {
+            for j in vecinas(trozo[n]) {
+                if quien[j] != q { borde.push(j) } else if !visto[j] { visto[j] = true; trozo.push(j) }
+            }
+            n += 1;
+        }
+        // Cerca de los polos las celdas son estrechas.
+        let area = trozo.len() as f32 * p.zona.direccion(0.5, ((i / w) as f32 + 0.5) / h as f32).with_y(0.0).length();
+        if area > chico.max(suelto) { continue }
+        let mut cuenta: rustc_hash::FxHashMap<u16, usize> = Default::default();
+        borde.iter().for_each(|&j| *cuenta.entry(quien[j]).or_default() += 1);
+        let Some((&otra, &veces)) = cuenta.iter().filter(|c| *c.0 != SIN).max_by_key(|c| (*c.1, *c.0)) else { continue };
+        let lado = |f: u16, d: f32| vistas[f as usize].centro.distance(p.centro) / d.max(0.1);
+        if area < chico && veces as f32 > 0.6 * borde.len() as f32 {
+            borde.retain(|&j| quien[j] == otra);
+            borde.sort_unstable();
+            borde.dedup();
+            let salto = (borde.len() / 48).max(1);
+            let nuevas: Vec<f32> = trozo.iter().map(|&i| {
+                let (mut s, mut n) = (0.0, 0.0);
+                for &j in borde.iter().step_by(salto) {
+                    let dx = (i % w).abs_diff(j % w);
+                    let dx = if ciclico { dx.min(w - dx) } else { dx } as f32;
+                    let dy = (i / w).abs_diff(j / w) as f32;
+                    let g = 1.0 / (dx * dx + dy * dy).max(0.5);
+                    s += g / dist[j];
+                    n += g;
+                }
+                n / s
+            }).collect();
+            let cabe = trozo.iter().zip(&nuevas).all(|(&i, &d)| lado(otra, d) < 0.3 && vistas[otra as usize].cae(p.centro + p.zona.direccion(((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32) * d).is_some());
+            if cabe { trozo.iter().zip(nuevas).for_each(|(&i, d)| { quien[i] = otra; dist[i] = d }); continue }
+        }
+        if area < suelto && lado(q, dist[trozo[trozo.len() / 2]]) > lejos { trozo.iter().for_each(|&i| quien[i] = SIN) }
+    }
 }
 
 /// Distancia en un punto, suave dentro de lo que pinta la misma foto a parecida distancia; entre superficies, la de la celda.
@@ -784,7 +885,7 @@ fn enlaces(p: &[Vec3], prof: &[(usize, usize, &[f32])], paso: f32) -> Vec<Vec<us
     }).collect()
 }
 
-fn escribe_jpeg(ruta: &Path, rgb: &[u8], w: usize, h: usize, calidad: u8, esfera: bool) -> Result<(), String> {
+pub fn escribe_jpeg(ruta: &Path, rgb: &[u8], w: usize, h: usize, calidad: u8, esfera: bool) -> Result<(), String> {
     use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
     let mut b = Vec::new();
     let mut e = Encoder::new(&mut b, calidad);
@@ -823,6 +924,7 @@ pub struct Informe {
 pub fn recorrido(dataset: &Path, malla: &Mesh, salida: &Path, paso: f32, ancho: usize, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Result<Option<Informe>, String> {
     let fotos = fotos_de(dataset)?;
     let camaras: Vec<Vec3> = fotos.iter().map(|f| f.cam_to_world.w_axis.truncate()).collect();
+    if let Some(r) = con_giros(dataset, &fotos, &camaras, malla, salida, paso, ancho, sigue) { return r }
     // Un recorrido muy largo, con las paradas más separadas: cada una son unos megas y unos segundos.
     let mut paso = paso.max(0.3);
     let miran: Vec<(Vec3, Vec3)> = fotos.iter().zip(&camaras).map(|(f, c)| (*c, f.cam_to_world.z_axis.truncate())).collect();
@@ -852,12 +954,51 @@ pub fn recorrido(dataset: &Path, malla: &Mesh, salida: &Path, paso: f32, ancho: 
     }
     let p: Vec<Vec3> = puntos.iter().map(|p| p.centro).collect();
     let e = enlaces(&p, &prof.iter().map(|(w, h, d)| (*w, *h, &d[..])).collect::<Vec<_>>(), paso);
-    let filas: Vec<String> = (0..p.len()).map(|i| {
-        let rumbo = angulos(miran[donde[i]].1).0;
-        format!("{{\"archivo\":\"pano_{i:03}\",\"posicion\":[{},{},{}],\"rumbo\":{rumbo},\"suelo\":{},\"visto\":{},\"enlaces\":{:?}}}", p[i].x, p[i].y, p[i].z, suelo(&prof[i]), visto[i], e[i])
-    }).collect();
-    std::fs::write(salida.join("recorrido.json"), format!("{{\"version\":1,\"paradas\":[{}]}}", filas.join(",\n"))).map_err(|e| e.to_string())?;
+    let rumbo: Vec<f32> = donde.iter().map(|&i| angulos(miran[i].1).0).collect();
+    escribe_indice(salida, &p, &rumbo, &prof, &visto, &e)?;
     Ok(Some(Informe { paradas: p.len(), visto: visto.iter().sum::<f32>() / visto.len() as f32 }))
+}
+
+/// Recorrido con paradas en las que se ha girado: cada una se monta con [`crate::esfera`]. `None` = no se ha girado en ningún sitio.
+#[allow(clippy::too_many_arguments)]
+fn con_giros(dataset: &Path, fotos: &[Photo], camaras: &[Vec3], malla: &Mesh, salida: &Path, paso: f32, ancho: usize, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Option<Result<Option<Informe>, String>> {
+    const RADIO: f32 = 0.7;
+    let miran: Vec<(Vec3, Vec3)> = fotos.iter().zip(camaras).map(|(f, c)| (*c, f.cam_to_world.z_axis.truncate())).collect();
+    // Lados mirados desde alrededor de un sitio, de 12.
+    let lados = |g: &[usize]| { let mut l = [false; 12]; for &i in g { let d = miran[i].1; if d.y.abs() < 0.8 { l[((angulos(d).0 / (2.0 * PI) + 0.5) * 12.0) as usize % 12] = true } } l.iter().filter(|l| **l).count() };
+    let sitios: Vec<Vec3> = paradas(&miran, paso.max(1.0)).into_iter().map(|i| camaras[i]).collect();
+    let grupos: Vec<Vec<usize>> = (0..sitios.len()).map(|s| (0..fotos.len()).filter(|&i| {
+        let d = camaras[i].distance(sitios[s]);
+        d < RADIO && sitios.iter().all(|o| camaras[i].distance(*o) >= d)
+    }).collect::<Vec<_>>()).filter(|g| lados(g) >= 9).collect();
+    if grupos.is_empty() { return None }
+    let hace = || -> Result<Option<Informe>, String> {
+        std::fs::create_dir_all(salida).map_err(|e| e.to_string())?;
+        let (mut p, mut visto, mut prof, mut rumbo) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (n, g) in grupos.iter().enumerate() {
+            // Con dos o tres vueltas sobran fotos: las repartidas en el tiempo cubren lo mismo.
+            let salto = |ultra: bool| { let v: Vec<usize> = g.iter().copied().filter(|&i| fotos[i].name.starts_with('u') == ultra).collect(); let s = v.len().div_ceil(48).max(1); v.into_iter().step_by(s).collect::<Vec<_>>() };
+            let suyas: Vec<Photo> = salto(false).into_iter().chain(salto(true)).map(|i| fotos[i].clone()).collect();
+            let Some(h) = crate::esfera::parada(&suyas, &|i| lee_jpeg(&dataset.join("images").join(&suyas[i].name)), malla, ancho, &Default::default(), true, &|x| sigue((n as f32 + x) / grupos.len() as f32))? else { return Ok(None) };
+            escribe_jpeg(&salida.join(format!("pano_{n:03}.jpg")), &h.p.rgb, h.p.w, h.p.h, 90, true)?;
+            escribe_prof(&salida.join(format!("pano_{n:03}.prof")), &h.p)?;
+            p.push(h.centro);
+            visto.push(h.p.visto);
+            prof.push((h.p.pw, h.p.ph, h.p.prof));
+            rumbo.push(angulos(miran[g[0]].1).0);
+        }
+        let e = enlaces(&p, &prof.iter().map(|(w, h, d)| (*w, *h, &d[..])).collect::<Vec<_>>(), paso);
+        escribe_indice(salida, &p, &rumbo, &prof, &visto, &e)?;
+        Ok(Some(Informe { paradas: p.len(), visto: visto.iter().sum::<f32>() / visto.len() as f32 }))
+    };
+    Some(hace())
+}
+
+fn escribe_indice(salida: &Path, p: &[Vec3], rumbo: &[f32], prof: &[(usize, usize, Vec<f32>)], visto: &[f32], e: &[Vec<usize>]) -> Result<(), String> {
+    let filas: Vec<String> = (0..p.len()).map(|i| {
+        format!("{{\"archivo\":\"pano_{i:03}\",\"posicion\":[{},{},{}],\"rumbo\":{},\"suelo\":{},\"visto\":{},\"enlaces\":{:?}}}", p[i].x, p[i].y, p[i].z, rumbo[i], suelo(&prof[i]), visto[i], e[i])
+    }).collect();
+    std::fs::write(salida.join("recorrido.json"), format!("{{\"version\":1,\"paradas\":[{}]}}", filas.join(",\n"))).map_err(|e| e.to_string())
 }
 
 /// Altura de los ojos sobre el suelo: lo que hay en un cono hacia abajo.

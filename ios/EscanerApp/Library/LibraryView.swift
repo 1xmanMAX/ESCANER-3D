@@ -23,7 +23,7 @@ struct ScanEntry: Identifiable, Hashable {
     /// nil si la carpeta no tiene nada que enseñar (se abrió la cámara y no se escaneó). Lee el disco: fuera del hilo principal.
     init?(_ url: URL) {
         let f = ScanFolder(url: url)
-        guard f.hasMesh || f.model != nil || f.splat != nil || f.hasDataset else { return nil }
+        guard f.hasMesh || f.model != nil || f.splat != nil || f.hasDataset || f.isPhoto3D else { return nil }
         self.url = url
         let base = url.lastPathComponent
         let k = Self.kinds.first { base.hasPrefix($0.prefix) }
@@ -45,7 +45,7 @@ enum Thumbnail {
     static func make(_ folder: URL, mesh: ScanMesh? = nil) -> Bool {
         let f = ScanFolder(url: folder)
         let scene: SCNScene
-        if mesh == nil || f.photoModel != nil, let model = f.model, let s = try? SCNScene(url: model) {
+        if mesh == nil || f.photoModel != nil, let model = f.model, let s = CompactModel.open(model) {
             scene = s
             s.rootNode.enumerateHierarchy { n, _ in n.geometry?.materials.forEach { $0.isDoubleSided = true } }
         } else if let m = mesh ?? ScanMesh.load(folder.appending(path: "malla.ply")) {
@@ -144,7 +144,7 @@ struct LibraryView: View {
     @ViewBuilder private func menu(_ s: ScanEntry) -> some View {
         Button("Cambiar el nombre", systemImage: "pencil") { newName = s.name; renaming = s }
         let f = ScanFolder(url: s.url)
-        if let m = f.model { ShareLink(item: m) { Label("Compartir el modelo", systemImage: "square.and.arrow.up") } }
+        if let m = f.model { ShareModel(url: m) }
         if !f.shareData.isEmpty { ShareLink(items: f.shareData) { Label("Enviar informe y datos", systemImage: "paperplane") } }
         ShareLink(item: s.url) { Label("Compartir todos los archivos", systemImage: "folder") }
         Button("Borrar", systemImage: "trash", role: .destructive) { deleting = s }
@@ -222,7 +222,7 @@ struct ModelView: View {
             List {
                 if let s = f.splat { NavigationLink("Ver la escena con calidad de foto") { SplatViewerScreen(url: s) } }
                 if f.hasDataset { NavigationLink(f.splat == nil ? "Crear escena con calidad de foto" : "Volver a crear la escena") { Lazy { SplatTrainView(scanFolder: entry.url) } } }
-                if let m = f.model { ShareLink("Compartir el modelo (\(ScanStorage.sizeText(m)))", item: m) }
+                if let m = f.model { ShareModel(url: m) }
                 ShareLink("Compartir todos los archivos", item: entry.url)
             }
             .frame(maxHeight: 240)

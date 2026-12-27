@@ -2,7 +2,7 @@ import EscanerCore
 import SceneKit
 import SwiftUI
 
-/// Pega las fotos del escaneo sobre la malla (Rust) y escribe `modelo_fotos.usdz` y `.glb`.
+/// Pega las fotos del escaneo sobre la malla (Rust) y escribe `modelo_fotos.esc3d`.
 @MainActor @Observable
 final class PhotoTexture {
     enum State: Equatable { case idle, running(Double), ready(URL), failed(String) }
@@ -11,7 +11,7 @@ final class PhotoTexture {
     private var job: Progress?
     private var work: Task<Void, Never>?
 
-    nonisolated static func url(_ folder: URL) -> URL { folder.appending(path: "modelo_fotos.usdz") }
+    nonisolated static func url(_ folder: URL) -> URL { folder.appending(path: "modelo_fotos.\(CompactModel.fileExtension)") }
 
     func start(mesh: ScanMesh, folder: URL) {
         if case .running = state { return }
@@ -70,15 +70,16 @@ final class PhotoTexture {
         if os_proc_available_memory() > 3_000_000_000 { (options.max_lado, options.detalle) = (8192, 0.5) }
         let mesh = ScanSettings.shared.lightModels ? mesh.lightened(textured: true, object: ScanFolder(url: folder).isObject, elementsFixed: ScanFolder(url: folder).elementsFixed) ?? mesh : mesh
         var info = EscTexturaInforme(), error = [CChar](repeating: 0, count: 512)
-        let glb = folder.appending(path: "modelo_fotos.glb")
         let code = withExtendedLifetime((mesh, progress)) {
-            folder.appending(path: "dataset").path.withCString { d in glb.path.withCString { g in url(folder).path.withCString { u in
+            folder.appending(path: "dataset").path.withCString { d in url(folder).path.withCString { g in
                 esc_textura_exportar(d, mesh.positions.baseAddress, mesh.colors.baseAddress, UInt64(mesh.vertexCount),
-                                     mesh.indices.baseAddress, UInt64(mesh.triangleCount), options, g, u,
+                                     mesh.indices.baseAddress, UInt64(mesh.triangleCount), options, g, nil,
                                      { v, user in Unmanaged<Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v)) ? 1 : 0 },
                                      Unmanaged.passUnretained(progress).toOpaque(), &info, &error, error.count)
-            } } }
+            } }
         }
+        // Los de versiones anteriores, seis veces más grandes.
+        if code == 0 { for ext in ["usdz", "glb"] { try? FileManager.default.removeItem(at: folder.appending(path: "modelo_fotos.\(ext)")) } }
         return code == 0 ? .success(info) : .failure(Failure(message: code == 1 ? "" : String(cString: error)))
     }
 }
@@ -95,7 +96,7 @@ struct TexturedViewer: UIViewRepresentable {
         Task {
             // El atlas puede ser de 8192×8192: abrirlo fuera del hilo principal.
             let scene = await Task.detached(priority: .userInitiated) { () -> SCNScene? in
-                let scene = try? SCNScene(url: url)
+                let scene = CompactModel.open(url)
                 scene?.rootNode.enumerateHierarchy { n, _ in
                     n.geometry?.materials.forEach { m in
                         m.lightingModel = .constant

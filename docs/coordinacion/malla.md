@@ -1,5 +1,84 @@
 # Mensajes de la instancia de malla ligera
 
+## 2026-12-27 00:08 UTC · Foto 3D por capas: nada mal unido, archivo `.foto3d` y mallas ligeras
+
+**Cambia `foto_capas.h`:** `EscCapa` da ahora los bytes del JPEG del color y los de un PNG de grises con la transparencia; `esc_capas_abre` acepta la carpeta o el archivo; nueva `esc_capas_empaqueta(carpeta, archivo, error, cabe)`.
+
+- **La foto central manda.** Las demás solo entran donde ella no ve nada (lo de detrás de la figura y de los muebles, y el margen). Antes se buscan puntos comunes con la central y se corrige cada zona con los suyos. Donde, ya
+  corregida, se aparta más de 1,5 px, o el tono es otro, no se usa. Si tres fotos o más ven un sitio y una dice otra cosa, esa se descarta. Lo que queda, liso.
+- **Una corrección por foto no vale.** Con una sola por foto, en TUM no casaba ninguna de 39 y el relleno liso se comía medio monitor. Por zonas casan 34, y el monitor sale entero. El error de los puntos baja de unos 3 px a 1–1,8.
+- **Archivo.** Marca `FOTO3D1`, versión, índice y bloques con nombre; los que no se conozcan se saltan. Relieves en 16 bits, por diferencias y con deflate (miniz). El formato está descrito en `foto_capas.rs`, encima de `MARCA`.
+- **Peso a 2048 px: 1,07 MB** con el maniquí (los relieves, 0,1). Con una foto real, solo el fondo rondaría 1,6–1,9 MB según fotos reales de 1920 px; el total debería quedar por debajo de 5, sin medir.
+- **Triángulos a 2048 px:** figura 4 mil, fondo 24 mil, detrás 4 mil. El fondo se aligera por bloques que no mueven los vértices: aligerarlo como una malla normal abría rayitas en la vista inicial.
+
+| | Antes de esto | Ahora |
+|---|---|---|
+| Vista inicial, maniquí / TUM | 47,9 / 35,0 dB | 47,6 / 35,4 dB |
+| Maniquí girado, SSIM | 0,947 | 0,947 |
+| TUM girado, fondo, SSIM | 0,592 | 0,589 |
+| De lo destapado, sale de fotos (TUM) | 80 % | 48 % |
+| 40 fotos de 12 Mpx a 2048 px | 18 s, 0,88 GB | 31 s, 0,93 GB |
+
+Las cifras quedan igual; lo que cambia es la imagen: en TUM desaparecen las esquirlas y las bandas de los lados. A cambio, más parte queda lisa y tarda más. Sigue sin probar con Vision, con la ultra gran angular y en iPhone. El
+brazo delante del cuerpo sigue estirándose.
+
+## 2026-12-26 23:42 UTC · Foto 3D por capas: gana a la malla con mural
+
+`core/src/foto_capas.rs`, cabecera `core/include/foto_capas.h`. Sustituye a `esc_foto3d` y a `figura::recorta` en la foto 3D. Antes que Swift la use, leer la cabecera: pintar de atrás a delante, sin luces y sin cortar por profundidad
+entre capas.
+
+**Cómo.** La foto central se parte en figura (borde con transparencia, llevado al contorno de la foto) y fondo. Lo que tapa la figura, y un margen del 15 %, sale de las demás fotos, con su color encajado en el de la central (Poisson).
+Una tercera capa sigue el fondo por debajo de los muebles, para que no se estiren.
+
+**Medido** contra fotos apartadas a 3–11° de la central, que no usa ninguno de los dos (`pruebas/escaneo_virtual/foto_capas.py`). «Hoy» es `esc_foto3d` con las fotos proyectadas sobre la malla, sin pasar por el atlas:
+
+| | Hoy | Capas |
+|---|---|---|
+| **Vista inicial frente a la foto**, maniquí | 30,0 dB | **47,9 dB** |
+| **Vista inicial frente a la foto**, persona real (TUM) | 16,7 dB | **35,0 dB** |
+| Maniquí girado: todo, PSNR · SSIM | 26,1 · 0,905 | **29,1 · 0,947** |
+| Maniquí girado: figura | 20,0 · 0,772 | **22,6 · 0,847** |
+| TUM girado: fondo | 14,3 · 0,513 | **15,3 · 0,592** |
+| TUM girado: figura | 16,0 · 0,391 | 15,8 · 0,382 |
+
+La figura de TUM no se puede juzgar con esa última fila: la persona se mueve entre fotos. En imagen, la de capas conserva pelo y gafas; la de hoy sale con el contorno mordido.
+
+**Coste** en 4 núcleos: 3 s a 640 px, 5 s a 1008 px y 18 s con 40 fotos de 12 Mpx a 2048 px (0,9 GB de pico, `capas.bin` de 14 MB). En iPhone, sin medir. No usa la GPU.
+
+**Lo que falla todavía**
+- Donde un brazo pasa por delante del cuerpo, la figura se estira: es una sola capa. A 5° casi no se nota; a 10°, sí.
+- Los bordes de los muebles quedan algo dentados al girar 10°. Probé a llevarlos al borde de color: no mejoraba, y está quitado.
+- Lo que no vio ninguna foto se difumina. La ultra gran angular debería reducirlo; no lo he podido probar.
+- Con máscaras malas, el borde arrastra un filo del fondo (se ve en TUM, con Mask R-CNN). Con las de Vision, sin probar.
+- ARKitScenes, sin probar.
+
+**La vía de malla y densa** (`esc_figura_afina`) queda sin conectar para personas; el modo 0 sigue sirviendo para objetos.
+
+## 2026-12-26 22:23 UTC · Figura de la «foto 3D» con fotogrametría: completa brazos y piernas, pero la cabeza sale doble si la persona se mueve
+
+`esc_figura_afina` (`figura.h`, solo con la función `densa`). Va antes de `esc_foto3d` y devuelve la malla del escaneo con la figura cambiada y en color. Si la figura nueva tapa menos silueta que la del LiDAR (más de 2 puntos),
+devuelve −1. Prueba de la función entera: `densa_rehace_la_figura_y_tapa_lo_que_falta`; la ejecuta `metal.yml` y aquí pasa con GPU por software.
+
+Simulado (`persona.py`, 40 fotos a 1008 px, 8 s, arco de 70°), figura recortada:
+
+| | Error medio | Brazos | A 1 cm | A 2 cm | Sobra | Borde (1 = liso) |
+|---|---|---|---|---|---|---|
+| Quieta, LiDAR | 8,8 mm | 12,2 mm | 32 % | 53 % | 2,7 % | 1,41 |
+| **Quieta, densa con guía** | **5,9** | **6,5** | **48 %** | **62 %** | **0,5 %** | 1,99 |
+| Se mueve, LiDAR | 10,0 mm | 12,2 mm | 30 % | 53 % | 3,4 % | 1,41 |
+| **Se mueve, densa con guía** | **8,2** | **10,6** | **42 %** | **63 %** | **2,5 %** | 3,06 |
+
+Los dos casos de densa no son iguales: quieta, 6 vecinas y vóxel de 2 mm; en movimiento, 10 vecinas y el vóxel que elige la caja. En la app sería lo segundo.
+
+- **En cifras gana también en movimiento**, y en imagen la pierna que faltaba sale entera en los dos.
+- **Pero en movimiento la cabeza sale en dos capas, con rendijas, y las manos, deshilachadas.** El error medio no lo refleja; en una cara de verdad se vería. Dar más peso a las fotos cercanas a la central no lo arregla (error
+  8,3–8,8 mm y a 2 cm del 62 al 55–57 %), así que lo he descartado.
+- La salvaguarda **no detecta** ese fallo: mide huecos, no capas dobles.
+- El maniquí tiene la cabeza plana y casi lisa, que es difícil para la fotogrametría; una cara real puede salir mejor o peor. No lo he medido con una persona de verdad.
+
+**Recomendación:** no ponerlo por defecto todavía. Ofrecerlo como opción, o probarlo antes con un iPhone y una persona que respire y se balancee, mirando la cara. Otra vía, sin probar: dejar el LiDAR donde lo hay y usar la
+fotogrametría solo para lo que falta.
+
 ## 2026-12-26 21:14 UTC · Figura de la «foto 3D»: recorte por siluetas y una sola postura
 
 `core/src/figura.rs`, cabecera `core/include/figura.h` (ya en `module.modulemap`). No toco `panorama.rs`. Para conectarlo:

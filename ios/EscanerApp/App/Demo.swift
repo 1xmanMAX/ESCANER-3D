@@ -8,7 +8,7 @@ import simd
 /// integración continua en el simulador (sin cámara ni LiDAR): `-demo <pantalla>`.
 enum Demo {
     static let screens = ["inicio", "metodos", "ajustes", "laboratorio", "informe", "experimento", "miniatura", "objeto", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
-                          "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura", "recorrido", "foto3d", "capturar_recorrido", "capturar_foto3d"]
+                          "conjunto", "splat", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura", "recorrido", "foto3d", "capturar_recorrido", "capturar_foto3d", "dos_camaras"]
 
     static var screen: String? {
         let a = ProcessInfo.processInfo.arguments
@@ -199,6 +199,8 @@ struct DemoView: View {
             case "foto3d": Photo3DScreen(folder: folder)
             case "capturar_recorrido": TourCaptureView()
             case "capturar_foto3d": Photo3DCaptureView()
+            case "dos_camaras": DualTestView()
+            case "objeto_como": ObjectScanChooser()
             case "lidar": LiDARScanView(recordKeyframes: false, object: true)
             case "hibrido": LiDARScanView(recordKeyframes: true, object: true)
             case "velocidad": SpeedTestView()

@@ -4,23 +4,37 @@ import SwiftUI
 /// Foto 3D enmarcada: la figura en 3D y el fondo detrás. Se gira hasta donde se escaneó, y no más.
 struct Photo3DScreen: View {
     let folder: URL
-    @State private var photo: Photo3D?
-    @State private var loaded = false
     @State private var motion = true
     @State private var movie: URL?
     @State private var filming = false
     @State private var failed = false
+    @State private var maker = PanoramaMaker()
+    @State private var remaking = false
+    @State private var problem: String?
+    @State private var clearing = false
+    /// Cambia al rehacerla o al liberar espacio.
+    @State private var version = 0
+    @State private var extra: (size: String, any: Bool) = ("", false)
+
+    private var old: Bool { !LayeredPhotoStage.exists(folder) }
 
     var body: some View {
         VStack(spacing: 18) {
-            if let photo {
-                Photo3DSceneView(photo: photo, folder: folder, motion: motion)
-                    .aspectRatio(3 / 4, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 22))
-                    .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white, lineWidth: 10))
-                    .shadow(radius: 14, y: 6)
-                    .padding(.horizontal)
-                    .accessibilityLabel("Foto 3D. Arrastra para verla desde otros ángulos.")
+            Photo3DSceneView(folder: folder, motion: motion).id(version)
+                .aspectRatio(3 / 4, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white, lineWidth: 10))
+                .shadow(radius: 14, y: 6)
+                .padding(.horizontal)
+                .accessibilityLabel("Foto 3D. Arrastra para verla desde otros ángulos.")
+            if remaking {
+                VStack(spacing: 8) {
+                    ProgressView(value: maker.progress)
+                    Text(maker.stage).font(.callout)
+                    Button("Cancelar") { maker.cancel() }.buttonStyle(.bordered)
+                }
+                .padding(.horizontal)
+            } else {
                 Text(motion ? "Mueve el iPhone o arrastra la foto" : "Arrastra la foto").font(.callout).foregroundStyle(.secondary)
                 HStack(spacing: 12) {
                     Button { motion.toggle() } label: { Label(motion ? "Dejar quieta" : "Seguir al iPhone", systemImage: "gyroscope") }.buttonStyle(.bordered)
@@ -30,7 +44,7 @@ struct Photo3DScreen: View {
                         Button {
                             filming = true
                             Task {
-                                movie = await Task.detached(priority: .userInitiated) { [folder] in await Photo3DMovie.make(photo, folder) }.value
+                                movie = await Task.detached(priority: .userInitiated) { [folder] in await Photo3DMovie.make(folder) }.value
                                 (filming, failed) = (false, movie == nil)
                             }
                         } label: { if filming { ProgressView() } else { Label("Hacer un vídeo", systemImage: "video") } }
@@ -39,25 +53,51 @@ struct Photo3DScreen: View {
                     }
                 }
                 if failed { Text("No se ha podido hacer el vídeo.").font(.caption).foregroundStyle(.red) }
-            } else if loaded {
-                ContentUnavailableView("No se pudo abrir la foto 3D", systemImage: "photo", description: Text("Faltan archivos o están dañados."))
-            } else {
-                ProgressView()
+                if let problem { Text(problem).font(.caption).foregroundStyle(.red).padding(.horizontal) }
+                if old, ScanFolder(url: folder).hasDataset {
+                    Button { remake() } label: { Label("Rehacer con el método nuevo, mucho mejor", systemImage: "arrow.clockwise") }.buttonStyle(.bordered)
+                } else if !old, extra.any {
+                    Button { clearing = true } label: { Label("Liberar \(extra.size)", systemImage: "internaldrive") }.buttonStyle(.bordered)
+                }
             }
         }
         .padding(.vertical)
         .navigationTitle(ScanFolder(url: folder).name ?? "Foto 3D")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ShareLink(item: folder) { Label("Compartir todos los archivos", systemImage: "folder") } }
-        .task {
-            photo = await Task.detached { [folder] in Photo3D.load(folder) }.value
-            loaded = true
+        .confirmationDialog("¿Quedarse solo con la foto 3D?", isPresented: $clearing, titleVisibility: .visible) {
+            Button("Borrar las fotos de origen", role: .destructive) { clear() }
+        } message: { Text("La foto 3D se sigue viendo igual, pero ya no se podrá rehacer con métodos mejores.") }
+        .task(id: version) { extra = await Task.detached { [folder] in Self.leftovers(folder) }.value }
+        .onDisappear { maker.cancel() }
+    }
+
+    private func remake() {
+        (remaking, problem) = (true, nil)
+        Task {
+            let mesh = await Task.detached { [folder] in ScanFolder(url: folder).loadMesh() }.value
+            if let mesh {
+                if await maker.make(.photo, mesh: mesh, folder: folder) { (movie, version) = (nil, version + 1) } else { problem = maker.failure }
+            } else { problem = "Falta el escaneo de origen." }
+            remaking = false
         }
+    }
+
+    /// Lo que sirvió para hacerla: no hace falta para verla.
+    private nonisolated static let sources = ["dataset", "tsdf.bin", "malla.ply", "puntos.ply"]
+    private nonisolated static func leftovers(_ folder: URL) -> (String, Bool) {
+        let found = sources.map { folder.appending(path: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        let bytes = found.reduce(0) { $0 + ScanStorage.size($1) }
+        return (ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file), bytes > 5_000_000)
+    }
+    private func clear() {
+        for f in Self.sources { try? FileManager.default.removeItem(at: folder.appending(path: f)) }
+        extra = ("", false)
     }
 }
 
-/// Escena de una foto 3D y la cámara que la mira.
-final class Photo3DScene {
+/// Escena de una foto 3D de la 0.13 y la cámara que la mira.
+final class Photo3DScene: PhotoStage {
     let scene = SCNScene()
     let camera = SCNNode()
     private let photo: Photo3D
@@ -71,7 +111,7 @@ final class Photo3DScene {
         base = (atan2(d.x, -d.z), asin(d.y / r), r)
         let files = Photo3D.folder(folder)
         guard let wall = Relief.node(image: files.appending(path: "mural.jpg"), depth: files.appending(path: "mural.prof"), lon: photo.lon[0]...photo.lon[1], lat: photo.lat[0]...photo.lat[1]),
-              let figure = try? SCNScene(url: PhotoTexture.url(folder)) else { return nil }
+              let figure = ScanFolder(url: folder).photoModel.flatMap(CompactModel.open) else { return nil }
         wall.simdPosition = photo.eye
         // El mural va siempre por detrás, pase lo que pase con las distancias.
         wall.renderingOrder = -10
@@ -111,7 +151,6 @@ final class Photo3DScene {
 }
 
 private struct Photo3DSceneView: UIViewRepresentable {
-    let photo: Photo3D
     let folder: URL
     let motion: Bool
 
@@ -122,7 +161,7 @@ private struct Photo3DSceneView: UIViewRepresentable {
         view.backgroundColor = .black
         view.antialiasingMode = .multisampling4X
         view.isPlaying = true
-        context.coordinator.attach(view, photo, folder)
+        context.coordinator.attach(view, folder)
         return view
     }
 
@@ -131,7 +170,7 @@ private struct Photo3DSceneView: UIViewRepresentable {
     static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) { coordinator.stop() }
 
     @MainActor final class Coordinator: NSObject {
-        private var stage: Photo3DScene?
+        private var stage: PhotoStage?
         private weak var view: SCNView?
         private let look = MotionLook()
         private var link: CADisplayLink?
@@ -148,11 +187,11 @@ private struct Photo3DSceneView: UIViewRepresentable {
             }
         }
 
-        func attach(_ view: SCNView, _ photo: Photo3D, _ folder: URL) {
+        func attach(_ view: SCNView, _ folder: URL) {
             self.view = view
             look.start()
             Task {
-                let made = await Task.detached(priority: .userInitiated) { Photo3DScene(photo, folder) }.value
+                let made = await Task.detached(priority: .userInitiated) { PhotoStages.open(folder) }.value
                 guard let made else { return }
                 stage = made
                 view.scene = made.scene

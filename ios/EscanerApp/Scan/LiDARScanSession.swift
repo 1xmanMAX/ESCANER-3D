@@ -108,8 +108,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         case .dense: break
         case .sparse: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.12, 0.3, 120)
         case .quick: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.025, 0.06, 60)
-        case .tour: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.25, 0.26, 400)
-        case .arc: (r.minTranslation, r.minRotation, r.maxKeyframes) = (0.05, 0.08, 40)
+        case .tour: (r.minTranslation, r.minRotation, r.maxKeyframes, r.maxBlur) = (0.25, 0.26, 400, 5)
+        case .arc: (r.minTranslation, r.minRotation, r.maxKeyframes, r.maxBlur) = (0.05, 0.08, 40, 4)
         }
         return r
     }
@@ -154,6 +154,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         if firstRun, let worldMap { config.initialWorldMap = worldMap }
         arSession.run(config, options: firstRun ? [.resetTracking, .removeExistingAnchors] : [])
         if firstRun { CameraLock.unlock(); exposureLocked = false }
+        if !photos.isScan, photos != .quick { CameraLock.limitExposure(1 / 125) }
         isScanning = true
     }
 
@@ -168,6 +169,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     @MainActor func stop() {
         isScanning = false
+        CameraLock.limitExposure(nil)
         arSession.pause()
         CameraLock.unlock()
         exposureLocked = false
@@ -213,6 +215,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         var text = ""
         if !steady, turn >= 1.5 {
             text = "Muévete más despacio"
+        } else if photos == .tour || photos == .arc, let recorder, recorder.blur(frame, turn) >= recorder.maxBlur {
+            text = "Muévete más despacio" // si no, no se guarda la foto
         } else if let light = frame.lightEstimate, light.ambientIntensity < 100 {
             text = "Hay poca luz: las fotos saldrán movidas"
         } else if let d = centerDepth(frame) {
@@ -480,7 +484,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         guard canResume else { return }
         (worldMap, relocalized, restart, finished) = (resumeMap, false, true, false)
         // Lo hecho con la malla anterior ya no vale. El splat se conserva: cuesta minutos y se puede volver a entrenar.
-        for f in ["modelo_fotos.usdz", "modelo_fotos.glb", "modelo.usdz", "malla_editada.ply", "elementos.txt"] {
+        for f in ["modelo_fotos.esc3d", "modelo_fotos.usdz", "modelo_fotos.glb", "modelo.usdz", "malla_editada.ply", "elementos.txt"] {
             try? FileManager.default.removeItem(at: folder.appending(path: f))
         }
         queue.async { [self] in

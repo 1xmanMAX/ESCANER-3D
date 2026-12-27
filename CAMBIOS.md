@@ -1,5 +1,24 @@
 # Cambios
 
+## 0.14.0 (en preparación)
+
+- **Foto 3D rehecha desde cero:** la foto principal se ve tal cual, con la figura en relieve delante y el fondo completo detrás. Las demás fotos solo rellenan lo tapado, y
+  si no encajan se descartan. Ocupa un solo archivo, `.foto3d` (0,6 MB en una prueba con fotos de baja resolución). Las antiguas se pueden rehacer, y un botón
+  borra las fotos de origen.
+- **Recorrido 360 con motor nuevo:** las fotos de cada giro se ajustan entre sí por puntos comunes, se cortan por donde coinciden y se mezclan en varias bandas. En dos
+  giros reales, el desajuste en las costuras baja de 6,8 a 1,1 y de 14,2 a 1,6 píxeles. Preparado para la ultra gran angular, que la app aún no graba en el recorrido.
+- **Los modelos con fotos ocupan unas seis veces menos:** se guardan en un formato propio, `.esc3d`. Un escaneo real de 237 000 triángulos pasa de 22,8 a 3,65 MB sin
+  perder triángulos. Para compartir se convierte a USDZ o GLB en el momento.
+- **Los escaneos oscuros se aclaran:** con una pantalla encendida delante, el iPhone baja la exposición y el resto salía casi negro.
+
+## 0.13.1 (sin publicar)
+
+- **Habitaciones sin paredes dobles:** en un espacio la forma es la del LiDAR y las fotos solo ponen el color. La mejora con fotos de la 0.13.0 pasaba la superficie
+  con doble capa del 1,5 al 10,7 % en una sala real. En los objetos, el cambio se rechaza si aparecen capas dobles o más ruido.
+- **Recorrido 360 sin zonas vacías por sorpresa:** cada tramo se marca solo cuando hay foto, se puede girar unas cinco veces más rápido y se piden tres vueltas.
+- **Objetos que se pueden rodear:** primero, la captura guiada de Apple; su modelo se puede medir, recortar y exportar.
+- **Laboratorio › Grabar con dos cámaras:** principal, ultra gran angular y LiDAR a la vez, con la posición calculada por la app. De ahí saldrán el 360 y la Foto 3D nuevos.
+
 ## 0.13.0 (sin publicar)
 
 - **Foto 3D (nuevo):** enmarca a una persona o un objeto, pulsa y muévete un poco a los lados. Lo de delante queda en 3D con sus fotos; el fondo, detrás como un

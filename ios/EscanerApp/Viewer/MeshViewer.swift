@@ -236,12 +236,12 @@ struct MeshResultView: View {
     @ViewBuilder private var mainSection: some View {
         Section {
             if case .ready(let url) = texture.state {
-                ShareLink(item: url) { Label("Compartir el modelo (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") }
+                ShareModel(url: url)
             } else if let url = appleModel {
-                ShareLink(item: url) { Label("Compartir el modelo (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") }
+                ShareModel(url: url)
             } else if !hasDataset {
                 if let url = exported.first, url.pathExtension == "usdz" {
-                    ShareLink(item: url) { Label("Compartir el modelo (\(ScanStorage.sizeText(url)))", systemImage: "square.and.arrow.up") }
+                    ShareModel(url: url)
                 } else {
                     usdzButton("Preparar para compartir")
                 }
@@ -315,8 +315,9 @@ struct MeshResultView: View {
 
     @ViewBuilder private var formatRows: some View {
         Text("\(output.triangleCount) triángulos" + (light == nil ? "" : " (de \(mesh.triangleCount))") + (version > 0 ? " · editada" : "")).font(.caption).foregroundStyle(.secondary)
-        if case .ready = texture.state {
-            ShareLink("Con fotos, para Android, web o Blender (GLB)", item: result.folder.appending(path: "modelo_fotos.glb"))
+        if case .ready(let url) = texture.state {
+            ShareLink("Con fotos, para Android, web o Blender (GLB)", item: SharedGLB(url: url), preview: SharePreview("Escaneo 3D"))
+            ShareLink("En nuestro formato, el que menos ocupa (\(ScanStorage.sizeText(url)))", item: url)
             Text(texture.note).font(.caption).foregroundStyle(.secondary)
         }
         usdzButton("Modelo sin fotos (USDZ)")
@@ -357,6 +358,8 @@ struct MeshResultView: View {
 
     /// Lo que mejor resultado da de lo que hay puesto en esta versión.
     private var bestSteps: [Step] {
+        // En una habitación manda el LiDAR y las fotos ponen el color: rehacer la forma con ellas dejaba paredes dobles y ruido.
+        guard ScanFolder(url: result.folder).isObject else { return [] }
         var steps: [Step] = []
         if ScanSettings.shared.denseEngine { steps.append(.dense) }
         if ScanSettings.shared.fixElements, ElementCorrector.modelURL != nil { steps.append(.elements) }
@@ -470,7 +473,7 @@ struct ScanFolder {
     var hasVolume: Bool { exists("tsdf.bin") }
     /// Terminados y listos para verse. Si se quedaron a medias, se abren como un escaneo normal.
     var isTour: Bool { exists("recorrido/recorrido.json") }
-    var isPhoto3D: Bool { exists("foto3d/foto3d.json") }
+    var isPhoto3D: Bool { exists("foto.foto3d") || exists("foto3d/foto3d.json") }
     /// Se puede abrir como malla: escaneo con LiDAR o modelo hecho solo con fotos.
     var hasMesh: Bool { hasVolume || exists("malla.ply") }
     /// Escaneado en modo objeto.
@@ -491,7 +494,7 @@ struct ScanFolder {
     /// Lo que se envía para mejorar la app: el informe y las grabaciones del sensor.
     var shareData: [URL] { (exists("informe.json") ? [ScanReport.url(url)] : []) + recording }
     var thumbnail: URL { url.appending(path: "miniatura.jpg") }
-    var photoModel: URL? { exists("modelo_fotos.usdz") ? url.appending(path: "modelo_fotos.usdz") : nil }
+    var photoModel: URL? { [CompactModel.fileExtension, "usdz"].map { "modelo_fotos.\($0)" }.first(where: exists).map { url.appending(path: $0) } }
     /// El mejor modelo que se puede abrir o compartir tal cual.
     var model: URL? { photoModel ?? usdz }
     /// Nombre que le ha puesto el usuario.

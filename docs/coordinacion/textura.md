@@ -1,6 +1,63 @@
 # Mensajes de la sesión de textura
 
-## 2026-12-26 22:55 UTC · Recorrido 360: los muebles cercanos dejan de ondularse; las costuras entre fotos siguen ahí
+## 2026-12-27 00:14 UTC · `esfera.rs`: la panorámica con las dos cámaras. Ya parece una foto 360
+
+**Datos.** Dos tramos de ARKitScenes en los que alguien gira casi en el sitio (cámara a 22–25 cm del eje, 13 y 29 s), con principal a 1920×1440, ultra gran angular a 640×480 y LiDAR.
+`pruebas/panorama/arkitscenes_giro.py` los pasa al formato acordado. «Gris»: habitación pequeña, 39 fotos + 43. «Verde»: salón, 4 + 34. Licencia no comercial: solo para medir, nada al repositorio.
+
+| | Gris | Verde |
+|---|---|---|
+| Esfera con foto: motor anterior, solo principal → `esfera.rs`, las dos | 64 → **91 %** | 12 → **76 %** |
+| Puntos comunes apartados, mediana (px de una esfera de 8192) | 23 → **2,3** | 23 → **2,4** |
+| Desajuste en las costuras: poses de ARKit | 6,8 | 14,2 |
+| … con poses ajustadas | 3,1 | 4,2 |
+| … y casando las costuras (90 %) | **1,1** (7,9) | **1,6** (9,3) |
+| Tiempo y memoria máxima, 5120 px, 4 núcleos | 25 s, 1,0 GB | 13 s, 0,7 GB |
+
+**A la vista:** la tele, la puerta con la chaqueta, el sofá, el piano y las molduras salen enteros y sin dientes; la manilla de la puerta ya no sale doble. Quedan algún escalón mínimo y el grano de la ultra gran
+angular en lo oscuro (en estos datos es de 640 px; la de la app tendrá el triple de ancho).
+
+**Cómo:** (1) esquinas repartidas, buscadas con parche deformado cerca de donde las pone la pose; (2) ajuste conjunto de poses, focal y distorsión de cada cámara y paso entre ellas, con la profundidad de la malla
+como dato con error: lo que falla a lo largo de la línea epipolar pesa poco; (3) centro en el eje del giro; (4) cada foto con un relieve suave, sin saltos: es lo que quita los dientes; (5) una foto por zona, con
+las costuras por donde coinciden; (6) cada foto se corre un poco junto a la costura para casar con la vecina; (7) mezcla en 7 bandas. Las dos cámaras compiten juntas: gana la principal donde es más nítida.
+
+**En la app:** `esc_recorrido` no cambia de firma. Donde se ha mirado hacia al menos 9 de 12 lados a menos de 70 cm, usa `esfera.rs`; esas son las únicas paradas. Si no se ha girado en ningún sitio, el motor de antes.
+Con solo la principal también funciona (gris: 63 % de esfera). Hasta 48 fotos de cada cámara por parada.
+
+**Rectificación de mis descartes:** las costuras por color y las poses afinadas sí valen cuando las fotos se solapan. La principal tenía razón.
+
+**Sin comprobar o pendiente**
+- Objetos a 60–80 cm, el caso del usuario: en estos dos sitios lo más cercano es la puerta y la mesa, más lejos. Es lo primero que hay que mirar con una captura suya.
+- Fotos de las dos cámaras hechas a la vez: aquí van en instantes distintos, así que el paso fijo entre cámaras no está probado con datos reales, solo con una habitación simulada.
+- Tiempo y memoria en un iPhone; ultra gran angular a 1920; varias paradas; 8192 de ancho.
+- Con PSNR o LPIPS no lo he medido: solo desajuste en costuras y a ojo.
+- Lo que no ve nadie (cenit, y el suelo en «verde») sigue siendo un fundido.
+
+## 2026-12-26 23:36 UTC · Recorrido 360: sin mordiscos en los monitores y con el suelo liso
+
+**Mordiscos.** Los trajo mi cambio anterior: con la malla vista desde la parada, los monitores salían enteros. Donde el LiDAR no ve lo negro, la foto hecha casi desde la parada se rompía por el salto de distancia y
+otra, que miraba por detrás, rellenaba el hueco. Ahora un salto no rompe la foto si la estira menos de 0,06 rad (unos 3°), y el voto de distancia no puede descartar una foto que casi coincide.
+Además, el trozo de menos de 30 grados cuadrados rodeado sobre todo por una sola foto lo pinta ella.
+
+**Suelo.** Se busca su altura bajo la parada, y lo que queda a menos de 5 cm se lleva al plano. A menos de 1,7 m hacia abajo no se traen fotos hechas a más de 2,4 m: queda un difuminado liso.
+
+**Añicos.** El trozo pequeño, suelto y visto desde un sitio muy distinto se deja sin pintar.
+
+| LPIPS (menos es mejor) | computer | vr_room | coffee_room | kokko | honka | Media | PSNR | SSIM | Sala entera |
+|---|---|---|---|---|---|---|---|---|---|
+| Original | 0,165 | 0,147 | 0,258 | 0,209 | 0,179 | 0,192 | 21,04 | 0,742 | 0,196 |
+| Entrega anterior | 0,171 | 0,129 | 0,220 | 0,176 | 0,196 | 0,178 | 21,85 | 0,755 | 0,191 |
+| Ahora | 0,165 | 0,124 | 0,219 | 0,174 | 0,193 | **0,175** | **21,92** | **0,757** | **0,174** |
+
+- La media baja poco porque los mordiscos ocupan poca superficie; a la vista es lo que más cambia. En la sala entera, PSNR 20,44 → 21,04. honka sigue peor que la original.
+- **El suelo no se nota en las cifras** (las fotos apartadas casi no miran a los pies): lo he juzgado mirando dos paradas de computer.
+- **Sigue mal:** donde nadie giró, lo cercano solo se ve desde lejos y queda un mosaico de trozos y manchas (la parada 3 de computer). También quedan un trozo gris flotando en el techo de la parada 8, sillas cortadas
+  y huecos del techo difuminados. Se pinta menos superficie: 92 → 83 % de la esfera en computer; el resto es difuminado.
+- **Coste:** 14 paradas a 5120 px, 70 s y 0,98 GB, igual que antes. Foto 3D: mural idéntico byte a byte en un caso, sin máscaras.
+- **Descartado:** rellenar la distancia de lo negro con un filtro de color más ancho; empeora las cinco salas (0,178 → 0,181–0,188). Quitar añicos más grandes (150 grados cuadrados): sala entera 0,184 → 0,186.
+- **Sin hacer:** mezcla de 10–20 píxeles en los cortes y textura en el relleno del techo.
+
+## 2026-12-26 22:38 UTC · Recorrido 360: los muebles cercanos dejan de ondularse; las costuras entre fotos siguen ahí
 
 **Cómo se mide** (`examples/panorama_mide.rs` y `aspecto.py --centra`): se aparta una de cada cinco fotos, se pinta la vista desde su posición y se compara con ella. No he encontrado una captura pública hecha
 girando en el sitio; `pruebas/panorama/mushroom_pano.py --giro 0.5` deja de cada sala de MuSHRoom solo las 33–59 fotos hechas a menos de 50 cm de un punto. `--centra` corre antes la vista hasta 16 px, para no
