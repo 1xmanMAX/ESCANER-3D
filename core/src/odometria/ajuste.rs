@@ -241,11 +241,16 @@ impl Odometria {
 
     /// Busca en cada clave los puntos que no se le buscaron en su momento.
     pub(super) fn reencuentra(&mut self, lejos: usize) -> usize {
+        self.reencuentra_desde(lejos, 0)
+    }
+
+    /// Lo mismo, solo entre las claves nuevas (de `desde` en adelante) y todas las demás.
+    pub(super) fn reencuentra_desde(&mut self, lejos: usize, desde: usize) -> usize {
         let yo = &*self;
         let nuevas: Vec<Vec<Obs>> = yo.claves.par_iter().enumerate().map(|(j, c)| {
             let mut ya = vec![false; yo.puntos.len()];
             c.obs.iter().for_each(|o| ya[o.i] = true);
-            let vale = |i: usize, p: &super::Punto| p.clave != j && !ya[i] && p.clave.abs_diff(j) >= lejos;
+            let vale = |i: usize, p: &super::Punto| p.clave != j && !ya[i] && p.clave.abs_diff(j) >= lejos && (j >= desde || p.clave >= desde);
             let t = Tapa { z: std::borrow::Cow::Borrowed(&c.z), w: c.zw, k: c.k };
             yo.busca(&c.vistas, Self::cuerpo(c), &t, &vale, 120)
         }).collect();
@@ -255,7 +260,7 @@ impl Odometria {
     }
 
     /// (medidas, error medio antes y después, en desviaciones típicas)
-    fn ajusta(&mut self, vueltas: usize) -> (usize, f64, f64) {
+    pub(super) fn ajusta(&mut self, vueltas: usize) -> (usize, f64, f64) {
         let n = self.claves.len();
         let mut por_punto: Vec<Vec<(usize, Obs)>> = vec![vec![]; self.puntos.len()];
         for (k, c) in self.claves.iter().enumerate() {
@@ -349,7 +354,8 @@ impl Odometria {
                 let a = &yo.claves[k - 1];
                 let e = (a.r * c.giro).inverse() * c.r;
                 let e = c.r * (if e.w < 0.0 { -e } else { e }).to_scaled_axis();
-                let d0 = a.r * (ini[k - 1].0.inverse() * (ini[k].1 - ini[k - 1].1));
+                // De fuera (`externa`), siempre el de origen: si se partiera del último resultado, tras muchos ajustes seguidos nada lo ataría.
+                let d0 = a.r * self.pasos.get(k).copied().unwrap_or_else(|| ini[k - 1].0.inverse() * (ini[k].1 - ini[k - 1].1));
                 let ep = c.p - a.p - d0;
                 let (wr, wp) = (1.0 / (c.s_giro as f64 + 1e-4).powi(2), 1.0 / ((yo.a.s_paso.0 + yo.a.s_paso.1 * d0.length()) as f64).powi(2));
                 for u in 0..3 {

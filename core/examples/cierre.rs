@@ -62,7 +62,7 @@ fn main() {
     let (mut antes, mut quieto): (Option<(f64, Mat4)>, f64) = (None, 0.0);
     let (mut ms, mut mira, mut vistas, mut filas) = (vec![], 0.0, Vec::<(f64, Mat4, Vec<f32>, Intrinsics)>::new(), vec![]);
     let mut a_cierre = cierre::Ajustes { lento: num("lento", 1.0) as f64, ..Default::default() };
-    a_cierre.fotos = num("fotos", 1.0) > 0.0;
+    a_cierre.hilos = num("hilos", 2.0) as usize;
     a_cierre.cierra = num("cierra", 1.0) > 0.0;
     let mut ci = Cierre::nuevo(a_cierre);
     let mut n = 0;
@@ -78,6 +78,8 @@ fn main() {
             _ => { quieto = f.t + 0.3; false }
         };
         antes = Some((f.t, f.m));
+        // En la app la foto viene siempre; aquí, en uno de cada tres.
+        if modo == "cierre" && ci.cuantas().0 == 0 && f.j.is_empty() && num("fotos", 1.0) > 0.0 { continue }
         if !firme && modo != "cierre" { continue }
         n += 1;
         let t0 = std::time::Instant::now();
@@ -108,13 +110,12 @@ fn main() {
         if vistas.last().is_none_or(|v| f.t - v.0 > 1.0) { vistas.push((f.t, f.m.inverse(), f.z.clone(), f.k)) }
     }
     if modo == "cierre" {
-        if da("basto").is_some() { ci.a.cierra = true }
         ci.termina(&mut vol);
         println!("  {:?} claves y mapas, {} MB, {:?}; aparte {:.1?} s", ci.cuantas(), ci.bytes() >> 20, ci.informe, ci.tardado);
     }
     if modo == "cierre" && da("prueba").is_some() {
-        for (q, a, b) in [("arkit", true, false), ("arkit+contraste", true, true), ("corregido", false, false), ("corregido+contraste", false, true)] {
-            let v = ci.funde_todo(&vol, a, b);
+        for (q, a) in [("arkit", true), ("corregido", false)] {
+            let v = ci.funde_todo(&vol, a);
             let c: Vec<String> = [1.0, 2.0, 4.0].iter().map(|w| { let c = capas::mide(&escaner_core::edit::remove_loose_parts(&extract_mesh(&v, *w), 0.0, 200).0); format!("{:.1} % de {:.0} m²", c.dobles * 100.0, c.area) }).collect();
             println!("   {q}: {}", c.join(" | "));
         }

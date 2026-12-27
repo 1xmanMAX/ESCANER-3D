@@ -8,7 +8,7 @@
 //! Ideas, no código: rehacer lo fundido al corregir, de BundleFusion (Dai et al., 2017); casar lo activo con lo antiguo, de ElasticFusion (Whelan et al., 2015); trozos
 //! corregibles, de Voxgraph (Reijgwart et al., 2020); la búsqueda crece con lo andado sin ver nada conocido, de KISS-SLAM (Guadagnino et al., 2025).
 
-use crate::camera::Intrinsics;
+use crate::camera::{ColorImage, Intrinsics};
 use crate::odometria::{externa::Gris, escaneo::Escaneo, Fotograma, Odometria, ajuste::{Bloques, V6}, captura::{aprieta, suelta}, resuelve6};
 use crate::tsdf::{flying, DepthFrame, FusionOptions, TsdfParams, TsdfVolume};
 use glam::{IVec3, Mat4, Quat, Vec3};
@@ -31,13 +31,13 @@ pub struct Ajustes {
     /// Rehacer lo que se haya movido más de esto (m).
     pub mueve: f32,
     pub cierra: bool,
-    /// Van a llegar fotos: solo son clave las tomas que traen una. Sin ellas se corrige solo con la forma, peor.
-    pub fotos: bool,
+    /// Hilos del segundo plano.
+    pub hilos: usize,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { clave: (0.1, 0.15), mapa: 0.19, deriva: (0.01, 0.004), caras: (0.005, 60.0), lento: 0.0, mueve: 0.004, cierra: true, fotos: true }
+        Self { clave: (0.12, 0.2), mapa: 0.19, deriva: (0.01, 0.004), caras: (0.005, 60.0), lento: 0.0, mueve: 0.01, cierra: true, hilos: 2 }
     }
 }
 
@@ -76,11 +76,31 @@ struct Mapa {
     z: Vec<u8>,
     /// Un bit por píxel: confianza media.
     media: Vec<u8>,
+    /// JPEG, un píxel por cada uno del LiDAR. Vacío: sin color.
+    color: Vec<u8>,
     /// Fotogramas a los que representa.
     vale: f32,
+    /// Lo más lejano de cada celda (m).
+    lejos: Vec<f32>,
 }
 
-fn env(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|x| x.parse().ok()).unwrap_or(d) }
+const CELDAS: usize = 16;
+/// Mapas a cada lado con los que se contrasta uno.
+const LADOS: usize = 4;
+/// Los que se guardan como mucho: unos 40 kB cada uno.
+const MAPAS: usize = 2400;
+
+/// Un mapa recién llegado, a la espera de los siguientes para contrastarlo.
+struct Crudo {
+    m: Mat4,
+    v: Vista,
+    c: Vec<u8>,
+    color: Vec<u8>,
+    clave: usize,
+    vale: f32,
+    /// Con la que se ha fundido.
+    pose: Mat4,
+}
 
 fn rigida(m: &Mat4) -> (Quat, Vec3) {
     (Quat::from_mat4(m).normalize(), m.w_axis.truncate())
@@ -253,11 +273,11 @@ fn afina(c: &[Arc<Clave>], m0: &[Mat4], a: &Ajustes) -> Option<Vec<Mat4>> {
     let mut m: Vec<(Quat, Vec3)> = m0.iter().map(rigida).collect();
     let rel: Vec<(Quat, Vec3)> = (0..n).map(|k| if k == 0 { (Quat::IDENTITY, Vec3::ZERO) } else { rigida(&(c[k - 1].arkit.inverse() * c[k].arkit)) }).collect();
     let mut par = vec![];
-    let vueltas = env("VU", 12.0) as i32;
-    for it in 0..vueltas {
+    const VUELTAS: i32 = 12;
+    for it in 0..VUELTAS {
         let mm: Vec<Mat4> = m.iter().map(|x| monta(*x)).collect();
         if it % 4 == 0 { par = parejas(c, &mm, 8) }
-        let alcance = (env("AL", 0.2) * env("BA", 0.75).powi(it)).max(env("MI", 0.04));
+        let alcance = (0.2 * 0.75f32.powi(it)).max(0.04);
         let mut h = Bloques::nuevos(n);
         let mut b = vec![0f64; 6 * n];
         for u in 0..6 { h.en(0, 0)[u][u] += 1e10 }
@@ -268,8 +288,7 @@ fn afina(c: &[Arc<Clave>], m0: &[Mat4], a: &Ajustes) -> Option<Vec<Mat4>> {
             // El avance, en los ejes de la clave anterior: si ella gira, lo siguiente gira con ella.
             let av = ra * rel[k].1;
             let ep = pb - pa - av;
-            let (et, er) = (env("ET", 1.0), env("ER", 1.0));
-            let (wt, wr) = (1.0 / ((c[k].paso.0 * et) as f64).powi(2), 1.0 / ((c[k].paso.1 * er) as f64).powi(2));
+            let (wt, wr) = (1.0 / (c[k].paso.0 as f64).powi(2), 1.0 / (c[k].paso.1 as f64).powi(2));
             for u in 0..3 {
                 let mut j = [0.0; 6];
                 j[u] = 1.0;
@@ -335,7 +354,6 @@ fn afina(c: &[Arc<Clave>], m0: &[Mat4], a: &Ajustes) -> Option<Vec<Mat4>> {
     par.extend(parejas(c, m0, 8));
     par.sort_unstable();
     par.dedup();
-    if std::env::var("VE").is_ok() { println!("   juez {:.2} → {:.2} mm, {} parejas", 1e3 * juzga(c, m0, &par), 1e3 * juzga(c, &m, &par), par.len()) }
     (juzga(c, &m, &par) < 0.98 * juzga(c, m0, &par)).then_some(m)
 }
 
@@ -347,12 +365,13 @@ struct Vista {
     z: Vec<f32>,
 }
 
-/// Se queda con lo que otras tomas de alrededor también ven: lo que dos o más ven a través, fuera (como `odometria::captura::contrasta`).
-fn contrasta(m: &Vista, d: &mut (Vec<f32>, Vec<u8>), p: &Mat4, otras: &[(&Vista, Mat4)], exige: bool) {
+/// Se queda con lo que otras tomas de alrededor también ven, como `odometria::captura::contrasta`: devuelve la confianza, 0 = fuera. Más estricto: si dos o más lo tienen
+/// delante y ninguna lo ve, tampoco vale.
+fn contrasta(m: &Vista, c: &[u8], p: &Mat4, otras: &[(&Vista, Mat4)]) -> Vec<u8> {
     let van: Vec<_> = otras.iter().map(|o| (o.0, o.1.inverse() * *p)).collect();
     let (w, k) = (m.w, m.k);
-    d.0.par_iter_mut().zip(&mut d.1).enumerate().with_min_len(1024).for_each(|(i, (z, c))| {
-        if *z <= 0.0 { return }
+    m.z.par_iter().zip(c).enumerate().with_min_len(2048).map(|(i, (z, c))| {
+        if *z <= 0.0 || *c == 0 { return 0 }
         let q = k.unproject((i % w) as f32 + 0.5, (i / w) as f32 + 0.5, *z);
         let (mut si, mut no, mut miran) = (0, 0, 0);
         for (o, a) in &van {
@@ -360,21 +379,47 @@ fn contrasta(m: &Vista, d: &mut (Vec<f32>, Vec<u8>), p: &Mat4, otras: &[(&Vista,
             let Some((u, v)) = o.k.project(q) else { continue };
             if u < 0.0 || v < 0.0 || u as usize >= o.w || v as usize >= o.h { continue }
             let d = o.z[v as usize * o.w + u as usize];
-            miran += 1;
             if d <= 0.0 { continue }
+            miran += 1;
             if (d - q.z).abs() < 0.012 + 0.012 * q.z { si += 1 } else if d > q.z { no += 1 }
         }
-        if no >= 2 && no >= si || exige && miran >= 2 && si == 0 { *z = 0.0 } else if no > si { *c = 1.min(*c) }
-    });
+        if no >= 2 && no >= si || miran >= 2 && si == 0 { 0 } else if no > si { 1 } else { *c }
+    }).collect()
+}
+
+/// La foto, con un píxel por cada uno del LiDAR.
+fn miniatura(c: &ColorImage, w: usize, h: usize) -> Vec<u8> {
+    let rgb: Vec<u8> = (0..w * h).flat_map(|i| {
+        c.sample_normalized(((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32).unwrap_or_default().map(|v| v.clamp(0.0, 255.0) as u8)
+    }).collect();
+    let mut j = vec![];
+    if jpeg_encoder::Encoder::new(&mut j, 88).encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).is_err() { j.clear() }
+    j
 }
 
 impl Mapa {
-    fn nuevo(f: &DepthFrame, clave: usize, rel: Mat4) -> Self {
-        let (w, h) = (f.width, f.height);
-        let z: Vec<f32> = (0..h).flat_map(|y| f.depth[y * f.stride..][..w].iter().enumerate().map(move |(x, z)| if z.is_finite() && (w > 320 || !flying(f, x, y)) { *z } else { 0.0 })).collect();
-        let c: Option<Vec<u8>> = f.confidence.map(|(c, p)| (0..h).flat_map(|y| c[y * p..][..w].iter().copied()).collect());
-        let bits: Vec<u8> = c.as_ref().map_or(vec![], |c| c.chunks(8).map(|b| b.iter().enumerate().fold(0, |s, (i, c)| s | ((*c == 1) as u8) << i)).collect());
-        Self { clave, rel, w, h, k: f.intrinsics, z: aprieta(&z, c.as_deref(), w), media: miniz_oxide::deflate::compress_to_vec(&bits, 1), vale: 1.0 }
+    /// Comprime lo que queda tras contrastarlo con lo de alrededor.
+    fn guarda(&mut self, z: &[f32], c: &[u8]) {
+        let bits: Vec<u8> = c.chunks(8).map(|b| b.iter().enumerate().fold(0, |s, (i, c)| s | ((*c == 1) as u8) << i)).collect();
+        self.z = aprieta(z, Some(c), self.w);
+        self.media = miniz_oxide::deflate::compress_to_vec(&bits, 1);
+        self.lejos = vec![0.0; CELDAS * CELDAS];
+        for (i, z) in z.iter().enumerate().filter(|(i, z)| **z > 0.0 && c[*i] > 0) {
+            let l = &mut self.lejos[i / self.w * CELDAS / self.h * CELDAS + i % self.w * CELDAS / self.w];
+            *l = l.max(*z);
+        }
+    }
+    /// ¿Dice algo de esta esfera (ejes de su cámara)? Lo que tapa la superficie, no.
+    fn alcanza(&self, x: Vec3, r: f32) -> bool {
+        if x.z < -r { return false }
+        let z = x.z.max(0.15);
+        let celda = |v: f32, n: usize| v / n as f32 * CELDAS as f32;
+        let (u, v) = (celda(self.k.fx * x.x / z + self.k.cx, self.w), celda(self.k.fy * x.y / z + self.k.cy, self.h));
+        let (ru, rv) = (celda(self.k.fx * r / z, self.w), celda(self.k.fy * r / z, self.h));
+        let hasta = CELDAS as f32 - 1.0;
+        if u + ru < 0.0 || v + rv < 0.0 || u - ru > hasta + 1.0 || v - rv > hasta + 1.0 { return false }
+        let (a, b, c, d) = ((u - ru).clamp(0.0, hasta) as usize, (u + ru).clamp(0.0, hasta) as usize, (v - rv).clamp(0.0, hasta) as usize, (v + rv).clamp(0.0, hasta) as usize);
+        (c..=d).any(|j| self.lejos[j * CELDAS + a..=j * CELDAS + b].iter().any(|l| *l > 0.0 && l + r > x.z))
     }
     fn abre(&self) -> (Vec<f32>, Vec<u8>) {
         let z = suelta(&self.z, self.w, self.h).unwrap_or_else(|| vec![0.0; self.w * self.h]);
@@ -385,8 +430,15 @@ impl Mapa {
     fn como<'a>(&self, (z, c): &'a (Vec<f32>, Vec<u8>), m: Mat4) -> DepthFrame<'a> {
         DepthFrame { depth: z, width: self.w, height: self.h, stride: self.w, confidence: Some((c, self.w)), min_confidence: 1, intrinsics: self.k, cam_to_world: m, color: None }
     }
-    fn vista(&self) -> Vista { Vista { w: self.w, h: self.h, k: self.k, z: self.abre().0 } }
-    fn bytes(&self) -> usize { self.z.len() + self.media.len() }
+    /// Lo funde en `v` con la pose `m`, también el color.
+    fn funde(&self, v: &mut TsdfVolume, m: Mat4, pesos: &[f32; 3]) {
+        v.options.confidence_weight = pesos.map(|w| w * self.vale);
+        let foto = if self.color.is_empty() { None } else { crate::textura::lee_jpeg_bytes(self.color.clone()).ok() };
+        let bgra: Option<Vec<u8>> = foto.as_ref().map(|f| f.rgb.chunks_exact(3).flat_map(|c| [c[2], c[1], c[0], 255]).collect());
+        let color = foto.as_ref().zip(bgra.as_ref()).map(|(f, d)| ColorImage::Bgra8 { data: d, stride: 4 * f.w, width: f.w, height: f.h });
+        v.integrate(&DepthFrame { color, ..self.como(&self.abre(), m) });
+    }
+    fn bytes(&self) -> usize { self.z.len() + self.media.len() + self.color.len() + 4 * self.lejos.len() }
 }
 
 /// Lo que se hace aparte.
@@ -400,7 +452,11 @@ struct Encargo {
     mapas: Vec<(Arc<Mapa>, Mat4)>,
     params: TsdfParams,
     options: FusionOptions,
+    /// `TsdfVolume::depth_offset`.
+    desfase: f32,
     a: Ajustes,
+    fotos: bool,
+    entero: bool,
 }
 
 struct Hecho {
@@ -418,30 +474,41 @@ fn grupos(b: &FxHashSet<IVec3>) -> FxHashSet<IVec3> {
     b.iter().map(|b| *b >> 2).collect()
 }
 
+/// En conjunto da igual dónde quede el escaneo: se deja donde más claves se queden quietas, que es menos que rehacer.
+fn arrima(m: Vec<Mat4>, antes: &[Mat4], tol: f32) -> Vec<Mat4> {
+    let quietas = |d: &Mat4| m.iter().zip(antes).map(|(m, a)| (1.0 - separa(&(*d * *m), a) / (2.0 * tol)).max(0.0)).sum::<f32>();
+    let d: Vec<Mat4> = m.iter().zip(antes).map(|(m, a)| monta(rigida(&(*a * m.inverse())))).collect();
+    let mejor = d.par_iter().map(|d| (quietas(d), d)).max_by(|a, b| a.0.total_cmp(&b.0));
+    let d = mejor.map_or(Mat4::IDENTITY, |x| *x.1);
+    m.into_iter().map(|m| d * m).collect()
+}
+
 impl Encargo {
     fn hace(mut self) -> Hecho {
         let t0 = std::time::Instant::now();
-        let con_fotos = self.a.fotos;
+        let con_fotos = self.fotos;
         let nuevas = if con_fotos {
+            let desde = self.odo.cuantas_claves();
             for n in self.nuevas {
                 let antes = self.odo.cuantas_claves().checked_sub(1).map(|i| self.claves[i].arkit);
                 self.odo.pon_de_fuera(&n.f, &n.gris, n.m, antes);
             }
-            let m = self.odo.ajusta_de_fuera(env("RO", 2.0) as usize);
+            let m = self.odo.ajusta_de_fuera(desde, self.entero);
             let mut par = parejas(&self.claves, &m, 8);
             par.extend(parejas(&self.claves, &self.poses, 8));
             par.sort_unstable();
             par.dedup();
             let (x, y) = (juzga(&self.claves, &self.poses, &par), juzga(&self.claves, &m, &par));
-            if std::env::var("VE").is_ok() { println!("   juez {:.2} → {:.2} mm, {} claves", 1e3 * x, 1e3 * y, m.len()) }
-            (y < x).then_some(m)
+            // Las de ahora se han colocado mirando justo esto; las nuevas, también las fotos. Por debajo de un 10 % no se distingue cuál es mejor.
+            (y < 1.1 * x).then_some(m)
         } else { afina(&self.claves, &self.poses, &self.a) };
-        let t1 = t0.elapsed().as_secs_f64();
+        let nuevas = nuevas.map(|m| arrima(m, &self.poses, self.a.mueve));
         let mejora = nuevas.is_some();
         let poses = nuevas.unwrap_or(self.poses);
         let ahora = |m: &Mapa| poses[m.clave] * m.rel;
         let mut vol = TsdfVolume::new(self.params);
         vol.options = self.options;
+        vol.depth_offset = self.desfase;
         // Lo movido, donde estaba y donde va.
         let banda = |m: &Mapa, z: &(Vec<f32>, Vec<u8>), p: Mat4| TsdfVolume::banda(self.params, &self.options, &m.como(z, p));
         let bloques: FxHashSet<IVec3> = self.mapas.par_iter().filter(|(m, f)| separa(f, &ahora(m)) > self.a.mueve).map(|(m, f)| {
@@ -456,34 +523,13 @@ impl Encargo {
             let lado = 4.0 * vol.block_size_m();
             let centros: Vec<Vec3> = g.iter().map(|g| (g.as_vec3() + 0.5) * lado).collect();
             vol.solo = bloques.clone();
-            let mut abiertos: std::collections::VecDeque<(usize, Vista)> = Default::default();
-            for (i, (m, _)) in self.mapas.iter().enumerate() {
+            for (m, _) in &self.mapas {
                 let p = ahora(m);
                 let inv = p.inverse();
-                let toca = centros.iter().any(|c| {
-                    let x = inv.transform_point3(*c);
-                    x.z > -lado && x.z < self.params.max_depth + lado && {
-                        let (z, r) = (x.z.max(0.1), lado);
-                        let (u, v) = (m.k.fx * x.x / z + m.k.cx, m.k.fy * x.y / z + m.k.cy);
-                        let r = m.k.fx * r / z;
-                        u > -r && v > -r && u < m.w as f32 + r && v < m.h as f32 + r
-                    }
-                });
-                if !toca { continue }
-                let mut z = m.abre();
-                if env("CO", 1.0) > 0.0 && m.w <= 320 {
-                    let van: Vec<usize> = [-4i32, -2, -1, 1, 2, 4].iter().filter_map(|o| usize::try_from(i as i32 + o).ok().filter(|j| *j < self.mapas.len())).collect();
-                    while abiertos.front().is_some_and(|a| a.0 + 4 < i) { abiertos.pop_front(); }
-                    for j in i.saturating_sub(4)..(i + 5).min(self.mapas.len()) { if abiertos.iter().all(|a| a.0 != j) { abiertos.push_back((j, self.mapas[j].0.vista())) } }
-                    let ve = |j: usize| &abiertos.iter().find(|a| a.0 == j).unwrap().1;
-                    let otras: Vec<_> = van.iter().map(|j| (ve(*j), ahora(&self.mapas[*j].0))).collect();
-                    contrasta(ve(i), &mut z, &p, &otras, env("EX", 1.0) > 0.0);
-                }
-                vol.options.confidence_weight = self.options.confidence_weight.map(|w| w * m.vale);
-                vol.integrate(&m.como(&z, p));
+                if !centros.iter().any(|c| m.alcanza(inv.transform_point3(*c), lado * 0.87 + self.params.truncation)) { continue }
+                m.funde(&mut vol, p, &self.options.confidence_weight);
             }
         }
-        if std::env::var("VE").is_ok() { println!("   ajuste {t1:.1} s, rehacer {:.1} s, {} bloques", t0.elapsed().as_secs_f64() - t1, bloques.len()) }
         Hecho { odo: self.odo, poses, mejora, bloques, vol, segundos: t0.elapsed().as_secs_f64() }
     }
 }
@@ -519,8 +565,9 @@ pub struct Cierre {
     poses: Vec<Mat4>,
     mapas: Vec<(Arc<Mapa>, Mat4)>,
     ultimo_mapa: f64,
-    /// Lo del último segundo, abierto.
-    cerca: std::collections::VecDeque<(f64, Vista, Mat4)>,
+    /// Lo último, abierto; los `asentados` primeros ya están también en `mapas`.
+    crudos: std::collections::VecDeque<(f64, Crudo)>,
+    asentados: usize,
     /// Mundo de ARKit → el corregido.
     pub correccion: Mat4,
     antes: Option<(f64, Mat4)>,
@@ -529,12 +576,18 @@ pub struct Cierre {
     duda: (f32, f32),
     suelto: (f32, f32),
     pide: bool,
+    /// Con la primera clave llegó una foto: desde entonces solo son clave las tomas que traen una. Sin fotos se corrige solo con la forma, peor.
+    fotos: bool,
+    /// Bloques que ya estaban en el volumen al empezar: no hay con qué rehacerlos.
+    ajenos: FxHashSet<IVec3>,
     fondo: Option<(std::thread::JoinHandle<Hecho>, usize, usize, f64)>,
     /// Al medir: hasta cuándo tarda lo que está en marcha.
     llega: Option<f64>,
     grupo: Arc<rayon::ThreadPool>,
-    reloj: std::time::Instant,
     ajustadas: usize,
+    /// Claves que ya han pasado por un ajuste.
+    fijas: usize,
+    descansa: f64,
     pub informe: Informe,
     /// Segundos de cada trabajo aparte.
     pub tardado: Vec<f64>,
@@ -544,14 +597,15 @@ impl Cierre {
     pub fn nuevo(a: Ajustes) -> Self {
         Self {
             odo: Some(Odometria::nueva(None, Escaneo::ajustes())), nuevas: vec![],
-            a, claves: vec![], poses: vec![], mapas: vec![], ultimo_mapa: f64::MIN, cerca: Default::default(), correccion: Mat4::IDENTITY, antes: None, quieto: 0.0, duda: (0.0, 0.0), suelto: (0.0, 0.0), pide: false,
-            fondo: None, llega: None, grupo: Arc::new(rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap()), reloj: std::time::Instant::now(), ajustadas: 0, informe: Informe::default(), tardado: vec![],
+            a, claves: vec![], poses: vec![], mapas: vec![], ultimo_mapa: f64::MIN, crudos: Default::default(), asentados: 0, correccion: Mat4::IDENTITY, antes: None, quieto: 0.0, duda: (0.0, 0.0), suelto: (0.0, 0.0), pide: false, fotos: false, ajenos: Default::default(),
+            fondo: None, llega: None, grupo: Arc::new(rayon::ThreadPoolBuilder::new().num_threads(a.hilos).build().unwrap()), ajustadas: 0, fijas: 0, descansa: 0.0, informe: Informe::default(), tardado: vec![],
         }
     }
 
     pub fn bytes(&self) -> usize {
         self.mapas.iter().map(|m| m.0.bytes()).sum::<usize>() + self.claves.iter().map(|c| c.z.len() * 2 + c.nube.len() * 24).sum::<usize>()
     }
+    pub fn trabaja(&self) -> bool { self.fondo.is_some() }
     pub fn cuantas(&self) -> (usize, usize) { (self.claves.len(), self.mapas.len()) }
 
     /// ¿Se puede fundir? Y lo que ARKit ha podido fallar desde el fotograma anterior.
@@ -580,6 +634,15 @@ impl Cierre {
 
     /// Coloca el fotograma, lo funde en `vol` y pone en marcha las correcciones. `f` lleva la pose de ARKit; devuelve la corregida.
     pub fn fotograma(&mut self, vol: &mut TsdfVolume, f: &DepthFrame, gris: Option<Foto>, t: f64) -> Mat4 {
+        self.fotograma_con(vol, f, gris, t, true)
+    }
+
+    /// `funde` falso: ya lo hará quien llama, con otra profundidad.
+    pub(crate) fn fotograma_con(&mut self, vol: &mut TsdfVolume, f: &DepthFrame, gris: Option<Foto>, t: f64, funde: bool) -> Mat4 {
+        if self.claves.is_empty() && self.mapas.is_empty() {
+            self.ajenos = vol.coords.iter().copied().collect();
+            self.fotos = gris.is_some();
+        }
         self.recoge(vol, t);
         let firme = self.mide_paso(f, t);
         self.informe = Informe { fundido: false, vuelta: false, casa: 0.0, ..self.informe };
@@ -594,22 +657,19 @@ impl Cierre {
         }
         self.correccion = pose * f.cam_to_world.inverse();
         self.guarda(f, gris, t, hoy, pose);
-        if env("CO", 1.0) > 0.0 && f.width <= 320 {
-            let (w, h) = (f.width, f.height);
-            let z: Vec<f32> = (0..h).flat_map(|y| f.depth[y * f.stride..][..w].iter().map(|z| if z.is_finite() { *z } else { 0.0 })).collect();
-            let c = f.confidence.map_or(vec![2; w * h], |(c, p)| (0..h).flat_map(|y| c[y * p..][..w].iter().copied()).collect());
-            let v = Vista { w, h, k: f.intrinsics, z };
-            let mut d = (v.z.clone(), c);
-            while self.cerca.front().is_some_and(|c| t - c.0 > 1.2) { self.cerca.pop_front(); }
-            let otras: Vec<_> = self.cerca.iter().map(|c| (&c.1, c.2)).collect();
-            contrasta(&v, &mut d, &pose, &otras, env("EX", 1.0) > 0.0);
-            // Lo quitado queda como confianza nula, no como agujero: el filtro de bordes mira a los vecinos.
-            for (i, z) in d.0.iter().enumerate() { if *z == 0.0 { d.1[i] = 0 } }
-            vol.integrate(&DepthFrame { depth: &v.z, stride: w, confidence: Some((&d.1, w)), cam_to_world: pose, ..*f });
-            if self.cerca.back().is_none_or(|c| t - c.0 > 0.18) { self.cerca.push_back((t, v, pose)) }
-        } else {
-            vol.integrate(&DepthFrame { cam_to_world: pose, ..*f });
-        }
+        // Solo lo que las tomas del último segundo confirman.
+        let (w, h) = (f.width, f.height);
+        let z: Vec<f32> = (0..h).flat_map(|y| f.depth[y * f.stride..][..w].iter().map(|z| if z.is_finite() { *z } else { 0.0 })).collect();
+        let c: Vec<u8> = f.confidence.map_or(vec![2; w * h], |(c, p)| (0..h).flat_map(|y| c[y * p..][..w].iter().copied()).collect());
+        let v = Vista { w, h, k: f.intrinsics, z };
+        let otras: Vec<_> = self.crudos.iter().filter(|c| t - c.0 < 1.2).map(|c| (&c.1.v, c.1.m)).collect();
+        let d = contrasta(&v, &c, &f.cam_to_world, &otras);
+        if funde { _ = vol.integrate(&DepthFrame { depth: &v.z, stride: w, confidence: Some((&d, w)), min_confidence: f.min_confidence.max(1), cam_to_world: pose, ..*f }) }
+        if t - self.ultimo_mapa >= self.a.mapa && !self.claves.is_empty() {
+            self.ultimo_mapa = t;
+            self.crudos.push_back((t, Crudo { m: f.cam_to_world, v, c, color: f.color.map_or(vec![], |c| miniatura(&c, w, h)), clave: self.claves.len() - 1, vale: 1.0, pose }));
+            if self.crudos.len() > 2 * LADOS { self.asienta() }
+        } else if let Some(c) = self.crudos.back_mut() { c.1.vale += 1.0 }
         self.informe.fundido = true;
         self.lanza(vol, t);
         pose
@@ -630,7 +690,8 @@ impl Cierre {
             let q = v.len().min(6);
             (0..q).map(|i| v[if q == v.len() { i } else { i * (v.len() - 1) / (q - 1) }]).map(|j| (&*self.claves[j], self.poses[j].inverse())).collect()
         };
-        for (v, vuelta) in [(&ven[..corte], true), (&ven[corte..], false)] {
+        let fijas: Vec<usize> = ven[corte..].iter().copied().filter(|j| *j < self.fijas).collect();
+        for (v, vuelta) in [(&ven[..corte], true), (&fijas, false)] {
             if v.is_empty() { continue }
             let refs = reparte(v);
             let s = (self.suelto.0.max(0.002), self.suelto.1.max(0.001));
@@ -638,8 +699,8 @@ impl Cierre {
             let (a, d) = (nota(&hoy.nube, &pose, &refs), nota(&hoy.nube, &p, &refs));
             // Que se vea bastante, que case y que no sea peor que como estaba.
             if d.0 >= 150 && d.1 > 0.5 && d.2 <= a.2 {
-                self.suelto = (0.0, 0.0);
                 self.informe.casa = d.1;
+                self.suelto = (0.0, 0.0);
                 return (p, vuelta);
             }
         }
@@ -648,9 +709,9 @@ impl Cierre {
 
     fn guarda(&mut self, f: &DepthFrame, gris: Option<Foto>, t: f64, mut hoy: Clave, pose: Mat4) {
         // Con fotos, solo valen los fotogramas que la traen: sin ella no hay puntos.
-        let nueva = (gris.is_some() || !self.a.fotos) && self.poses.last().is_none_or(|p| {
+        let nueva = (gris.is_some() || !self.fotos) && self.poses.last().is_none_or(|p| {
             let ((ra, pa), (rb, pb)) = (rigida(p), rigida(&pose));
-            pa.distance(pb) / self.a.clave.0 + ra.angle_between(rb) / self.a.clave.1 > 1.0
+            pa.distance(pb) / self.a.clave.0 + ra.angle_between(rb) / self.a.clave.1 > (self.poses.len() as f32 / 130.0).max(1.0)
         });
         if nueva && hoy.nube.len() >= 80 {
             hoy.paso = (self.duda.0.max(0.001), self.duda.1.max(0.0005));
@@ -667,24 +728,44 @@ impl Cierre {
             self.claves.push(Arc::new(hoy));
             self.poses.push(pose);
         }
-        let Some(c) = self.poses.last() else { return };
-        if t - self.ultimo_mapa >= self.a.mapa {
-            self.ultimo_mapa = t;
-            self.mapas.push((Arc::new(Mapa::nuevo(f, self.poses.len() - 1, c.inverse() * pose)), pose));
-        } else if let Some(m) = self.mapas.last_mut().and_then(|m| Arc::get_mut(&mut m.0)) {
-            m.vale += 1.0;
+    }
+
+    /// Guarda el más antiguo de los pendientes que aún no lo está (el del centro), contrastado con los de antes y los de después.
+    fn asienta(&mut self) {
+        let i = self.asentados;
+        let Some((_, c)) = self.crudos.get(i) else { return };
+        let otras: Vec<_> = [-4i32, -2, -1, 1, 2, 4].iter().filter_map(|o| self.crudos.get(usize::try_from(i as i32 + o).ok()?)).filter(|o| (o.0 - self.crudos[i].0).abs() < 2.0).map(|o| (&o.1.v, o.1.m)).collect();
+        let d = contrasta(&c.v, &c.c, &c.m, &otras);
+        let f = DepthFrame { depth: &c.v.z, width: c.v.w, height: c.v.h, stride: c.v.w, confidence: None, min_confidence: 0, intrinsics: c.v.k, cam_to_world: c.m, color: None };
+        // Los puntos a medio camino, aquí: comprimido ya no están los vecinos de los que se deduce.
+        let z: Vec<f32> = c.v.z.iter().enumerate().map(|(i, z)| if *z > 0.0 && d[i] > 0 && (c.v.w > 320 || !flying(&f, i % c.v.w, i / c.v.w)) { *z } else { 0.0 }).collect();
+        // En medio segundo ARKit no falla ni un milímetro; la corrección en directo, en cambio, puede dar un salto al reconocer algo.
+        let mut m = Mapa { clave: c.clave, rel: self.claves[c.clave].arkit.inverse() * c.m, w: c.v.w, h: c.v.h, k: c.v.k, z: vec![], media: vec![], color: c.color.clone(), vale: c.vale, lejos: vec![] };
+        m.guarda(&z, &d);
+        self.mapas.push((Arc::new(m), c.pose));
+        self.asentados += 1;
+        if self.asentados > LADOS {
+            self.crudos.pop_front();
+            self.asentados -= 1;
         }
     }
 
     fn lanza(&mut self, vol: &TsdfVolume, t: f64) {
-        let toca = self.pide || self.claves.len() >= self.ajustadas + 15;
-        if !self.a.cierra || self.fondo.is_some() || !toca || self.claves.len() < 8 { return }
+        // Al volver, enseguida; si no, de vez en cuando. Y descansando tanto como se trabaja: es la batería de un teléfono.
+        let toca = self.claves.len() >= self.ajustadas + if self.pide { 4 } else { 15 } && t >= self.descansa;
+        if !self.a.cierra || self.fondo.is_some() || !(toca || t <= 0.0) || self.claves.len() < 8 { return }
         self.pide = false;
         self.ajustadas = self.claves.len();
+        if self.mapas.len() > MAPAS {
+            // Muy largo: uno de cada dos, y desde ahora a la mitad de ritmo. Se pierde densidad, no recorrido.
+            let mut par = false;
+            self.mapas.retain(|_| { par = !par; par });
+            self.mapas.iter_mut().for_each(|m| if let Some(m) = Arc::get_mut(&mut m.0) { m.vale *= 2.0 });
+            self.a.mapa *= 2.0;
+        }
         let Some(odo) = self.odo.take() else { return };
-        let e = Encargo { odo, nuevas: std::mem::take(&mut self.nuevas), claves: self.claves.clone(), poses: self.poses.clone(), mapas: self.mapas.clone(), params: vol.params, options: vol.options, a: self.a };
+        let e = Encargo { odo, nuevas: std::mem::take(&mut self.nuevas), claves: self.claves.clone(), poses: self.poses.clone(), mapas: self.mapas.clone(), params: vol.params, options: vol.options, desfase: vol.depth_offset, a: self.a, fotos: self.fotos, entero: t <= 0.0 };
         let g = self.grupo.clone();
-        self.reloj = std::time::Instant::now();
         self.fondo = Some((std::thread::spawn(move || g.install(|| e.hace())), self.claves.len(), self.mapas.len(), t));
     }
 
@@ -694,15 +775,19 @@ impl Cierre {
         if self.a.lento > 0.0 && self.llega.is_none() {
             // Al medir: el resultado llega cuando habría llegado.
             while !h.is_finished() { std::thread::sleep(std::time::Duration::from_millis(1)) }
-            self.llega = Some(t0 + self.a.lento * self.reloj.elapsed().as_secs_f64());
+            // Con una fórmula ajustada a lo que tarda sin nada más en marcha: así no depende de la carga de la máquina.
+            self.llega = Some(t0 + self.a.lento * (0.2 + 0.008 * self.claves.len() as f64));
         }
         if !h.is_finished() || self.llega.is_some_and(|x| t < x) { return }
         self.llega = None;
         let (h, nc, nm, _) = self.fondo.take().unwrap();
         let Ok(mut r) = h.join() else { return };
         self.odo = Some(r.odo);
+        if t < f64::MAX { self.descansa = t + 2.0 * if self.a.lento > 0.0 { self.a.lento * (0.2 + 0.008 * self.claves.len() as f64) } else { r.segundos } }
         self.tardado.push(r.segundos);
+        self.fijas = nc;
         if r.mejora { self.informe.cierres += 1 }
+        if !r.bloques.is_empty() { while self.asentados < self.crudos.len() { self.asienta() } }
         let lleva = r.poses[nc - 1] * self.poses[nc - 1].inverse();
         for p in &mut self.poses[nc..] { *p = lleva * *p }
         self.poses[..nc].copy_from_slice(&r.poses);
@@ -712,36 +797,38 @@ impl Cierre {
         if !r.bloques.is_empty() {
             for (m, _) in &self.mapas[nm..] {
                 let p = ahora(m);
-                r.vol.options.confidence_weight = vol.options.confidence_weight.map(|w| w * m.vale);
-                r.vol.integrate(&m.como(&m.abre(), p));
+                m.funde(&mut r.vol, p, &vol.options.confidence_weight);
             }
             vol.changes += 1;
-            for b in &r.bloques { vol.cambia(*b, &mut r.vol) }
+            for b in r.bloques.iter().filter(|b| !self.ajenos.contains(b)) { vol.cambia(*b, &mut r.vol) }
             self.informe.rehechos += r.bloques.len() as u32;
             for (m, f) in &mut self.mapas[..nm] { if separa(f, &ahora(m)) > self.a.mueve { *f = ahora(m) } }
         }
     }
 
-    /// Todo desde cero con las poses de ahora.
-    pub fn funde_todo(&self, como: &TsdfVolume, arkit: bool, contrastado: bool) -> TsdfVolume {
+    /// Una pose de ARKit de la hora `t` (la de una foto, por ejemplo), con la corrección de ahora de las dos claves entre las que cae.
+    pub fn corregida(&self, m: Mat4, t: f64) -> Mat4 {
+        let n = self.claves.len();
+        if n == 0 || t > self.claves[n - 1].t && self.antes.is_some_and(|a| t >= a.0 - 0.1) { return self.correccion * m }
+        let j = self.claves.partition_point(|c| c.t <= t).min(n - 1);
+        let i = j.saturating_sub(1);
+        let (a, b) = (&self.claves[i], &self.claves[j]);
+        let f = if b.t > a.t { ((t - a.t) / (b.t - a.t)).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let ((ra, pa), (rb, pb)) = (rigida(&(self.poses[i] * a.arkit.inverse() * m)), rigida(&(self.poses[j] * b.arkit.inverse() * m)));
+        monta((ra.slerp(rb, f), pa.lerp(pb, f)))
+    }
+
+    /// Todo desde cero con las poses de ahora, o con las de ARKit.
+    pub fn funde_todo(&self, como: &TsdfVolume, arkit: bool) -> TsdfVolume {
         let mut v = TsdfVolume::new(como.params);
         v.options = como.options;
-        let poses: Vec<Mat4> = self.mapas.iter().map(|(m, _)| if arkit { self.claves[m.clave].arkit * m.rel } else { self.poses[m.clave] * m.rel }).collect();
-        let d: Vec<Vista> = self.mapas.par_iter().map(|m| m.0.vista()).collect();
-        for (i, (m, _)) in self.mapas.iter().enumerate() {
-            let mut z = m.abre();
-            if contrastado {
-                let otras: Vec<_> = [-4i32, -2, -1, 1, 2, 4].iter().filter_map(|o| { let j = usize::try_from(i as i32 + o).ok()?; Some((d.get(j)?, poses[j])) }).collect();
-                contrasta(&d[i], &mut z, &poses[i], &otras, env("EXF", 0.0) > 0.0);
-            }
-            v.options.confidence_weight = como.options.confidence_weight.map(|w| w * m.vale);
-            v.integrate(&m.como(&z, poses[i]));
-        }
+        for (m, _) in &self.mapas { m.funde(&mut v, if arkit { self.claves[m.clave].arkit } else { self.poses[m.clave] } * m.rel, &como.options.confidence_weight) }
         v
     }
 
     /// Al terminar: espera a lo pendiente y hace una última corrección con todo.
     pub fn termina(&mut self, vol: &mut TsdfVolume) {
+        while self.asentados < self.crudos.len() { self.asienta() }
         if !self.a.cierra { return }
         for _ in 0..2 {
             if let Some(f) = &self.fondo { while !f.0.is_finished() { std::thread::sleep(std::time::Duration::from_millis(2)) } }

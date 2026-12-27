@@ -44,16 +44,22 @@ impl Odometria {
         let n = self.claves.len();
         self.alta(std::slice::from_ref(&vista), f, n);
         let giro = antes.map_or(Quat::IDENTITY, |a| Quat::from_mat4(&(a.inverse() * m)).normalize());
+        self.pasos.push(antes.map_or(Vec3::ZERO, |a| (a.inverse() * m).w_axis.truncate()));
         let t = Tapa::de(f);
         let s_giro = self.a.s_giro.0 + self.a.s_giro.1 * giro.angle_between(Quat::IDENTITY);
         let arriba = Quat::from_mat4(&m).normalize().inverse() * Vec3::NEG_Y;
         self.claves.push(Clave { i: n, r, p, v: Vec3::ZERO, g: arriba, giro, s_giro, vistas: vec![vista], z: t.z.into_owned(), zw: t.w, k: t.k, obs: vec![], nube: nube(f) });
     }
 
-    pub(crate) fn ajusta_de_fuera(&mut self, rondas: usize) -> Vec<Mat4> {
+    /// Ajuste tras añadir claves (de `desde` en adelante). `entero`: volver a buscar los puntos de todas, no solo los de las nuevas.
+    pub(crate) fn ajusta_de_fuera(&mut self, desde: usize, entero: bool) -> Vec<Mat4> {
         self.recoloca();
-        self.reencuentra(1);
-        self.afina_todo(rondas);
+        self.reencuentra_desde(1, if entero { 0 } else { desde });
+        self.ajusta(8);
+        if entero {
+            self.reencuentra(1);
+            self.ajusta(8);
+        }
         self.claves.iter().map(|c| Mat4::from_rotation_translation(c.r, c.p)).collect()
     }
 }

@@ -17,6 +17,7 @@ pub mod alinear_fotos;
 pub mod atlas;
 pub mod camera;
 pub mod cierre;
+pub mod cierre_ffi;
 pub mod capas;
 pub mod caras;
 pub mod caras_lidar;

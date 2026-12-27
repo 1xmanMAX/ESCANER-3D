@@ -224,6 +224,8 @@ pub struct Odometria {
     vol: TsdfVolume,
     puntos: Vec<Punto>,
     claves: Vec<Clave>,
+    /// Avance desde la clave anterior según otro (ARKit), en los ejes de esa. Vacío: el que hubiera al empezar cada ajuste.
+    pasos: Vec<Vec3>,
     /// Giro desde la última clave.
     desde: (Quat, f32),
     pub poses: Vec<Pose>,
@@ -247,7 +249,7 @@ impl Odometria {
         vol.options.confidence_weight = [0.3, 1.0, 10.0];
         Self {
             a, vol, lleva: [Some(Mat4::IDENTITY), ultra], lente: [Lente::default(); 2], imu: VecDeque::new(), r: Quat::IDENTITY, p: Vec3::ZERO, v: Vec3::ZERO, t: f64::NAN,
-            puntos: vec![], claves: vec![], desde: (Quat::IDENTITY, 0.0), poses: vec![], version: 0, informe: Informe::default(), rollo: Default::default(), n: 0, perdida: 0.0, fondo: None,
+            puntos: vec![], claves: vec![], pasos: vec![], desde: (Quat::IDENTITY, 0.0), poses: vec![], version: 0, informe: Informe::default(), rollo: Default::default(), n: 0, perdida: 0.0, fondo: None,
         }
     }
 
