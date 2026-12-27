@@ -18,6 +18,7 @@ use rayon::prelude::*;
 use sift::Puntos;
 use vistas::{Azar, Pose, cruza, descompone, esencial5, pose3, sampson};
 
+#[derive(Clone)]
 pub struct Par { pub a: usize, pub b: usize, pub m: Vec<(u32, u32)>, pub e: DMat3 }
 
 pub struct Resultado { pub lente: Lente, pub poses: Vec<Option<Pose>>, pub pistas: Vec<Pista>, /// Error mediano en píxeles.
@@ -49,12 +50,13 @@ fn comprueba(l: &Lente, u: f64, pa: &Puntos, pb: &Puntos, m: Vec<(u32, u32)>, se
     Some((m.iter().zip(&q).filter(|(_, (a, b))| sampson(&mejor.1, *a, *b) < tope).map(|(m, _)| *m).collect(), mejor.1))
 }
 
-/// Qué parejas de fotos merece la pena comparar enteras: con muchas, solo cada una con las `VECINAS` con las que más tiene en común.
-pub fn candidatas(puntos: &[Puntos]) -> Vec<(usize, usize)> {
+/// Qué parejas de fotos merece la pena comparar enteras: con muchas, cada una con las `VECINAS` con las que más tiene en común (ahí entran las vueltas al mismo
+/// sitio) y con las `seguidas` que van detrás.
+pub fn candidatas(puntos: &[Puntos], seguidas: usize) -> Vec<(usize, usize)> {
     const VECINAS: usize = 12;
     let n = puntos.len(); let todas: Vec<(usize, usize)> = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect(); if n <= VECINAS + 1 { return todas; }
     let c: Vec<usize> = todas.par_iter().map(|&(a, b)| sift::comun(&puntos[a], &puntos[b])).collect(); let mut suyas = vec![Vec::new(); n]; for (&(a, b), &c) in todas.iter().zip(&c) { if c >= 4 { suyas[a].push((c, b)); suyas[b].push((c, a)); } }
-    let mut o: Vec<(usize, usize)> = suyas.into_iter().enumerate().flat_map(|(a, mut v)| { v.sort_by(|x, y| y.cmp(x)); v.truncate(VECINAS); v.into_iter().map(move |(_, b)| (a.min(b), a.max(b))) }).collect(); o.sort_unstable(); o.dedup(); o
+    let mut o: Vec<(usize, usize)> = suyas.into_iter().enumerate().flat_map(|(a, mut v)| { v.sort_by(|x, y| y.cmp(x)); v.truncate(VECINAS); v.into_iter().map(move |(_, b)| (a.min(b), a.max(b))) }).collect(); o.extend(todas.iter().filter(|p| p.1 - p.0 <= seguidas)); o.sort_unstable(); o.dedup(); o
 }
 
 /// Busca y comprueba parejas entre las fotos dadas.
@@ -152,28 +154,70 @@ impl Obra<'_> {
     /// Foto a foto desde una pareja.
     fn crece(&mut self, p: &Par, c: Pose, todas: &[Pista], sigue: &(dyn Fn(f32) -> bool + Sync)) -> (Vec<Option<Pose>>, Vec<Pista>) {
         let n = self.puntos.len(); let mut poses = vec![None; n]; poses[p.a] = Some(Pose::CERO); poses[p.b] = Some(c); let mut ps = self.situa(&poses, todas, 4.0); let o = self.opciones(20); let mut op = o; op.focal = false; op.distorsion = false; ajusta(&mut self.lente, &mut poses, &mut ps, &op); self.filtra(&poses, &mut ps, 4.0);
+        self.anade(poses, ps, todas, sigue)
+    }
+
+    /// Coloca, una a una, las fotos que faltan y ven bastantes puntos conocidos.
+    fn anade(&mut self, mut poses: Vec<Option<Pose>>, mut ps: Vec<Pista>, todas: &[Pista], sigue: &(dyn Fn(f32) -> bool + Sync)) -> (Vec<Option<Pose>>, Vec<Pista>) {
+        let n = self.puntos.len();
         let mut suyas: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n]; for (k, t) in todas.iter().enumerate() { for o in &t.obs { suyas[o.0 as usize].push((k as u32, o.1)); } }
         let mut de: rustc_hash::FxHashMap<(u32, u32), u32> = Default::default(); for (k, t) in todas.iter().enumerate() { for o in &t.obs { de.insert((o.0, o.1), k as u32); } }
-        let mut fallos = vec![0usize; n]; let mut ultimo = 2;
+        let mut fallos = vec![0usize; n]; let mut ultimo = poses.iter().flatten().count();
         loop {
             let puestas = poses.iter().flatten().count(); if !sigue(puestas as f32 / n as f32) { break; }
-            let mut xs = vec![None; todas.len()]; for t in &ps { let o = t.obs[0]; xs[de[&(o.0, o.1)] as usize] = t.x; }
+            let mut xs = vec![None; todas.len()]; for t in &ps { for o in &t.obs { if let Some(&k) = de.get(&(o.0, o.1)) { xs[k as usize] = t.x; break; } } }
             // La que más puntos conocidos ve, contando cuánto de la foto ocupan.
             let mut cand: Vec<(usize, usize)> = (0..n).filter(|&i| poses[i].is_none() && fallos[i] < 3).map(|i| {
                 let mut c = [false; 64]; let mut k = 0; for &(t, q) in &suyas[i] { if xs[t as usize].is_some() { k += 1; let u = px(&self.puntos[i], q); c[((u.y / (2.0 * self.lente.cy) * 8.0) as usize).min(7) * 8 + ((u.x / (2.0 * self.lente.cx) * 8.0) as usize).min(7)] = true; } }
                 (if k >= MINIMO { c.iter().filter(|x| **x).count() * 10000 + k.min(9999) } else { 0 }, i)
             }).filter(|t| t.0 > 0).collect();
             cand.sort_by_key(|t| std::cmp::Reverse(t.0)); let mut puesta = false;
-            for &(_, i) in cand.iter().take(4) {
+            // Con muchas ya puestas van varias por vuelta, las que ven casi tanto como la mejor: volver a situar todos los puntos es lo que más tarda.
+            let tanda = if puestas < 20 { 1 } else { puestas / 10 }; let mut van = 0;
+            for &(c, i) in cand.iter().take(3 + tanda) {
+                if van == tanda || (van > 0 && c / 10000 * 4 < cand[0].0 / 10000 * 3) { break; }
                 let v: Vec<(DVec3, DVec2)> = suyas[i].iter().filter_map(|&(t, q)| xs[t as usize].map(|x| (x, px(&self.puntos[i], q)))).collect();
-                if let Some(c) = self.coloca(&v, i as u64 + 1) { poses[i] = Some(c); puesta = true; break; }
-                fallos[i] += 1;
+                if let Some(c) = self.coloca(&v, i as u64 + 1) { poses[i] = Some(c); puesta = true; van += 1; } else { fallos[i] += 1; }
             }
             if !puesta { if cand.is_empty() { break; } else { continue; } }
-            ps = self.situa(&poses, todas, 4.0); let puestas = puestas + 1;
+            ps = self.situa(&poses, todas, 4.0); let puestas = puestas + van;
             if puestas <= 12 || puestas as f64 > 1.12 * ultimo as f64 { let o = self.opciones(if puestas <= 12 { 12 } else { 8 }); ajusta(&mut self.lente, &mut poses, &mut ps, &o); self.filtra(&poses, &mut ps, 4.0); ultimo = puestas; fallos.iter_mut().for_each(|f| *f = (*f).min(2)); }
         }
         (poses, ps)
+    }
+
+    /// En una habitación hay cosas repetidas (mesas, sillas, monitores iguales), y una foto puede acabar puesta delante de la que no es, bien casada con ella. Se
+    /// delata porque contradice a las que se hicieron justo antes y después, con las que también tiene mucho en común. Devuelve las fotos a quitar y las parejas engañosas.
+    /// La idea de buscar contradicciones en el grafo de fotos es de Zach y otros («Disambiguating Visual Relations Using Loop Constraints», CVPR 2010); la regla es propia.
+    fn contradicen(&self, poses: &[Option<Pose>], ps: &[Pista]) -> (Vec<usize>, Vec<usize>) {
+        const SEGUIDAS: usize = 3; let n = poses.len(); let mut de: rustc_hash::FxHashMap<(u32, u32), u32> = Default::default(); for (k, t) in ps.iter().enumerate() { for o in &t.obs { de.insert((o.0, o.1), k as u32); } }
+        // De cada pareja, qué parte de lo que tienen en común acabó siendo el mismo punto: 1 = casa, −1 = se contradice, 0 = no se sabe.
+        let v: Vec<i32> = self.pares.par_iter().map(|p| { if poses[p.a].is_none() || poses[p.b].is_none() { return 0; } let k = p.m.iter().filter(|m| de.get(&(p.a as u32, m.0)).is_some_and(|x| de.get(&(p.b as u32, m.1)) == Some(x))).count() as f64 / p.m.len() as f64; if k > 0.3 { 1 } else if k < 0.1 && p.m.len() >= 2 * MINIMO { -1 } else { 0 } }).collect();
+        let seguidas = |p: &Par| p.a.abs_diff(p.b) <= SEGUIDAS; let mut fuera = vec![false; n]; let mut malas = Vec::new();
+        loop {
+            // Tramos: fotos seguidas que casan entre sí.
+            let mut t: Vec<usize> = (0..n).collect(); fn raiz(t: &mut [usize], mut i: usize) -> usize { while t[i] != i { t[i] = t[t[i]]; i = t[i]; } i }
+            for (p, &v) in self.pares.iter().zip(&v) { if v == 1 && seguidas(p) && !fuera[p.a] && !fuera[p.b] { let (a, b) = (raiz(&mut t, p.a), raiz(&mut t, p.b)); t[a] = b; } }
+            let r: Vec<usize> = (0..n).map(|i| raiz(&mut t, i)).collect(); let mut m = vec![(0.0, 0.0, 0usize); n]; for i in 0..n { if poses[i].is_some() && !fuera[i] { m[r[i]].2 += 1; } }
+            // Lo que cada tramo tiene a favor y en contra fuera de él. Las seguidas en el tiempo pesan más: es casi seguro que ven lo mismo.
+            for (p, &v) in self.pares.iter().zip(&v) { if v != 0 && r[p.a] != r[p.b] && !fuera[p.a] && !fuera[p.b] { let w = p.m.len().min(200) as f64 * if seguidas(p) { 3.0 } else { 1.0 }; for i in [r[p.a], r[p.b]] { if v > 0 { m[i].0 += w } else { m[i].1 += w } } } }
+            let mayor = (0..n).max_by_key(|&i| m[i].2).unwrap_or(0); let peor = (0..n).filter(|&i| i != mayor && m[i].2 > 0 && m[i].1 > 0.5 * m[i].0).max_by(|&i, &j| (m[i].1 / (m[i].0 + m[i].1) / m[i].2 as f64).total_cmp(&(m[j].1 / (m[j].0 + m[j].1) / m[j].2 as f64)));
+            let Some(k) = peor else { break }; for i in 0..n { if r[i] == k { fuera[i] = true; } }
+            for (q, (p, &v)) in self.pares.iter().zip(&v).enumerate() { if v == 1 && (r[p.a] == k) != (r[p.b] == k) && !seguidas(p) { malas.push(q); } }
+        }
+        // Con filas de mesas idénticas engañan hasta las parejas seguidas, y la foto queda una fila más allá, bien casada con todo. Solo la delata el movimiento: en un vídeo
+        // (fotos seguidas que casan) nadie da un salto y vuelve. Se quitan los picos de hasta tres fotos que además contradigan a
+        // alguna (al rodear un objeto se salta de altura sin que haya nada mal), con las parejas que los sostenían; quizá las otras la pongan bien.
+        let c: Vec<(usize, DVec3)> = (0..n).filter(|&i| !fuera[i]).filter_map(|i| poses[i].map(|p| (i, p.centro()))).collect(); let mut pasos: Vec<f64> = c.windows(2).filter(|w| w[1].0 == w[0].0 + 1).map(|w| w[0].1.distance(w[1].1)).collect();
+        let casan = self.pares.iter().zip(&v).filter(|(p, v)| **v == 1 && p.a.abs_diff(p.b) == 1 && !fuera[p.a] && !fuera[p.b]).count();
+        if pasos.len() >= 10 && casan * 2 >= pasos.len() {
+            pasos.sort_by(f64::total_cmp); let paso = pasos[pasos.len() / 2]; let lejos = |a: &(usize, DVec3), b: &(usize, DVec3)| a.1.distance(b.1) > 2.0 * paso * (b.0 - a.0) as f64; let mut k = 1;
+            while k + 1 < c.len() {
+                let largo = (1..=3).find(|l| k + l < c.len() && lejos(&c[k - 1], &c[k]) && lejos(&c[k + l - 1], &c[k + l]) && !lejos(&c[k - 1], &c[k + l]) && self.pares.iter().zip(&v).any(|(p, v)| *v < 0 && c[k..k + l].iter().any(|x| x.0 == p.a || x.0 == p.b)));
+                if let Some(l) = largo { for x in &c[k..k + l] { fuera[x.0] = true; for (q, (p, &v)) in self.pares.iter().zip(&v).enumerate() { if v == 1 && (p.a == x.0 || p.b == x.0) { malas.push(q); } } } k += l; } k += 1;
+            }
+        }
+        ((0..n).filter(|&i| fuera[i] && poses[i].is_some()).collect(), malas)
     }
 
     fn coloca(&self, v: &[(DVec3, DVec2)], semilla: u64) -> Option<Pose> {
@@ -184,6 +228,20 @@ impl Obra<'_> {
         if mejor.0 < MINIMO || (mejor.0 as f64) < 0.2 * v.len() as f64 { return None; }
         let ok: Vec<(DVec3, DVec2)> = (0..v.len()).filter(|&i| bien(&mejor.1, i)).map(|i| v[i]).collect(); let mut c = mejor.1; solo_pose(&self.lente, &mut c, &ok, self.u); Some(c)
     }
+}
+
+/// Quita las fotos que contradicen a sus vecinas y las parejas que las engañaron, e intenta ponerlas otra vez sin ellas. Al final, las que sigan mal se quedan fuera:
+/// mejor menos y bien.
+fn sin_contradicciones(r: Resultado, puntos: &[Puntos], pares: &[Par], focal0: f64, distorsion: bool, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Resultado {
+    let mut r = r; let mut pares = pares.to_vec(); let ver = std::env::var_os("COLOCA_VER").is_some();
+    for vuelta in 0..4 {
+        let mut o = Obra { puntos, pares: &pares, lente: r.lente, focal0, u: 2.0 * r.lente.cx.max(r.lente.cy) / 1600.0, distorsion, ancla: None }; let (fuera, malas) = o.contradicen(&r.poses, &r.pistas); if ver { eprintln!("vuelta {vuelta}: {} puestas, sobran {fuera:?}, parejas malas {}", r.puestas(), malas.len()); } if fuera.is_empty() || !sigue(1.0) { break; }
+        for &i in &fuera { r.poses[i] = None; } let malas: std::collections::HashSet<usize> = malas.into_iter().collect(); let quedan: Vec<Par> = pares.iter().enumerate().filter(|(i, _)| !malas.contains(i)).map(|(_, p)| p.clone()).collect();
+        o.pares = &quedan; let ps = o.rondas(&mut r.poses, &[4.0], false); if r.poses.iter().flatten().count() < 3 { r.pistas = ps; break; }
+        if vuelta < 3 { let todas = o.pistas(&|_, _| true); let (mut p, _) = o.anade(r.poses.clone(), ps, &todas, sigue); let ps = o.rondas(&mut p, &[4.0, 4.0], false); r.poses = p; r.pistas = ps; } else { r.pistas = ps; }
+        r.error = o.error(&r.poses, &r.pistas); r.lente = o.lente; pares = quedan;
+    }
+    r
 }
 
 /// `inicio`: poses aproximadas (de una red), una por foto; con ellas no hace falta arrancar de dos fotos.
@@ -207,7 +265,7 @@ pub fn coloca(puntos: &[Puntos], pares: &[Par], lente: Lente, inicio: Option<&[P
         if mejor.as_ref().is_none_or(|m| r.puestas() > m.puestas()) { mejor = Some(r); }
         if mejor.as_ref().unwrap().puestas() as f64 >= 0.9 * puntos.len() as f64 { break; }
     }
-    mejor
+    mejor.map(|r| sin_contradicciones(r, puntos, pares, lente.f, distorsion, sigue))
 }
 
 /// Repasa los puntos con las propias fotos (`afina`) y vuelve a ajustar. Devuelve qué parte de las observaciones ha encajado.

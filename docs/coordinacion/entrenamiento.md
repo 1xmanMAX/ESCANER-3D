@@ -1,5 +1,117 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-27 14:30 UTC · `colocar` sin fotos mal puestas: lista para unir, con un límite
+
+Qué cambia en `core/src/colocar`:
+1. **Contradicciones:** se quitan las fotos que no comparten puntos con las vecinas del vídeo con las que sí casan, y se vuelven a colocar sin las parejas que las engañaron.
+2. **Saltos:** con filas de mesas idénticas, una foto quedaba una o dos filas más allá (2,07 y 4,16 m), bien casada con todo. En un vídeo, un pico de hasta tres fotos que salta, vuelve y contradice a otra se quita y se recoloca.
+3. **Más rápida con muchas:** varias fotos por vuelta. 4. **Dos cierres corregidos** (una clave que faltaba; ninguna foto puesta).
+
+| | Antes: puestas, bien, centro p90 | Ahora |
+|---|---|---|
+| Aula, 118 fotos cada 67 cm | 80, 56 %, 183 cm | 80, 60 %, **9 cm** |
+| Aula, 236 cada 39 cm | 187, 74 %, 7 cm | 183, 74 %, 7 cm (medido una versión antes) |
+| Aula, 240 cada 30 cm | 216, 86 %, 5 cm | 216, 88 %, 5 cm |
+| Aula, 472 cada 21 cm | 417, 72 %, 218 cm | 444, 77 %, **266 cm** |
+| Baño liso | 70, 43 %, 6 cm | 73, 47 %, 5 cm |
+| Baño con papel pintado | 188, 77 %, 7 cm | 188, 79 %, 4 cm |
+| Cocina | 213, 85 %, 15 cm | 213, 85 %, 15 cm |
+
+Nueve objetos: las mismas fotos puestas y AUC5 a menos de 0,5 de antes; centro, entre 0,28 y 1,23 mm.
+- **Límite:** con el aula entera a 472 fotos, un tramo seguido de unas 50 queda corrido unos 2,5 m. El vídeo se corta antes y después, así que ninguna regla lo ve. **No pasar de unas 240 fotos por espacio** y, si el recorrido se corta, avisar.
+- Tiempo aquí (4 núcleos, a ratos con otros trabajos): 60 fotos, 33 s; 240, 206–252 s; 472, 32 min.
+
+## 2026-12-27 13:20 UTC · Superficie de una habitación solo con fotos: con la fusión nueva sube mucho y aún no es enseñable
+
+`espacio_densa.py`, poses de `colocar` alineadas con la referencia, vóxel de 8 mm. «Cubre»: láser a la vista con superficie a menos de 5 cm (entre paréntesis, 2 cm).
+
+| Vídeo | Fusión antigua | cmax 0,8, pesos 0,5/0,75/1, pmin 0,5 | … y margen 0,01 | Error p90 del último |
+|---|---|---|---|---|
+| Casa lisa, 45663165@0:60, cada 5–6 cm | 8 % (2) | 23 % (5) | **40 % (21)** | 61 cm |
+| Aula 0:60, cada 33 cm | 4 % (3) | 14 % (8) | **19 % (8)** | 10 cm |
+| Baño con papel pintado, 45260900@0:120 | 43 % (31); por zonas de 60, 50 % (36) | sin medir | sin medir | – |
+
+- **La fusión era la causa principal del «casi vacío»**; mi aviso anterior de 0–4 % describía esos ajustes, no lo que miden las fotos. Aun así, con menos de la mitad cubierta y trozos a 60 cm de su sitio, no se puede enseñar como modelo.
+- Las zonas de 60 con 10 de solape ganan 6–7 puntos con vídeo denso, por un 45 % más de tiempo. En el aula, nada.
+- En la casa, las poses de Polycam/ARKit dan mucho menos (4 %) que las de `colocar` (40 %): para casar píxeles hacen falta poses más finas que las del teléfono.
+- Medido en CPU con Vulkan por software, a 640 de lado. En un Mac, el aula a 994 y con la fusión antigua dio 4–6 %.
+
+## 2026-12-27 10:50 UTC · Plan de datos: qué merece la pena entrenar, con qué y cuánto cuesta. No entreno nada sin permiso
+
+**Resumen.** Lo único que hoy justifica entrenar es que la red de la app aprenda a **no poner el fondo donde el LiDAR no mide** (negro, brillo). Cabe en esta CPU en unas horas, a media resolución. Antes hay que saber si el caso le pasa al usuario.
+Paredes lisas y objetos brillantes con solo fotos **no** se arreglan entrenando algo pequeño.
+
+**1) Dónde hay margen, medido**
+
+| Problema | Hoy | Lo mejor ya hecho, sin entrenar | ¿Entrenar? |
+|---|---|---|---|
+| Pantalla negra sin nada de LiDAR (5 monitores reales, hueco forzado; distancia al plano) | PromptDA-S, 621 mm | MoGe-2 S **30** (CC BY-NC-SA); DA3-BASE 72 y DA3-SMALL 126 (Apache) | **Sí, si el caso existe** |
+| Pantalla con algo de LiDAR | 15 mm | Plano en la máscara: **6** | No |
+| Error general de PromptDA-S en salas (ARKitScenes, 36 fotos) | 14,9 mm | – | No: cuatro intentos, como mucho 14,65, dentro del azar |
+| Pared lisa con solo fotos | No se coloca o no se mide | LiDAR | No: falta la información |
+| Borde de personas | 1,60 px | BiRefNet_lite, 0,68 | No |
+| Puntos entre fotos | – | Afinado propio | No: ZIPP y XFeat no lo mejoran |
+
+El único caso real que conocemos, el monitor negro del usuario con la 0.13.0, salió bien: quedó LiDAR para el plano.
+
+**2) La propuesta, si se confirma:** afinar PromptDA-S con huecos. A la entrada se le quita el LiDAR en trozos enteros (máscaras de objetos y zonas oscuras; confianza a 0) y se le pide la profundidad completa. El codificador ya entiende la foto; el
+decodificador tiene que aprender a fiarse de ella. Éxito: hueco forzado por debajo de **30 mm** en los monitores **sin empeorar** los 14,9 mm de las 36 fotos. Si no llega a los 126 mm de DA3-SMALL, que ya es libre, se tira.
+
+**3) Datos** (lista de `docs/analisis/11_anexo_datos.md`)
+
+| Conjunto | Para qué | Bajar | Licencia |
+|---|---|---|---|
+| **ARKitScenes upsampling** | Base: LiDAR, confianza y láser reales. 100–200 vídeos | 50–60 MB por vídeo: 5–12 GB | Apple; ver nota del anexo |
+| **HAMMER** | Lo único con objetos reflectantes y transparentes y verdad de escáner. No es LiDAR de iPhone: solo foto y verdad | 170 GB, por trozos; bastan 2–5 | MIT |
+| **Hypersim** | Interiores exactos, con pantallas y espejos | 3,5 MB por foto: 2.000 fotos, 7 GB | CC BY-SA 3.0 |
+| **MuSHRoom** | **Examen**, nunca entrenar: los cinco monitores | ya está | CC BY 4.0 |
+| ARDepthLimits | Ajustar el ruido de cerca del simulador (iPhone 17 Pro, papel mate) | 38 MB | CC BY 4.0 |
+| MobileBrick, Skoltech3D | Examen | ya están | sin licencia de datos / no comercial |
+
+Fuera: ScanNet++ (pide registro), WildRGB-D (cámara frontal). El disco de esta máquina deja unos 10 GB libres: habría que ir por tandas.
+
+**4) Simulación del LiDAR:** en ARKitScenes, el real, quitándole trozos. En Hypersim, `lidar_sim.py`. No imitar el negro con una regla de brillo: ya medimos que en salas reales lo oscuro lejano se reconstruye bien.
+
+**5) Coste en esta máquina** (4 núcleos; medido hoy con otros trabajos a la vez, así que será algo menos). PromptDA-S: codificador 22 M, decodificador 3 M. Por foto y paso, y para 20.000 fotos-paso (5.000 pasos de lote 4):
+
+| | Por foto | 20.000 | Memoria |
+|---|---|---|---|
+| 504×378, solo decodificador | 0,4 s | **2,2 h** | 1,1 GB |
+| 504×378, entera | 0,8 s | 4,4 h | 2,1 GB |
+| 1008×756, solo decodificador | 3,6 s | 20 h | 2,7 GB |
+| 1008×756, entera | 15,4 s | 86 h | 8,3 GB |
+
+Las memorias son con lote 1. No cuenta leer los datos ni validar. Un entrenamiento como el original no es posible aquí.
+
+**6) Orden**
+1. Saber si pasa: un `.escrec` del usuario con una pantalla negra apagada y algo brillante. Sin eso, no empezar.
+2. Prueba corta: 200 fotos, decodificador, 504×378, unas 2 h, y el examen de los monitores. Si no baja de 126 mm, parar.
+3. Si promete, 100 vídeos y HAMMER, y un repaso final a 1008×756 (20 h, en tandas que sobrevivan a reinicios).
+4. Core ML y el examen completo antes de proponerlo.
+
+**Alternativa sin entrenar, para uso personal:** MoGe-2 S solo en la pantalla sin LiDAR de la foto central. Unos 72 MB según una conversión de terceros; sin medir en Core ML.
+
+## 2026-12-27 10:45 UTC · Espacios con solo fotos: las cámaras se colocan bien; la superficie, NO sale todavía
+
+`espacios.py`. «Bien»: a menos de 10 cm y 2° de la referencia, contando las que faltan como mal.
+
+| Grabación | Fotos | Puestas | Bien | Centro, mediana (p90) |
+|---|---|---|---|---|
+| Sala computer, cada 33 cm | 60 | 60 | 95 % | 2,6 (5) cm |
+| | 120 | 120 | 95 % | 2,7 (6) |
+| cada 30 cm | 240 | 216 | 86 % | 1,9 (5) |
+| Sala entera, cada 39 cm | 236 | 187 | 74 % | 2,4 (7) |
+| Sala entera, cada 67 cm | 118 | 80 | 56 % | 3,5 (**183**) |
+| … quitando las contradictorias | 118 | 77 | 59 % | 3,0 (**8,5**) |
+| Cocina, vídeo a 5 por segundo | 213 | 213 | 85 % | 4,3 (15) |
+| Baño con papel pintado | 188 | 188 | 77 % | 1,9 (7) |
+| Baño liso | 148 | 70 | 43 % | 1,3 (6) |
+
+- Límite: un fotograma que solo ve pared o techo no se coloca y corta el recorrido.
+- **Superficie con `densa`, contra el láser** (52091031617 y 52091272791, 60–120 fotos cada 30–47 cm): cubre a 5 cm un **0–4 %** (corregido a las 13:20: era sobre todo la fusión), también con las poses de Polycam y por zonas. Demasiado separadas para lo que exige `densa`. En marcha: vídeo con fotos cada
+  5–6 cm y exigencias más flojas.
+- Las poses de COLMAP que publica MuSHRoom también se equivocan en esa sala: ponen los fotogramas 10–14 a 1,5 m, delante de la mesa de al lado.
+
 ## 2026-12-27 09:40 UTC · Solo con fotos, la forma iguala a la de las poses de referencia. El afinado no cambia la forma
 
 Tanda 52082809507 (Mac), fotos originales de MobileBrick, `esc_coloca_fotos` con afinado + `densa`. **Tamaño libre:** el modelo se encaja con la pieza también en tamaño, igual para los dos. Superficie a menos de 2 mm (%) · forma (mm):

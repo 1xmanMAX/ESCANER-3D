@@ -42,6 +42,10 @@ splat = ["dep:brush-process", "dep:brush-train", "dep:brush-render", "dep:brush-
 crate-type = ["staticlib", "rlib"]
 
 [[example]]
+name = "escena"
+required-features = ["splat"]
+
+[[example]]
 name = "densa"
 required-features = ["densa"]
 

@@ -38,7 +38,7 @@ def plano_de(z, M, k, L_):
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("capturas"); ap.add_argument("caras")
 for x in ("--nucleo", "--promptda-repo", "--ckpt", "--moge", "--moge-pesos"): ap.add_argument(x, required=True)
-ap.add_argument("--extra"); ap.add_argument("--imagen")
+ap.add_argument("--extra"); ap.add_argument("--da3", help="código de Depth Anything 3"); ap.add_argument("--da3-pesos", default="", help="nombre=carpeta,… p. ej. da3-small=pesos/DA3-SMALL: una sola foto, sin poses"); ap.add_argument("--imagen")
 if __name__ == "__main__":
     from unittest.mock import MagicMock
     a = ap.parse_args(); a.objeto = False; L = core(a.nucleo); sys.path[:0] = [a.promptda_repo, a.moge]; CARAS = json.loads(Path(a.caras).read_text()); T_, ver, vistos = {}, [], set()
@@ -46,6 +46,17 @@ if __name__ == "__main__":
     from promptda.promptda import PromptDA
     from moge.model.v2 import MoGeModel
     pda, mg = PromptDA("vits", a.ckpt).eval(), MoGeModel.from_pretrained(a.moge_pesos).eval()
+    D3 = {}
+    if a.da3:
+        import types; sys.path.insert(0, a.da3); x = types.ModuleType("depth_anything_3.utils.export"); x.export = None; sys.modules.setdefault(x.__name__, x); src = AQUI.with_name("multivista.py").read_text(); exec(src[src.index("def apano"):src.index("def tiene_bf16")]); apano()
+        from depth_anything_3.api import DepthAnything3
+        from safetensors.torch import load_file
+        for q in a.da3_pesos.split(","): n, p = q.split("="); m = DepthAnything3(model_name=n); m.load_state_dict(load_file(p + "/model.safetensors"), strict=False); D3[n] = m.eval()
+
+    def da3(m, f):
+        import torch
+        with torch.no_grad(): z = m.inference([f], process_res=756).depth[0]
+        return np.asarray(Image.fromarray(z.astype(np.float32)).resize(f.shape[1::-1], Image.BILINEAR))
     for num, R in CARAS.items():
         D = Path(a.capturas) / f"mm_{num}"; j = json.loads((D / "marcas.json").read_text()); z = np.load(D / "camaras.npz"); P, k = z["cam_a_mundo"], z["k"].astype(float); el = np.load(D / "elementos.npz"); li = np.load(D / "lidar_real.npz"); r = R[0]; c0, n0 = np.array(r["centro"]), np.array(r["n"])
         t0 = P[j["foto"]]; q = np.array(j["pantalla"], float); ray = np.stack([(q[:, 0] - k[2]) / k[0], (q[:, 1] - k[3]) / k[1], np.ones(len(q))], 1) @ t0[:3, :3].T; X = t0[:3, 3] + ray * (((c0 - t0[:3, 3]) @ n0) / (ray @ n0))[:, None]  # el contorno a mano, en el plano
@@ -64,6 +75,7 @@ if __name__ == "__main__":
             casos = {"LiDAR": amp(l), "PromptDA": red(L, pda, foto, l, c)}; q_ = giro_(t); fd, ld, cd = (np.rot90(y_, q_).copy() for y_ in (foto, l, c)); mo = np.rot90(moge(mg, fd, ld, cd, 1800), -q_).copy(); casos["MoGe-2 S + LiDAR suave"] = con_lidar(mo, l, c)
             if M.any():
                 casos["LiDAR con hueco, relleno"] = amp(llena(l2, c2)); casos["PromptDA con hueco"] = red(L, pda, foto, l2, c2); casos["MoGe-2 S con hueco"] = con_lidar(np.rot90(moge(mg, fd, np.rot90(l2, q_).copy(), np.rot90(c2, q_).copy(), 1800), -q_).copy(), l2, c2)
+                for n, m in D3.items(): casos[n + " con hueco"] = con_lidar(np.rot90(con_escala(da3(m, fd), np.rot90(l2, q_).copy(), np.rot90(c2, q_).copy()), -q_).copy(), l2, c2)
                 pl = plano_de(None, M, k, l); casos["PromptDA + plano en la máscara"] = casos["PromptDA"] if pl is None else con_mascara(np.where(M, pl, casos["PromptDA"]), M)
             for e in sorted(Path(a.extra).iterdir()) if a.extra else []:
                 if (e / f"mm_{num}_{i:03}.npy").exists(): casos[e.name] = np.load(e / f"mm_{num}_{i:03}.npy").astype(np.float32)

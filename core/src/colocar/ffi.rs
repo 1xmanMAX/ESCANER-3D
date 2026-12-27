@@ -2,7 +2,7 @@
 
 use super::{afina::Gris, coloca, empareja, haces::Lente, repasa, sift, vistas::Pose};
 use crate::textura_ffi::EscTexturaProgreso;
-use glam::{DMat3, DMat4, DQuat, DVec2, DVec3};
+use glam::{DMat3, DMat4, DQuat, DVec3};
 use rayon::prelude::*;
 use std::{ffi::{CStr, c_char, c_void}, path::Path};
 
@@ -55,7 +55,7 @@ pub fn coloca_carpeta(d: &Path, focal: f64, iniciales: Option<&[Pose]>, sigue: &
     let (w, h) = *veces.iter().max_by_key(|t| t.1).ok_or("no se ha podido leer ninguna foto")?.0; let mut fe: Vec<f64> = leidas.iter().flatten().filter(|l| (l.1, l.2) == (w, h)).filter_map(|l| l.3).collect(); fe.sort_by(f64::total_cmp);
     let supuesta = focal <= 0.0 && fe.is_empty(); let f = if focal > 0.0 { focal } else if supuesta { 0.75 * w.max(h) as f64 } else { fe[fe.len() / 2] }; // 26 mm, la principal de casi todos los móviles
     let (puntos, grises): (Vec<sift::Puntos>, Vec<Gris>) = leidas.into_iter().map(|l| l.filter(|l| (l.1, l.2) == (w, h)).map_or((Default::default(), Gris { w: 0, h: 0, paso: 1.0, v: Vec::new() }), |l| (l.0, l.4))).unzip(); let n = puntos.len(); let l = Lente { f, k: 0.0, cx: w as f64 / 2.0, cy: h as f64 / 2.0 };
-    let todas = super::candidatas(&puntos); let Some(pares) = empareja(&l, &puntos, &todas, &|p| sigue(0.3 + 0.5 * p)) else { return Ok(None) };
+    let todas = super::candidatas(&puntos, 4); let Some(pares) = empareja(&l, &puntos, &todas, &|p| sigue(0.3 + 0.5 * p)) else { return Ok(None) };
     // Primero, solo con las fotos: si entran casi todas, es lo más exacto. Si no, desde las poses de la red.
     let sin = coloca(&puntos, &pares, l, None, false, &|p| sigue(0.8 + 0.15 * p)); if !sigue(0.95) { return Ok(None); }
     let con = match iniciales { Some(i) if sin.as_ref().is_none_or(|r| (r.puestas() as f64) < 0.9 * n as f64) => coloca(&puntos, &pares, l, Some(i), false, sigue), _ => None };
@@ -99,6 +99,7 @@ pub unsafe extern "C" fn esc_coloca_fotos(dataset: *const c_char, focal: f32, in
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use glam::DVec2;
 
     #[test]
     fn lee_la_focal_del_exif() {
