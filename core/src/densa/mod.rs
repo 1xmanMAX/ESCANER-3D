@@ -407,9 +407,11 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                         }).collect())
                     }
                     None if guia.is_some() || !por_foto.is_empty() => {
+                        // Aún sin encajar: ata poco, y nada donde hay dibujo.
+                        if a.previo > 0.0 { fia = Fia { sigma: 0.035, peso: 0.4 } }
                         let g = match por_foto.get(i) { Some(g) => g.a(e.w, e.h, &k), None => ve_malla(guia.unwrap(), &cams[i], &k, e.w, e.h) };
                         let si = a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fijas[i], c));
-                        Some(g.iter().enumerate().map(|(p, (z, n))| if si.as_ref().is_some_and(|s| !s[p]) { [0.0, 0.0, -1.0, -1.0] } else { [n.x, n.y, n.z, *z] }).collect())
+                        Some(g.iter().enumerate().map(|(p, (z, n))| if si.as_ref().is_some_and(|s| !s[p]) { [0.0, 0.0, -1.0, -1.0] } else { [n.x + if a.previo > 0.0 && *z > 0.0 { 8.0 } else { 0.0 }, n.y, n.z, *z] }).collect())
                     }
                     None => a.caja.map(|c| cruza(e.w, e.h, &e.k[i], &fijas[i], c).iter().map(|s| [0.0, 0.0, -1.0, if *s { 0.0 } else { -1.0 }]).collect()),
                 };
@@ -532,9 +534,10 @@ impl Default for Fia {
 }
 
 /// Lleva la guía a lo que mide la foto: z = s·g + d, con s y d atados a 1 y 0 (el LiDAR del iPhone ha llegado a medir un 3,4 % de más).
-fn encaja(g: &mut [(f32, Vec3)], z: &[f32], cambia: bool) -> Fia {
+/// Se encaja en lo que tiene dibujo (`c`, su coste): lo demás puede haberlo puesto ella.
+fn encaja(g: &mut [(f32, Vec3)], z: &[f32], c: &[u8], cambia: bool) -> Fia {
     let paso = (z.len() / 40_000).max(1) | 1;
-    let v: Vec<(f64, f64)> = z.iter().zip(g.iter()).step_by(paso).filter(|(z, g)| **z > 0.0 && g.0 > 0.0).map(|(z, g)| (*z as f64, g.0 as f64)).collect();
+    let v: Vec<(f64, f64)> = z.iter().zip(g.iter()).zip(c).step_by(paso).filter(|((z, g), c)| **z > 0.0 && g.0 > 0.0 && **c < 60).map(|((z, g), _)| (*z as f64, g.0 as f64)).collect();
     if v.len() < 200 { return Fia { sigma: 0.015, peso: 0.7 } }
     let (mut s, mut d, mut ancho) = (1.0f64, 0.0f64, 0.05f64);
     let m = v.iter().map(|v| v.1).sum::<f64>() / v.len() as f64;
@@ -579,7 +582,7 @@ fn propone(fotos: &[Vista], mapas: &[Mapa], vec: &[Vec<usize>], i: usize, gris: 
     if a.previo > 0.0 { z.iter_mut().zip(&m.c).for_each(|(z, c)| if *c == DE_GUIA { *z = 0.0 }) }
     let l = if a.peso_liso > 0.0 { lisas::propone(m.w, m.h, gris, 255.0 * ruido, &k, &z) } else { vec![(0.0, Vec3::NEG_Z); z.len()] };
     let mut g = guia.map(|g| g.a(m.w, m.h, &k)).or_else(|| malla.map(|g| ve_malla(g, &Camara::nueva(fotos[i].cam_a_mundo), &k, m.w, m.h)));
-    let fia = g.as_mut().filter(|_| a.previo > 0.0).map_or(Fia::default(), |g| encaja(g, &z, a.encaja_guia));
+    let fia = g.as_mut().filter(|_| a.previo > 0.0).map_or(Fia::default(), |g| encaja(g, &z, &m.c, a.encaja_guia));
     ((0..z.len()).into_par_iter().map(|p| {
         if z[p] > 0.0 { return (0.0, Vec3::NEG_Z, NADA) }
         let g = g.as_ref().map_or((0.0, Vec3::NEG_Z), |g| g[p]);
