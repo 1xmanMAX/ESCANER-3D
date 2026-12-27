@@ -20,6 +20,10 @@ extern "C" {
 // 0 = bien, -1 = no se ha podido, y `error` dice por qué (puede ser NULL).
 int32_t esc_modelo_recorta(const char *esc3d, const EscMesh *queda, float margen, const char *salida, uint32_t *quitados, char *error, size_t cabe);
 
+// Mueve el modelo con fotos como se movió la malla: después de esc_mesh_limpia, con la de antes y la de ahora (los mismos vértices y triángulos, en el mismo
+// orden). `salida` puede ser el mismo archivo. 0 = bien, -1 = no se ha podido (`error` dice por qué) y el archivo sigue como estaba.
+int32_t esc_modelo_mueve(const char *esc3d, const EscMesh *antes, const EscMesh *ahora, const char *salida, char *error, size_t cabe);
+
 // Malla sin los triángulos marcados. NULL si no queda ninguno.
 EscMesh *esc_mesh_quita(const EscMesh *m, const uint8_t *marcas);
 

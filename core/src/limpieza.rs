@@ -52,6 +52,15 @@ impl<'a> Cubos<'a> {
         Self { m, lado, margen, cubos }
     }
 
+    /// El punto más cercano a menos de `margen`: triángulo, baricéntricas y distancia.
+    fn cercano(&self, p: Vec3) -> Option<(usize, [f32; 3], f32)> {
+        self.cubos.get(&(p / self.lado).floor().as_ivec3())?.iter().map(|&j| {
+            let q = [0, 1, 2].map(|k| punto(self.m, self.m.indices[3 * j as usize + k]));
+            let b = baricentro(p, q[0], q[1], q[2]);
+            (j as usize, b, (q[0] * b[0] + q[1] * b[1] + q[2] * b[2]).distance(p))
+        }).filter(|c| c.2 < self.margen).min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)))
+    }
+
     /// ¿Hay malla ahí, mirando hacia el lado de `n`?
     fn hay(&self, p: Vec3, n: Vec3) -> bool {
         self.cubos.get(&(p / self.lado).floor().as_ivec3()).is_some_and(|v| v.iter().any(|&j| {
@@ -205,9 +214,38 @@ pub fn recorta_esc3d(entrada: &Path, queda: &Mesh, margen: f32, salida: &Path) -
         Some((n, j)) if j.len() < jpg.len() => n.esc3d(&j),
         _ => r.esc3d(&jpg),
     };
-    let tmp = salida.with_extension("parte");
-    std::fs::write(&tmp, b).and_then(|_| std::fs::rename(&tmp, salida)).map_err(|e| e.to_string())?;
+    guarda(salida, &b)?;
     Ok((quitado.max(0.0) * (t.indices.len() / 3) as f64).round() as u32)
+}
+
+/// Hasta dónde se busca, en la malla de antes, lo que se movió junto a un vértice del modelo (m).
+const JUNTO: f32 = 0.02;
+
+/// Mueve el modelo con fotos como se movió la malla de `antes` a `ahora`: los mismos vértices, en el mismo orden. La imagen no cambia.
+pub fn mueve_modelo(t: &mut MallaTexturizada, antes: &Mesh, ahora: &Mesh) {
+    let c = Cubos::nuevo(antes, JUNTO);
+    // Solo depende del sitio: los vértices repetidos en una costura de la imagen van juntos y no se abre.
+    t.posiciones.par_iter_mut().for_each(|p| {
+        let v = Vec3::from(*p);
+        let Some((j, b, d)) = c.cercano(v) else { return };
+        let m: Vec3 = (0..3).map(|k| { let i = antes.indices[3 * j + k]; (punto(ahora, i) - punto(antes, i)) * b[k] }).sum();
+        // Lo que está algo apartado de la malla, cada vez menos: sin escalón donde deja de haber.
+        *p = (v + m * (2.0 - 2.0 * d / JUNTO).min(1.0)).to_array();
+    });
+}
+
+/// `esc_modelo_mueve`.
+pub fn mueve_esc3d(entrada: &Path, antes: &Mesh, ahora: &Mesh, salida: &Path) -> Result<(), String> {
+    if antes.positions.len() != ahora.positions.len() || antes.indices.is_empty() || antes.indices != ahora.indices { return Err("las dos mallas tienen que ser la misma, movida".into()) }
+    let (mut t, jpg) = MallaTexturizada::lee_esc3d(&std::fs::read(entrada).map_err(|e| e.to_string())?).ok_or("el modelo con fotos no se puede leer")?;
+    mueve_modelo(&mut t, antes, ahora);
+    guarda(salida, &t.esc3d(&jpg))
+}
+
+/// Entero o nada: si falla a medias, el archivo de antes sigue como estaba.
+fn guarda(salida: &Path, b: &[u8]) -> Result<(), String> {
+    let tmp = salida.with_extension("parte");
+    std::fs::write(&tmp, b).and_then(|_| std::fs::rename(&tmp, salida)).map_err(|e| e.to_string())
 }
 
 /// La malla sin lo marcado.
@@ -794,6 +832,167 @@ pub fn lazo(m: &Mesh, vp: Mat4, poligono: &[Vec2], solo_visible: bool) -> Vec<bo
     }).collect()
 }
 
+// ───────────────────────────── Ruido ─────────────────────────────
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EscLimpiaInforme {
+    pub ruido: f32,
+    pub movido: f32,
+    pub maximo: f32,
+}
+
+/// Lo más que puede medir el ruido (m). El LiDAR del iPhone, en una sala a vóxeles de 12 mm, deja 1,3 mm.
+const RUIDO_MAX: f32 = 0.0015;
+
+/// La malla con los vértices repetidos unidos, para que las costuras y los cantos partidos se muevan a la vez.
+struct Unida {
+    pos: Vec<Vec3>,
+    tri: Vec<[u32; 3]>,
+    /// Vértice unido de cada uno de la malla.
+    de: Vec<u32>,
+    /// Caras de cada vértice: de `ini[v]` a `ini[v + 1]` en `caras`.
+    ini: Vec<u32>,
+    caras: Vec<u32>,
+    borde: Vec<bool>,
+}
+
+impl Unida {
+    fn nueva(m: &Mesh) -> Self {
+        let mut sitio: FxHashMap<[u32; 3], u32> = Default::default();
+        let mut pos = vec![];
+        let de: Vec<u32> = m.positions.iter().map(|p| *sitio.entry(p.map(|v| (v + 0.0).to_bits())).or_insert_with(|| { pos.push(Vec3::from(*p)); pos.len() as u32 - 1 })).collect();
+        let tri: Vec<[u32; 3]> = m.indices.chunks_exact(3).map(|t| [de[t[0] as usize], de[t[1] as usize], de[t[2] as usize]]).collect();
+        let mut ini = vec![0u32; pos.len() + 1];
+        tri.iter().flatten().for_each(|v| ini[*v as usize + 1] += 1);
+        for i in 1..ini.len() { ini[i] += ini[i - 1] }
+        let (mut va, mut caras) = (ini.clone(), vec![0u32; 3 * tri.len()]);
+        for (f, t) in tri.iter().enumerate() { for v in t { caras[va[*v as usize] as usize] = f as u32; va[*v as usize] += 1 } }
+        let mut borde = vec![false; pos.len()];
+        let plano: Vec<u32> = tri.iter().flatten().copied().collect();
+        for (f, v) in crate::atlas::vecinas(&plano).iter().enumerate() { for k in 0..3 { if v[k] == u32::MAX { borde[tri[f][k] as usize] = true; borde[tri[f][(k + 1) % 3] as usize] = true } } }
+        Self { pos, tri, de, ini, caras, borde }
+    }
+
+    fn de_vertice(&self, v: u32) -> &[u32] {
+        &self.caras[self.ini[v as usize] as usize..self.ini[v as usize + 1] as usize]
+    }
+
+    /// Normal por el doble del área.
+    fn cruz(&self, p: &[Vec3], f: usize) -> Vec3 {
+        let t = self.tri[f].map(|i| p[i as usize]);
+        (t[1] - t[0]).cross(t[2] - t[0])
+    }
+
+    /// Cuánto se aparta cada vértice del plano de lo que lo rodea: la mediana es el ruido. Los cantos también se apartan, pero son los menos.
+    fn ruido(&self) -> f32 {
+        let paso = (self.pos.len() / 60_000).max(1);
+        let mut d: Vec<f32> = (0..self.pos.len()).into_par_iter().step_by(paso).filter(|v| !self.borde[*v]).filter_map(|v| {
+            // Dos anillos.
+            let mut c: Vec<u32> = self.de_vertice(v as u32).iter().flat_map(|f| self.tri[*f as usize]).flat_map(|w| self.de_vertice(w).iter().copied()).collect();
+            c.sort_unstable();
+            c.dedup();
+            let (mut n, mut g, mut a) = (Vec3::ZERO, Vec3::ZERO, 0.0);
+            for f in &c {
+                let q = self.cruz(&self.pos, *f as usize);
+                let k = q.length();
+                n += q;
+                a += k;
+                g += k * self.tri[*f as usize].iter().map(|i| self.pos[*i as usize]).sum::<Vec3>() / 3.0;
+            }
+            (a > 1e-14 && c.len() > 5).then(|| ((self.pos[v] - g / a).dot(n.normalize_or_zero())).abs())
+        }).collect();
+        if d.is_empty() { return 0.0 }
+        let k = d.len() / 2;
+        1.48 * *d.select_nth_unstable_by(k, f32::total_cmp).1
+    }
+}
+
+/// Quita ruido sin redondear cantos: primero se limpian las normales de las caras y luego los vértices las siguen. `None` si no compensa.
+///
+/// Normales: media con las de alrededor, pesando las que se parecen a una guía, que es la normal del grupo de caras más liso de los que contienen a cada una.
+/// Junto a un canto ese grupo está todo a un lado, y por eso no lo redondea (Zhang y otros, «Guided Mesh Normal Filtering», 2015). Vértices: Sun y otros, 2007.
+pub fn limpia(m: &Mesh, fuerza: f32) -> (Option<Mesh>, EscLimpiaInforme) {
+    let mut inf = EscLimpiaInforme::default();
+    let fuerza = fuerza.clamp(0.0, 1.0);
+    if m.indices.is_empty() || fuerza == 0.0 { return (None, inf) }
+    let u = Unida::nueva(m);
+    let nf = u.tri.len();
+    // En una malla aligerada quedan sobre todo los vértices de los cantos y el detalle, y se apartan mucho sin ser ruido: el del LiDAR no pasa de aquí.
+    inf.ruido = u.ruido().min(RUIDO_MAX);
+    if inf.ruido < 2e-5 { return (None, inf) }
+    let centros: Vec<Vec3> = u.tri.par_iter().map(|t| (u.pos[t[0] as usize] + u.pos[t[1] as usize] + u.pos[t[2] as usize]) / 3.0).collect();
+    let cruces: Vec<Vec3> = (0..nf).into_par_iter().map(|f| u.cruz(&u.pos, f)).collect();
+    let area: Vec<f32> = cruces.par_iter().map(|c| 0.5 * c.length()).collect();
+    let mut n: Vec<Vec3> = cruces.par_iter().map(|c| c.normalize_or_zero()).collect();
+    // Las que comparten vértice, sin repetir.
+    let junto: Vec<Vec<u32>> = u.tri.par_iter().enumerate().map(|(f, t)| {
+        let mut v: Vec<u32> = t.iter().flat_map(|v| u.de_vertice(*v).iter().copied()).filter(|g| *g != f as u32).collect();
+        v.sort_unstable();
+        v.dedup();
+        v.truncate(40);
+        v
+    }).collect();
+    // Distancia típica entre vecinas y cuánto difieren sus normales: lo que difiera poco más que eso es ruido.
+    let mediana = |mut v: Vec<f32>| { if v.is_empty() { return 0.0 } let k = v.len() / 2; *v.select_nth_unstable_by(k, f32::total_cmp).1 };
+    let muestra: Vec<usize> = (0..nf).step_by((nf / 50_000).max(1)).filter(|f| area[*f] > 0.0).collect();
+    let paso = mediana(muestra.iter().flat_map(|f| junto[*f].iter().map(|g| centros[*f].distance(centros[*g as usize]))).collect()).max(1e-6);
+    let difiere = mediana(muestra.iter().flat_map(|f| junto[*f].iter().map(|g| (n[*f] - n[*g as usize]).length())).collect());
+    let sr = (0.6 + fuerza) * difiere.clamp(0.12, 0.5);
+    let vueltas = (4.0 + 24.0 * fuerza) as usize;
+    for _ in 0..vueltas {
+        // De cada grupo: normal media y cuánto desentona su peor cara.
+        let grupo: Vec<(Vec3, f32)> = (0..nf).into_par_iter().map(|f| {
+            let s = junto[f].iter().fold(n[f] * area[f], |s, g| s + n[*g as usize] * area[*g as usize]).normalize_or(n[f]);
+            let (mut peor, mut suma, mut a) = (0f32, 0.0, 0.0);
+            for &g in junto[f].iter().chain([&(f as u32)]) { let d = (n[g as usize] - s).length_squared(); peor = peor.max(d); suma += area[g as usize] * d; a += area[g as usize] }
+            (s, peor * suma / a.max(1e-20))
+        }).collect();
+        n = (0..nf).into_par_iter().map(|f| {
+            let guia = junto[f].iter().map(|g| grupo[*g as usize]).fold(grupo[f], |a, b| if b.1 < a.1 { b } else { a }).0;
+            let mut s = n[f] * area[f];
+            for &g in &junto[f] {
+                let g = g as usize;
+                let otra = junto[g].iter().map(|h| grupo[*h as usize]).fold(grupo[g], |a, b| if b.1 < a.1 { b } else { a }).0;
+                let (d, r) = (centros[f].distance_squared(centros[g]) / (4.0 * paso * paso), (guia - otra).length_squared() / (2.0 * sr * sr));
+                s += n[g] * area[g] * (-d - r).exp();
+            }
+            s.normalize_or(n[f])
+        }).collect();
+    }
+    // Los vértices hacia los planos de sus caras. Ninguno más allá de unas veces el ruido: lo que sobresale más no es ruido.
+    let tope = inf.ruido * (1.5 + 3.0 * fuerza);
+    let mut p = u.pos.clone();
+    for _ in 0..12 + (20.0 * fuerza) as usize {
+        let c: Vec<Vec3> = u.tri.par_iter().map(|t| (p[t[0] as usize] + p[t[1] as usize] + p[t[2] as usize]) / 3.0).collect();
+        p = (0..p.len()).into_par_iter().map(|v| {
+            let fs = u.de_vertice(v as u32);
+            if fs.is_empty() { return p[v] }
+            let mut d = Vec3::ZERO;
+            for &f in fs { d += n[f as usize] * n[f as usize].dot(c[f as usize] - p[v]) }
+            let q = p[v] + d / fs.len() as f32 * if u.borde[v] { 0.5 } else { 1.0 };
+            let e = q - u.pos[v];
+            u.pos[v] + e.clamp_length_max(tope)
+        }).collect();
+    }
+    // Un triángulo que se da la vuelta deja una mancha: sus vértices vuelven a su sitio.
+    for _ in 0..4 {
+        let mal: Vec<usize> = (0..nf).into_par_iter().filter(|&f| area[f] > 0.0 && u.cruz(&p, f).dot(n[f]) < 0.0 && cruces[f].dot(n[f]) >= 0.0).collect();
+        if mal.is_empty() { break }
+        for f in mal { for v in u.tri[f] { p[v as usize] = u.pos[v as usize] } }
+    }
+    let mut r = m.clone();
+    for (q, d) in r.positions.iter_mut().zip(&u.de) { *q = p[*d as usize].to_array() }
+    r.recompute_normals();
+    let movido: Vec<f32> = p.iter().zip(&u.pos).map(|(a, b)| a.distance(*b)).collect();
+    inf.maximo = movido.iter().copied().fold(0.0, f32::max);
+    inf.movido = mediana(movido);
+    let (antes, ahora) = (crate::capas::mide(m), crate::capas::mide(&r));
+    // Guardia: ni paredes dobles, ni más áspera, ni superficie de menos.
+    let vale = crate::capas::vale(&antes, &ahora) && ahora.rugosidad <= antes.rugosidad * 1.02;
+    (vale.then_some(r), inf)
+}
+
 // ───────────────────────────── Para Swift (include/limpieza.h) ─────────────────────────────
 
 use crate::ffi::EscMesh;
@@ -828,6 +1027,16 @@ pub unsafe extern "C" fn esc_modelo_recorta(esc3d: *const c_char, queda: *const 
         }
         Err(e) => falla(&e),
     }
+}
+
+/// # Safety
+/// Punteros como dice `limpieza.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_modelo_mueve(esc3d: *const c_char, antes: *const EscMesh, ahora: *const EscMesh, salida: *const c_char, error: *mut c_char, cabe: usize) -> i32 {
+    let falla = |t: &str| unsafe { avisa(error, cabe, t) };
+    if esc3d.is_null() || salida.is_null() { return falla("faltan datos") }
+    let (Ok(e), Ok(s), Some(a), Some(b)) = (unsafe { CStr::from_ptr(esc3d) }.to_str(), unsafe { CStr::from_ptr(salida) }.to_str(), unsafe { lee(antes) }, unsafe { lee(ahora) }) else { return falla("faltan datos") };
+    mueve_esc3d(Path::new(e), &a, &b, Path::new(s)).map_or_else(|e| falla(&e), |_| 0)
 }
 
 /// # Safety
@@ -877,9 +1086,49 @@ pub unsafe extern "C" fn esc_mesh_lazo(m: *const EscMesh, viewproj: *const f32, 
     unsafe { marca(&lazo(&m, vp, &p, solo_visible != 0), suma, marcas) }
 }
 
+/// # Safety
+/// `informe` puede ser NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_limpia(m: *const EscMesh, fuerza: f32, informe: *mut EscLimpiaInforme) -> *mut EscMesh {
+    let Some(m) = (unsafe { lee(m) }) else { return std::ptr::null_mut() };
+    let (r, i) = limpia(&m, fuerza);
+    if !informe.is_null() { unsafe { *informe = i } }
+    r.map_or(std::ptr::null_mut(), |r| crate::planos::entregar(&r))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limpia_el_ruido_y_deja_el_canto() {
+        // Un escalón de 90 grados con 1 mm de ruido.
+        let mut m = Mesh::default();
+        chapa(&mut m, Vec3::ZERO, Vec3::X * 0.4, Vec3::Z * -0.2, 0.01);
+        chapa(&mut m, Vec3::ZERO, Vec3::Y * -0.2, Vec3::X * 0.4, 0.01);
+        let buena = m.clone();
+        let mut t: std::collections::HashMap<[i32; 3], Vec3> = Default::default();
+        let mut k = 1u32;
+        for p in &mut m.positions {
+            let c = p.map(|v| (v * 1e4).round() as i32);
+            let r = *t.entry(c).or_insert_with(|| Vec3::from_array(std::array::from_fn(|_| { k = k.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); ((k >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.0035 })));
+            *p = (Vec3::from(*p) + r).to_array();
+        }
+        m.recompute_normals();
+        // Lo que se aparta de las dos caras buenas, en todas partes y junto al canto.
+        let error = |m: &Mesh, canto: bool| {
+            let v: Vec<f32> = m.positions.iter().zip(&buena.positions).filter(|(_, b)| !canto || (b[1] > -0.005 && b[2] > -0.005)).map(|(p, b)| if b[1] > -1e-6 && b[2] > -1e-6 { p[1].hypot(p[2]) } else if b[1] > -1e-6 { p[1].abs() } else { p[2].abs() }).collect();
+            v.iter().sum::<f32>() / v.len() as f32
+        };
+        let (r, i) = limpia(&m, 0.5);
+        let r = r.unwrap();
+        assert!((0.0003..0.002).contains(&i.ruido), "{i:?}");
+        assert!(error(&r, false) < 0.5 * error(&m, false), "{} {}", error(&m, false), error(&r, false));
+        assert!(error(&r, true) < 1.1 * error(&m, true), "canto {} {}", error(&m, true), error(&r, true));
+        assert!(r.indices == m.indices && r.colors == m.colors && i.maximo < 0.004);
+        // Sin ruido, nada que hacer.
+        assert!(limpia(&buena, 0.5).0.is_none());
+    }
 
     /// Rectángulo en el plano de `u` y `v`, con celdas de `paso`.
     fn chapa(m: &mut Mesh, o: Vec3, u: Vec3, v: Vec3, paso: f32) {
@@ -1014,6 +1263,14 @@ mod tests {
             let g = (0.96 - 0.92 * p[1]) * 256.0 / 2.0;
             assert!(c[2] > 170 && c[0] < 40 && (c[1] as f32 - g).abs() < 12.0, "{p:?} {:?} {g}", &c[..3]);
         }
+        // Y se mueve con la malla: la mitad de la izquierda, 5 mm hacia delante; la costura no se abre.
+        let mut mov = q.clone();
+        mov.positions.iter_mut().for_each(|p| p[2] += if p[0] < 2.5 { 0.005 } else { 0.0 });
+        mueve_esc3d(&r, &q, &mov, &r).unwrap();
+        let (m2, _) = MallaTexturizada::lee_esc3d(&std::fs::read(&r).unwrap()).unwrap();
+        assert!(m2.indices.len() == m.indices.len());
+        for p in &m2.posiciones { let z = if p[0] < 2.44 { 0.005 } else if p[0] > 2.56 { 0.0 } else { continue }; assert!((p[2] - z).abs() < 0.0003, "{p:?}") }
+        assert!(mueve_esc3d(&r, &q, &Mesh::default(), &r).is_err());
         // Si no es la malla de ese modelo, no toca nada.
         let antes = std::fs::read(&r).unwrap();
         let mut otra = Mesh::default();
