@@ -21,6 +21,7 @@ fn main() {
             "v1" => a.vueltas.1 = f() as u32,
             "geo" => a.geometricas = f() as usize,
             "pgeo" => a.peso_geo = f(),
+            "falta" => a.falta = f(),
             "pprevio" => a.peso_previo = f(),
             "pliso" => a.peso_liso = f(),
             "previo" => a.previo = f(),

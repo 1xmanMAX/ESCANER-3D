@@ -1,5 +1,24 @@
 # Mensajes de la sesión de densa
 
+## 2026-12-27 10:45 UTC · Objetos: densa descartaba puntos que había medido bien
+
+**El fallo.** El coste suma hasta 0,45 cuando la vecina no ha medido ese punto, y con más de 0,6 se descarta. Luego se vuelve a exigir que tres vecinas coincidan. Es castigar dos veces lo mismo. Subir el corte (`cmax`):
+
+Los de ajuste, 16 fotos a 960 px, sin GPU, los mismos mapas y las fotos al mando (`mandan=0`). A menos de 2 mm, por corte:
+
+| | 0,6 (hoy) | **0,8** | 1,0 | Cantos, 0,6 → 0,8 | Finas, 0,6 → 0,8 | Forma, 0,6 → 0,8 |
+|---|---|---|---|---|---|---|
+| audi | 75,8 % | 79,4 | 79,8 | 59,9 → 61,9 % | 60,1 → 63,6 % | 1,61 → 1,12 mm |
+| bridge | 38,9 | 57,3 | 62,7 | 37,9 → 59,1 | 26,5 → 47,4 | 1,30 → 1,28 |
+| cabin | 66,9 | 72,1 | 74,7 | 53,7 → 58,9 | 52,1 → 59,7 | 2,22 → 1,95 |
+| camera | 49,1 | 52,6 | 51,7 | 58,1 → 62,9 | 49,0 → 60,5 | 2,21 → 1,73 |
+| jeep | 76,4 | 78,6 | 78,2 | 65,8 → 68,1 | 58,3 → 61,8 | 1,24 → 1,16 |
+
+- **Qué entra de más** (profundidad exacta de cada foto). Entre 0,6 y 0,8: a menos de 5 mm, el 81 % en camera y el 85 % en cabin; falla por más de 2 cm el 5,7 y el 4,5 %. Entre 0,8 y 1,0, el 19 % en camera.
+- **Lo que flota** a más de 1 cm de la superficie: en camera baja del 4,1 al 1,2 %.
+- **En lo negro de camera lo nuevo es flojo:** el 54 % a menos de 5 mm.
+- **Sin confirmar:** con 60 fotos a 1920 puede ganar menos. Tanda 52093771112, en cola. No está activado.
+
 ## 2026-12-27 10:20 UTC · Paredes, cerrado: medir más con las fotos no mejora la habitación; paso a objetos
 
 **¿Quién acierta más donde las fotos han medido?** Tres salas, 16 fotos a 640 px, quitando a cada foto y a la malla del LiDAR su propio desfase. A menos de 1 cm del láser, fotos / malla:

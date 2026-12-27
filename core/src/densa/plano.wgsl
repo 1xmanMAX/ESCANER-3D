@@ -9,7 +9,7 @@ struct Par {
     pw: u32, ph: u32, peso_previo: f32, peso_geo: f32,
     mejores: u32, dw: u32, dh: u32, libre: f32,
     peso_liso: f32, cerca1: f32, lejos1: f32, peso_guia: f32,
-    sigma_guia: f32, textura: f32, creible: f32, nada: f32,
+    sigma_guia: f32, textura: f32, creible: f32, falta: f32,
 }
 // modo: 1 = hay plano previo (con profundidad negativa, ese píxel no se busca); 2 = hay profundidad de las vecinas;
 // 4 = se siguen probando planos al azar; 8 = las vecinas se eligen entre todas las hipótesis; 16 = propagación larga en lo liso. cerca1 y lejos1: donde más se busca.
@@ -80,7 +80,7 @@ fn profundidad(capa: u32, p: vec2<i32>) -> f32 {
 fn vuelta(c: Cam, q: vec2<f32>, x: vec3<f32>, p: vec2<f32>) -> f32 {
     let d = vec2(f32(par.dw), f32(par.dh)); let s = vec2(f32(par.w), f32(par.h));
     let z = profundidad(c.capa, clamp(vec2<i32>(p * d / s), vec2(0), vec2<i32>(d) - 1));
-    if (z <= 0.0) { return 3.0; }
+    if (z <= 0.0) { return par.falta; }
     let y = vec3((p - c.k.zw) / c.k.xy, 1.0) * z - trasla(c);
     let b = c.a.xyz * y.x + c.b.xyz * y.y + c.c.xyz * y.z;
     if (b.z < 0.01) { return 3.0; }

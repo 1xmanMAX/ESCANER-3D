@@ -37,6 +37,8 @@ pub struct Ajustes {
     /// Rondas con consistencia geométrica en la primera escala.
     pub geometricas: usize,
     pub peso_geo: f32,
+    /// Píxeles de desacuerdo que se cuentan a una vecina que ahí no ha medido nada (3 = el mayor posible).
+    pub falta: f32,
     /// Corregir las poses con las propias fotos después de cada escala, menos la última.
     pub ajusta_poses: bool,
     /// Y con ellas la focal, un solo factor para todas. En objetos reales la de los datos fallaba más de un 1 %, y el tamaño de la malla con ella.
@@ -81,7 +83,7 @@ pub struct Ajustes {
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, huecos: 0.0 }
+        Self { lado: 2016, menor: 480, vecinas: 10, mejores: 3, vecinas_guia: false, tapadas: false, vueltas: (6, 3), geometricas: 2, peso_geo: 0.15, falta: 3.0, ajusta_poses: true, ajusta_focal: false, peso_previo: 0.05, peso_liso: 0.3, previo: 0.0, textura: 2.0, encaja_guia: true, juntas: false, largo: false, cerca: 0.15, lejos: 6.0, coste_max: 0.6, acuerdo: 3, margen: 0.005, desvio: 1.5, caja: None, voxel: 0.001, banda: 0.006, pesos: [0.1, 0.5, 1.0], rellena: true, mandan: 0.6, peso_min: 1.0, huecos: 0.0 }
     }
 }
 
@@ -457,7 +459,7 @@ pub fn profundidades(gpu: &Gpu, fotos: &mut [Vista], guia: Option<&Mesh>, por_fo
                     w: e.w as u32, h: e.h as u32, nv: vec[i].len() as u32, y0: 0, color: 0, vuelta: 0, modo: previo.is_some() as u32 + if !viejos.is_empty() { 2 } else if por_foto.is_empty() { 4 } else { 0 } + if a.juntas { 8 } else { 0 } + if a.largo { 16 } else { 0 }, semilla: (i + 97 * ronda + 991 * ne) as u32,
                     cerca: a.cerca, lejos: a.lejos, paso: if viejos.is_empty() { 0.05 } else if nueva { 0.01 } else { 0.015 }, ruido: e.ruido[i], k: [k.fx, k.fy, k.cx, k.cy],
                     pw, ph, peso_previo: if nueva { a.peso_previo } else { 0.0 }, peso_geo: a.peso_geo, mejores: a.mejores as u32, dw: pw, dh: ph, libre: if viejos.is_empty() && a.previo > 0.0 { 0.035 } else { 0.01 }, peso_liso: a.peso_liso, cerca1, lejos1,
-                    peso_guia: a.previo * fia.peso, sigma_guia: fia.sigma, textura: a.textura, creible: a.coste_max, nada: 0.0,
+                    peso_guia: a.previo * fia.peso, sigma_guia: fia.sigma, textura: a.textura, creible: a.coste_max, falta: a.falta,
                 };
                 Some(Trabajo { rel, previo, guia: de_guia, par })
             };
