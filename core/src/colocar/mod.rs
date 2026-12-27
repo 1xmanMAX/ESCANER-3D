@@ -206,13 +206,14 @@ impl Obra<'_> {
             for (q, (p, &v)) in self.pares.iter().zip(&v).enumerate() { if v == 1 && (r[p.a] == k) != (r[p.b] == k) && !seguidas(p) { malas.push(q); } }
         }
         // Con filas de mesas idénticas engañan hasta las parejas seguidas, y la foto queda una fila más allá, bien casada con todo. Solo la delata el movimiento: en un vídeo
-        // (fotos seguidas que casan) nadie da un salto y vuelve. Se quitan los picos de hasta tres fotos, con las parejas que los sostenían; quizá las otras la pongan bien.
+        // (fotos seguidas que casan) nadie da un salto y vuelve. Se quitan los picos de hasta tres fotos que además contradigan a
+        // alguna (al rodear un objeto se salta de altura sin que haya nada mal), con las parejas que los sostenían; quizá las otras la pongan bien.
         let c: Vec<(usize, DVec3)> = (0..n).filter(|&i| !fuera[i]).filter_map(|i| poses[i].map(|p| (i, p.centro()))).collect(); let mut pasos: Vec<f64> = c.windows(2).filter(|w| w[1].0 == w[0].0 + 1).map(|w| w[0].1.distance(w[1].1)).collect();
         let casan = self.pares.iter().zip(&v).filter(|(p, v)| **v == 1 && p.a.abs_diff(p.b) == 1 && !fuera[p.a] && !fuera[p.b]).count();
         if pasos.len() >= 10 && casan * 2 >= pasos.len() {
             pasos.sort_by(f64::total_cmp); let paso = pasos[pasos.len() / 2]; let lejos = |a: &(usize, DVec3), b: &(usize, DVec3)| a.1.distance(b.1) > 2.0 * paso * (b.0 - a.0) as f64; let mut k = 1;
             while k + 1 < c.len() {
-                let largo = (1..=3).find(|l| k + l < c.len() && lejos(&c[k - 1], &c[k]) && lejos(&c[k + l - 1], &c[k + l]) && !lejos(&c[k - 1], &c[k + l]));
+                let largo = (1..=3).find(|l| k + l < c.len() && lejos(&c[k - 1], &c[k]) && lejos(&c[k + l - 1], &c[k + l]) && !lejos(&c[k - 1], &c[k + l]) && self.pares.iter().zip(&v).any(|(p, v)| *v < 0 && c[k..k + l].iter().any(|x| x.0 == p.a || x.0 == p.b)));
                 if let Some(l) = largo { for x in &c[k..k + l] { fuera[x.0] = true; for (q, (p, &v)) in self.pares.iter().zip(&v).enumerate() { if v == 1 && (p.a == x.0 || p.b == x.0) { malas.push(q); } } } k += l; } k += 1;
             }
         }
