@@ -1,9 +1,9 @@
 # Cambios
 
-## 0.18.2 (en preparación)
+## 0.18.2 (2026-12-27)
 
 - **Medidas de los espacios:** la 0.18 cambiaba el tamaño del modelo aunque dedujera que el LiDAR medía de más o de menos solo medio punto. Una corrección tan pequeña no se distingue del
-  ruido, así que ahora solo se corrige a partir de un 2 %. El informe apunta lo deducido.
+  ruido, así que ahora solo se corrige a partir de un 2 %. En siete habitaciones reales lo deducido se quedó siempre por debajo de un 1 %. El informe apunta lo deducido y lo aplicado.
 
 ## 0.18.1 (2026-12-27)
 
