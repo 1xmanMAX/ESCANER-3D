@@ -40,10 +40,10 @@ class Exacto : public FeatureDescriptorIndex {
 #else
         p.noalias() = q.data.middleRows(i, n) * t.transpose();
 #endif
-        for (int a = 0; a < n; a++) for (int b = 0; b < m; b++) {
-          const float e = nn[i + a] + n_[j + b] - 2 * p(a, b); if (!(e < dist(i + a, k - 1))) continue;
-          int x = k - 1; for (; x > 0 && dist(i + a, x - 1) > e; x--) { dist(i + a, x) = dist(i + a, x - 1); ind(i + a, x) = ind(i + a, x - 1); }
-          dist(i + a, x) = e; ind(i + a, x) = j + b;
+        for (int a = 0; a < n; a++) {
+          auto e = p.row(a); e = (n_.segment(j, m).transpose().array() + nn[i + a] - 2 * e.array()).matrix(); float* di = &dist(i + a, 0); int* id = &ind(i + a, 0);
+          if (!(e.minCoeff() < di[k - 1])) continue;  // casi siempre: vectorizado, sin mirar uno a uno
+          for (int b = 0; b < m; b++) if (e[b] < di[k - 1]) { int x = k - 1; for (; x > 0 && di[x - 1] > e[b]; x--) { di[x] = di[x - 1]; id[x] = id[x - 1]; } di[x] = e[b]; id[x] = j + b; }
         }
       }
     }
