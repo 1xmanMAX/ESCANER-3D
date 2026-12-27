@@ -1301,6 +1301,7 @@ pub struct EscCapasAjustes {
     central: i32,
     lado: u32,
     margen: f32,
+    relieve_fondo: f32,
 }
 
 #[repr(C)]
@@ -1409,6 +1410,7 @@ pub unsafe extern "C" fn esc_foto_capas(
         a.central = usize::try_from(q.central).ok();
         if q.lado > 0 { a.lado = (q.lado as usize).clamp(256, 8192) }
         if q.margen >= 0.0 { a.margen = q.margen.min(1.0) }
+        if q.relieve_fondo >= 0.0 { a.fondo = q.relieve_fondo.min(1.0) }
     }
     let m = if malla.is_null() { None } else { unsafe { crate::planos::leer(malla) }.map(|mut m| { m.recompute_normals(); m }) };
     let sigue = |x: f32| progreso.is_none_or(|f| unsafe { f(x, usuario) } != 0);
