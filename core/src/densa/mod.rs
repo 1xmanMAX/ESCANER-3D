@@ -180,6 +180,12 @@ impl Mapa {
         self.n.par_extend(planos.par_iter().map(|p| a_octaedro(Vec3::new(p[0], p[1], p[2]))));
         self.c.par_extend(costes.par_iter().map(|c| if *c == 3.0 { DE_GUIA } else if *c < 9.0 { (c.min(1.0) * 200.0).round() as u8 } else { NADA }));
     }
+    #[cfg(test)]
+    fn entero(w: usize, h: usize, planos: &[[f32; 4]], costes: &[f32], a: &Ajustes) -> Self {
+        let mut m = Self::nuevo(w, h, a);
+        m.sigue(planos, costes);
+        m
+    }
     fn vacio(w: usize, h: usize, a: &Ajustes) -> Self {
         Self { w, h, z: vec![0; w * h], n: vec![[0; 2]; w * h], c: vec![NADA; w * h], rango: (a.cerca, a.lejos) }
     }

@@ -266,7 +266,7 @@ fn pared(mide: Option<f32>) -> (Vec<Vista>, Vec<Mapa>, Vec<Vec<usize>>, Mesh, Aj
         w: W, h: H, gris: vec![20; W * H], k, cam_a_mundo: Mat4::from_cols_array(&[1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, *x, 0.2, 0.6, 1.0]),
     }).collect();
     let mapas = fotos.iter().map(|_| match mide {
-        Some(z) => Mapa::nuevo(W, H, &vec![[0.0, 0.0, -1.0, 0.6 - z]; W * H], &vec![0.1; W * H], &a),
+        Some(z) => Mapa::entero(W, H, &vec![[0.0, 0.0, -1.0, 0.6 - z]; W * H], &vec![0.1; W * H], &a),
         None => Mapa::vacio(W, H, &a),
     }).collect();
     let mut guia = Mesh::default();
@@ -334,7 +334,7 @@ fn a_franjas(z: f32, parte: f32) -> (f32, f32, f32) {
         let hay = |u: usize| ((x + (u as f32 + 0.5 - 160.0) / 260.0 * (0.6 - z)) / 0.16).rem_euclid(1.0) < parte;
         let p: Vec<[f32; 4]> = (0..W * H).map(|_| [0.0, 0.0, -1.0, 0.6 - z]).collect();
         let c: Vec<f32> = (0..W * H).map(|i| if hay(i % W) { 0.1 } else { 2.0 }).collect();
-        Mapa::nuevo(W, H, &p, &c, &a)
+        Mapa::entero(W, H, &p, &c, &a)
     }).collect();
     let m = funde(&fotos, &mapas, &vec, Some(&guia), &a, &|_| true).unwrap();
     // Por columnas de 1 cm en el centro de la pared: qué alturas hay.
@@ -359,4 +359,21 @@ fn nunca_dos_paredes_donde_hay_una() {
     // Lo han medido casi todo: mandan las fotos.
     let (doble, hay, z) = a_franjas(0.03, 0.9);
     assert!(doble < 0.02 && hay > 0.97 && z > 0.027, "casi todo a 3 cm: doble {doble}, hay {hay}, en {z}");
+}
+
+/// En una habitación las cámaras no miran a un punto común. Una foto que aún no ha medido nada tiene que encontrar vecinas con la guía.
+#[test]
+fn en_una_pared_hay_vecinas_aunque_no_se_haya_medido() {
+    let k = Intrinsics { fx: 260.0, fy: 260.0, cx: 160.0, cy: 120.0 };
+    // Cámaras en fila mirando de frente a una pared a 3 m.
+    let fotos: Vec<Vista> = (0..6).map(|i| Vista { w: W, h: H, gris: vec![128; W * H], k, cam_a_mundo: Mat4::from_translation(Vec3::new(0.15 * i as f32, 0.0, 0.0)) }).collect();
+    let pared = Mesh { positions: vec![[-9.0, -9.0, 3.0], [9.0, -9.0, 3.0], [9.0, 9.0, 3.0], [-9.0, 9.0, 3.0]], indices: vec![0, 1, 2, 0, 2, 3], ..Default::default() };
+    let cams: Vec<Camara> = fotos.iter().map(|f| Camara::nueva(f.cam_a_mundo)).collect();
+    let a = ajustes();
+    let e = &escalas(&fotos, a.menor)[0];
+    let nada: Vec<Mapa> = fotos.iter().map(|_| Mapa::vacio(e.w, e.h, &a)).collect();
+    assert!(vecinas(&cams, e, Some(&nada), None, &a).iter().all(|v| v.is_empty()));
+    for z in [None, Some(&nada[..])] {
+        assert!(vecinas(&cams, e, z, Some(&pared), &a).iter().all(|v| v.len() >= 2));
+    }
 }
