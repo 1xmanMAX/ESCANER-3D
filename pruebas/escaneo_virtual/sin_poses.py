@@ -2,7 +2,7 @@
   python sin_poses.py <captura> … --fotos 12,30,60 --metodos sift,aliked,sift-global,da3b,da3b+sift --salida carpeta [--codigo depth-anything-3/src --pesos-da3b DA3-BASE] [--densa examples/densa]
 Capturas en el formato de renderizar.py con verdad (mobilebrick.py sin --deriva, skoltech.py, mushroom.py). Las fotos se dan derechas, como en el carrete, repartidas por todo el recorrido. La focal se da
 con un 3 % de error (la de la foto, EXIF); las redes no la reciben.
-Métodos: sift, aliked → puntos y parejas de COLMAP (BSD; SIFT, o ALIKED BSD-3 con LightGlue Apache-2.0) y su reconstrucción incremental; «-global», la global (GLOMAP). da3b/da3l → Depth Anything 3 de una pasada.
+Métodos: sift → puntos y parejas de COLMAP (BSD); aliked → ALIKED (BSD-3) con LightGlue (Apache-2.0); xfeat → XFeat con LighterGlue (Apache-2.0); y y su reconstrucción incremental; «-global», la global (GLOMAP). da3s/da3b/da3l → Depth Anything 3 de una pasada.
 «red+puntos»: poses de la red, puntos triangulados con ellas y ajuste de haces, que es lo que haría la app. Se mide: fotos colocadas; por parejas de fotos, el mayor entre el error de giro y el de dirección del
 desplazamiento → AUC a 5 y 10° (una foto sin colocar cuenta como fallo); centro de las cámaras en mm tras encajar giro, sitio y escala; focal; y con --densa, la forma (comun.py). Escala: libre salvo que la red la dé."""
 import argparse, json, shutil, subprocess, sys, time
@@ -46,8 +46,21 @@ def puntos(S, fotos, k, tipo):
     import pycolmap as P
     shutil.rmtree(S, ignore_errors=True); (S / "images").mkdir(parents=True); [Image.fromarray(f).save(S / f"images/{i:05}.jpg", quality=95) for i, f in enumerate(fotos)]; h, w = fotos[0].shape[:2]; f = k[0] * 1.03; t = time.time()
     ro = P.ImageReaderOptions(camera_model="SIMPLE_RADIAL", camera_params=f"{f},{w / 2},{h / 2},0"); fo = P.FeatureExtractionOptions(); mo = P.FeatureMatchingOptions(); fo.use_gpu = mo.use_gpu = False
-    if tipo == "aliked": fo.type = P.FeatureExtractorType.ALIKED_N16ROT; mo.type = P.FeatureMatcherType.ALIKED_LIGHTGLUE
-    else: fo.sift.max_num_features = 8000
+    if tipo in ("aliked", "xfeat"):
+        import torch
+        P.Database.open(S / "db.db").close(); P.import_images(S / "db.db", S / "images", camera_mode=P.CameraMode.SINGLE, options=ro); ten = [torch.from_numpy(x.copy()).permute(2, 0, 1).float() / 255 for x in fotos]
+        with torch.inference_mode(), P.Database.open(S / "db.db") as db:
+            ids = [im.image_id for im in sorted(db.read_all_images(), key=lambda im: im.name)]
+            if tipo == "aliked": from lightglue import ALIKED, LightGlue; ex, em = ALIKED(max_num_keypoints=2048).eval(), LightGlue(features="aliked").eval(); r = [ex.extract(x) for x in ten]; pt = [q["keypoints"][0].numpy() for q in r]; une = lambda i, j: em({"image0": r[i], "image1": r[j]})["matches"][0].numpy()
+            else: from modules.xfeat import XFeat; ex = XFeat(weights=XFEAT + "/weights/xfeat.pt"); r = [ex.detectAndCompute(x[None], top_k=4096)[0] for x in ten]; [q.update(image_size=(w, h)) for q in r]; pt = [q["keypoints"].numpy() for q in r]; une = lambda i, j: ex.match_lighterglue(r[i], r[j])[2]
+            par = []
+            for i, q in zip(ids, pt): db.write_keypoints(i, (q + .5).astype(np.float32))
+            for i in range(len(fotos)):
+                for j in range(i + 1, len(fotos)):
+                    m = une(i, j)
+                    if len(m) >= 15: db.write_matches(ids[i], ids[j], m.astype(np.uint32)); par.append(f"{i:05}.jpg {j:05}.jpg")
+        (S / "par.txt").write_text("\n".join(par)); P.verify_matches(S / "db.db", S / "par.txt"); return time.time() - t
+    fo.sift.max_num_features = 8000
     P.extract_features(S / "db.db", S / "images", camera_mode=P.CameraMode.SINGLE, reader_options=ro, extraction_options=fo); P.match_exhaustive(S / "db.db", matching_options=mo); return time.time() - t
 
 
@@ -81,9 +94,9 @@ def con_ajuste(S, T, f, wh, vueltas=3):
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("capturas", nargs="+"); ap.add_argument("--fotos", default="12,30,60"); ap.add_argument("--metodos", default="sift,aliked,sift-global,da3b,da3b+sift"); ap.add_argument("--salida", required=True)
-ap.add_argument("--codigo"); ap.add_argument("--pesos-da3b"); ap.add_argument("--pesos-da3l"); ap.add_argument("--lado", type=int, default=504)
+ap.add_argument("--codigo"); ap.add_argument("--pesos-da3b"); ap.add_argument("--pesos-da3l"); ap.add_argument("--pesos-da3s"); ap.add_argument("--lightglue", help="repositorio de cvg/LightGlue"); ap.add_argument("--xfeat", help="repositorio de verlab/accelerated_features"); ap.add_argument("--lado", type=int, default=504)
 if __name__ == "__main__":
-    a = ap.parse_args(); S0 = Path(a.salida); S0.mkdir(parents=True, exist_ok=True); csv = S0 / "poses.csv"
+    a = ap.parse_args(); XFEAT = a.xfeat; sys.path[:0] = [q for q in (a.lightglue, a.xfeat) if q]; S0 = Path(a.salida); S0.mkdir(parents=True, exist_ok=True); csv = S0 / "poses.csv"
     if not csv.exists(): csv.write_text("captura,fotos,metodo,puestas,auc5,auc10,centro_mm,focal_err,segundos\n")
     hecho = {tuple(l.split(",")[:3]) for l in csv.read_text().splitlines()}
     for cap in a.capturas:
@@ -100,7 +113,7 @@ if __name__ == "__main__":
                     f_ = S0 / f"{D.name}_{n}_{q}.npz"
                     if q not in red and f_.exists(): z = np.load(f_); red[q] = z["T"], float(z["f"]), float(z["s"])
                     if q not in red:  # en otro proceso: devuelve la memoria al acabar
-                        np.save(S0 / "fotos.npy", np.stack(fotos)); nom, pes = {"da3b": ("da3-base", a.pesos_da3b), "da3l": ("da3-large", a.pesos_da3l)}[q]
+                        np.save(S0 / "fotos.npy", np.stack(fotos)); nom, pes = {"da3b": ("da3-base", a.pesos_da3b), "da3l": ("da3-large", a.pesos_da3l), "da3s": ("da3-small", a.pesos_da3s)}[q]
                         subprocess.run([sys.executable, "-W", "ignore", str(AQUI.with_name("red_fotos.py")), nom, pes, a.codigo, str(a.lado), str(S0 / "fotos.npy"), str(f_)], check=True); z = np.load(f_); red[q] = z["T"], float(z["f"]), float(z["s"])
                     return red[q]
                 try:
