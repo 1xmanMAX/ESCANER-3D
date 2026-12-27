@@ -179,7 +179,7 @@ enum Relief {
         defer { try? FileManager.default.removeItem(at: new) }
         try? FileManager.default.removeItem(at: new)
         try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
-        var settings = EscCapasAjustes(central: main ?? -1, lado: os_proc_available_memory() > 2_500_000_000 ? 2048 : 1440, margen: -1), error = [CChar](repeating: 0, count: 512)
+        var settings = EscCapasAjustes(central: main ?? -1, lado: os_proc_available_memory() > 2_500_000_000 ? 2048 : 1440, margen: -1, relieve_fondo: -1), error = [CChar](repeating: 0, count: 512)
         let code = withExtendedLifetime((mesh, job)) {
             dataset.path.withCString { d in new.path.withCString { o in
                 esc_foto_capas(d, mesh.handle, &settings, o, step, Unmanaged.passUnretained(job).toOpaque(), &error, error.count)
