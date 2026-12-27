@@ -1,5 +1,38 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-27 01:19 UTC · `esfera.rs`: el monitor mordido era la distancia. Rectifico la entrada anterior
+
+**Rectificación.** La versión d652942 (entrada siguiente) salía peor en el giro de la sesión principal: monitor partido en tres y persianas onduladas. Arreglé las costuras, y el fallo era la distancia, como dijo ella.
+He quitado el coste por lo que discrepa alrededor y he devuelto los pesos de la 0.15 (3f3abe0).
+
+**Causa.** En la distancia de cada foto, los monitores son un hueco por el que se ve el fondo de la sala, con algún parche suelto a su distancia. Cada foto los colocaba en un sitio.
+
+**Arreglos**
+1. `tapa_negro` (panorama.rs): cada zona negra se lleva al plano más cercano que sostengan sus parches y lo que la toca por debajo. Lo de detrás no cuenta y lo que quedaría por delante resta. Las zonas negras se separan
+   por sus bordes, para no juntar dos monitores. También en zonas pequeñas de color, si el salto es claro.
+2. Una costura no se casa si hay otro sitio donde encaja casi igual (persianas): queda el escalón, no la onda.
+
+**Casos fijos:** el giro de la principal («caso»: computer, frame_00161 a 00201 de dos en dos, 21 fotos, 4096) y los otros cinco.
+
+| Costura, mediana / 90 % (px de 8192) | caso | gris | verde | computer, giro | kokko |
+|---|---|---|---|---|---|
+| 0.15 | 1,7 / 14,4 | 1,1 / 7,9 | 1,6 / 9,3 | 1,4 / 13,9 | 1,6 / 12,6 |
+| Ahora | 3,0 / 15,4 | 1,1 / 6,8 | 1,5 / 7,1 | 1,8 / 10,1 | 1,7 / 8,8 |
+
+La cifra sube en «caso» aunque la imagen mejora: ahora mide también las costuras junto al borde de las fotos, y descarta las de dibujo repetido. No decide por sí sola.
+
+**A la vista, frente a la 0.15**
+- caso: el monitor del centro, entero y opaco (antes se veían el suelo y las sillas a través). Desaparece el trozo suelto del monitor de la izquierda. Persianas: escalones, sin ondas nuevas.
+- Parada junto a la columna: columna recta y monitor entero, con una muesca arriba.
+- gris, verde, computer y kokko: igual o algo mejor (desaparece el escalón de la tele).
+
+**Sigue mal en «caso»:** la silla naranja de delante, deformada como en la 0.15; una franja revuelta a la derecha del monitor, donde ninguna foto ve bien el fondo; el borde derecho del monitor izquierdo, combado; y
+un remolino pequeño detrás del monitor de la derecha, que la 0.15 no tenía.
+
+**Coste:** gris con dos cámaras, 33 s y 1,05 GB (0.15: 25 s y 1,0 GB).
+
+**Descartado:** relieve menos suave (2,5 o 1,2 en vez de 5): los bordes se retuercen. Rellenar con planos los huecos de paredes claras: curva la pizarra del fondo.
+
 ## 2026-12-27 00:58 UTC · `esfera.rs`: los objetos cercanos salen enteros
 
 **Caso.** El monitor mordido que vio la sesión principal (sala computer, a menos de 70 cm de una parada, 62 fotos solo de la principal), y cuatro giros más de control. Juzgado a ojo.

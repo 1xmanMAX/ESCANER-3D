@@ -552,8 +552,8 @@ fn capa(v: &Vista, f: &Photo, img: &Imagen, p: &Punto, w: &Pesos) -> Capa {
         if !vale[i] { return [0; 3] }
         k.project(a.transform_point3(p.centro + dir((i % W) as f32 + 0.5, (i / W) as f32 + 0.5, W as f32, H as f32) / q[i][0].max(0.01))).map_or([0; 3], |(x, y)| bilineal(&c, x, y).map(|c| c as u8))
     }).collect() };
-    // El LiDAR no ve lo negro, o ve lo de detrás: ahí manda la distancia de alrededor, y el objeto no se comba.
-    let fia: Vec<f32> = pinta(&q).iter().zip(&vale).map(|(c, v)| if !v { 0.02 } else { (c.iter().map(|c| *c as f32).sum::<f32>() / 3.0 / 60.0).powi(2).clamp(w.negro, 1.0) }).collect();
+    // Donde la foto no llega, casi no cuenta.
+    let fia: Vec<f32> = vale.iter().map(|v| if *v { 1.0 } else { 0.02 }).collect();
     let mut n: Vec<[f32; 1]> = fia.iter().map(|f| [*f]).collect();
     q.iter_mut().zip(&fia).for_each(|(q, f)| q[0] *= f);
     suaviza(&mut q, w.suave);
@@ -614,16 +614,12 @@ pub struct Pesos {
     pub color: f32,
     /// Suavizado del relieve de cada foto (celdas de 1024 por vuelta).
     pub suave: f32,
-    /// Lo que vale la distancia medida en lo más negro (1 = como cualquiera).
-    pub negro: f32,
-    /// De cada paso de costura, por lo que discrepan las dos fotos alrededor: por dentro de un monitor negro no se nota nada, pero si su contorno
-    /// cae en otro sitio, el corte lo deja mordido. Y hasta dónde se mira (celdas).
-    pub zona: f32,
-    pub lejos: f32,
+    /// Dar a lo negro y a los huecos la distancia de su objeto.
+    pub tapa: bool,
     /// Correr un poco las fotos junto a las costuras.
     pub casar: bool,
 }
-impl Default for Pesos { fn default() -> Self { Self { casar: true, suave: 5.0, negro: 0.03, zona: 60.0, lejos: 8.0, giro: 0.5, nitidez: 0.1, borde: 0.3, fijo: 0.1, color: 12.0 } } }
+impl Default for Pesos { fn default() -> Self { Self { casar: true, suave: 5.0, tapa: true, giro: 2.0, nitidez: 0.25, borde: 0.3, fijo: 0.1, color: 12.0 } } }
 
 /// Foto de cada celda. Propagación de creencias (mínima suma) sobre las mejores candidatas.
 fn reparte_capas(p: &Punto, fotos: &[Photo], c: &[Capa], ganancia: &[[f32; 3]], ancho: usize, w: &Pesos) -> Vec<u16> {
@@ -664,24 +660,6 @@ fn reparte_capas(p: &Punto, fotos: &[Photo], c: &[Capa], ganancia: &[[f32; 3]], 
     };
     let dif = |i: usize, a: u16, b: u16| -> f32 { match (ve(i, a), ve(i, b)) { (Some(a), Some(b)) => (0..3).map(|k| (a[k] - b[k]).abs()).sum::<f32>() / 765.0, _ => 0.25 } };
     // Coste de cada paso de costura hacia la derecha y hacia abajo, entre candidatas.
-    // Discrepancia de cada pareja de fotos alrededor de cada sitio, a la mitad de detalle.
-    let n = c.len();
-    let mut pareja = vec![false; n * n];
-    for q in &cand { for a in 0..K { for b in 0..a { if q[a].0 != SIN { pareja[q[a].0.min(q[b].0) as usize * n + q[a].0.max(q[b].0) as usize] = true } } } }
-    let lista: Vec<usize> = if w.zona > 0.0 { (0..n * n).filter(|&i| pareja[i]).collect() } else { Vec::new() };
-    let mut sitio = vec![usize::MAX; n * n];
-    lista.iter().enumerate().for_each(|(k, &i)| sitio[i] = k);
-    let alrededor: Vec<Vec<u8>> = lista.par_iter().map(|&q| {
-        let (a, b) = ((q / n) as u16, (q % n) as u16);
-        let (mut s, mut m) = (vec![[0.0f32; 1]; W * H], vec![[0.0f32; 1]; W * H]);
-        for i in 0..W * H { if let (Some(a), Some(b)) = (ve(i, a), ve(i, b)) { s[i][0] = (0..3).map(|k| (a[k] - b[k]).abs()).sum::<f32>() / 765.0; m[i][0] = 1.0 } }
-        suaviza(&mut s, w.lejos);
-        suaviza(&mut m, w.lejos);
-        (0..W * H / 4).map(|i| { let j = i / (W / 2) * 2 * W + i % (W / 2) * 2; (s[j][0] / m[j][0].max(1e-3) * 1020.0).min(255.0) as u8 }).collect()
-    }).collect();
-    let zona = |i: usize, a: u16, b: u16| -> f32 {
-        match sitio[a.min(b) as usize * n + a.max(b) as usize] { usize::MAX => 0.25, k => alrededor[k][i / W / 2 * (W / 2) + i % W / 2] as f32 / 1020.0 }
-    };
     let paso: Vec<[[[f32; K]; K]; 2]> = (0..W * H).into_par_iter().map(|i| {
         let mut o = [[[0.0; K]; K]; 2];
         // Cerca de los polos un paso a lo ancho mide poco.
@@ -691,7 +669,7 @@ fn reparte_capas(p: &Punto, fotos: &[Photo], c: &[Capa], ganancia: &[[f32; 3]], 
             for s in 0..K { for t in 0..K {
                 let (a, b) = (cand[i][s].0, cand[j][t].0);
                 if a == b || a == SIN || b == SIN { continue }
-                o[s][t] = (w.fijo + w.color * (dif(i, a, b) + dif(j, a, b)) + if w.zona > 0.0 { w.zona * zona(i, a, b) } else { 0.0 }) * if e == 0 { 1.0 } else { estira };
+                o[s][t] = (w.fijo + w.color * (dif(i, a, b) + dif(j, a, b))) * if e == 0 { 1.0 } else { estira };
             } }
         }
         o
@@ -894,7 +872,7 @@ pub fn parada(fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, String> + 
     let originales = fotos;
     let (fotos, imgs): (Vec<Photo>, Vec<Imagen>) = fotos.iter().zip(imgs).enumerate().map(|(i, (f, img))| endereza(f, img, &rig, i)).unzip();
     let punto = Punto { centro: centro(&fotos), zona: Zona::ENTERA };
-    let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: true };
+    let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: true, negro: pesos.tapa };
     let capas: Vec<Capa> = fotos.par_iter().zip(&imgs).map(|(f, img)| capa(&Vista::nueva(f, img, malla, None, &a), f, img, &punto, pesos)).collect();
     let g = iguala_capas(&capas);
     let quien = reparte_capas(&punto, &fotos, &capas, &g, ancho, pesos);
@@ -972,9 +950,16 @@ fn juntas(p: &Punto, fotos: &[Photo], imgs: &[Imagen], c: &[Capa], quien: &[u16]
         for dy in -B..=B { for dx in -B..=B { let v = casa(dx, dy); if v > m.0 { m = (v, dx, dy) } } }
         let (v, dx, dy) = m;
         if v < 0.75 || dx.abs() == B || dy.abs() == B { return None }
+        // Un dibujo repetido (persianas, rejillas) casa igual de bien en varios sitios: mejor un escalón que correrlo al que no es.
+        if (-B..=B).any(|y| (-B..=B).any(|x| (x - dx).abs().max((y - dy).abs()) >= 4 && casa(x, y) > v - 0.08 && !linea(&casa, (dx, dy), (x, y), v))) { return None }
         let pico = |m: f32, q: f32| { let d = 2.0 * v - m - q; if d > 1e-4 { (0.5 * (q - m) / d).clamp(-0.5, 0.5) } else { 0.0 } };
         Some(Junta { x, y, a, b, d: [(dx as f32 + pico(casa(dx - 1, dy), casa(dx + 1, dy))) * paso, (dy as f32 + pico(casa(dx, dy - 1), casa(dx, dy + 1))) * paso] })
     }).collect()
+}
+
+/// ¿Se llega de un máximo al otro sin bajar? Entonces es el mismo borde recto, no un dibujo que se repite.
+fn linea(casa: &dyn Fn(isize, isize) -> f32, a: (isize, isize), b: (isize, isize), v: f32) -> bool {
+    (1..4).all(|k| casa(a.0 + (b.0 - a.0) * k / 4, a.1 + (b.1 - a.1) * k / 4) > v - 0.15)
 }
 
 const PX: f32 = 2.0 * PI / 8192.0;

@@ -53,6 +53,8 @@ pub struct Ajustes {
     /// Colocar cada foto con su propia profundidad, no con la de la malla vista desde la parada: los muebles cercanos no se ondulan. Con el sujeto
     /// de una foto 3D no vale: volvería a pintarlo en el mural.
     pub por_foto: bool,
+    /// Dar a lo que el LiDAR no ve (negro, huecos) la distancia del objeto al que pertenece: [`tapa_negro`].
+    pub negro: bool,
 }
 
 pub struct Panorama {
@@ -311,6 +313,69 @@ fn lee_mascara(ruta: &Path, w: usize, h: usize, r: usize) -> Option<Vec<bool>> {
     Some(z.iter().map(|&v| v > 100.0).collect())
 }
 
+/// El LiDAR no ve lo negro: en la malla, un monitor es un hueco por el que se ve el fondo, con algún parche suelto a su distancia. Cada zona de un
+/// color se lleva al plano más cercano que sostengan sus parches y lo que la toca: nada puede verse a través de ella. Lo que no es negro, solo si es
+/// pequeño y el salto es claro.
+fn tapa_negro(z: &mut [f32], img: &Imagen, w: usize, h: usize) {
+    let color: Vec<[f32; 3]> = (0..w * h).map(|i| { let (x, y) = ((i % w) * img.w / w, ((i / w) * img.h / h).min(img.h - 1)); let o = (y * img.w + x) * 3; [img.rgb[o] as f32, img.rgb[o + 1] as f32, img.rgb[o + 2] as f32] }).collect();
+    let luz = |i: usize| color[i].iter().sum::<f32>() / 3.0;
+    let q: Vec<f32> = z.iter().map(|z| if z.is_finite() { 1.0 / z.max(0.1) } else { 0.0 }).collect();
+    let mut visto = vec![false; w * h];
+    let mut azar = 12345u32;
+    for s in 0..w * h {
+        if visto[s] { continue }
+        visto[s] = true;
+        let negra = luz(s) < 58.0;
+        let mut zona = vec![s];
+        let mut borde = Vec::new();
+        let mut n = 0;
+        while n < zona.len() {
+            let i = zona[n];
+            n += 1;
+            let (x, y) = (i % w, i / w);
+            for j in [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)].into_iter().flatten() {
+                let junto = if negra { luz(j) < 62.0 && (luz(i) - luz(j)).abs() < 6.0 && (luz(s) - luz(j)).abs() < 28.0 } else { luz(j) >= 58.0 && (0..3).all(|k| (color[i][k] - color[j][k]).abs() < 9.0 && (color[s][k] - color[j][k]).abs() < 40.0) };
+                if !junto { borde.push(j) } else if !visto[j] { visto[j] = true; zona.push(j) }
+            }
+        }
+        if zona.len() * 700 < w * h || zona.len() * 3 > w * h { continue }
+        // Una zona de color grande suele ser pared o suelo, que se doblan: ahí no se toca lo medido.
+        let suelta = !negra && (zona.len() as f32) < 0.12 * (w * h) as f32;
+        if !negra && !suelta { continue }
+        // Lo medido en la zona y, en lo negro, lo que la toca por debajo: donde se apoya.
+        let salto = (zona.len() / 1500).max(1);
+        let mut m: Vec<[f32; 3]> = zona.iter().step_by(salto).filter(|&&i| q[i] > 0.0).map(|&i| [(i % w) as f32, (i / w) as f32, q[i]]).collect();
+        if negra { let baja = zona.iter().map(|i| i / w).max().unwrap(); m.extend(borde.iter().filter(|&&j| q[j] > 0.0 && j / w + h / 16 >= baja).map(|&j| [(j % w) as f32, (j / w) as f32, q[j]])) }
+        if m.len() < 12 { continue }
+        let (x0, x1, y0, y1) = zona.iter().fold((w, 0, h, 0), |b, i| (b.0.min(i % w), b.1.max(i % w), b.2.min(i / w), b.3.max(i / w)));
+        let mut mejor = (0.0f32, [0.0f32; 3]);
+        for t in 0..400 {
+            let mut toma = || { azar = azar.wrapping_mul(1664525).wrapping_add(1013904223); m[(azar >> 8) as usize % m.len()] };
+            // De frente la mitad de las veces: con pocos parches juntos, un plano cualquiera se dispara lejos de ellos.
+            let p = if t % 2 == 0 { [0.0, 0.0, toma()[2]] } else {
+                let (a, b, c) = (toma(), toma(), toma());
+                let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                if det.abs() < 0.02 * zona.len() as f32 { continue }
+                let u = ((b[2] - a[2]) * (c[1] - a[1]) - (c[2] - a[2]) * (b[1] - a[1])) / det;
+                let v = ((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / det;
+                [u, v, a[2] - u * a[0] - v * a[1]]
+            };
+            let e = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| p[0] * x as f32 + p[1] * y as f32 + p[2]);
+            let (lo, hi) = e.iter().fold((f32::MAX, f32::MIN), |b, e| (b.0.min(*e), b.1.max(*e)));
+            if lo < 0.05 || hi > 2.2 * lo { continue }
+            // A favor, lo que está en el plano; en contra, y más, lo que queda por delante. Lo de detrás se ve a través: no cuenta.
+            let nota: f32 = m.iter().map(|m| { let d = m[2] / (p[0] * m[0] + p[1] * m[1] + p[2]); if d > 1.08 { -2.0 } else if d > 0.93 { 1.0 } else { 0.0 } }).sum();
+            if nota > mejor.0 { mejor = (nota, p) }
+        }
+        if mejor.0 < 8.0f32.max(0.03 * m.len() as f32) { continue }
+        let p = mejor.1;
+        for &i in &zona {
+            let e = p[0] * (i % w) as f32 + p[1] * (i / w) as f32 + p[2];
+            if q[i] == 0.0 || negra && q[i] < 0.93 * e || suelta && q[i] < 0.8 * e { z[i] = 1.0 / e }
+        }
+    }
+}
+
 /// Profundidad de una foto con los saltos llevados a sus bordes de color. El LiDAR redondea los contornos y no ve lo negro: con los suyos,
 /// las mesas se ondulan y los monitores se derriten. Cada píxel toma la mediana de alrededor, pesando más lo de su mismo color.
 fn cinye(z: &[f32], img: &Imagen, w: usize, h: usize, lejos: f32) -> Vec<f32> {
@@ -433,7 +498,9 @@ impl Vista {
         let mut z = profundidad(tapa, &|p| a_camara.transform_point3(p), k.scaled(e, e), tw, th);
         let mini = reduce(img, W_TAPA.min(img.w));
         let mm = |z: &f32| (z * 1000.0).min(65535.0) as u16;
-        let suya = cinye(&z, &mini, tw, th, a.lejos);
+        let mut llena = z.clone();
+        if a.negro { tapa_negro(&mut llena, &mini, tw, th) }
+        let suya = cinye(&llena, &mini, tw, th, a.lejos);
         extremo(&mut z, tw, th, a.margen, f32::min);
         Self {
             z: suya.iter().map(mm).collect(),
@@ -931,7 +998,7 @@ pub fn recorrido(dataset: &Path, malla: &Mesh, salida: &Path, paso: f32, ancho: 
     let mut donde = paradas(&miran, paso);
     while donde.len() > 60 { paso *= 1.25; donde = paradas(&miran, paso) }
     std::fs::create_dir_all(salida).map_err(|e| e.to_string())?;
-    let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: true };
+    let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: true, negro: false };
     let puntos: Vec<Punto> = donde.iter().map(|&i| Punto { centro: camaras[i], zona: Zona::ENTERA }).collect();
     let (mut visto, mut prof) = (Vec::new(), Vec::new());
     const LOTE: usize = 6;
@@ -1124,7 +1191,7 @@ pub fn foto3d(dataset: &Path, malla: &Mesh, salida: &Path, ancho: usize, sigue: 
     // Con máscaras se sabe qué es la figura: lo demás que haya delante (suelo, muebles) se pinta también en el mural, y si a la malla le
     // falta un trozo se ve la foto detrás. Sin ellas no se distingue, y pintarlo dejaría un doble de la figura.
     let con_mascara = (0..fotos.len()).filter(|&i| mascara(i).is_some()).count() * 3 > fotos.len() * 2;
-    let a = Ajustes { ancho, lejos: (hondo * 3.0).clamp(4.0, 12.0), margen: 4, apura: con_mascara, por_foto: false };
+    let a = Ajustes { ancho, lejos: (hondo * 3.0).clamp(4.0, 12.0), margen: 4, apura: con_mascara, por_foto: false, negro: false };
     let p = [Punto { centro: e.ojo, zona }];
     let lee = |i: usize| lee_jpeg(&dataset.join("images").join(&fotos[i].name));
     let Some(vistas) = prepara(&fotos, &lee, &mascara, &tapa, &a, &|x| sigue(0.35 * x))? else { return Ok(None) };
@@ -1342,7 +1409,7 @@ mod pruebas {
     fn hace(e: &Escena, f: &[(Photo, Imagen)], c: Vec3, z: Zona, ancho: usize) -> Panorama {
         let m = e.malla();
         let fotos: Vec<Photo> = f.iter().map(|f| f.0.clone()).collect();
-        let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: true };
+        let a = Ajustes { ancho, lejos: 8.0, margen: 1, apura: true, por_foto: true, negro: false };
         let lee = |i: usize| Ok(f[i].1.clone());
         let v = prepara(&fotos, &lee, &|_| None, &m, &a, &|_| true).unwrap().unwrap();
         pinta(&[Punto { centro: c, zona: z }], &v.iter().collect::<Vec<_>>(), &lee, &m, &a, &|_| true).unwrap().unwrap().pop().unwrap()

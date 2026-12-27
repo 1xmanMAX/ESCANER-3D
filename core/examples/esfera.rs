@@ -13,7 +13,7 @@ fn main() {
     if t("x").is_some() { let c = glam::Vec3::new(f("x", 0.0), f("y", 0.0), f("z", 0.0)); fotos.retain(|p| p.cam_to_world.w_axis.truncate().distance(c) < 0.7) }
     let m = Mesh::read_ply(&a[1]).unwrap();
     let b = Pesos::default();
-    let p = Pesos { giro: f("giro", b.giro), nitidez: f("nitidez", b.nitidez), borde: f("borde", b.borde), fijo: f("fijo", b.fijo), color: f("color", b.color), suave: f("suave", b.suave), negro: f("negro", b.negro), zona: f("zona", b.zona), lejos: f("lejos", b.lejos), casar: f("casar", 1.0) > 0.0 };
+    let p = Pesos { giro: f("giro", b.giro), nitidez: f("nitidez", b.nitidez), borde: f("borde", b.borde), fijo: f("fijo", b.fijo), color: f("color", b.color), suave: f("suave", b.suave), tapa: f("tapa", 1.0) > 0.0, casar: f("casar", 1.0) > 0.0 };
     let i = std::time::Instant::now();
     let h = parada(&fotos, &|i| lee_jpeg(&d.join("images").join(&fotos[i].name)), &m, f("ancho", 5120.0) as usize, &p, f("ajusta", 1.0) > 0.0, &|_| true).unwrap().unwrap();
     println!("{:?}\nlentes {:?}\npaso {:?} {:?}", h.cuentas, h.rig.lentes, h.rig.paso.t, glam::DQuat::from_mat3(&h.rig.paso.r).to_scaled_axis() * 57.3);
