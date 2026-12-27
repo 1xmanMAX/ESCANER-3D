@@ -32,7 +32,7 @@ Sorteados sin mirarlos, commit b7f1853, Mac, 1920, `comun.py`. Cada casilla: a 2
   Encendido sin LiDAR y con menos de 30 fotos (`repite_hasta`). Con 60, en los de ajuste, audi perdía: ahí no se aplica. Entre 20 y 60 no hay nada medido; 30 es el valor acordado, no uno ajustado.
 - **Corte 0,5: NO.** Solo cambia dos casos y hacían falta tres. Y en los monitores (52164562845), mm_13 empeora: saltos en la pantalla del 0 al 15 % y falta del 1 al 8 %. Los otros cuatro, iguales. En los dos casos que cambian, a 2 mm sube mucho
   (16,9 → 54,2 y 30,3 → 79,1) pero con un 37–38 % de otra capa. Se queda en 0,6.
-- **Lo que llama la atención:** con 20 fotos, solo fotos y `repite=1` se quedan cerca del LiDAR a 2 mm (67,7 frente a 71,5), con la mitad de error de forma (0,72 frente a 1,56 mm) y casi sin otra capa (1,8 frente a 15,1; maqueta 12,3). Con LiDAR, 1995_8577 y
+- **Lo que llama la atención:** con 20 fotos, solo fotos y `repite=1` se quedan cerca del LiDAR a 2 mm (67,7 frente a 71,4), con la mitad de error de forma (0,72 frente a 1,56 mm) y casi sin otra capa (1,8 frente a 15,0; maqueta 12,3). Con LiDAR, 1995_8577 y
   9145_2104 salen con un 28 y un 35 % de otra capa: la 0.18 no quita las superficies dobles en todos.
 
 ## 2026-12-27 20:25 UTC · Limpieza: fuera lo descartado con medidas
