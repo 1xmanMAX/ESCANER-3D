@@ -1,0 +1,144 @@
+use super::*;
+use grabacion::{Grabadora, Lectora, Registro};
+
+const K: Intrinsics = Intrinsics { fx: 260.0, fy: 260.0, cx: 160.0, cy: 120.0 };
+const KU: Intrinsics = Intrinsics { fx: 130.0, fy: 130.0, cx: 160.0, cy: 120.0 };
+const KZ: Intrinsics = Intrinsics { fx: 130.0, fy: 130.0, cx: 80.0, cy: 60.0 };
+
+/// Dibujo liso y sin repeticiones: suma de ondas de varias direcciones.
+fn dibujo(a: f32, b: f32, s: f32) -> f32 {
+    let o = |f: f32, g: f32, h: f32| (a * f + b * g + h * s).sin();
+    128.0 + 28.0 * (o(9.1, 4.3, 1.0) + o(-7.7, 13.9, 2.0) + o(23.3, 17.1, 3.0) + o(31.7, -29.3, 5.0))
+}
+
+/// Interior de una caja de `m` a `n`: distancia y punto donde pega el rayo, y su cara.
+fn sala(ojo: Vec3, d: Vec3, m: Vec3, n: Vec3) -> (f32, Vec3, usize) {
+    let t = Vec3::select(d.cmpgt(Vec3::ZERO), (n - ojo) / d, (m - ojo) / d);
+    let k = t.min_position();
+    (t[k], ojo + d * t[k], k * 2 + (d[k] > 0.0) as usize)
+}
+
+/// Hace la captura entera de una cámara que sigue `pose(t)` por la caja y devuelve la odometría. `liso`: paredes sin dibujo.
+fn captura(pose: &dyn Fn(f32) -> (Quat, Vec3), dura: f32, (m, n): (Vec3, Vec3), ultra: bool, liso: bool) -> Odometria {
+    let mut lleva = Mat4::from_translation(Vec3::X * 0.012);
+    lleva.w_axis.y = 0.001;
+    let mut o = Odometria::nueva(ultra.then_some(lleva), Ajustes { espera: true, ..Default::default() });
+    let foto = |t: f32, k: Intrinsics, l: Mat4| {
+        let (r, p) = pose(t);
+        let c = Mat4::from_rotation_translation(r, p) * l.inverse();
+        let gris = (0..320 * 240).into_par_iter().map(|i| {
+            let d = c.transform_vector3(k.unproject((i % 320) as f32 + 0.5, (i / 320) as f32 + 0.5, 1.0));
+            let (_, q, cara) = sala(c.w_axis.truncate(), d, m, n);
+            let (a, b) = match cara / 2 { 0 => (q.y, q.z), 1 => (q.x, q.z), _ => (q.x, q.y) };
+            if liso { 128 } else { dibujo(a, b, cara as f32 * 1.7).clamp(0.0, 255.0) as u8 }
+        }).collect();
+        Foto { t: t as f64 + 1.0, w: 320, h: 240, k, gris }
+    };
+    let de_camara = |v: Vec3| Vec3::new(-v.y, -v.x, -v.z); // la inversa de `a_camara` es ella misma
+    let (mut ti, h) = (0.0f32, 0.01f32);
+    for i in 0..(dura * 15.0) as usize {
+        let t = i as f32 / 15.0;
+        while ti <= t + 0.02 {
+            let (a, b, c) = (pose(ti - h), pose(ti), pose(ti + h));
+            let q = a.0.inverse() * c.0;
+            let giro = (if q.w < 0.0 { -q } else { q }).to_scaled_axis() / (2.0 * h);
+            let ac = (a.1 + c.1 - 2.0 * b.1) / (h * h) / G;
+            // Un giroscopio con algo de error fijo.
+            o.imu(Muestra { t: ti as f64 + 1.0, giro: de_camara(giro + Vec3::new(0.0005, -0.001, 0.0005)), gravedad: de_camara(b.0.inverse() * Vec3::NEG_Y), aceleracion: de_camara(b.0.inverse() * -ac) });
+            ti += h;
+        }
+        let (r, p) = pose(t);
+        let z = (0..160 * 120).map(|i| {
+            let d = KZ.unproject((i % 160) as f32 + 0.5, (i / 160) as f32 + 0.5, 1.0);
+            let z = sala(p, r * d, m, n).0;
+            // Ruido de 5 mm; más allá de 5 m el LiDAR no llega.
+            if z > 5.0 { 0.0 } else { z + 0.005 * ((i * 7919 + i / 3 * 104_729) as f32 * 0.618 + t * 31.0).sin() }
+        }).collect();
+        o.fotograma(&Fotograma { t: t as f64 + 1.0, w: 160, h: 120, k: KZ, z, confianza: None, principal: Some(foto(t, K, Mat4::IDENTITY)), ultra: ultra.then(|| foto(t + 0.008, KU, lleva)) });
+    }
+    o
+}
+
+/// Error de la última pose respecto a la primera: (m, grados).
+fn error(o: &Odometria, pose: &dyn Fn(f32) -> (Quat, Vec3)) -> (f32, f32) {
+    let m = |t: f32| Mat4::from_rotation_translation(pose(t).0, pose(t).1);
+    let (a, b) = (o.poses[0], *o.poses.last().unwrap());
+    let real = m((a.t - 1.0) as f32).inverse() * m((b.t - 1.0) as f32);
+    let e = real.inverse() * (a.m.inverse() * b.m);
+    let g = Quat::from_mat4(&e);
+    (e.w_axis.truncate().length(), 2.0 * g.w.abs().min(1.0).acos().to_degrees())
+}
+
+/// Cámara de pie que mira en horizontal hacia `a` (0 = −Z).
+fn mira(a: f32) -> Quat {
+    Quat::from_rotation_y(a) * Quat::from_rotation_x(std::f32::consts::PI)
+}
+
+#[test]
+fn una_vuelta_en_el_sitio_se_cierra() {
+    // 400° en 14 s, con el cuerpo describiendo un círculo de 15 cm, en una sala de 4×5 m.
+    let pose = |t: f32| {
+        let a = 0.5 * t;
+        (mira(a), Vec3::new(0.15 * a.sin(), 0.02 * (2.0 * a).sin(), 0.15 * a.cos()))
+    };
+    let mut o = captura(&pose, 14.0, (Vec3::new(-2.0, -1.4, -2.7), Vec3::new(2.0, 1.2, 2.3)), true, false);
+    assert!(o.poses.iter().all(|p| p.estado == Estado::Bien), "se pierde");
+    let (m, g) = error(&o, &pose);
+    assert!(m < 0.02 && g < 0.4, "en directo: {m} m, {g}°");
+    o.termina();
+    let (m, g) = error(&o, &pose);
+    assert!(m < 0.01 && g < 0.2, "al terminar: {m} m, {g}°");
+    assert!(o.version > 0);
+}
+
+#[test]
+fn en_un_pasillo_no_resbala() {
+    // Un pasillo de 1,6 m de ancho y 14 de largo: el LiDAR solo ve paredes paralelas. 8 m andando.
+    let pose = |t: f32| (mira(0.1 * (t * 1.3).sin()), Vec3::new(0.03 * (t * 6.0).sin(), 0.02 * (t * 12.0).cos(), 6.0 - 0.8 * (t - 1.0).max(0.0)));
+    let caja = (Vec3::new(-0.8, -1.4, -7.0), Vec3::new(0.8, 1.1, 7.0));
+    let o = captura(&pose, 11.0, caja, true, false);
+    let (m, g) = error(&o, &pose);
+    assert!(m < 0.08 && g < 0.5, "{m} m, {g}°");
+}
+
+#[test]
+fn a_ciegas_no_dice_que_va_bien() {
+    // Ese pasillo, liso del todo: nada dice cuánto se avanza.
+    let pose = |t: f32| (mira(0.0), Vec3::new(0.0, 0.0, 6.0 - 0.8 * (t - 1.0).max(0.0)));
+    let o = captura(&pose, 4.0, (Vec3::new(-0.8, -1.4, -7.0), Vec3::new(0.8, 1.1, 7.0)), true, true);
+    assert!(o.poses[10..].iter().all(|p| p.estado != Estado::Bien));
+}
+
+#[test]
+fn la_lente_va_y_vuelve() {
+    let l = Lente { f: 0.045, k1: 0.05, k2: -0.042 };
+    for (u, v) in [(10.0, 10.0), (160.0, 120.0), (290.0, 60.0), (30.0, 200.0), (5.0, 235.0)] {
+        // En las esquinas de una ultra gran angular el polinomio se acaba: ahí, nada antes que un sitio falso.
+        match l.ve(&KU, l.rayo(&KU, u, v) * 2.5) {
+            Some((a, b)) => assert!((a - u).hypot(b - v) < 0.05, "{u} {v} → {a} {b}"),
+            None => assert!((u - 160.0).hypot(v - 120.0) > 170.0, "{u} {v}"),
+        }
+    }
+}
+
+#[test]
+fn la_grabacion_se_repite_igual() {
+    let f = std::env::temp_dir().join(format!("odo_{}.odo", std::process::id()));
+    let ext = Mat4::from_translation(Vec3::X * 0.01);
+    let m = Muestra { t: 5.0, giro: Vec3::X, gravedad: Vec3::Y, aceleracion: Vec3::Z };
+    let foto = Foto { t: 5.02, w: 32, h: 24, k: K, gris: (0..32 * 24).map(|i| (100 + i % 32 * 2) as u8).collect() };
+    let fr = Fotograma { t: 5.01, w: 4, h: 3, k: KZ, z: (0..12).map(|i| i as f32 * 0.25).collect(), confianza: None, principal: Some(foto), ultra: None };
+    let mut g = Grabadora::nueva(&f, Some(ext)).unwrap();
+    g.imu(&m).unwrap();
+    g.fotograma(&fr).unwrap();
+    g.cierra().unwrap();
+    let (mut l, e) = Lectora::nueva(std::fs::File::open(&f).unwrap()).unwrap();
+    assert_eq!(e, Some(ext));
+    assert!(matches!(l.sigue().unwrap(), Some(Registro::Imu(x)) if x == m));
+    let Some(Registro::Fotograma(x)) = l.sigue().unwrap() else { panic!() };
+    assert!(x.z.iter().zip(&fr.z).all(|(a, b)| (a - b).abs() < 1e-4) && x.t == fr.t && x.ultra.is_none());
+    let p = x.principal.unwrap();
+    assert!(p.t == 5.02 && p.gris.iter().zip(&fr.principal.unwrap().gris).all(|(a, b)| a.abs_diff(*b) < 6));
+    assert!(l.sigue().unwrap().is_none());
+    std::fs::remove_file(f).unwrap();
+}

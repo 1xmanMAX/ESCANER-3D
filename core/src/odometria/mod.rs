@@ -9,6 +9,8 @@ mod ajuste;
 mod ffi;
 pub mod grabacion;
 mod imagen;
+#[cfg(test)]
+mod pruebas;
 
 use crate::camera::Intrinsics;
 use crate::pose_refine::facing_surface;
@@ -221,6 +223,8 @@ pub struct Odometria {
     pub version: u32,
     pub informe: Informe,
     n: u32,
+    /// Segundos seguidos sin apoyo.
+    perdida: f32,
     fondo: Option<std::thread::JoinHandle<Self>>,
 }
 
@@ -234,7 +238,7 @@ impl Odometria {
         vol.options.confidence_weight = [0.3, 1.0, 10.0];
         Self {
             a, vol, lleva: [Some(Mat4::IDENTITY), ultra], lente: [Lente::default(); 2], imu: VecDeque::new(), r: Quat::IDENTITY, p: Vec3::ZERO, v: Vec3::ZERO, t: f64::NAN,
-            puntos: vec![], claves: vec![], desde: (Quat::IDENTITY, 0.0), poses: vec![], version: 0, informe: Informe::default(), n: 0, fondo: None,
+            puntos: vec![], claves: vec![], desde: (Quat::IDENTITY, 0.0), poses: vec![], version: 0, informe: Informe::default(), n: 0, perdida: 0.0, fondo: None,
         }
     }
 
@@ -315,25 +319,33 @@ impl Odometria {
             apoyo = (i.buenos as f32 / 40.0 + (i.solape - 0.2).max(0.0)).min(1.0);
             estado = if !bien { Estado::Perdida } else if i.buenos < 15 && i.solape < 0.5 || i.buenos < 6 { Estado::Dudosa } else { Estado::Bien };
             if bien {
+                self.perdida = 0.0;
                 let v = (self.p - (previa.1 - avance)) / dt.max(1e-3);
                 self.v = self.v.lerp(v, 0.6);
                 self.apunta(&vistas, &obs);
                 hoy = obs;
             } else {
-                (self.r, self.p) = (previa.0, previa.1 - avance);
-                self.v = Vec3::ZERO;
+                // Un momento, con el giroscopio y el acelerómetro; después, solo girar.
+                self.perdida += dt;
+                (self.r, self.p) = previa;
+                self.v *= 0.9;
+                if self.perdida > 1.0 {
+                    self.p -= avance;
+                    self.v = Vec3::ZERO;
+                }
             }
         }
         self.t = f.t;
         self.n += 1;
-        if estado != Estado::Perdida {
-            if self.n % 3 == 1 {
+        {
+            if self.n % 3 == 1 && estado != Estado::Perdida {
                 let m = Mat4::from_rotation_translation(self.r, self.p);
                 self.vol.integrate(&DepthFrame { cam_to_world: m, ..prof });
             }
             let ya = self.claves.last().map_or(f32::MAX, |c| {
                 let lejos = c.p.distance(self.p) / self.a.clave.0 + c.r.angle_between(self.r) / self.a.clave.1;
-                if self.informe.buenos < 40 { lejos * 4.0 } else { lejos }
+                // Perdida, cuanto antes: lo nuevo que se vea es lo único a lo que agarrarse.
+                if estado == Estado::Perdida { 2.0 } else if self.informe.buenos < 40 { lejos * 4.0 } else { lejos }
             });
             if ya > 1.0 {
                 if self.fondo.as_ref().is_some_and(|h| self.a.espera || h.is_finished()) {
