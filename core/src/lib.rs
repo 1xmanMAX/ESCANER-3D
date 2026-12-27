@@ -35,6 +35,7 @@ pub mod grabacion;
 pub mod huecos;
 pub mod icp;
 pub mod las;
+pub mod limpieza;
 pub mod edit;
 pub mod ffi;
 pub mod linalg;

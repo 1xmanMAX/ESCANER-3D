@@ -25,9 +25,9 @@ EscMesh *esc_mesh_quita(const EscMesh *m, const uint8_t *marcas);
 
 // Lo que parece sobrar, por trozos, de más a menos seguro. No quita nada: es para proponerlo.
 enum {
-    ESC_SOBRA_MOTA = 1,   // muy pequeño y suelto
-    ESC_SOBRA_SUELTO = 2, // suelto, sin tocar el conjunto principal
-    ESC_SOBRA_LEJOS = 3,  // visto de lejos o por un hueco: aparte del conjunto, o unido solo por un cuello, y ralo o deshilachado
+    ESC_SOBRA_MOTA = 1,   // muy pequeño y suelto. Todas juntas, como mucho en dos trozos: las claras y las dudosas
+    ESC_SOBRA_SUELTO = 2, // suelto, pero dentro de lo escaneado: puede ser un mueble mal unido
+    ESC_SOBRA_LEJOS = 3,  // fuera de lo escaneado: lo que se vio por una puerta o una ventana, suelto o unido solo por un cuello
 };
 typedef struct {
     uint32_t motivo;      // ESC_SOBRA_…
@@ -39,7 +39,8 @@ typedef struct {
     uint32_t triangulos;
 } EscSobra;
 // `trozo`: un número por triángulo: 0 = se queda; n = salida[n − 1]. `salida` tiene sitio para `cabe`. Devuelve cuántos hay (como mucho `cabe`), o -1.
-int32_t esc_mesh_sobrantes(const EscMesh *m, uint32_t *trozo, EscSobra *salida, uint32_t cabe);
+//   foco     un punto cerca de donde se escaneaba (la posición media de la cámara), para no confundir lo importante con lo demás. NULL = se deduce.
+int32_t esc_mesh_sobrantes(const EscMesh *m, const float *foco, uint32_t *trozo, EscSobra *salida, uint32_t cabe);
 
 // Marca lo que se borraría al tocar `punto` (sobre la malla): el trozo de alrededor, hasta donde se estrecha o cambia de superficie.
 //   tamano   cuánto puede crecer: 0 = lo que se ha tocado, 1 = todo lo que está unido. Para que un deslizador lo amplíe sin volver a tocar.
