@@ -435,19 +435,12 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     /// En la cola de fusión: guarda malla, nube, TSDF y dataset de la sección actual.
     private func saveCurrent(smoothIterations: UInt32 = 3) -> ScanMesh? {
-        var scale: Float = 1
         if let scanner, scanner.closesLoops {
             scanner.finishClosing()
-            scale = scanner.realScale
-            recorder?.move { arkit, time in
-                guard var m = scanner.place(arkit, at: time) else { return nil }
-                m.columns.3 = SIMD4(m.columns.3.x * scale, m.columns.3.y * scale, m.columns.3.z * scale, 1)
-                return m
-            }
+            recorder?.move { scanner.place($0, at: $1) }
             scanner.saveClosing(folder)
         }
         let mesh = scanner?.extractMesh(smoothIterations: smoothIterations)
-        if let mesh, scale != 1 { _ = esc_mesh_escala(mesh.handle, scale) }
         if let mesh {
             try? mesh.export(to: folder.appending(path: "malla.ply"), format: .meshPLY)
             try? mesh.export(to: folder.appending(path: "puntos.ply"), format: .pointsPLY)
@@ -456,10 +449,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                 try? mesh.export(to: recorder.folder.appending(path: "init.ply"), format: .gaussianPLY)
             }
         }
-        // El volumen guardado, al mismo tamaño que la malla y las fotos; y aparte el de verdad, por si se añaden datos.
-        try? scanner?.save(to: folder.appending(path: "tsdf.bin"), scale: scale)
-        let raw = RustScanner.rawVolume(folder)
-        if scale != 1 { try? scanner?.save(to: raw) } else { try? FileManager.default.removeItem(at: raw) }
+        try? scanner?.save(to: folder.appending(path: "tsdf.bin"))
         _ = try? recorder?.finish()
         let found = markers.solve()
         if !found.isEmpty, let data = try? JSONEncoder().encode(found) { try? data.write(to: FoundMarker.url(folder), options: .atomic) }
@@ -519,7 +509,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         }
         queue.async { [self] in
             if scanner == nil {
-                scanner = RustScanner.load(RustScanner.rawVolume(folder), voxelSize: voxelSize) ?? RustScanner.load(folder.appending(path: "tsdf.bin"), voxelSize: voxelSize)
+                scanner = RustScanner.load(folder.appending(path: "tsdf.bin"), voxelSize: voxelSize)
                 scanner?.setObjectMode(objectMode)
                 if closesLoops, scanner?.loadClosing(folder) == true { return }
                 correctPoses()

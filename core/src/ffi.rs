@@ -974,19 +974,6 @@ pub unsafe extern "C" fn esc_scanner_save(s: *const EscScanner, path: *const c_c
     }
 }
 
-/// Guarda el volumen como si el mundo midiera `escala` veces más.
-///
-/// # Safety
-/// `s` y `path` válidos.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn esc_scanner_save_scaled(s: *const EscScanner, path: *const c_char, escala: f32) -> i32 {
-    if s.is_null() || path.is_null() || !(escala > 0.5 && escala < 2.0) {
-        return -1;
-    }
-    let Ok(p) = (unsafe { CStr::from_ptr(path) }).to_str() else { return -1 };
-    unsafe { &(*s).volume }.save_escalado(std::path::Path::new(p), escala).map_or(-1, |_| 0)
-}
-
 /// Carga un TSDF guardado. NULL si falla. Liberar con `esc_scanner_free`.
 ///
 /// # Safety

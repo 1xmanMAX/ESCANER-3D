@@ -1020,22 +1020,17 @@ impl TsdfVolume {
     ///
     /// Escribe aparte y renombra: si la app se cierra a medias queda intacto el guardado anterior.
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
-        self.save_escalado(path, 1.0)
-    }
-
-    /// Como si el mundo midiera `escala` veces más. Las distancias van en partes del truncamiento, así que basta cambiar el vóxel y el truncamiento.
-    pub fn save_escalado(&self, path: &std::path::Path, escala: f32) -> std::io::Result<()> {
         let tmp = path.with_extension("tmp");
-        self.write_to(&tmp, escala)?;
+        self.write_to(&tmp)?;
         std::fs::rename(tmp, path)
     }
 
-    fn write_to(&self, path: &std::path::Path, escala: f32) -> std::io::Result<()> {
+    fn write_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         use std::io::Write;
         let mut w = std::io::BufWriter::new(std::fs::File::create(path)?);
         let p = &self.params;
         w.write_all(MAGIC)?;
-        for v in [p.voxel_size * escala, p.truncation * escala, p.min_depth, p.max_depth, p.max_weight] {
+        for v in [p.voxel_size, p.truncation, p.min_depth, p.max_depth, p.max_weight] {
             w.write_all(&v.to_le_bytes())?;
         }
         w.write_all(&self.frames_integrated.to_le_bytes())?;
@@ -1343,19 +1338,5 @@ mod tests {
         space.save(&path).unwrap();
         assert!(!std::fs::read(&path).unwrap().windows(8).any(|w| w == FACES_MAGIC));
         std::fs::remove_file(&path).unwrap();
-    }
-
-    /// Guardar escalado es lo mismo que escalar la malla.
-    #[test]
-    fn guardar_escalado_escala_la_malla() {
-        let mut v = TsdfVolume::new(TsdfParams::default());
-        look_at_board(&mut v, false, 5);
-        let f = std::env::temp_dir().join(format!("esc-escala-{}.bin", std::process::id()));
-        v.save_escalado(&f, 0.97).unwrap();
-        let b = TsdfVolume::load(&f).unwrap();
-        std::fs::remove_file(&f).ok();
-        let (a, b) = (extract_mesh(&v, 0.5), extract_mesh(&b, 0.5));
-        assert!(!a.positions.is_empty() && a.positions.len() == b.positions.len());
-        for (p, q) in a.positions.iter().zip(&b.positions) { for c in 0..3 { assert!((p[c] * 0.97 - q[c]).abs() < 1e-4); } }
     }
 }

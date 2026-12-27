@@ -58,13 +58,8 @@ final class RustScanner {
         return simd_float4x4(SIMD4(to[0...3]), SIMD4(to[4...7]), SIMD4(to[8...11]), SIMD4(to[12...15]))
     }
 
-    /// Último ajuste con todo, antes de sacar la malla. Bloqueante, unos segundos.
+    /// Último ajuste con todo, antes de sacar la malla. El LiDAR suele medir de más: aquí se deduce cuánto y se corrige en el volumen y en las poses. Bloqueante, unos segundos.
     func finishClosing() { if let closer { _ = esc_cierre_terminar(closer, handle, nil, nil, &closing) } }
-
-    /// Por cuánto hay que multiplicarlo todo para que mida lo que dice ARKit: el LiDAR suele medir de más. Tras `finishClosing`; 1 si no está claro.
-    var realScale: Float { closer != nil && closing.escala > 0.94 && closing.escala < 1.06 ? closing.escala : 1 }
-    /// El volumen sin multiplicar, para seguir fundiendo en él.
-    static func rawVolume(_ folder: URL) -> URL { folder.appending(path: "tsdf_crudo.bin") }
 
     /// Lo que recuerda del recorrido, para seguir otro día sobre el mismo escaneo: sin ello, lo nuevo saldría en otra capa.
     static func closingFile(_ folder: URL) -> URL { folder.appending(path: "cierre.bin") }
@@ -91,9 +86,8 @@ final class RustScanner {
     }
 
     /// Guarda el TSDF (persistencia de secciones).
-    /// `scale`: como si todo midiera tantas veces más, para que case con la malla entregada.
-    func save(to url: URL, scale: Float = 1) throws {
-        if url.path.withCString({ esc_scanner_save_scaled(handle, $0, scale) }) != 0 { throw CocoaError(.fileWriteUnknown) }
+    func save(to url: URL) throws {
+        if url.path.withCString({ esc_scanner_save(handle, $0) }) != 0 { throw CocoaError(.fileWriteUnknown) }
     }
 
     static func load(_ url: URL, voxelSize: Float) -> RustScanner? {
