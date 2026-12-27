@@ -1,4 +1,4 @@
-//! cargo run --release --example foto_capas -- <dataset> <escaneo.ply|-> <salida/> [lado=1024] [central=-1] [margen=0.12] [mira=3,5,9] [hoy=<dataset sin esas fotos>]
+//! cargo run --release --example foto_capas -- <dataset> <escaneo.ply|-> <salida/> [lado=1024] [central=-1] [margen=0.15] [fondo=0] [mira=3,5,9] [hoy=<dataset sin esas fotos>]
 //! Hace la foto 3D y la pinta como la app: `giro_±N.png` girando alrededor del sujeto, y `foto_N.png` desde cada foto de `mira`, que no se usa al hacerla.
 use escaner_core::{foto_capas::*, mesh::Mesh};
 use glam::{Mat4, Quat};
@@ -15,7 +15,7 @@ fn main() {
     let (d, s, mut a, mut mira, mut antes) = (Path::new(&v[0]), Path::new(&v[2]), Ajustes { lado: 1024, ..Default::default() }, vec![], None);
     for x in &v[3..] {
         let (c, n) = x.split_once('=').unwrap();
-        match c { "lado" => a.lado = n.parse().unwrap(), "central" => a.central = n.parse().ok(), "margen" => a.margen = n.parse().unwrap(), "hoy" => antes = Some(n.to_string()), "mira" => mira = n.split(',').map(|n| n.parse::<usize>().unwrap()).collect(), _ => panic!("{c}") }
+        match c { "lado" => a.lado = n.parse().unwrap(), "central" => a.central = n.parse().ok(), "fondo" => a.fondo = n.parse().unwrap(), "margen" => a.margen = n.parse().unwrap(), "hoy" => antes = Some(n.to_string()), "mira" => mira = n.split(',').map(|n| n.parse::<usize>().unwrap()).collect(), _ => panic!("{c}") }
     }
     let m = (v[1] != "-").then(|| { let mut m = Mesh::read_ply(&v[1]).unwrap(); m.recompute_normals(); m });
     let t = std::time::Instant::now();
