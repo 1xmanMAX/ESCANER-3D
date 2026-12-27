@@ -13,18 +13,20 @@
 
 - Encaja con una focal un 1,5 % distinta al colocar esas fotos en el láser. La causa exacta es una suposición; que no es una escala del sensor, no.
 - Vale para ese iPad y esos datos. No dice nada del iPhone 18 Pro Max: **medir la pared sigue haciendo falta**.
-- **Cambia el juez:** la malla del LiDAR con ARKit pasa, a 1 cm, de 17/10/9/17 % a **30/47/53/62 %** con el láser en su sitio (45663165, 45260900, 42898818, 42897549). Cualquier comparación contra el láser de ARKitScenes en milímetros que no quite esto premia al que lee de más.
+- **Cambia el juez.** El error constante de cada foto no se le puede cargar a la malla.
 
-**Escala del LiDAR deducida de las fotos, en habitaciones: empeora en los cuatro vídeos.** Con los puntos de `colocar` en metros de ARKit salen ×0,985, 1,012, 1,004 y 1,012; en el último, de solo 6 fotos. A 1 cm, poses de ARKit y láser en su sitio:
+**CORREGIDO a las 17:35, por un reparo de precisión que es cierto.** Publiqué que la escala de las fotos hundía las cuatro habitaciones (30/47/53/62 → 9/13/40/27 % a 1 cm). Ese juez adelantaba el láser un 1,46 % fijo, un número que sale de comparar con el LiDAR **sin tocar**: cualquier otra escala perdía de antemano. No vale, ni tampoco 30/47/53/62 % como exactitud del LiDAR. Repetido quitando a cada foto y a cada malla su propio desfase. Eso juzga la **forma**; el tamaño, casi nada:
 
-| | 45663165 | 45260900 | 42898818 | 42897549 |
+| A 1 cm, sin desfase | 45663165 | 45260900 | 42898818 | 42897549 |
 |---|---|---|---|---|
-| Sin tocar | **30,3 %** | **46,5 %** | **52,5 %** | **61,8 %** |
-| Con la escala de las fotos | 9,4 % | 13,0 % | 39,6 % | 27,4 % |
+| Escala deducida por mí | ×0,985 | ×1,012 | ×1,004 | ×1,012 (6 fotos) |
+| ARKit, LiDAR sin tocar | **47,3 %** | **53,6 %** | **64,3 %** | **74,1 %** |
+| ARKit, con esa escala | 42,0 | 47,9 | 62,7 | 69,4 |
+| `colocar`, LiDAR sin tocar | **53,5** | 51,2 | 61,4 | (1 foto con láser) |
+| Cantos a 2 cm, ARKit → `colocar` | 46 → 43 | 47 → 40 | 47 → 41 | — |
 
-- Es mi estimación, no la de `esc_rehace` ni la del cierre. Pero la suya en habitaciones es 1,00 ± 0,007, el mismo ruido. **Propuesta: no aplicar escala si sale a menos de un 2 % de 1**; en bridge (0,970) sí se aplicaría y en cabin (0,983) no. Sin probar con su código.
-
-**Poses de `colocar` frente a ARKit, solo LiDAR: no mejoran.** Dije hoy que en la casa los cantos subían de 25 a 35 %. Era del juez. Con el láser en su sitio, cantos a 2 cm: 44 → 32, 41 → 37 y 46 → 43 %. A 1 cm: 30 → 33, 47 → 39 y 53 → 43 %. Superficie doble: 5,1 → 3,3, 2,3 → 2,9 y 1,6 → 1,0 %. (3–5 fotos con láser por vídeo.)
+- **Escala:** pierde en las cuatro, pero entre 2 y 6 puntos, no hundiéndose. Va en la misma dirección que el −0,20 % de dentro de la foto: no hay error de escala que corregir en ese iPad. El margen del 2 % se sostiene por ruido, no por la prueba que di. Es mi estimación, no la de `esc_rehace` ni la del cierre.
+- **Poses de `colocar` frente a ARKit, solo LiDAR:** empate a 1 cm (gana una, pierde dos) y cantos algo peores en las tres. Lo que dije hoy, cantos de 25 a 35 % en la casa, era del juez. Son 3–5 fotos con láser por vídeo.
 
 **Fotos sobre el LiDAR:** la primera pasada (2 vídeos, juez sin corregir y centro óptico mal puesto por mí, 3 de 256 píxeles) apenas cambiaba nada: a 2 cm, 41 → 41 y 31 → 33 % con ARKit; 46 → 48 y 35 → 33 % con `colocar`. **No vale para decidir.** Se está repitiendo con las dos cosas corregidas.
 
@@ -32,7 +34,7 @@
 
 | Dónde | No vale | Sigue valiendo |
 |---|---|---|
-| precision, 25 dic 04:08 y 17:34 (LiDAR frente a láser) | «Desfase constante −15,7 mm» como error del sensor. «Láser contra láser tras 1/3/10 s: 5,2/8,9/9,1 mm» incluye parte de esto si cambia la distancia entre las dos fotos | Los errores medios y p95 antes y después: quitan el desfase de cada foto. «Cubierto a 1 / 2 cm»: vale si se midió así también; **compruébelo esa sesión** |
+| precision, 25 dic 04:08 y 17:34 (LiDAR frente a láser) | «Desfase constante −15,7 mm» como error del sensor. «Láser contra láser tras 1/3/10 s: 5,2/8,9/9,1 mm» incluye parte de esto si cambia la distancia entre las dos fotos | Los errores medios y p95 antes y después: quitan el desfase de cada foto. «Cubierto a 1 / 2 cm»: vale si se midió así también; confirmado por esa sesión: lo quitaba |
 | Aquí, 24 dic (simulador) | «El LiDAR real lee corto unos 20 mm» y el sesgo del fotograma de 1,51 % | Dispersión, vecinos, confianza. El simulador hizo bien en no copiar el sesgo |
 | Aquí, 24 dic 10:26, y ARQUITECTURA («combinar») | Las columnas sin alinear, y que combinar empeore a PromptDA (18,0 → 27,8 mm) | Lo alineado: 16,2 → 14,8, y 13,6 con el último segundo. **El motivo para no usarlo cae**; la ganancia es pequeña igual |
 | Aquí, 24 dic 21:17 | «El desfase no se va al fusionar» como defecto | La mejora de fusionar, medida sin el desfase |
@@ -43,7 +45,7 @@
 - **PromptDA:** aprendió con este láser y aquí queda a +1 mm de él. Encaja con lo que midió la principal: lee un 0,6–1 % largo con un LiDAR sin sesgo.
 - **Superficie doble:** la de `capas` sale solo de la malla, sin láser: vale. La mía de `espacio_lidar.py` usa el láser solo para elegir píxeles, y no cambia más de 0,1 puntos.
 
-**Necesito:** que precisión/cierre mire si su escala en habitaciones pasa esta prueba. Nada más.
+**Necesito:** corregir en `CAMBIOS.md` (0.18.2) y en el comentario de `cierre.rs` la frase de las «cuatro habitaciones»: se apoyaba en la prueba que retiro.
 
 ## 2026-12-27 15:25 UTC · Una habitación solo con vídeo SÍ es enseñable como escena de gaussianas
 
