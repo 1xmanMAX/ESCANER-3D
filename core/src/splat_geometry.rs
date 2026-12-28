@@ -133,12 +133,17 @@ pub fn psnr(dataset: &Path, ply: &Path, max_views: usize) -> Result<f32, String>
 }
 
 /// La escena vista desde las fotos del dataset, a 960 píxeles de lado como mucho. Llama a `f(foto, ancho, alto, RGBA de 0 a 1)`.
-pub fn render_photos(dataset: &Path, ply: &Path, max_views: usize, mut f: impl FnMut(&Photo, usize, usize, Vec<f32>)) -> Result<(), String> {
+pub fn render_photos(dataset: &Path, ply: &Path, max_views: usize, f: impl FnMut(&Photo, usize, usize, Vec<f32>)) -> Result<(), String> {
+    render_photos_at(dataset, ply, 960.0, max_views, f)
+}
+
+/// Lo mismo con otro lado máximo, en píxeles.
+pub fn render_photos_at(dataset: &Path, ply: &Path, side: f32, max_views: usize, mut f: impl FnMut(&Photo, usize, usize, Vec<f32>)) -> Result<(), String> {
     let views = read_photos(dataset)?;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     let splats = load_splats(&rt, ply)?;
     for v in views.iter().step_by(views.len().div_ceil(max_views.max(1))) {
-        let s = (960.0 / v.width.max(v.height) as f32).min(1.0);
+        let s = (side / v.width.max(v.height) as f32).min(1.0);
         let size = UVec2::new((v.width as f32 * s) as u32, (v.height as f32 * s) as u32);
         let img = rt.block_on(render_rgba(&splats, &camera(v), size))?;
         f(v, size.x as usize, size.y as usize, img.to_vec());

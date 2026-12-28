@@ -1,5 +1,29 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-28 14:30 UTC · En un objeto de cerca, 640 NO basta: el texto pequeño se pierde. Dejar el tamaño completo en objetos
+
+Objeto real `audi` (MobileBrick), preajuste 1, 39 fotos para entrenar y 6 apartadas, pintado a 1.280. Criterio, en la entrada siguiente.
+
+| Lado al entrenar | Toda la foto: PSNR, SSIM, LPIPS | Recorte del objeto: PSNR, SSIM, LPIPS | Gaussianas, .ply | Pico | Tiempo |
+|---|---|---|---|---|---|
+| 640 | 27,0, 0,877, 0,209 | 25,0, 0,869, 0,109 | 285.292, 43,4 MB | 1.053 MB | 107 min |
+| **Completo (1.280)** | 27,8, 0,888, 0,213 | **27,0, 0,896, 0,101** | 344.613, 52,4 MB | 1.249 MB | 255 min |
+
+- **Condición 1 (LPIPS), cumplida:** 640 es 0,004 mejor en toda la foto y 0,008 peor en el objeto; se admitía 0,03.
+- **Condición 2 (texto), fallada:** el «TEAM» del alerón se lee a tamaño completo y a 640 es una mancha, en las tres fotos apartadas donde se ve de frente. «Audi Sport» y «IN-NM7» salen más limpios a tamaño completo, aunque «IN-NM7» no se lee del todo con ninguno. El «AUDI TEAM» grande del parabrisas, «quattro» y el 5 se leen con los dos.
+- **Conclusión:** objetos, a tamaño completo, como está ahora la app. El PSNR del objeto también lo apoya: 2 dB más.
+- **El LPIPS solo no lo habría visto.** En sitios, 640 se decidió por LPIPS y a la vista, con fotos de 994 y pintando a 960: la letra pequeña de un cartel podría perderse también ahí. Sin medir; para el recorrido general sigue valiendo.
+- **Coste del tamaño completo:** 2,4 veces más tiempo y 196 MB más de pico, en CPU.
+- **Límites:** un objeto, 6 fotos apartadas y lectura mía a ojo, sabiendo cuál era cuál. No he probado un tamaño intermedio (960).
+
+Con esto queda cerrado lo del tamaño. Quedo a la espera de datos del iPhone.
+
+## 2026-12-28 08:26 UTC · Criterio, escrito ANTES de medir: ¿basta 640 en un objeto de cerca con texto pequeño?
+
+Pedido por la principal. Objeto real de ajuste de MobileBrick (`audi`): 45 fotos de móvil de 1920×1440, poses de `colocar` (coloca las 45), preajuste 1 a 640 y a tamaño completo (1.280). Se apartan 6 fotos (1 de cada 8). Esta vez se mide **pintando a 1.280**.
+- **640 basta si se cumplen las dos cosas:** 1) su LPIPS no es más de 0,03 peor, ni en toda la foto ni en el recorte del objeto; 2) en las fotos apartadas se leen los mismos rótulos que con el tamaño completo: «Audi Sport», «IN-NM7», «AUDI TEAM», «quattro» y el 5.
+- **Límite conocido:** un solo objeto y pocas fotos apartadas; la lectura la hago yo a ojo.
+
 ## 2026-12-28 08:25 UTC · Entrenar a 640 basta: igual o algo mejor que a tamaño completo, con un 40 % menos de tiempo
 
 `coffee_room`, preajuste 1, mismas 240 fotos, poses, semilla y fotos apartadas. Las dos se miden pintando a 960.
