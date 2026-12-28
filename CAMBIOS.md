@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.22.0 (en preparación)
+
+- **Poner las fotos, con la mitad de memoria:** en una sala con 334 fotos, de 2,5 a 1,2 GB en el ordenador, y una cuarta parte más rápido. La imagen sale igual de bien.
+- **Corregido un cierre** con modelos sin color al limpiar, simplificar o buscar bordes.
+
 ## 0.21.1 (2026-12-28)
 
 - **Bordes finos, sin inventar:** la 0.21.0 alargaba mal alrededor de uno de cada cinco bordes en escaneos reales. Ahora exige más acuerdo entre las fotos: en tres salas nuevas, 7 bien, 3 dudosos y ninguno mal. A cambio, se

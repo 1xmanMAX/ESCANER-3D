@@ -101,16 +101,20 @@ final class PhotoTexture {
         if os_proc_available_memory() > 3_000_000_000 { (options.max_lado, options.detalle) = (8192, 0.5) }
         // El LiDAR pierde de 1 a 4 cm en el canto de una pantalla o una mesa: las fotos dicen dónde acaba. Antes de aligerar.
         var mesh = mesh, edges = EscBordesInforme(), painted = 0.0
+        // Las poses ajustadas al buscar los bordes sirven para pintar: no se calculan dos veces.
+        var poses: OpaquePointer?
+        defer { esc_poses_fotos_free(poses) }
         if ScanSettings.shared.photoEdges, !ScanFolder(url: folder).isObject, ScanFolder(url: folder).hasVolume {
             let made = withExtendedLifetime((mesh, progress)) {
                 folder.appending(path: "dataset").path.withCString {
                     esc_mesh_bordes($0, mesh.handle, { v, user in Unmanaged<Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v) * 0.3) ? 1 : 0 },
-                                    Unmanaged.passUnretained(progress).toOpaque(), &edges)
+                                    Unmanaged.passUnretained(progress).toOpaque(), &edges, &poses)
                 }
             }
             if progress.cancelled { return .failure(Failure(message: "")) }
             if let made { mesh = ScanMesh(handle: made) } else { edges = EscBordesInforme() }
             painted = 0.3
+            options.poses = poses
         }
         progress.span = painted...1
         mesh = ScanSettings.shared.lightModels ? mesh.lightened(textured: true, object: ScanFolder(url: folder).isObject, elementsFixed: ScanFolder(url: folder).elementsFixed) ?? mesh : mesh
