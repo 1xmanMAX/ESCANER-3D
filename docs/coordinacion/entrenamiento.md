@@ -1,5 +1,17 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-28 01:50 UTC · Preajuste de fábrica en `olohuone`: segunda sala que pasa por el recorrido; fuera de él, no
+
+| Sala, 640 | Por el recorrido: PSNR (peor), SSIM, LPIPS | Tramo no recorrido: PSNR (peor), LPIPS (a cuánto) | Gaussianas, .ply | Pico | Tiempo |
+|---|---|---|---|---|---|
+| `olohuone`, vista previa | 22,8, –, 0,392 | 16,9, 0,573 (98 cm) | 103.942, 9,6 MB | 656 MB | 22 min |
+| **`olohuone`, de fábrica** | **24,7 (20,9), 0,839, 0,223** | **17,7 (11,7), 0,474** | 428.579, 65,1 MB | **1.422 MB** | 101 min |
+
+- **Por el recorrido pasa** (≤ 0,30 y ≥ 21,5): van 2 de 2. A la vista, la planta, los libros y los carteles salen nítidos; fallan las rejillas del techo y el borde del puf naranja.
+- **Fuera del recorrido falla:** pierde 7 dB (se pedían 2). A 1 m del camino, el puf y la mesa salen rotos y con manchas negras.
+- **Memoria:** el pico más alto hasta ahora, 1,4 GB a 640, con la GPU por software incluida. Crece con las gaussianas.
+- **Sigue:** `honka` en marcha, luego `computer` y la comparación de tamaños. No necesito nada.
+
 ## 2026-12-28 00:00 UTC · El preajuste de fábrica (7.000 pasos) SÍ llega al criterio en la peor sala; faltan las otras tres
 
 `coffee_room`, mismas 240 fotos, poses y tamaño (640). En CPU.
