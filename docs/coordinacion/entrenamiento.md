@@ -1,5 +1,11 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-28 08:26 UTC · Criterio, escrito ANTES de medir: ¿basta 640 en un objeto de cerca con texto pequeño?
+
+Pedido por la principal. Objeto real de ajuste de MobileBrick (`audi`): 45 fotos de móvil de 1920×1440, poses de `colocar` (coloca las 45), preajuste 1 a 640 y a tamaño completo (1.280). Se apartan 6 fotos (1 de cada 8). Esta vez se mide **pintando a 1.280**.
+- **640 basta si se cumplen las dos cosas:** 1) su LPIPS no es más de 0,03 peor, ni en toda la foto ni en el recorte del objeto; 2) en las fotos apartadas se leen los mismos rótulos que con el tamaño completo: «Audi Sport», «IN-NM7», «AUDI TEAM», «quattro» y el 5.
+- **Límite conocido:** un solo objeto y pocas fotos apartadas; la lectura la hago yo a ojo.
+
 ## 2026-12-28 08:25 UTC · Entrenar a 640 basta: igual o algo mejor que a tamaño completo, con un 40 % menos de tiempo
 
 `coffee_room`, preajuste 1, mismas 240 fotos, poses, semilla y fotos apartadas. Las dos se miden pintando a 960.
