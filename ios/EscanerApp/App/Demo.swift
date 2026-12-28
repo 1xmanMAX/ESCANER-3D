@@ -8,7 +8,7 @@ import simd
 /// integración continua en el simulador (sin cámara ni LiDAR): `-demo <pantalla>`.
 enum Demo {
     static let screens = ["inicio", "metodos", "ajustes", "laboratorio", "informe", "experimento", "miniatura", "objeto", "resultado", "distancia", "area", "volumen", "recortar", "georef", "proyectos", "proyecto",
-                          "conjunto", "splat", "paseo", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura", "recorrido", "foto3d", "capturar_recorrido", "capturar_foto3d", "dos_camaras"]
+                          "conjunto", "splat", "paseo", "reabrir", "entrenar", "escaneos", "ajustes_ia", "comprobar", "foto", "ia", "lidar", "hibrido", "velocidad", "rapido", "textura", "recorrido", "foto3d", "capturar_recorrido", "capturar_foto3d", "dos_camaras"]
 
     static var screen: String? {
         let a = ProcessInfo.processInfo.arguments
@@ -168,12 +168,29 @@ struct DemoView: View {
             }
             Demo.report().save(url)
             // Por el mismo camino que «Recuperar escaneo interrumpido».
-            if screen == "textura" || screen == "recorrido" { Demo.photos(url.appending(path: "dataset")) }
+            if ["textura", "recorrido", "reabrir"].contains(screen) { Demo.photos(url.appending(path: "dataset")) }
             if screen == "foto3d" { Demo.photos(url.appending(path: "dataset"), every: 1, of: 90) }
             mesh = ScanFolder(url: url).loadMesh()
             if screen == "recorrido" || screen == "foto3d", let mesh {
                 let maker = PanoramaMaker()
                 if !(await maker.make(screen == "foto3d" ? .photo : .tour, mesh: mesh, folder: url)) { print("ERROR: \(maker.failure ?? "cancelado")") }
+            }
+            if screen == "reabrir", let mesh {
+                // Poner las fotos, entrar a mitad, salir y volver a entrar: tiene que hacerse una sola vez.
+                let times = { ScanReport.load(url)?.events.filter { $0.hasPrefix("Fotos sobre el modelo") }.count ?? 0 }
+                let first = PhotoTexture()
+                first.start(mesh: mesh, folder: url)
+                folder = url
+                for _ in 0..<90 where times() == 0 { try? await Task.sleep(for: .seconds(1)) }
+                let once = times()
+                folder = nil
+                try? await Task.sleep(for: .seconds(2))
+                self.mesh = await Task.detached { ScanFolder(url: url).loadMesh() }.value
+                folder = url
+                try? await Task.sleep(for: .seconds(15))
+                print("REABRIR: \(once) vez al entrar a mitad, \(times()) en total")
+                fflush(stdout)
+                return
             }
             if ["proyecto", "proyectos", "conjunto"].contains(screen) { project = ProjectController(Demo.project()) }
             if screen == "conjunto" { mesh = await project?.mergedMesh() }
