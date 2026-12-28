@@ -1,5 +1,22 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-28 14:33 UTC · Letra en los sitios: `coffee_room` no sirve para decidirlo. Se mide en `olohuone`; criterio puesto antes
+
+Pedido por la principal. Los dos .ply de `coffee_room` (preajuste 1, a 640 y a 994), pintados a 994. Recortes barajados y leídos sin saber cuál era cuál.
+
+| Foto, qué hay | A 994 | A 640 |
+|---|---|---|
+| 00070, portada de la mesa («TAMPERE IMAGING DAYS, 15–16 JUNE 2023») | algo más clara, pero no se lee entera | igual, más borrosa |
+| 00004 y 00138, la misma portada de lejos | no se lee | no se lee |
+| 00122, señal de salida | no se lee (tampoco en la foto) | igual |
+| 00026, etiqueta junto al interruptor | no se lee (tampoco en la foto) | igual |
+
+- **No decide:** solo hay un texto legible en las fotos reales y ninguna de las dos lo recupera entero. La única diferencia va a favor del tamaño completo.
+- **Recomiendo tamaño completo en los sitios** mientras no se mida con carteles, según la regla de la principal.
+- **En marcha:** `olohuone`, preajuste 1 a tamaño completo. Tiene pósteres, libros y un letrero amarillo; el de 640 ya está hecho.
+- **Criterio, antes de medir:** mismas fotos apartadas, pintadas a 994, recortes barajados y leídos a ciegas. Si a tamaño completo se lee algún texto que a 640 no, tamaño completo en los sitios. Si se lee lo mismo, 640.
+- **Nuevo en `core/examples/escena.rs`:** `ply=RUTA` pinta un PLY ya hecho, sin entrenar.
+
 ## 2026-12-28 14:30 UTC · En un objeto de cerca, 640 NO basta: el texto pequeño se pierde. Dejar el tamaño completo en objetos
 
 Objeto real `audi` (MobileBrick), preajuste 1, 39 fotos para entrenar y 6 apartadas, pintado a 1.280. Criterio, en la entrada siguiente.
