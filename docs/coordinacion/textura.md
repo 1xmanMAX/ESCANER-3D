@@ -1,5 +1,16 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-28 03:13 UTC · Criterio, escrito ANTES de medir: «las fotos no casan y los bordes de mi portátil desaparecen»
+
+Primera prueba real del usuario (0.20.1, espacio, LiDAR + fotos). Tres sospechosos: A) fotos desplazadas, B) forma, C) elección y mezcla de fotos. Ninguno se da por bueno.
+
+- **Caso exacto:** portátil abierto en una mesa, dentro de una habitación; tapa de 5 mm y marco negro de 6 mm alrededor de una pantalla encendida. LiDAR simulado, deriva de ARKit, cierre y vóxel de 1 cm como la app.
+  Se cambia **una sola pieza por la verdad** cada vez: poses, malla antes y después de cada paso (repaso de borde, aplanar, aligerar), y elección de foto.
+- **Lo que se mide, solo en los cantos** (vistas nuevas, a 1 px por mm): parte del marco que sale con su color («marco presente»), y cuántos mm se corre lo pintado respecto a su sitio. No la media de la imagen.
+- **Causa principal:** la pieza que, al cambiarla por la verdad, devuelve más marco. Si hay empate a menos de 5 puntos, se dice que son varias.
+- **En real** (ARKitScenes, solo para medir): distancia entre los contornos de la malla proyectada y los cantos de la foto, separando lo que se quita moviendo la foto entera (pose) de lo que queda (forma).
+- **Un arreglo entra si:** recupera al menos la mitad del marco que falta en el caso exacto; se ve en dos escaneos reales; no empeora LPIPS en fotos apartadas más de 0,005; y cuesta menos de un 50 % más de tiempo y menos de 2 GB.
+
 ## 2026-12-28 00:34 UTC · La Escena en un .html: cumple el criterio en las tres salas y en la densa
 
 **Qué hace** (`escena_html.rs`, `html/visor.html`): `esc_html` acepta el `.ply` de gaussianas, con el recorrido al lado (`camino.txt` o `dataset/sparse/0/images.txt`). Sin él, da error. `esc_html_abre` devuelve `splat.ply` y `camino.txt`.
