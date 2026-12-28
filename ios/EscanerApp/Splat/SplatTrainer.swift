@@ -124,8 +124,10 @@ final class SplatTrainer {
             var out = [CChar](repeating: 0, count: 4096)
             let code: Int32 = dataset.path.withCString { ds in
                 exports.path.withCString { ex in tsdf.path.withCString { ts in
+                    // Un sitio, a 640 de lado: a tamaño completo no se veía mejor, y gastaba un 21 % más de memoria y un 66 % más de tiempo (una sala medida).
+                    let side: UInt32 = preset == .standard && !ScanFolder(url: scanFolder).isObject ? 640 : 0
                     var opts = EscSplatTrainOptions(
-                        preset: preset == .quick ? 0 : preset.rawValue, total_steps: preset == .quick ? 1500 : 0, max_resolution: 0, max_splats: 0,
+                        preset: preset == .quick ? 0 : preset.rawValue, total_steps: preset == .quick ? 1500 : 0, max_resolution: side, max_splats: 0,
                         sh_degree: UInt32.max, export_every: preset == .quick ? 250 : 0, export_dir: ex,
                         surface_tsdf: hasTSDF ? ts : nil)
                     return esc_splat_train(ds, &opts, { p, user in
