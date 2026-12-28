@@ -1,5 +1,15 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-28 05:18 UTC · Criterio, escrito ANTES de medir: la lente en la textura, y el listón de los bordes
+
+**Lente.** Tres escaneos reales de una cámara: gris y verde (ARKitScenes, iPad) y el aula (MuSHRoom, iPhone). Alineado de hoy frente al ajuste con lente. Fotos apartadas (1 de cada 8), sin deformación y recolocadas contra cada modelo.
+- **Se mide** el corrimiento local entre foto y modelo donde hay dibujo, quitado lo que se corre la vista entera; todo, y solo en los sitios de canto fuerte. Mediana y 90 %, en milésimas del ancho.
+- **Entra si** la mediana en los cantos baja al menos un 25 % en gris y en verde, no sube en el aula más de un 5 %, LPIPS no empeora más de 0,005 en ninguno, y el tiempo sube menos de un 50 %.
+- El iPhone del usuario se parece más al aula que a un iPad: **si solo gana en los de iPad, no arregla su queja** y se dirá.
+
+**Bordes.** Juez: cada lado encontrado en los tres escaneos, dibujado sobre su mejor foto y marcado a mano como bien o mal, a ciegas del listón. Se sube el consenso hasta dejar como mucho 1 mal de cada 20, y se acepta si en el
+caso exacto el marco no baja de 65 % (hoy 73).
+
 ## 2026-12-28 05:17 UTC · CORRECCIÓN: los «3 mm» de fotos corridas eran casi todos de mi referencia
 
 En la entrada de abajo digo que las fotos quedan corridas 3 mm. Esa cifra incluía lo que se mueve la vista entera respecto a la verdad: el encaje de la malla con ella, que nadie puede ver. Quitado eso, vista a vista:
