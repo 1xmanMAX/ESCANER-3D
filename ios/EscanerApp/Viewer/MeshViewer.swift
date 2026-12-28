@@ -351,6 +351,14 @@ struct MeshResultView: View {
             Group {
                 engineRows
                 Button { open(.splat) } label: { Label("Crear escena con calidad de foto", systemImage: "sparkles") }
+                if case .ready = texture.state {
+                    Button {
+                        showOptions = false
+                        look = .mesh
+                        texturedVersion = version
+                        texture.start(mesh: mesh, folder: result.folder)
+                    } label: { Label("Volver a poner las fotos", systemImage: "photo.on.rectangle.angled") }
+                }
             }
             .disabled(improving)
         }

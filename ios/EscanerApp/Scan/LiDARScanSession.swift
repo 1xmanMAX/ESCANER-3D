@@ -279,6 +279,8 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
         live.follow(frame)
         let (turn, steady) = motion(frame)
         guard isScanning, relocalized else { return }
+        recent.append((frame.timestamp, frame.camera.transform))
+        if recent.count > 240 { recent.removeFirst(120) }
         updateAdvice(frame, turn, steady)
         if case .normal = frame.camera.trackingState {} else { return } // poses poco fiables: no fusionar
         // Los movimientos bruscos no se funden, pero quien corrige las poses tiene que saber que los ha habido.
@@ -362,11 +364,39 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
     /// En la cola de fusión.
     @ObservationIgnored private var highResPending = false
 
+    /// Las últimas poses de ARKit, para saber si la de cada foto casa con las de alrededor. Hilo principal.
+    @ObservationIgnored private var recent: [(time: TimeInterval, pose: simd_float4x4)] = []
+    /// De cada foto: segundos al fotograma más cercano, y mm y grados entre su pose y la que tocaba a su hora. En la cola de fusión.
+    @ObservationIgnored private var photoGaps: [(dt: Double, mm: Double, degrees: Double)] = []
+
+    private func compare(_ time: TimeInterval, _ pose: simd_float4x4) {
+        guard let j = recent.firstIndex(where: { $0.time >= time }), j > 0 else { return }
+        let (a, b) = (recent[j - 1], recent[j]), f = Float((time - a.time) / max(b.time - a.time, 1e-6))
+        let p = simd_mix(a.pose.columns.3, b.pose.columns.3, SIMD4(repeating: f)), q = simd_slerp(simd_quatf(a.pose), simd_quatf(b.pose), f)
+        let turn = 2 * acos(min(1, abs(simd_dot(q.vector, simd_quatf(pose).vector)))) * 180 / .pi
+        let gap = (dt: min(time - a.time, b.time - time), mm: Double(simd_distance(p, pose.columns.3)) * 1000, degrees: Double(turn))
+        queue.async { [weak self] in self?.photoGaps.append(gap) }
+    }
+
+    /// Para el informe: si las fotos salen corridas sobre el modelo, dice si es por la hora o por la pose.
+    private var gapsNote: String? {
+        guard !photoGaps.isEmpty else { return nil }
+        func at(_ v: [Double], _ q: Double) -> Double { v.sorted()[min(v.count - 1, Int(Double(v.count) * q))] }
+        let (t, m, g) = (photoGaps.map(\.dt), photoGaps.map(\.mm), photoGaps.map(\.degrees))
+        return String(format: "Foto y seguimiento, %d fotos: a %.0f ms del fotograma más cercano (peor %.0f); separadas %.1f mm y %.2f° (nueve de cada diez, menos de %.1f y %.2f)",
+                      photoGaps.count, at(t, 0.5) * 1000, at(t, 1) * 1000, at(m, 0.5), at(g, 0.5), at(m, 0.9), at(g, 0.9))
+    }
+
     /// Foto a resolución completa del sensor con su propia pose e intrínsecos (ARKit 6). Hilo principal.
     private func captureHighRes(fallback: ARFrame) {
         arSession.captureHighResolutionFrame { [weak self] hr, _ in
             guard let self else { return }
             let frame = hr ?? fallback
+            if let hr {
+                let (time, pose) = (hr.timestamp, hr.camera.transform)
+                // Cuando ya hayan llegado los fotogramas de después.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.compare(time, pose) }
+            }
             self.queue.async {
                 let added = self.recorder?.add(frame, correction: self.scanner?.correction ?? matrix_identity_float4x4) ?? false
                 self.highResPending = false
@@ -496,6 +526,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
                            covered: live.hint.covered.map(Double.init), triangles: mesh?.triangleCount ?? 0)
         report.fill(&r)
         if !closingNote.isEmpty { r.events.append(closingNote) }
+        if let gapsNote { r.events.append(gapsNote) }
         if let mesh {
             var n: UInt32 = 0
             esc_mesh_free(esc_mesh_remove_loose(mesh.handle, 0, 150, &n))

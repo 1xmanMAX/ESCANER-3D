@@ -17,6 +17,7 @@ struct LaboratoryView: View {
                 .pickerStyle(.navigationLink)
                 Toggle("Corregir la posición mientras escaneo", isOn: $settings.refinePoses)
                 Toggle("Modelos ligeros y planos rectos", isOn: $settings.lightModels)
+                Toggle("Bordes finos con las fotos, en espacios", isOn: $settings.photoEdges)
                 Toggle("Mostrar datos técnicos", isOn: $settings.showTechnical)
             }
             Section("Experimentos") {

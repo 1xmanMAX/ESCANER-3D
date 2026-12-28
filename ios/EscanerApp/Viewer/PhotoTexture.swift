@@ -42,10 +42,12 @@ final class PhotoTexture {
             if Self.live?.texture === self { Self.live = nil }
             // Aquí y no en la pantalla: puede que ya no esté.
             switch result {
-            case .success(let info):
+            case .success(let made):
+                let info = made.texture
                 note = String(format: "%d de %d fotos usadas · %.1f mm por píxel · %.0f %% sin foto", info.fotos_usadas, info.fotos, info.mm_por_texel, info.sin_foto * 100)
                 state = .ready(Self.url(folder))
-                ScanReport.note(folder, "Fotos sobre el modelo: \(note)")
+                ScanReport.note(folder, "Fotos sobre el modelo: \(note)" + String(format: " · recolocadas %.1f mm y %.2f°", info.correccion_mm, info.correccion_grados))
+                if made.edges.miradas > 0 { ScanReport.note(folder, String(format: "Bordes con las fotos: %d de %d caras, %d lados, %.0f mm de media", made.edges.cambiadas, made.edges.miradas, made.edges.lados, made.edges.movido_mm)) }
                 if final { FinalVersion.schedule(folder) }
                 Task.detached(priority: .utility) { autoreleasepool { _ = Thumbnail.make(folder, mesh: mesh) } }
             case .failure(let e):
@@ -69,11 +71,15 @@ final class PhotoTexture {
     }
 
     struct Failure: Error { let message: String }
+    struct Made { let texture: EscTexturaInforme, edges: EscBordesInforme }
 
     /// Avance y cancelación, desde los hilos de Rust.
     final class Progress: @unchecked Sendable {
         var onChange: (Double) -> Void = { _ in }
         var cancelled = false
+        /// Qué parte de la barra ocupa el paso en curso.
+        var span = 0.0...1.0
+        func advance(_ v: Double) -> Bool { report(span.lowerBound + v * (span.upperBound - span.lowerBound)) }
         private let lock = NSLock()
         private var last = 0.0
         /// Antes de otra tarea con la misma barra.
@@ -89,11 +95,25 @@ final class PhotoTexture {
     }
 
     /// Bloqueante.
-    nonisolated static func run(_ mesh: ScanMesh, _ folder: URL, _ progress: Progress) -> Result<EscTexturaInforme, Failure> {
+    nonisolated static func run(_ mesh: ScanMesh, _ folder: URL, _ progress: Progress) -> Result<Made, Failure> {
         var options = EscTexturaOpciones()
         // Un atlas de 8192 aprovecha las fotos de 12 MP, pero puede ocupar 0,9 GB mientras se pinta.
         if os_proc_available_memory() > 3_000_000_000 { (options.max_lado, options.detalle) = (8192, 0.5) }
-        let mesh = ScanSettings.shared.lightModels ? mesh.lightened(textured: true, object: ScanFolder(url: folder).isObject, elementsFixed: ScanFolder(url: folder).elementsFixed) ?? mesh : mesh
+        // El LiDAR pierde de 1 a 4 cm en el canto de una pantalla o una mesa: las fotos dicen dónde acaba. Antes de aligerar.
+        var mesh = mesh, edges = EscBordesInforme(), painted = 0.0
+        if ScanSettings.shared.photoEdges, !ScanFolder(url: folder).isObject, ScanFolder(url: folder).hasVolume {
+            let made = withExtendedLifetime((mesh, progress)) {
+                folder.appending(path: "dataset").path.withCString {
+                    esc_mesh_bordes($0, mesh.handle, { v, user in Unmanaged<Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v) * 0.3) ? 1 : 0 },
+                                    Unmanaged.passUnretained(progress).toOpaque(), &edges)
+                }
+            }
+            if progress.cancelled { return .failure(Failure(message: "")) }
+            if let made { mesh = ScanMesh(handle: made) } else { edges = EscBordesInforme() }
+            painted = 0.3
+        }
+        progress.span = painted...1
+        mesh = ScanSettings.shared.lightModels ? mesh.lightened(textured: true, object: ScanFolder(url: folder).isObject, elementsFixed: ScanFolder(url: folder).elementsFixed) ?? mesh : mesh
         var info = EscTexturaInforme(), error = [CChar](repeating: 0, count: 512)
         // Con otro nombre hasta que está entero: si la app se cierra a medias, no queda uno a medio escribir que parezca bueno.
         let fm = FileManager.default, draft = folder.appending(path: "poniendo_fotos-\(UUID().uuidString.prefix(8)).\(CompactModel.fileExtension)")
@@ -102,7 +122,7 @@ final class PhotoTexture {
             folder.appending(path: "dataset").path.withCString { d in draft.path.withCString { g in
                 esc_textura_exportar(d, mesh.positions.baseAddress, mesh.colors.baseAddress, UInt64(mesh.vertexCount),
                                      mesh.indices.baseAddress, UInt64(mesh.triangleCount), options, g, nil,
-                                     { v, user in Unmanaged<Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v)) ? 1 : 0 },
+                                     { v, user in Unmanaged<Progress>.fromOpaque(user!).takeUnretainedValue().advance(Double(v)) ? 1 : 0 },
                                      Unmanaged.passUnretained(progress).toOpaque(), &info, &error, error.count)
             } }
         }
@@ -113,7 +133,7 @@ final class PhotoTexture {
         }
         // Los de versiones anteriores, seis veces más grandes.
         if code == 0 { for ext in ["usdz", "glb"] { try? FileManager.default.removeItem(at: folder.appending(path: "modelo_fotos.\(ext)")) } }
-        return code == 0 ? .success(info) : .failure(Failure(message: code == 1 ? "" : String(cString: error)))
+        return code == 0 ? .success(Made(texture: info, edges: edges)) : .failure(Failure(message: code == 1 ? "" : String(cString: error)))
     }
 }
 

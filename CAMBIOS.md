@@ -1,8 +1,11 @@
 # Cambios
 
-## 0.21.0 (en preparación)
+## 0.21.0 (2026-12-28)
 
-- **Las fotos se ponen una sola vez:** al volver a abrir un escaneo se ve el modelo ya hecho. Si se sale a mitad, sigue en segundo plano mientras la app esté abierta, y solo se repite si cambia la forma.
+- **Las fotos se ponen una sola vez:** al volver a abrir un escaneo se ve el modelo ya hecho. Si se sale a mitad, sigue en segundo plano mientras la app esté abierta, y solo se repite si cambia la forma o se pide en «Más › Volver a poner las fotos».
+- **Bordes finos en los espacios:** el LiDAR pierde de 1 a 4 cm en el canto de un portátil, una pantalla o una mesa. Ahora las fotos dicen dónde acaba cada cara plana. En una prueba con un portátil de marco
+  de 6 mm, el marco que se ve pasa del 38 al 73 %. Solo cambia el modelo con fotos: «Medir» sigue usando lo que vio el LiDAR. Se quita en Laboratorio.
+- **Informe:** apunta si la posición de cada foto casa con el seguimiento, para poder corregir las fotos corridas.
 
 ## 0.20.1 (2026-12-28)
 

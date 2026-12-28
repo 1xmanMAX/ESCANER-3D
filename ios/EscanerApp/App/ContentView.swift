@@ -161,6 +161,10 @@ final class ScanSettings {
     var lightModels: Bool {
         didSet { UserDefaults.standard.set(lightModels, forKey: "lightModels") }
     }
+    /// En un espacio, alargar las caras planas hasta el borde que ven las fotos. Solo en el modelo con fotos: medir usa lo que vio el LiDAR.
+    var photoEdges: Bool {
+        didSet { UserDefaults.standard.set(photoEdges, forKey: "photoEdges") }
+    }
     var aiUnits: AIUnits {
         didSet { UserDefaults.standard.set(aiUnits.rawValue, forKey: "aiUnits") }
     }
@@ -230,7 +234,7 @@ final class ScanSettings {
     /// Los mismos valores que en `init`.
     func restoreDefaults() {
         (quality, aiModel) = (.standard, .automatic)
-        (refinePoses, lightModels, multiview, denseEngine, fixElements, improveWithAI) = (true, true, true, true, true, true)
+        (refinePoses, lightModels, photoEdges, multiview, denseEngine, fixElements, improveWithAI) = (true, true, true, true, true, true, true)
         (multiviewBase, splitSides, aiDepth, showTechnical, saveTrainingData) = (false, false, false, false, false)
     }
 
@@ -247,6 +251,7 @@ final class ScanSettings {
         finalOnly = UserDefaults.standard.object(forKey: "finalOnly") as? Bool ?? true
         recordData = UserDefaults.standard.object(forKey: "recordData") as? Bool ?? true
         lightModels = UserDefaults.standard.object(forKey: "lightModels") as? Bool ?? true
+        photoEdges = UserDefaults.standard.object(forKey: "photoEdges") as? Bool ?? true
         aiUnits = UserDefaults.standard.string(forKey: "aiUnits").flatMap { AIUnits(rawValue: $0) } ?? .all
         aiModel = UserDefaults.standard.string(forKey: "aiModel").flatMap { AIDepthModel(rawValue: $0) } ?? .automatic
         aiCrashed = UserDefaults.standard.bool(forKey: "aiCrashed")
