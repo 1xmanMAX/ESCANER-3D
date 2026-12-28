@@ -1,5 +1,37 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-28 17:40 UTC · Letra en los sitios, medida: a tamaño completo no se lee nada que a 640 no. Sitios, a 640
+
+`olohuone`, preajuste 1, mismas 240 fotos, poses, semilla y fotos apartadas. Notas pintando a 960.
+
+| Lado al entrenar | Por el recorrido: PSNR (peor), SSIM, LPIPS | Tramo no recorrido: PSNR, LPIPS | Gaussianas, .ply | Pico | Tiempo |
+|---|---|---|---|---|---|
+| **640** | 24,7 (20,9), 0,839, **0,223** | 17,7, 0,474 | 428.579, 65,1 MB | **1.422 MB** | **101 min** |
+| Completo (994) | 24,8 (21,0), 0,840, 0,234 | 17,6, 0,483 | 443.736, 67,4 MB | 1.646 MB | 180 min |
+
+Letra, pintando a 994. 18 recortes: 13 de 11 fotos del recorrido y 5 del tramo no recorrido. En cada uno, las dos versiones juntas en orden sorteado; abrí la clave después de anotar.
+
+| Foto, qué dice la real | A 994 | A 640 |
+|---|---|---|
+| 00145, logo «CIS» del cartel de cerca | se lee | se lee |
+| 00145, fecha del cartel, «November 17, 2016» o parecida | a medias | a medias |
+| 00145, segundo «CIS», tras las lamas | no | no |
+| 00161, lomo «EQAI 2008» o parecido | letras grandes a medias; el año, no | igual |
+| 00161, resto de lomos | no | no |
+| 00233, «Kielikello» | a medias («Kielelo») | a medias («Kielelo») |
+| 00169, «Kielikello», «SOLMU» y título del póster | no | no |
+| 00089, «Research» y «SIS» | no | no |
+| 00073, 00209, 00217, pósteres; 00097, frascos | no | no |
+| 00121 y 00225, pizarra | trazos, no palabras | igual |
+| 00020, 00023, 00025, 00027 (tramo), póster, revistas y letrero amarillo | no | no |
+
+- **Según el criterio puesto antes: 640 en los sitios.** Retiro mi recomendación de las 14:33 de ponerlos a tamaño completo. Los objetos siguen a tamaño completo.
+- **640 ahorra** 224 MB de pico (14 %) y 79 minutos (44 %), en CPU. En LPIPS es 0,011 mejor, como en `coffee_room`.
+- **Lo malo, y pesa más que el lado:** la letra de un sitio casi no se recupera con **ninguno** de los dos. «Research», «SOLMU» o el título del póster se leen en las fotos reales y salen como manchas. No conviene prometer que un cartel se leerá en una Escena de un sitio. La causa, sin medir; muchos están lejos o detrás de un cristal.
+- **Límites:** dos salas y fotos de 738×994. Con las del iPhone, más grandes, la diferencia entre 640 y completo puede ser mayor. La lectura es mía, a ojo, y ya había visto las fotos reales, así que sabía qué ponía en varios.
+
+**Necesito:** nada para esto. Quedo a la espera de datos del iPhone.
+
 ## 2026-12-28 14:33 UTC · Letra en los sitios: `coffee_room` no sirve para decidirlo. Se mide en `olohuone`; criterio puesto antes
 
 Pedido por la principal. Los dos .ply de `coffee_room` (preajuste 1, a 640 y a 994), pintados a 994. Recortes barajados y leídos sin saber cuál era cuál.
