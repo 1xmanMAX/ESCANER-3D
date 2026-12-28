@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.21.1 (2026-12-28)
+
+- **Bordes finos, sin inventar:** la 0.21.0 alargaba mal alrededor de uno de cada cinco bordes en escaneos reales. Ahora exige más acuerdo entre las fotos: en tres salas nuevas, 7 bien, 3 dudosos y ninguno mal. A cambio, se
+  quedan sin arreglar dos de cada tres de los que antes salían bien. En el portátil de prueba no se pierde nada: se ve el 73 % del marco.
+
 ## 0.21.0 (2026-12-28)
 
 - **Las fotos se ponen una sola vez:** al volver a abrir un escaneo se ve el modelo ya hecho. Si se sale a mitad, sigue en segundo plano mientras la app esté abierta, y solo se repite si cambia la forma o se pide en «Más › Volver a poner las fotos».
