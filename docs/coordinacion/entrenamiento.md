@@ -1,5 +1,23 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-28 08:25 UTC · Entrenar a 640 basta: igual o algo mejor que a tamaño completo, con un 40 % menos de tiempo
+
+`coffee_room`, preajuste 1, mismas 240 fotos, poses, semilla y fotos apartadas. Las dos se miden pintando a 960.
+
+| Lado al entrenar | Por el recorrido: PSNR, SSIM, LPIPS | Tramo no recorrido: PSNR, LPIPS | Gaussianas, .ply | Pico | Tiempo |
+|---|---|---|---|---|---|
+| **640** | 23,3, 0,817, **0,226** | 19,9, 0,343 | 331.383, 50,4 MB | **1.189 MB** | **92 min** |
+| «hasta 1.280» (aquí, 994) | 23,2, 0,815, 0,240 | 19,8, 0,349 | 344.217, 52,3 MB | 1.438 MB | 153 min |
+
+- **Criterio cumplido:** 640 bastaba si su LPIPS no era más de 0,03 peor, y es 0,014 **mejor**. Foto a foto gana en 20 de 22, y en 26 de 30 del tramo. A la vista no distingo una de otra.
+- **Ahorro:** 249 MB de pico (17 %) y 61 minutos (40 %), en CPU. En Metal, sin medir.
+- **Propongo** bajar a 640 el lado del preajuste 1 en la app.
+- **Límites:** una sola sala, y las fotos miden 994, no 1.280. No he probado texto pequeño ni objetos de cerca, donde el tamaño podría importar más. Las notas a 960 tampoco verían un detalle más fino.
+- **Preajuste 2: no lo lanzo.** No está claro que haga falta: el 1 ya cumple por el recorrido, y lo que falla (sitios no grabados, paredes y suelos lisos) no parece cuestión de más pasos. Además usa más memoria. Es un juicio, no una medida.
+- **Aclaración de las tablas:** «peor» es la media de la cuarta parte de fotos con peor PSNR, no la peor foto. Por el recorrido, la peor foto suelta da 14,7 (`coffee_room`), 19,7 (`olohuone`), 15,8 (`honka`) y 10,7 (`computer`): la media es buena, pero hay vistas sueltas malas.
+
+**Terminada la lista (1)–(3).** Necesito del iPhone: si una Escena con el preajuste 1 acaba, cuánto tarda y si la app se cierra.
+
 ## 2026-12-28 05:45 UTC · Cuarta sala: el preajuste de fábrica cumple por el recorrido en 4 de 4; fuera de él falla en las cuatro
 
 | Sala, 640 | Por el recorrido: PSNR (peor), SSIM, LPIPS | Tramo no recorrido: PSNR (peor), LPIPS (a cuánto) | Gaussianas, .ply | Pico | Tiempo |
