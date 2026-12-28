@@ -14,6 +14,7 @@ use crate::spatial::HashGrid;
 use crate::textura::Imagen;
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
+use std::ffi::{CStr, c_char, c_void};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Ajustes {
@@ -85,8 +86,8 @@ fn rectangulo(p: &[Vec3], n: Vec3, paso: f32) -> Option<(Cara, f32)> {
     Some((cara, hay.iter().filter(|h| **h).count() as f32 / (nx * ny) as f32))
 }
 
-/// Una foto llevada al plano: grises, y NaN donde no se ve.
-struct Plana { g: Vec<f32>, w: usize, h: usize, paso: f32, lo: Vec2 }
+/// Una foto llevada al plano: grises, y 0 donde no se ve. En 8 bits: hay más de mil a la vez.
+struct Plana { g: Vec<u8>, w: usize, h: usize, paso: f32, lo: Vec2 }
 
 impl Plana {
     fn lee(&self, q: Vec2) -> f32 {
@@ -95,7 +96,10 @@ impl Plana {
         let (i, j) = (p.x as usize, p.y as usize);
         if i + 1 >= self.w || j + 1 >= self.h { return f32::NAN }
         let (a, b, k) = (p.x.fract(), p.y.fract(), j * self.w + i);
-        (self.g[k] * (1.0 - a) + self.g[k + 1] * a) * (1.0 - b) + (self.g[k + self.w] * (1.0 - a) + self.g[k + self.w + 1] * a) * b
+        let q = [self.g[k], self.g[k + 1], self.g[k + self.w], self.g[k + self.w + 1]];
+        if q.contains(&0) { return f32::NAN }
+        let q = q.map(|q| q as f32);
+        (q[0] * (1.0 - a) + q[1] * a) * (1.0 - b) + (q[2] * (1.0 - a) + q[3] * a) * b
     }
 }
 
@@ -113,19 +117,19 @@ fn aplana(f: &Photo, img: &Imagen, fondo: &notas::Mapa, e: f32, c: &Cara, paso: 
         for q in 0..n * n {
             let u = lo + Vec2::new((i % w) as f32 + ((q % n) as f32 + 0.5) / n as f32, (i / w) as f32 + ((q / n) as f32 + 0.5) / n as f32) * paso;
             let p = inv.transform_point3(c.en(u.x, u.y));
-            let Some((x, y)) = k.project(p) else { return f32::NAN };
-            if x < 1.0 || y < 1.0 || x >= img.w as f32 - 2.0 || y >= img.h as f32 - 2.0 { return f32::NAN }
+            let Some((x, y)) = k.project(p) else { return 0 };
+            if x < 1.0 || y < 1.0 || x >= img.w as f32 - 2.0 || y >= img.h as f32 - 2.0 { return 0 }
             if q == 0 {
                 // Tapado por algo que está claramente delante.
                 let d = fondo.z[((y * e) as usize).min(fondo.h - 1) * fondo.w + ((x * e) as usize).min(fondo.w - 1)];
-                if d > 0.0 && d < p.z - 0.05 { return f32::NAN }
+                if d > 0.0 && d < p.z - 0.05 { return 0 }
             }
             let (x, y) = (x - 0.5, y - 0.5);
             let (a, b, o) = (x.fract(), y.fract(), (y as usize * img.w + x as usize) * 3);
             let l = |o: usize| (77 * img.rgb[o] as u32 + 150 * img.rgb[o + 1] as u32 + 29 * img.rgb[o + 2] as u32) as f32 / 256.0;
             s += (l(o) * (1.0 - a) + l(o + 3) * a) * (1.0 - b) + (l(o + 3 * img.w) * (1.0 - a) + l(o + 3 * img.w + 3) * a) * b;
         }
-        s / (n * n) as f32
+        (s / (n * n) as f32).round().clamp(1.0, 255.0) as u8
     }).collect();
     Plana { g, w, h, paso, lo }
 }
@@ -370,7 +374,6 @@ fn recta(tramos: &[&Vistas], centro: f32, a: &Ajustes) -> Option<(f32, f32)> {
         }).max_by(|x, y| x.0.total_cmp(&y.0).then(y.1.abs().total_cmp(&x.1.abs()))).unwrap()
     }).collect();
     let tope = mejor.iter().map(|m| m.0).fold(0.0, f32::max);
-    if std::env::var("VE").is_ok() { eprintln!("     {}", mejor.iter().step_by(3).map(|m| format!("{:.0}", m.0 * 100.0)).collect::<Vec<_>>().join(" ")) }
     if tope < a.parte { return None }
     // El borde es donde, viniendo de fuera, la señal sube de golpe: más allá, lo de detrás se mueve de una foto a otra. Lo de dentro puede tener dibujo o no.
     let fuera = |i: usize| { let v: Vec<f32> = (i + 5..(i + 17).min(ns)).map(|j| mejor[j].0).collect(); (v.len() >= 8).then(|| v.iter().sum::<f32>() / v.len() as f32) };
@@ -464,6 +467,8 @@ pub fn afina(m: &Mesh, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, S
         } }
     });
     tramos.retain(|t| t.fotos.len() >= 4);
+    // Las caras van de mayor a menor: con muchas, las menores se quedan sin mirar.
+    tramos.truncate(200);
     inf.caras = (0..caras.len()).filter(|k| tramos.iter().any(|t| t.cara == *k)).count();
     // Foto a foto, para no tenerlas todas abiertas.
     let mut planas: Vec<Vec<Option<(Plana, Vec3)>>> = tramos.iter().map(|t| t.fotos.iter().map(|_| None).collect()).collect();
@@ -506,7 +511,6 @@ pub fn afina(m: &Mesh, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, S
         if de.is_empty() { continue }
         let centro = (caras[k].lo[1 - q / 2] + caras[k].hi[1 - q / 2]) * 0.5;
         let l = recta(&de.iter().map(|i| vistas[*i].as_ref().unwrap()).collect::<Vec<_>>(), centro, a);
-        if std::env::var("VE").is_ok() { eprintln!("   cara {k} {:.2?} {:.2?} n {:.2?} lado {q}: {} tramos, dibujo {:?}, altura {:.0?}, {:.4?}", caras[k].o, caras[k].lado(), caras[k].n, de.len(), de.iter().map(|i| vistas[*i].as_ref().unwrap().con_dibujo).collect::<Vec<_>>(), de.iter().map(|i| vistas[*i].as_ref().unwrap().h[0] * 1e3).collect::<Vec<_>>(), l) }
         let Some((s, g)) = l else { continue };
         for i in de {
             let v = vistas[i].as_mut().unwrap();
@@ -537,8 +541,7 @@ pub fn afina(m: &Mesh, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, S
             giros.push(if eje == 0 { -g } else { g });
             puntos.extend(v);
         }
-        // Tres lados claros, o dos y el cruce con otra superficie: con menos se inventan caras.
-        if lados.len() < 2 || lados.len() + otras.iter().flatten().count() < 3 { return None }
+        if lados.is_empty() { return None }
         let g = giros.iter().sum::<f32>() / giros.len() as f32;
         // Un rectángulo de verdad: los lados giran lo mismo.
         if giros.iter().any(|x| (x - g).abs() > 1.5f32.to_radians()) { return None }
@@ -577,12 +580,15 @@ pub fn afina(m: &Mesh, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, S
             c.medio[eje] += s * 0.5;
         }
     }
-    let entera = |c: &CaraPlana| c.n[1].abs() < 0.7 && c.medio[0].max(c.medio[1]) < 0.4;
-    let enteras: Vec<CaraPlana> = inf.puestas.iter().filter(|c| entera(c)).copied().collect();
-    let franjas: Vec<(CaraPlana, [bool; 4])> = inf.puestas.iter().zip(&inf.vistos).filter(|(c, _)| !entera(c)).map(|(c, v)| (*c, *v)).collect();
+    // Entera, solo una tapa o una pantalla con tres lados claros (vistos, o el cruce con otra superficie). De lo demás, cada borde visto, por separado.
+    let claros: Vec<usize> = inf.vistos.iter().zip(&otras).map(|(v, o)| (0..4).filter(|k| v[*k] || o[*k].is_some()).count()).collect();
+    let entera = |i: usize| { let c = &inf.puestas[i]; claros[i] >= 3 && c.n[1].abs() < 0.7 && c.medio[0].max(c.medio[1]) < 0.4 };
+    let (si, no): (Vec<usize>, Vec<usize>) = (0..inf.puestas.len()).partition(|i| entera(*i));
+    let enteras: Vec<CaraPlana> = si.iter().map(|i| inf.puestas[*i]).collect();
+    let franjas: Vec<(CaraPlana, [bool; 4])> = no.iter().map(|i| (inf.puestas[*i], inf.vistos[*i])).collect();
     let mut o = pon(&recorta(m, &inf), &enteras);
     pon_franjas(&mut o, &franjas);
-    for (c, l) in inf.puestas.iter().zip(&otras).filter(|(c, _)| entera(c)) { for (k, l) in l.iter().enumerate() { if let Some((w, g)) = l { une(&mut o, c, k, *w, *g) } } }
+    for (c, l) in si.iter().map(|i| (&inf.puestas[*i], &otras[*i])) { for (k, l) in l.iter().enumerate() { if let Some((w, g)) = l { une(&mut o, c, k, *w, *g) } } }
     Ok((o, inf))
 }
 
@@ -653,7 +659,7 @@ fn pon_franjas(m: &mut Mesh, caras: &[(CaraPlana, [bool; 4])]) {
     let quita: Vec<bool> = m.indices.par_chunks_exact(3).map(|t| caras.iter().any(|(c, v)| t.iter().all(|&i| {
         let (q, z) = local(c, m.positions[i as usize].into());
         let (dentro, visto) = borde(c, v, q);
-        dentro > -0.002 && visto < FRANJA && z.abs() < 0.006 && Vec3::from(m.normals[i as usize]).dot(c.n.into()) > 0.5
+        dentro > -0.002 && visto < FRANJA && z.abs() < if c.n[1].abs() > 0.7 { 0.006 } else { 0.012 } && Vec3::from(m.normals[i as usize]).dot(c.n.into()) > 0.5
     }))).collect();
     // El color, de lo más cercano que ya hubiera.
     let con_color = m.colors.len() == m.positions.len();
@@ -692,4 +698,122 @@ fn pon_franjas(m: &mut Mesh, caras: &[(CaraPlana, [bool; 4])]) {
         }
     }
     m.recompute_normals();
+}
+
+// ───────────────────────────── API C (core/include/bordes.h) ─────────────────────────────
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EscBordesInforme {
+    pub miradas: u32,
+    pub cambiadas: u32,
+    pub lados: u32,
+    /// Lo que se han movido los lados, de media (mm).
+    pub movido_mm: f32,
+}
+
+/// # Safety
+/// Como dice `bordes.h`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_mesh_bordes(dataset: *const c_char, malla: *const crate::ffi::EscMesh, progreso: crate::textura_ffi::EscTexturaProgreso, usuario: *mut c_void, informe: *mut EscBordesInforme) -> *mut crate::ffi::EscMesh {
+    if dataset.is_null() || malla.is_null() { return std::ptr::null_mut() }
+    let Ok(d) = (unsafe { CStr::from_ptr(dataset) }).to_str() else { return std::ptr::null_mut() };
+    let m = unsafe { &(*malla).mesh };
+    let u = usuario as usize;
+    let sigue = move |x: f32| progreso.is_none_or(|f| unsafe { f(x, u as *mut c_void) } != 0);
+    let hace = || -> Option<(Mesh, Informe)> {
+        let d = std::path::Path::new(d);
+        let mut fotos: Vec<Photo> = crate::colmap::read_photos(d).ok()?.into_iter().filter(|f| !crate::esfera::ultra(f) && d.join("images").join(&f.name).is_file()).collect();
+        if fotos.len() < 4 || m.indices.is_empty() { return None }
+        let nombres: Vec<String> = fotos.iter().map(|f| f.name.clone()).collect();
+        let lee = |i: usize| crate::textura::lee_jpeg(&d.join("images").join(&nombres[i]));
+        // Las poses, casadas con la malla; en el disco no cambian.
+        let p = crate::textura::poses_alineadas(m, &fotos, &lee, &|x| sigue(0.4 * x)).ok()?;
+        fotos.iter_mut().zip(&p).for_each(|(f, p)| f.cam_to_world = (glam::Mat4::from_translation(p.t) * glam::Mat4::from_mat3(p.r)).inverse());
+        afina(m, &fotos, &lee, &Ajustes::default(), &|x| sigue(0.4 + 0.6 * x)).ok()
+    };
+    let Ok(Some((o, i))) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(hace)) else { return std::ptr::null_mut() };
+    if let Some(s) = unsafe { informe.as_mut() } {
+        *s = EscBordesInforme { miradas: i.caras as u32, cambiadas: i.puestas.len() as u32, lados: i.lados.len() as u32, movido_mm: 1000.0 * i.lados.iter().map(|l| l.abs()).sum::<f32>() / i.lados.len().max(1) as f32 };
+    }
+    if i.puestas.is_empty() { return std::ptr::null_mut() }
+    crate::planos::entregar(&o)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::Intrinsics;
+    use glam::{Mat3, Mat4};
+
+    fn dibujo(u: f32, v: f32, s: f32) -> f32 {
+        let h = |i: f32, j: f32| (i * 12.9898 + j * 78.233).sin().abs() * 43758.547 % 1.0;
+        let (i, j, a, b) = ((u * s).floor(), (v * s).floor(), (u * s).rem_euclid(1.0), (v * s).rem_euclid(1.0));
+        (h(i, j) * (1.0 - a) + h(i + 1.0, j) * a) * (1.0 - b) + (h(i, j + 1.0) * (1.0 - a) + h(i + 1.0, j + 1.0) * a) * b
+    }
+
+    fn rejilla(m: &mut Mesh, x: (f32, f32), y: (f32, f32), z: f32) {
+        let (nx, ny) = (((x.1 - x.0) / 0.01).round() as u32 + 1, ((y.1 - y.0) / 0.01).round() as u32 + 1);
+        let b = m.positions.len() as u32;
+        for i in 0..nx * ny { m.positions.push([x.0 + (x.1 - x.0) * (i % nx) as f32 / (nx - 1) as f32, y.0 + (y.1 - y.0) * (i / nx) as f32 / (ny - 1) as f32, z]) }
+        for i in (0..nx * ny).filter(|i| i % nx + 1 < nx && i / nx + 1 < ny) { let (p, q, r, s) = (b + i, b + i + 1, b + i + nx, b + i + nx + 1); m.indices.extend([p, q, r, q, s, r]) }
+    }
+
+    /// Una tapa de 30 × 20 cm en z = 0 con marco negro de 6 mm, medio metro por delante de una pared; la malla se ha comido 2 cm por cada lado.
+    fn escena(fondo_liso: bool) -> (Mesh, Vec<Photo>, Vec<Imagen>) {
+        let mut m = Mesh::default();
+        rejilla(&mut m, (-0.13, 0.13), (-0.08, 0.08), 0.0);
+        rejilla(&mut m, (-1.0, 1.0), (-1.0, 1.0), -0.5);
+        let k = Intrinsics { fx: 800.0, fy: 800.0, cx: 400.0, cy: 300.0 };
+        let (mut fotos, mut imgs) = (vec![], vec![]);
+        for i in 0..10 {
+            let a = i as f32 * 0.63;
+            let ojo = Vec3::new(0.35 * a.cos(), 0.3 * a.sin(), 0.7);
+            let z = -ojo.normalize();
+            let x = z.cross(Vec3::Y).normalize();
+            let c2w = Mat4::from_cols(x.extend(0.0), z.cross(x).extend(0.0), z.extend(0.0), ojo.extend(1.0));
+            let r = Mat3::from_mat4(c2w);
+            let rgb = (0..800 * 600).flat_map(|i| {
+                let d = r * k.unproject((i % 800) as f32 + 0.5, (i / 800) as f32 + 0.5, 1.0);
+                let p = ojo + d * (-ojo.z / d.z);
+                let (u, v) = (p.x.abs(), p.y.abs());
+                let g = if u < 0.15 && v < 0.1 { if u < 0.144 && v < 0.094 { 90.0 + 120.0 * dibujo(p.x + 5.0, p.y + 5.0, 60.0) } else { 15.0 } }
+                    else { let q = ojo + d * ((-0.5 - ojo.z) / d.z); if fondo_liso { 150.0 } else { 60.0 + 150.0 * dibujo(q.x + 9.0, q.y + 9.0, 25.0) } };
+                [g as u8; 3]
+            }).collect();
+            fotos.push(Photo { name: format!("{i}.jpg"), width: 800, height: 600, intrinsics: k, cam_to_world: c2w });
+            imgs.push(Imagen { w: 800, h: 600, rgb });
+        }
+        (m, fotos, imgs)
+    }
+
+    #[test]
+    fn la_tapa_recupera_su_tamano() {
+        for liso in [false, true] {
+            let (m, f, i) = escena(liso);
+            let (o, inf) = afina(&m, &f, &|k| Ok(Imagen { w: i[k].w, h: i[k].h, rgb: i[k].rgb.clone() }), &Ajustes::default(), &|_| true).unwrap();
+            assert_eq!(inf.puestas.len(), 1, "{inf:?}");
+            assert_eq!(inf.lados.len(), 4);
+            let mut l = inf.puestas[0].medio;
+            l.sort_by(f32::total_cmp);
+            assert!((l[0] - 0.1).abs() < 0.002 && (l[1] - 0.15).abs() < 0.002, "{l:?}");
+            // Y la malla llega hasta ahí, sin tocar la pared.
+            let x = o.indices.iter().map(|i| o.positions[*i as usize]).filter(|p| p[2] > -0.1).map(|p| p[0]).fold(0.0, f32::max);
+            assert!((x - 0.15).abs() < 0.003, "{x}");
+            assert_eq!(o.positions.iter().filter(|p| p[2] < -0.4).count(), 201 * 201);
+        }
+    }
+
+    #[test]
+    fn sin_borde_a_la_vista_no_se_inventa() {
+        // La misma malla, pero en las fotos no hay ninguna tapa: solo la pared del fondo.
+        let (m, f, mut i) = escena(false);
+        for (f, i) in f.iter().zip(&mut i) {
+            let (ojo, r) = (f.cam_to_world.w_axis.truncate(), Mat3::from_mat4(f.cam_to_world));
+            for k in 0..800 * 600 { let d = r * f.intrinsics.unproject((k % 800) as f32 + 0.5, (k / 800) as f32 + 0.5, 1.0); let q = ojo + d * ((-0.5 - ojo.z) / d.z); let g = (60.0 + 150.0 * dibujo(q.x + 9.0, q.y + 9.0, 25.0)) as u8; i.rgb[3 * k..3 * k + 3].fill(g) }
+        }
+        let (o, inf) = afina(&m, &f, &|k| Ok(Imagen { w: 800, h: 600, rgb: i[k].rgb.clone() }), &Ajustes::default(), &|_| true).unwrap();
+        assert!(inf.puestas.is_empty() && o.indices.len() == m.indices.len(), "{inf:?}");
+        assert_eq!(afina(&m, &f, &|k| Ok(Imagen { w: 800, h: 600, rgb: i[k].rgb.clone() }), &Ajustes::default(), &|x| x > 1.0).err().as_deref(), Some("cancelado"));
+    }
 }

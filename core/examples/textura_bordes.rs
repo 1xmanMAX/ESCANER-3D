@@ -33,7 +33,7 @@ fn main() {
                 if alinea { let p = textura::poses_alineadas(&m, &f, &lee, &|_| true).unwrap(); f.iter_mut().zip(&p).for_each(|(f, p)| f.cam_to_world = mat(p)) }
                 let t1 = t.elapsed().as_secs_f32();
                 let (q, i) = bordes::afina(&m, &f, &lee, &bordes::Ajustes::default(), &|_| true).unwrap();
-                println!("bordes: {} caras miradas, {} puestas, alinear {t1:.0} s y afinar {:.0} s", i.caras, i.puestas.len(), t.elapsed().as_secs_f32() - t1);
+                println!("bordes: {} caras miradas, {} puestas, alinear {t1:.0} s y afinar {:.0} s, memoria máxima {}", i.caras, i.puestas.len(), t.elapsed().as_secs_f32() - t1, std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|l| l.starts_with("VmHWM")).unwrap()[6..].trim());
                 i.puestas.iter().for_each(|c| println!("   {:.0}×{:.0} mm en {:.2?}", c.medio[0] * 2000.0, c.medio[1] * 2000.0, c.centro));
                 println!("   lados (mm): {:.0?}", i.lados.iter().map(|x| x * 1000.0).collect::<Vec<_>>());
                 // Esquinas de lo puesto, para dibujarlas sobre las fotos, con las poses usadas.
