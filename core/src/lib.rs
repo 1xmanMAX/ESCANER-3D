@@ -15,6 +15,7 @@ pub mod ajuste_conjunto;
 pub mod ajuste_ffi;
 pub mod alinear_fotos;
 pub mod atlas;
+pub mod bordes;
 pub mod camera;
 pub mod cierre;
 pub mod cierre_ffi;
