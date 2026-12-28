@@ -28,14 +28,19 @@ pub struct Ajustes {
     pub parte: f32,
     /// Cuánto baja esa parte justo por fuera.
     pub cae: f32,
+    /// Cuánto se pueden apartar sus sitios de la recta (m, media cuadrática).
+    pub aparta: f32,
     pub fotos: usize,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
-        Self { dentro: 0.025, fuera: 0.045, lleno: 0.75, salto: 9.0, parte: 0.6, cae: 0.3, fotos: 12 }
+        Self { dentro: 0.025, fuera: 0.045, lleno: 0.75, salto: 9.0, parte: 0.6, cae: 0.45, aparta: 0.0015, fotos: 12 }
     }
 }
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Nota { pub visto: f32, pub cae: f32, pub cubre: f32, pub aparta: f32 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Informe {
@@ -44,6 +49,8 @@ pub struct Informe {
     pub puestas: Vec<CaraPlana>,
     /// De cada una, qué lados han encontrado las fotos: −x, +x, −y, +y.
     pub vistos: Vec<[bool; 4]>,
+    /// De cada lado encontrado: en qué parte se ve, cuánto cae por fuera, qué parte del lado cubren sus sitios y cuánto se apartan de la recta (m).
+    pub notas: Vec<[Nota; 4]>,
     /// Lo que se ha movido cada lado encontrado (m, hacia fuera).
     pub lados: Vec<f32>,
 }
@@ -351,8 +358,8 @@ impl Vistas {
     }
 }
 
-/// La recta más exterior que está quieta a lo largo de un lado entero. Sitio en el centro del lado, y pendiente. `None` = no se ve.
-fn recta(tramos: &[&Vistas], centro: f32, a: &Ajustes) -> Option<(f32, f32)> {
+/// La recta más exterior que está quieta a lo largo de un lado entero. Sitio en el centro del lado, pendiente, y su nota. `None` = no se ve.
+fn recta(tramos: &[&Vistas], centro: f32, a: &Ajustes) -> Option<(f32, f32, Nota)> {
     let ns = tramos.first()?.ns;
     let mapas: Vec<Vec<f32>> = tramos.iter().map(|v| v.saltos(if v.con_dibujo { 2 } else { 4 }, a)).collect();
     let filas: Vec<(f32, &[f32])> = tramos.iter().zip(&mapas).flat_map(|(v, m)| (0..v.nt).map(move |k| (v.t(k) - centro, &m[k * ns..(k + 1) * ns]))).collect();
@@ -381,11 +388,11 @@ fn recta(tramos: &[&Vistas], centro: f32, a: &Ajustes) -> Option<(f32, f32)> {
     // La señal llega hasta dos milímetros y la holgura más allá del borde.
     let holgura = if tramos.iter().filter(|v| v.con_dibujo).count() * 2 > tramos.len() { 2.0 } else { 4.0 };
     let k = i.saturating_sub(3);
-    Some((-a.dentro + (i as f32 - 2.0 - holgura) * DS, mejor[k].1))
+    Some((-a.dentro + (i as f32 - 2.0 - holgura) * DS, mejor[k].1, Nota { visto: mejor[i].0, cae: mejor[i].0 - fuera(i).unwrap(), ..Default::default() }))
 }
 
 /// Recta s = b0 + b1·(t − centro) por los sitios de un lado, sin contar los que se apartan. Devuelve también qué parte del lado cubren.
-fn ajusta(p: &[Vec2], centro: f32, largo: f32) -> Option<(f32, f32, f32)> {
+fn ajusta(p: &[Vec2], centro: f32, largo: f32) -> Option<(f32, f32, f32, f32)> {
     let mut p: Vec<Vec2> = p.iter().map(|q| Vec2::new(q.x - centro, q.y)).collect();
     if p.len() < 12 { return None }
     // De partida, la mediana: un tramo que se fue a otro borde no arrastra a los demás.
@@ -402,7 +409,8 @@ fn ajusta(p: &[Vec2], centro: f32, largo: f32) -> Option<(f32, f32, f32)> {
     }
     let mut hay = vec![false; (largo / 0.02).ceil().max(1.0) as usize];
     for q in &p { let k = ((q.x + largo * 0.5) / 0.02) as usize; if let Some(h) = hay.get_mut(k) { *h = true } }
-    Some((b0, b1, hay.iter().filter(|h| **h).count() as f32 / hay.len() as f32))
+    let aparta = (p.iter().map(|p| (p.y - b0 - b1 * p.x).powi(2)).sum::<f32>() / p.len() as f32).sqrt();
+    Some((b0, b1, hay.iter().filter(|h| **h).count() as f32 / hay.len() as f32, aparta))
 }
 
 /// Un tramo de un lado: la cara recortada a él, con hasta 20 cm hacia dentro.
@@ -418,7 +426,7 @@ pub fn afina(m: &Mesh, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, S
     m.recompute_normals();
     let m = &m;
     let pos: Vec<Vec3> = m.positions.iter().map(|p| Vec3::from(*p)).collect();
-    let (planos, zona) = detectar(m, ParamsPlanos { tolerancia: std::env::var("TOL").map_or(0.012, |x| x.parse().unwrap()), angulo: std::env::var("ANG").map_or(25.0, |x| x.parse().unwrap()), ..Default::default() });
+    let (planos, zona) = detectar(m, ParamsPlanos { tolerancia: 0.012, angulo: 25.0, ..Default::default() });
     let mut de: Vec<Vec<Vec3>> = vec![Vec::new(); planos.len()];
     for (z, p) in zona.iter().zip(&pos) { if let Some(d) = de.get_mut(*z as usize) { d.push(*p) } }
     let mut caras: Vec<Cara> = planos.iter().zip(&de).filter(|(p, d)| p.area > 0.006 && d.len() > 60).filter_map(|(p, d)| {
@@ -505,23 +513,25 @@ pub fn afina(m: &Mesh, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, S
         Some(Vistas { planas, con_dibujo, c, eje, alto, h, ojos, nt, ns: ((a.dentro + a.fuera) / DS) as usize })
     }).collect();
     // Decide el lado entero, y luego cada tramo afina. Sitios de verdad: en el plano de la cara, y altura sobre él.
+    let mut notas = vec![[Nota::default(); 4]; caras.len()];
     let mut vistos: Vec<Option<Vec<Vec3>>> = tramos.iter().map(|_| None).collect();
     for k in 0..caras.len() { for q in 0..4 {
         let de: Vec<usize> = (0..tramos.len()).filter(|i| tramos[*i].cara == k && tramos[*i].lado == q && vistas[*i].is_some()).collect();
         if de.is_empty() { continue }
         let centro = (caras[k].lo[1 - q / 2] + caras[k].hi[1 - q / 2]) * 0.5;
         let l = recta(&de.iter().map(|i| vistas[*i].as_ref().unwrap()).collect::<Vec<_>>(), centro, a);
-        let Some((s, g)) = l else { continue };
+        let Some((s, g, nota)) = l else { continue };
+        notas[k][q] = nota;
         for i in de {
             let v = vistas[i].as_mut().unwrap();
             let t = (v.c.lo[1 - q / 2] + v.c.hi[1 - q / 2]) * 0.5;
             vistos[i] = v.sitios(s + g * (t - centro), g, a);
         }
     } }
-    let nuevas: Vec<Option<(CaraPlana, Vec<f32>, [bool; 4], [Option<(Vec3, Vec3)>; 4])>> = caras.par_iter().enumerate().zip(&libres).map(|((n, c), libre)| {
+    let nuevas: Vec<Option<(CaraPlana, Vec<f32>, [bool; 4], [Option<(Vec3, Vec3)>; 4], [Nota; 4])>> = caras.par_iter().enumerate().zip(&libres).map(|((n, c), libre)| {
         let del = |q: usize| -> Vec<Vec3> { tramos.iter().zip(&vistos).filter(|(t, _)| t.cara == n && t.lado == q).filter_map(|(_, v)| v.as_ref()).flatten().copied().collect() };
         let mut d = *c;
-        let (mut giros, mut lados, mut vistos, mut otras, mut puntos) = (vec![], vec![], [false; 4], [None; 4], vec![]);
+        let (mut giros, mut lados, mut vistos, mut otras, mut puntos, mut suyas) = (vec![], vec![], [false; 4], [None; 4], vec![], [Nota::default(); 4]);
         for q in 0..4 {
             let (eje, alto) = (q / 2, q % 2 == 1);
             if !libre[q] {
@@ -532,11 +542,12 @@ pub fn afina(m: &Mesh, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, S
             let (b, signo) = ([c.lo, c.hi][alto as usize][eje], if alto { 1.0 } else { -1.0 });
             let centro = (c.lo[1 - eje] + c.hi[1 - eje]) * 0.5;
             let l: Vec<Vec2> = v.iter().map(|p| Vec2::new(p[1 - eje], (p[eje] - b) * signo)).collect();
-            let Some((s, g, parte)) = ajusta(&l, centro, c.lado()[1 - eje]) else { continue };
-            if parte < 0.45 || s < -a.dentro || s > a.fuera { continue }
+            let Some((s, g, parte, aparta)) = ajusta(&l, centro, c.lado()[1 - eje]) else { continue };
+            if parte < 0.45 || aparta > a.aparta || s < -a.dentro || s > a.fuera { continue }
             if alto { d.hi[eje] += s } else { d.lo[eje] -= s }
             lados.push(s);
             vistos[q] = true;
+            suyas[q] = Nota { cubre: parte, aparta, ..notas[n][q] };
             let g = (g * signo).atan();
             giros.push(if eje == 0 { -g } else { g });
             puntos.extend(v);
@@ -561,10 +572,10 @@ pub fn afina(m: &Mesh, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, S
         let y = (g + i - e - f).reject_from_normalized(x).normalize();
         let n = x.cross(y);
         let medio = [(f + i - e - g).dot(x) * 0.25, (g + i - e - f).dot(y) * 0.25];
-        Some((CaraPlana { centro: ((e + f + g + i) * 0.25).to_array(), x: x.to_array(), y: y.to_array(), medio, n: (if n.dot(c.n) < 0.0 { -n } else { n }).to_array(), clase: 0 }, lados, vistos, otras))
+        Some((CaraPlana { centro: ((e + f + g + i) * 0.25).to_array(), x: x.to_array(), y: y.to_array(), medio, n: (if n.dot(c.n) < 0.0 { -n } else { n }).to_array(), clase: 0 }, lados, vistos, otras, suyas))
     }).collect();
     let mut otras = Vec::new();
-    for (c, l, v, o) in nuevas.into_iter().flatten() { inf.puestas.push(c); otras.push(o); inf.lados.extend(l); inf.vistos.push(v) }
+    for (c, l, v, o, n) in nuevas.into_iter().flatten() { inf.puestas.push(c); inf.notas.push(n); otras.push(o); inf.lados.extend(l); inf.vistos.push(v) }
     if !sigue(0.95) { return Err("cancelado".into()) }
     if inf.puestas.is_empty() { return Ok((m.clone(), inf)) }
     // Ya en su plano bueno, cada lado que toca llega justo hasta donde se cruza con la otra superficie.
@@ -585,10 +596,22 @@ pub fn afina(m: &Mesh, fotos: &[Photo], lee: &(dyn Fn(usize) -> Result<Imagen, S
     let entera = |i: usize| { let c = &inf.puestas[i]; claros[i] >= 3 && c.n[1].abs() < 0.7 && c.medio[0].max(c.medio[1]) < 0.4 };
     let (si, no): (Vec<usize>, Vec<usize>) = (0..inf.puestas.len()).partition(|i| entera(*i));
     let enteras: Vec<CaraPlana> = si.iter().map(|i| inf.puestas[*i]).collect();
-    let franjas: Vec<(CaraPlana, [bool; 4])> = no.iter().map(|i| (inf.puestas[*i], inf.vistos[*i])).collect();
+    let antes = inf.vistos.clone();
+    let mut franjas: Vec<(CaraPlana, [bool; 4])> = no.iter().map(|i| (inf.puestas[*i], inf.vistos[*i])).collect();
     let mut o = pon(&recorta(m, &inf), &enteras);
-    pon_franjas(&mut o, &franjas);
+    pon_franjas(&mut o, &mut franjas);
     for (c, l) in si.iter().map(|i| (&inf.puestas[*i], &otras[*i])) { for (k, l) in l.iter().enumerate() { if let Some((w, g)) = l { une(&mut o, c, k, *w, *g) } } }
+    // Lo descartado al poner las franjas no cuenta.
+    for i in &no {
+        let c = inf.puestas[*i];
+        inf.vistos[*i] = franjas.iter().find(|f| f.0.centro == c.centro && f.0.medio == c.medio).map_or([false; 4], |f| f.1);
+    }
+    let mut lados = std::mem::take(&mut inf.lados).into_iter();
+    let quedan: Vec<bool> = inf.vistos.iter().map(|v| v.contains(&true)).collect();
+    for (v, antes) in inf.vistos.iter().zip(&antes) { for k in 0..4 { if antes[k] { let l = lados.next().unwrap_or(0.0); if v[k] { inf.lados.push(l) } } } }
+    let mut i = quedan.iter(); inf.puestas.retain(|_| *i.next().unwrap());
+    let mut i = quedan.iter(); inf.vistos.retain(|_| *i.next().unwrap());
+    let mut i = quedan.iter(); inf.notas.retain(|_| *i.next().unwrap());
     Ok((o, inf))
 }
 
@@ -648,18 +671,73 @@ fn recorta(m: &Mesh, inf: &Informe) -> Mesh {
     o
 }
 
+/// A qué altura sobre el plano queda la superficie medida justo por dentro de la franja de cada lado visto, cada 3 cm. Para que la franja nazca de ella, sin escalón.
+struct Alturas([Vec<f32>; 4]);
+const TRAMO_ALTURA: f32 = 0.03;
+
+impl Alturas {
+    fn de(&self, c: &CaraPlana, v: &[bool; 4], q: Vec2) -> f32 {
+        // En la esquina de dos lados vistos, entre las dos según lo cerca que esté cada uno.
+        let (mut s, mut p) = (0.0, 0.0);
+        for k in (0..4).filter(|k| v[*k]) {
+            let (d, a) = en_lado(c, k, q);
+            let (l, w) = (&self.0[k], 1.0 / (d.abs() + 0.002).powi(2));
+            let x = (a / TRAMO_ALTURA - 0.5).clamp(0.0, (l.len() - 1) as f32);
+            let i = x as usize;
+            let j = (i + 1).min(l.len() - 1);
+            s += w * (l[i] + (l[j] - l[i]) * (x - i as f32));
+            p += w;
+        }
+        if p > 0.0 { s / p } else { 0.0 }
+    }
+}
+
+/// Distancia al lado `k` hacia dentro, y sitio a lo largo de él.
+fn en_lado(c: &CaraPlana, k: usize, q: Vec2) -> (f32, f32) {
+    match k { 0 => (q.x + c.medio[0], q.y + c.medio[1]), 1 => (c.medio[0] - q.x, q.y + c.medio[1]), 2 => (q.y + c.medio[1], q.x + c.medio[0]), _ => (c.medio[1] - q.y, q.x + c.medio[0]) }
+}
+
+/// Las alturas de cada cara. Quita de los vistos el lado cuya superficie se aparta más de 1 cm del plano, o que apenas tiene superficie al lado: ahí no hay cara plana que alargar.
+fn alturas(m: &Mesh, caras: &mut Vec<(CaraPlana, [bool; 4])>) -> Vec<Alturas> {
+    let o: Vec<Alturas> = caras.par_iter_mut().map(|(c, v)| {
+        let largos = [c.medio[1], c.medio[1], c.medio[0], c.medio[0]].map(|l| ((2.0 * l / TRAMO_ALTURA).ceil() as usize).max(1));
+        let mut z: [Vec<Vec<f32>>; 4] = largos.map(|n| vec![vec![]; n]);
+        for (p, n) in m.positions.iter().zip(&m.normals) {
+            let (q, h) = local(c, (*p).into());
+            if h.abs() > 0.02 || q.x.abs() > c.medio[0] || q.y.abs() > c.medio[1] || Vec3::from(*n).dot(c.n.into()) < 0.5 { continue }
+            for k in (0..4).filter(|k| v[*k]) { let (d, a) = en_lado(c, k, q); if (FRANJA..FRANJA + 0.025).contains(&d) { let i = ((a / TRAMO_ALTURA) as usize).min(largos[k] - 1); z[k][i].push(h) } }
+        }
+        let mut lados = std::array::from_fn(|_| vec![0.0f32]);
+        for k in 0..4 {
+            if !v[k] { continue }
+            let l: Vec<Option<f32>> = z[k].iter_mut().map(|x| (x.len() >= 3).then(|| { let i = x.len() / 2; *x.select_nth_unstable_by(i, f32::total_cmp).1 })).collect();
+            let hay: Vec<(usize, f32)> = l.iter().enumerate().filter_map(|(i, x)| x.map(|x| (i, x))).collect();
+            if hay.len() * 2 < l.len() || hay.iter().filter(|h| h.1.abs() > 0.01).count() * 4 > hay.len() { v[k] = false; continue }
+            // Donde no hay, la del más cercano; y suave.
+            let l: Vec<f32> = (0..l.len()).map(|i| hay.iter().min_by_key(|h| h.0.abs_diff(i)).unwrap().1).collect();
+            lados[k] = (0..l.len()).map(|i| { let r = &l[i.saturating_sub(1)..(i + 2).min(l.len())]; r.iter().sum::<f32>() / r.len() as f32 }).collect();
+        }
+        Alturas(lados)
+    }).collect();
+    let quedan: Vec<bool> = caras.iter().map(|(_, v)| v.contains(&true)).collect();
+    let mut i = quedan.iter();
+    caras.retain(|_| *i.next().unwrap());
+    o.into_iter().zip(&quedan).filter(|(_, q)| **q).map(|x| x.0).collect()
+}
+
 /// Pone solo la franja de los bordes vistos, y quita lo que hubiera en ella a la misma altura.
-fn pon_franjas(m: &mut Mesh, caras: &[(CaraPlana, [bool; 4])]) {
+fn pon_franjas(m: &mut Mesh, caras: &mut Vec<(CaraPlana, [bool; 4])>) {
     if caras.is_empty() { return }
     m.recompute_normals();
+    let alt = alturas(m, caras);
     let borde = |c: &CaraPlana, v: &[bool; 4], q: Vec2| {
         let d = [q.x + c.medio[0], c.medio[0] - q.x, q.y + c.medio[1], c.medio[1] - q.y];
         (d.iter().fold(f32::MAX, |a, b| a.min(*b)), (0..4).filter(|k| v[*k]).map(|k| d[k]).fold(f32::MAX, f32::min))
     };
-    let quita: Vec<bool> = m.indices.par_chunks_exact(3).map(|t| caras.iter().any(|(c, v)| t.iter().all(|&i| {
+    let quita: Vec<bool> = m.indices.par_chunks_exact(3).map(|t| caras.iter().zip(&alt).any(|((c, v), h)| t.iter().all(|&i| {
         let (q, z) = local(c, m.positions[i as usize].into());
         let (dentro, visto) = borde(c, v, q);
-        dentro > -0.002 && visto < FRANJA && z.abs() < if c.n[1].abs() > 0.7 { 0.006 } else { 0.012 } && Vec3::from(m.normals[i as usize]).dot(c.n.into()) > 0.5
+        dentro > -0.002 && visto < FRANJA && (z - h.de(c, v, q)).abs() < if c.n[1].abs() > 0.7 { 0.006 } else { 0.012 } && Vec3::from(m.normals[i as usize]).dot(c.n.into()) > 0.5
     }))).collect();
     // El color, de lo más cercano que ya hubiera.
     let con_color = m.colors.len() == m.positions.len();
@@ -667,7 +745,7 @@ fn pon_franjas(m: &mut Mesh, caras: &[(CaraPlana, [bool; 4])]) {
     let red = HashGrid::new(&pos, 0.02);
     m.indices = m.indices.chunks_exact(3).zip(&quita).filter(|(_, q)| !**q).flat_map(|(t, _)| t.iter().copied()).collect();
     const PASO: f32 = 0.0075;
-    for (c, v) in caras {
+    for ((c, v), h) in caras.iter().zip(&alt) {
         let (nx, ny) = ((2.0 * c.medio[0] / PASO).ceil() as usize + 1, (2.0 * c.medio[1] / PASO).ceil() as usize + 1);
         let en = |i: usize| Vec2::new(((i % nx) as f32 / (nx - 1) as f32 * 2.0 - 1.0) * c.medio[0], ((i / nx) as f32 / (ny - 1) as f32 * 2.0 - 1.0) * c.medio[1]);
         let derecho = Vec3::from(c.x).cross(c.y.into()).dot(c.n.into()) > 0.0;
@@ -681,12 +759,12 @@ fn pon_franjas(m: &mut Mesh, caras: &[(CaraPlana, [bool; 4])]) {
             let q = (en(i) + en(i + nx + 1)) * 0.5;
             let centro = Vec3::from(c.centro) + Vec3::from(c.x) * q.x + Vec3::from(c.y) * q.y;
             let mut tapa = false;
-            red.for_each_within(&pos, centro, 0.02, |k, _| { let (p, z) = local(c, pos[k as usize]); tapa |= z > 0.007 && (p - q).length() < 0.006 });
+            red.for_each_within(&pos, centro, 0.02, |k, _| { let (p, z) = local(c, pos[k as usize]); tapa |= z > 0.007 + h.de(c, v, q) && (p - q).length() < 0.006 });
             if tapa { continue }
             let id = esquinas.map(|k| {
                 if nuevo[k] == u32::MAX {
                     let q = en(k);
-                    let p = Vec3::from(c.centro) + Vec3::from(c.x) * q.x + Vec3::from(c.y) * q.y;
+                    let p = Vec3::from(c.centro) + Vec3::from(c.x) * q.x + Vec3::from(c.y) * q.y + Vec3::from(c.n) * h.de(c, v, q);
                     nuevo[k] = m.positions.len() as u32;
                     m.positions.push(p.to_array());
                     if con_color { if let Some((j, _)) = red.nearest_within(&pos, p, 0.05) { color = m.colors[j as usize] } m.colors.push(color) }
@@ -815,5 +893,20 @@ mod tests {
         let (o, inf) = afina(&m, &f, &|k| Ok(Imagen { w: 800, h: 600, rgb: i[k].rgb.clone() }), &Ajustes::default(), &|_| true).unwrap();
         assert!(inf.puestas.is_empty() && o.indices.len() == m.indices.len(), "{inf:?}");
         assert_eq!(afina(&m, &f, &|k| Ok(Imagen { w: 800, h: 600, rgb: i[k].rgb.clone() }), &Ajustes::default(), &|x| x > 1.0).err().as_deref(), Some("cancelado"));
+    }
+
+    #[test]
+    fn la_franja_nace_de_la_superficie_y_no_de_lo_curvo() {
+        // Una mesa 4 mm por encima del plano hallado: la franja sale a esa altura. Una superficie que se aparta 1,5 cm: no se alarga.
+        let cara = CaraPlana { centro: [0.0; 3], x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0], n: [0.0, 0.0, 1.0], medio: [0.3, 0.2], clase: 0 };
+        for (z, hay) in [(0.004, true), (0.015, false)] {
+            let mut m = Mesh::default();
+            rejilla(&mut m, (-0.28, 0.28), (-0.18, 0.18), z);
+            let mut f = vec![(cara, [false, true, false, false])];
+            pon_franjas(&mut m, &mut f);
+            assert_eq!(!f.is_empty(), hay);
+            let x = m.indices.iter().map(|i| m.positions[*i as usize]).fold(0.0f32, |a, p| { assert!((p[2] - z).abs() < 1e-4, "{p:?}"); a.max(p[0]) });
+            assert!((x - if hay { 0.3 } else { 0.28 }).abs() < 1e-4, "{x}");
+        }
     }
 }

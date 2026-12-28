@@ -1,5 +1,39 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-28 06:31 UTC · La lente no arregla la queja, y los bordes, más exigentes
+
+### Lente: no entra
+Fotos apartadas. Corrimiento local en los cantos, quitado lo común (mediana / 90 %, milésimas del ancho):
+
+| | Hoy | Con lente | LPIPS |
+|---|---|---|---|
+| Gris (iPad) | 2,94 / 9,03 | **0,69** / 7,10 | 0,308 → 0,296 |
+| Verde (iPad) | 4,23 / 10,58 | **2,87** / 10,10 | 0,563 → 0,538 |
+| Aula (iPhone) | 5,31 / 12,78 | **6,84** / 13,18 | 0,487 → 0,496 |
+
+Los dos de iPad mejoran un 77 y un 32 %. **El del iPhone empeora un 29 %**, y el criterio pedía que no subiera más de un 5. Ahí la lente sale casi sin deformar (k1 0,003 frente a 0,09), así que solo se añade error al mover las cámaras. El ajuste
+costó además 144 s con 413 fotos. Es un solo escaneo de iPhone, de otro modelo y con vídeo: no prueba nada del iPhone del usuario. Serviría para iPad.
+
+### Bordes: listón más alto
+Marcados a mano 37 lados de tres escaneos para elegir el listón, y otros 36 de **tres salas nuevas** (MuSHRoom) como examen. Lo que pide de más: que la señal caiga más por fuera (0,30 → 0,45) y que los sitios no se aparten más de 1,5 mm de la recta.
+
+| | Con el que se eligió | Examen |
+|---|---|---|
+| Antes | 29 bien, 7 mal | 24 bien, 6 mal, 3 dudosos |
+| Ahora | 12 bien, 0 mal | **7 bien, 0 mal, 3 dudosos** |
+
+- **Eran más los malos de lo que dije**: 7 de 36 vistos con cuidado, no 3 o 4 de 30.
+- **El precio:** se pierden dos de cada tres bordes buenos en lo real. En el caso exacto, nada: marco 73,2 %.
+- Dudosos: donde una mesa tapa una silla, la silla acaba en la línea de la mesa.
+
+### Lo que solo se vio pintado
+En dos salas nuevas, la franja añadida hacía un escalón en asientos algo curvos, y en una silla sobresalía un trozo con el fondo pintado. Las líneas dibujadas sobre las fotos no lo enseñaban. Ahora la franja **nace a la altura de la superficie medida**
+y, si esta se aparta más de 1 cm del plano, no se pone. Revisadas otra vez 18 vistas de tres salas: sin escalones ni trozos falsos. Con esto queda visto en más de dos escaneos reales.
+
+**Tiempo y memoria:** unos 47 s más con unas 300 fotos, sobre los 72–83 de poner las fotos: **cerca del 60 %, por encima del 50 del criterio**. Unos 30 son colocar las fotos, que luego se repite al pintar: ahí se puede ahorrar. El pico pasa de 2,41 a 2,46 GB y de 2,62 a 2,85: **supera los 2 GB del criterio**, pero ya los superaba poner las fotos sin este paso.
+
+**Sigue mal:** bordes negros sobre fondo oscuro (el segundo monitor del aula ya no se arregla), lo curvo, y un tono algo distinto en la franja de una pantalla oscura.
+
 ## 2026-12-28 05:18 UTC · Criterio, escrito ANTES de medir: la lente en la textura, y el listón de los bordes
 
 **Lente.** Tres escaneos reales de una cámara: gris y verde (ARKitScenes, iPad) y el aula (MuSHRoom, iPhone). Alineado de hoy frente al ajuste con lente. Fotos apartadas (1 de cada 8), sin deformación y recolocadas contra cada modelo.

@@ -38,6 +38,8 @@ fn main() {
                 println!("   lados (mm): {:.0?}", i.lados.iter().map(|x| x * 1000.0).collect::<Vec<_>>());
                 // Esquinas de lo puesto, para dibujarlas sobre las fotos, con las poses usadas.
                 let t: String = i.puestas.iter().zip(&i.vistos).map(|(c, v)| { let e = |a: f32, b: f32| (0..3).map(|k| format!("{}", c.centro[k] + c.x[k] * a * c.medio[0] + c.y[k] * b * c.medio[1])).collect::<Vec<_>>().join(" "); format!("{} {} {} {} {}\n", e(-1., -1.), e(1., -1.), e(1., 1.), e(-1., 1.), v.map(|v| (v as u8).to_string()).join(" ")) }).collect();
+                let notas: String = i.notas.iter().map(|n| n.map(|n| format!("{:.3} {:.3} {:.3} {:.5}", n.visto, n.cae, n.cubre, n.aparta)).join(" ") + "\n").collect();
+                std::fs::write(sal.join("notas.txt"), notas).unwrap();
                 std::fs::write(sal.join("caras.txt"), t).unwrap();
                 std::fs::write(sal.join("poses.txt"), f.iter().map(|f| f.cam_to_world.to_cols_array().map(|x| x.to_string()).join(" ") + "\n").collect::<String>()).unwrap();
                 m = q;
