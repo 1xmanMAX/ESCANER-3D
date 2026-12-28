@@ -227,18 +227,19 @@ async function abreEscena(){
     for(let k=0;k<3;k++)Af[i*4+k]=pos[i*3+k]=f(o+4*k)+f(o+12+4*k)*(x(2*k)|x(2*k+1)<<8)/65535;
     A[i*4+3]=x(13)|x(14)<<8|x(15)<<16|x(16)<<24;B[i*2]=x(9)|x(10)<<8|x(11)<<16|x(12)<<24;B[i*2+1]=x(6)|x(7)<<8|x(8)<<16}
   const tex=(dentro,fuera,m)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,dentro,W,H,0,fuera,gl.UNSIGNED_INT,m);for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);return t},tA=tex(gl.RGBA32UI,gl.RGBA_INTEGER,A),tB=tex(gl.RG32UI,gl.RG_INTEGER,B);
-  // Cada gaussiana, su elipse en la pantalla (EWA, Zwicker 2001; Kerbl 2023), como en Splats.metal.
+  // Cada gaussiana, su elipse en la pantalla (EWA, Zwicker 2001; Kerbl 2023). Una grande con el centro fuera del encuadre también asoma: se dibuja si su
+  // elipse lo toca, y la inclinación se limita para que no se estire sin sentido.
   const S=programa(`precision highp usampler2D;layout(location=0)in uint i;uniform usampler2D a,b;uniform mat4 m;uniform vec2 foco,pan;uniform vec3 esc;out vec2 l;out vec4 c;
 void main(){ivec2 t=ivec2(int(i)&2047,int(i)>>11);uvec4 x=texelFetch(a,t,0);uvec2 y=texelFetch(b,t,0).xy;c=vec4(x.w&255u,x.w>>8&255u,x.w>>16&255u,x.w>>24)/255.;l=vec2(0.);gl_Position=vec4(0.,0.,2.,1.);
-vec3 p=(m*vec4(uintBitsToFloat(x.xyz),1.)).xyz;float z=-p.z;vec2 n=p.xy*foco/z*2./pan;if(z<esc.z||abs(n.x)>1.3||abs(n.y)>1.3)return;
+vec3 p=(m*vec4(uintBitsToFloat(x.xyz),1.)).xyz;float z=-p.z;if(z<esc.z)return;vec2 n=p.xy*foco/z*2./pan,j=clamp(n,-1.3,1.3)*pan*.5;
 uint k=y.x>>30;vec3 r=(vec3(y.x>>20&1023u,y.x>>10&1023u,y.x&1023u)/1023.-.5)*1.41421356;float w=sqrt(max(0.,1.-dot(r,r)));vec4 q=k==0u?vec4(w,r):k==1u?vec4(r.x,w,r.yz):k==2u?vec4(r.xy,w,r.z):vec4(r,w);
 mat3 R=mat3(1.-2.*(q.y*q.y+q.z*q.z),2.*(q.x*q.y+q.w*q.z),2.*(q.x*q.z-q.w*q.y),2.*(q.x*q.y-q.w*q.z),1.-2.*(q.x*q.x+q.z*q.z),2.*(q.y*q.z+q.w*q.x),2.*(q.x*q.z+q.w*q.y),2.*(q.y*q.z-q.w*q.x),1.-2.*(q.x*q.x+q.y*q.y));
 vec3 s=exp(esc.x+esc.y*vec3(y.y&255u,y.y>>8&255u,y.y>>16&255u)/255.);mat3 E=transpose(mat3(m)*R*mat3(s.x,0.,0.,0.,s.y,0.,0.,0.,s.z));
-vec3 u=E*vec3(foco.x/z,0.,foco.x*p.x/(z*z)),v=E*vec3(0.,foco.y/z,foco.y*p.y/(z*z));float A=dot(u,u)+.3,B=dot(u,v),D=dot(v,v)+.3,h=.5*(A+D),e=sqrt(max(.25*(A-D)*(A-D)+B*B,1e-12));
+vec3 u=E*vec3(foco.x,0.,j.x)/z,v=E*vec3(0.,foco.y,j.y)/z;float A=dot(u,u)+.3,B=dot(u,v),D=dot(v,v)+.3,h=.5*(A+D),e=sqrt(max(.25*(A-D)*(A-D)+B*B,1e-12));
 vec2 e1=abs(B)>1e-6?normalize(vec2(B,h+e-A)):A>=D?vec2(1.,0.):vec2(0.,1.);
 // Solo hasta donde aún se nota: las transparentes, más pequeñas.
-float g=min(3.,sqrt(2.*log(max(1.01,c.a*255.))));l=(vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.)*g;gl_Position=vec4(n+(l.x*e1*sqrt(h+e)+l.y*vec2(-e1.y,e1.x)*sqrt(max(h-e,0.)))*2./pan,0.,1.);}`,
-  "in vec2 l;in vec4 c;out vec4 o;void main(){float r=dot(l,l);if(r>9.)discard;float a=c.a*exp(-.5*r);o=vec4(c.rgb*a,a);}");
+float g=sqrt(2.*log(max(1.01,c.a*255.)));if(any(greaterThan(abs(n)-g*sqrt(vec2(A,D))*2./pan,vec2(1.))))return;l=(vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.)*g;gl_Position=vec4(n+(l.x*e1*sqrt(h+e)+l.y*vec2(-e1.y,e1.x)*sqrt(max(h-e,0.)))*2./pan,0.,1.);}`,
+  "in vec2 l;in vec4 c;out vec4 o;void main(){float a=c.a*exp(-.5*dot(l,l));if(a<.0039)discard;o=vec4(c.rgb*a,a);}");
   const va=gl.createVertexArray(),bo=gl.createBuffer();gl.bindVertexArray(va);gl.bindBuffer(gl.ARRAY_BUFFER,bo);gl.bufferData(gl.ARRAY_BUFFER,n*4,gl.DYNAMIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribIPointer(0,1,gl.UNSIGNED_INT,0,0);gl.vertexAttribDivisor(0,1);gl.bindVertexArray(null);
   // De atrás a delante, por cubos de profundidad; lo que queda claramente a la espalda no se dibuja. En otro hilo, y si el navegador no deja (archivo del disco), en este.
   const ordena=()=>{let P,n,z,c;return m=>{if(m.pos){P=m.pos;n=P.length/3;z=new Uint16Array(n);c=new Uint32Array(65537)}
@@ -248,7 +249,7 @@ float g=min(3.,sqrt(2.*log(max(1.01,c.a*255.))));l=(vec2(gl_VertexID&1,gl_Vertex
     const l0=Math.log(Math.max(lo,m.cerca)),k=(C-1)/Math.max(Math.log(Math.max(hi,m.cerca*2))-l0,1e-9);c.fill(0);
     for(let i=0;i<n;i++){const p=D[i];if(p!==p){z[i]=C;continue}const q=C-1-(p<=m.cerca?0:Math.max(0,(Math.log(p)-l0)*k)|0);z[i]=q;c[q+1]++}
     for(let i=0;i<C;i++)c[i+1]+=c[i];const o=new Uint32Array(c[C-1]);for(let i=0;i<n;i++)if(z[i]!==C)o[c[z[i]]++]=i;return o}};
-  let cuantas=0,libre=true,orden=null,quiere=null,ahi=null,hilo=null;const aqui=ordena(),cerca=lejos*.02;
+  let cuantas=0,libre=true,orden=null,quiere=null,ahi=null,hilo=null;const aqui=ordena(),cerca=lejos*.004;
   const llega=o=>{gl.bindBuffer(gl.ARRAY_BUFFER,bo);gl.bufferSubData(gl.ARRAY_BUFFER,0,o);cuantas=o.length;ahi=orden;libre=true;pide()};
   const enEste=()=>{hilo=null;let primera=true;return m=>setTimeout(()=>{llega(aqui(primera?{...m,pos}:m));primera=false},0)};
   let manda=enEste();
