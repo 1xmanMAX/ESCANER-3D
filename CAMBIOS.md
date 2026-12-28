@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.21.0 (en preparación)
+
+- **Las fotos se ponen una sola vez:** al volver a abrir un escaneo se ve el modelo ya hecho. Si se sale a mitad, sigue en segundo plano mientras la app esté abierta, y solo se repite si cambia la forma.
+
 ## 0.20.1 (2026-12-28)
 
 - **Escenas sin huecos en los bordes:** el visor de la app dejaba de pintar las manchas grandes cuando su centro quedaba fuera de la pantalla, aunque asomaran.

@@ -37,6 +37,7 @@ final class PhotoScanSession: NSObject, ARSessionDelegate {
     }
 
     @MainActor func start() {
+        PhotoTexture.stopAll()
         let config = ARWorldTrackingConfiguration()
         if let hr = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing { config.videoFormat = hr }
         config.videoHDRAllowed = false

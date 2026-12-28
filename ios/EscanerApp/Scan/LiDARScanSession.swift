@@ -141,6 +141,7 @@ final class LiDARScanSession: NSObject, ARSessionDelegate {
 
     @MainActor func start() {
         guard !finished else { return } // al volver del resultado no se sigue escaneando encima
+        PhotoTexture.stopAll()
         UIApplication.shared.isIdleTimerDisabled = true
         loadAI()
         let config = ARWorldTrackingConfiguration()

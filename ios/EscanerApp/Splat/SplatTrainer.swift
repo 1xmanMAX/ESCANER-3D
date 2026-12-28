@@ -93,6 +93,7 @@ final class SplatTrainer {
             state = .failed("Este iPhone no puede entrenar escenas: hace falta Metal 3.")
             return
         }
+        PhotoTexture.stopAll()
         _ = Self.watchBackground
         let job = Job()
         self.job = job

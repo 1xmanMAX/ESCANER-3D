@@ -85,6 +85,7 @@ import simd
     }
 
     func start() {
+        PhotoTexture.stopAll()
         UIApplication.shared.isIdleTimerDisabled = true
         camera.onStop = { [weak self] m in MainActor.assumeIsolated { self?.stopped = m } }
         let (store, odo, camera) = (store, odometry, camera)

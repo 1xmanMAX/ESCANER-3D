@@ -267,6 +267,7 @@ struct PhotoEngineTestView: View {
 
     private func start(_ engine: PhotoEngine) {
         guard let source, !busy else { return }
+        PhotoTexture.stopAll()
         (current, problem, progress, status) = (engine, nil, 0, "Preparando…")
         UIApplication.shared.isIdleTimerDisabled = true
         let object = object

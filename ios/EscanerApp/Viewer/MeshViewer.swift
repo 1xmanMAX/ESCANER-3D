@@ -189,7 +189,8 @@ struct MeshResultView: View {
             // Al entrenar o medir, que no compitan por la memoria; las fotos se reanudan al volver.
             gone = true
             stopImproving()
-            texture.cancel()
+            // Poner las fotos se hace una sola vez: sigue mientras se mide o se vuelve a la biblioteca. Entrenar una escena sí necesita la memoria.
+            if destination == .splat || project != nil { texture.cancel() }
             if destination == nil { try? FileManager.default.removeItem(at: result.folder.appending(path: "modelo_antes.esc3d")) }
             UIApplication.shared.isIdleTimerDisabled = false
         }
@@ -199,10 +200,6 @@ struct MeshResultView: View {
             switch texture.state {
             case .ready:
                 look = .photos
-                if isNew, project == nil { FinalVersion.schedule(result.folder) }
-                drawThumbnail()
-                ScanReport.note(result.folder, "Fotos sobre el modelo: \(texture.note)")
-            case .failed(let m): ScanReport.note(result.folder, "Fotos sobre el modelo: ha fallado (\(m))")
             default: break
             }
         }
@@ -225,8 +222,19 @@ struct MeshResultView: View {
         ScanRecording.tidy(result.folder) // la mejora ya la ha usado
         if appleModel != nil { look = .photos }
         if case .ready = texture.state, texturedVersion == version { look = .photos; return }
-        texture.cancel() // la que estuviera a medias era de la malla sin editar
-        if hasDataset { texturedVersion = version; texture.start(mesh: mesh, folder: result.folder) }
+        if case .running = texture.state, texturedVersion == version {
+            // Se vuelve de medir: sigue con la misma.
+        } else {
+            // Al abrir: puede seguir en marcha de antes, o estar ya hecho.
+            if version == 0, texturedVersion == -1, project == nil, hasDataset {
+                if let live = PhotoTexture.running(result.folder) { (texture, texturedVersion) = (live, 0) } else if texture.reuse(result.folder) { texturedVersion = 0 }
+            }
+            // Parada: se entrenó una escena o se abrió la cámara.
+            if texturedVersion != version || texture.state == .idle {
+                texture.cancel() // la que estuviera a medias era de la malla sin editar
+                if hasDataset { texturedVersion = version; texture.start(mesh: mesh, folder: result.folder, final: isNew && project == nil) }
+            } else if case .ready = texture.state { look = .photos }
+        }
         folderSize = await Task.detached { [folder = result.folder] in ScanStorage.sizeText(folder) }.value
         if ScanSettings.shared.lightModels {
             let (m, f) = (mesh, ScanFolder(url: result.folder))
@@ -307,7 +315,7 @@ struct MeshResultView: View {
         } else if case .failed(let message) = texture.state {
             HStack {
                 Text("No se pudieron poner las fotos: \(message)").font(.caption).foregroundStyle(.red)
-                Button("Reintentar") { texture.start(mesh: mesh, folder: result.folder) }.buttonStyle(.bordered)
+                Button("Reintentar") { texture.start(mesh: mesh, folder: result.folder, final: isNew && project == nil) }.buttonStyle(.bordered)
             }
             .padding(12)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -386,7 +394,7 @@ struct MeshResultView: View {
         if case .ready(let url) = texture.state {
             ShareLink("Con fotos, para iPhone y Mac (USDZ)", item: SharedUSDZ(url: url), preview: SharePreview("Escaneo 3D"))
             ShareLink("Con fotos, para Android o Blender (GLB)", item: SharedGLB(url: url), preview: SharePreview("Escaneo 3D"))
-            Text(texture.note).font(.caption).foregroundStyle(.secondary)
+            if !texture.note.isEmpty { Text(texture.note).font(.caption).foregroundStyle(.secondary) }
         }
         Button(action: makeUSDZ) { HStack { Label("Modelo sin fotos (USDZ)", systemImage: "square.and.arrow.up"); if sharing { Spacer(); ProgressView() } } }.disabled(sharing)
         ForEach([ScanMesh.Format.meshOBJ, .meshPLY, .pointsPLY, .gaussianPLY], id: \.rawValue) { f in

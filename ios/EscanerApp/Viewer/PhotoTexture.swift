@@ -13,8 +13,25 @@ final class PhotoTexture {
 
     nonisolated static func url(_ folder: URL) -> URL { folder.appending(path: "modelo_fotos.\(CompactModel.fileExtension)") }
 
-    func start(mesh: ScanMesh, folder: URL) {
+    /// La que está en marcha: sigue aunque se salga de la pantalla. Una como mucho, porque llega a ocupar 0,9 GB.
+    private static var live: (folder: String, texture: PhotoTexture)?
+    static func running(_ folder: URL) -> PhotoTexture? { live?.folder == folder.path ? live?.texture : nil }
+    /// Al abrir la cámara o entrenar: hace falta la memoria. Se vuelve a empezar al abrir ese escaneo.
+    static func stopAll() { live?.texture.cancel() }
+
+    /// Si ya están puestas sobre la malla guardada, no hay nada que repetir.
+    func reuse(_ folder: URL) -> Bool {
+        let date = { (name: String) in (try? FileManager.default.attributesOfItem(atPath: folder.appending(path: name).path))?[.modificationDate] as? Date }
+        guard let made = date(Self.url(folder).lastPathComponent), let mesh = [date("malla.ply"), date("malla_editada.ply")].compactMap({ $0 }).max(), made >= mesh else { return false }
+        state = .ready(Self.url(folder))
+        return true
+    }
+
+    /// `final`: es un escaneo nuevo, y al acabar se puede quedar solo la versión final.
+    func start(mesh: ScanMesh, folder: URL, final: Bool = false) {
         if case .running = state { return }
+        Self.stopAll()
+        Self.live = (folder.path, self)
         let progress = Progress()
         job = progress
         state = .running(0)
@@ -22,11 +39,18 @@ final class PhotoTexture {
         work = Task {
             let result = await StepMeter.measure("Poner las fotos", folder) { await Task.detached(priority: .userInitiated) { Self.run(mesh, folder, progress) }.value }
             guard job === progress else { return }
+            if Self.live?.texture === self { Self.live = nil }
+            // Aquí y no en la pantalla: puede que ya no esté.
             switch result {
             case .success(let info):
                 note = String(format: "%d de %d fotos usadas · %.1f mm por píxel · %.0f %% sin foto", info.fotos_usadas, info.fotos, info.mm_por_texel, info.sin_foto * 100)
                 state = .ready(Self.url(folder))
-            case .failure(let e): state = e.message.isEmpty ? .idle : .failed(e.message)
+                ScanReport.note(folder, "Fotos sobre el modelo: \(note)")
+                if final { FinalVersion.schedule(folder) }
+                Task.detached(priority: .utility) { autoreleasepool { _ = Thumbnail.make(folder, mesh: mesh) } }
+            case .failure(let e):
+                state = e.message.isEmpty ? .idle : .failed(e.message)
+                if !e.message.isEmpty { ScanReport.note(folder, "Fotos sobre el modelo: ha fallado (\(e.message))") }
             }
         }
     }
@@ -34,6 +58,7 @@ final class PhotoTexture {
     func cancel() {
         job?.cancelled = true
         job = nil
+        if Self.live?.texture === self { Self.live = nil }
         if case .running = state { state = .idle }
     }
 
@@ -70,13 +95,21 @@ final class PhotoTexture {
         if os_proc_available_memory() > 3_000_000_000 { (options.max_lado, options.detalle) = (8192, 0.5) }
         let mesh = ScanSettings.shared.lightModels ? mesh.lightened(textured: true, object: ScanFolder(url: folder).isObject, elementsFixed: ScanFolder(url: folder).elementsFixed) ?? mesh : mesh
         var info = EscTexturaInforme(), error = [CChar](repeating: 0, count: 512)
+        // Con otro nombre hasta que está entero: si la app se cierra a medias, no queda uno a medio escribir que parezca bueno.
+        let fm = FileManager.default, draft = folder.appending(path: "poniendo_fotos-\(UUID().uuidString.prefix(8)).\(CompactModel.fileExtension)")
+        defer { try? fm.removeItem(at: draft) }
         let code = withExtendedLifetime((mesh, progress)) {
-            folder.appending(path: "dataset").path.withCString { d in url(folder).path.withCString { g in
+            folder.appending(path: "dataset").path.withCString { d in draft.path.withCString { g in
                 esc_textura_exportar(d, mesh.positions.baseAddress, mesh.colors.baseAddress, UInt64(mesh.vertexCount),
                                      mesh.indices.baseAddress, UInt64(mesh.triangleCount), options, g, nil,
                                      { v, user in Unmanaged<Progress>.fromOpaque(user!).takeUnretainedValue().report(Double(v)) ? 1 : 0 },
                                      Unmanaged.passUnretained(progress).toOpaque(), &info, &error, error.count)
             } }
+        }
+        if code == 0 {
+            let to = url(folder)
+            try? fm.removeItem(at: to)
+            guard (try? fm.moveItem(at: draft, to: to)) != nil else { return .failure(Failure(message: "no queda sitio para guardar el modelo")) }
         }
         // Los de versiones anteriores, seis veces más grandes.
         if code == 0 { for ext in ["usdz", "glb"] { try? FileManager.default.removeItem(at: folder.appending(path: "modelo_fotos.\(ext)")) } }

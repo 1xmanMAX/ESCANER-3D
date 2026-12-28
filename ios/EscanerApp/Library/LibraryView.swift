@@ -148,6 +148,7 @@ struct LibraryView: View {
         .confirmationDialog("¿Borrar este escaneo con sus fotos? No se puede deshacer.", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { s in
             Button("Borrar «\(s.name)»", role: .destructive) {
+                PhotoTexture.running(s.url)?.cancel()
                 try? FileManager.default.removeItem(at: s.url)
                 reload()
             }
