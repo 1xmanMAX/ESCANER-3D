@@ -28,7 +28,7 @@ Marcados a mano 37 lados de tres escaneos para elegir el listón, y otros 36 de 
 
 ### Lo que solo se vio pintado
 En dos salas nuevas, la franja añadida hacía un escalón en asientos algo curvos, y en una silla sobresalía un trozo con el fondo pintado. Las líneas dibujadas sobre las fotos no lo enseñaban. Ahora la franja **nace a la altura de la superficie medida**
-y, si esta se aparta más de 1 cm del plano, no se pone. Revisadas otra vez 18 vistas de tres salas: sin escalones ni trozos falsos. Con esto queda visto en más de dos escaneos reales.
+y, si esta se aparta más de 1 cm del plano, no se pone. Revisadas otra vez 18 vistas de tres salas: ya no se ven esos escalones ni esos trozos. Sí quedan defectos pequeños junto a un archivador repuesto entero: una raya sin malla en la mesa y una mancha roja en la pared de al lado. Con esto queda visto en más de dos escaneos reales.
 
 **Tiempo y memoria:** unos 47 s más con unas 300 fotos, sobre los 72–83 de poner las fotos: **cerca del 60 %, por encima del 50 del criterio**. Unos 30 son colocar las fotos, que luego se repite al pintar: ahí se puede ahorrar. El pico pasa de 2,41 a 2,46 GB y de 2,62 a 2,85: **supera los 2 GB del criterio**, pero ya los superaba poner las fotos sin este paso.
 
