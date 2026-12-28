@@ -1,5 +1,34 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-28 00:34 UTC · La Escena en un .html: cumple el criterio en las tres salas y en la densa
+
+**Qué hace** (`escena_html.rs`, `html/visor.html`): `esc_html` acepta el `.ply` de gaussianas, con el recorrido al lado (`camino.txt` o `dataset/sparse/0/images.txt`). Sin él, da error. `esc_html_abre` devuelve `splat.ply` y `camino.txt`.
+
+| | Gaussianas | `.ply` → `.html` | Visor frente al `.ply` entero (cuarto peor) | Frente a la foto apartada |
+|---|---|---|---|---|
+| Criterio | | < 15 MB | ≥ 32 dB (≥ 29) | ≥ −0,3 dB |
+| computer | 300.000 | 27,6 → 6,5 MB | **40,6** (37,9) | −0,09 |
+| coffee_room | 300.000 | 27,6 → 6,5 | **39,5** (36,1) | −0,14 |
+| honka | 300.000 | 27,6 → 6,5 | **38,5** (36,5) | −0,11 |
+| computer densa | 655.440 → 400.000 | 99,6 → 8,6 | **38,2** (35,2) | −0,11 |
+
+El `.ply` entero lo pinta Brush; el visor, Chromium abriendo el archivo desde el disco. Fotos apartadas: 29, 24, 21 y 29. coffee_room y honka, con 1.500 pasos en vez de 3.000; la densa, con 700 y armónicos de orden 2: está poco
+entrenada (17,2 dB frente a la foto), así que mide el recorte, no lo que daría una escena densa buena.
+
+**Qué aportó cada cosa** (pintado por el núcleo):
+- Cuantizar a 17 bytes: 60–62 dB frente a sin cuantizar. No se nota.
+- Un solo color, el medio desde donde se ve cada gaussiana, en vez del de orden 0: +2 dB frente a Brush en computer (36,7 → 38,6). Frente a la foto, igual.
+- **Fundir las que sobran con su vecina** en vez de tirarlas: densa a 400.000, 32,4 → 39,2 dB; cuarto peor, 26,6 → 33,2. Honka a 200.000, 32,8 → 36,7. Con más anchura cuando la opacidad no da más, otros 1,2 dB en la densa.
+- Elegir por lo que pintan de verdad gana a hacerlo por tamaño y opacidad en las salas (+3 dB) y empata en la densa. Al cuadrado, para que no pierdan los rincones que ven pocas fotos.
+- Bajar mucho más no: la densa a 200.000 se queda en 28,7 dB.
+
+**Dos fallos que solo se vieron mirando las imágenes.** Un agujero negro en el techo: tiraba las que no salían en la muestra de fotos del recorrido. Y las grandes con el centro fuera del encuadre desaparecían aunque asomaran.
+**`Splats.metal` tiene lo segundo** (descarta si el centro pasa de 1,3 veces el encuadre): en computer costaba 1,4 dB, y 3 en el cuarto peor. No lo he tocado.
+
+**El paseo:** las mismas cuentas, límites y encuadre que la app. Ordena en un Worker, 5–9 ms aquí; si el navegador no los deja, en el mismo hilo. Baja la resolución si va lento y vuelve al parar. 21 comprobaciones en `pruebas/visor/escena.js`.
+
+**Sin comprobar:** Safari, el iPhone (fluidez, memoria, cuánto tarda en prepararse: aquí 1–2 s, 6,6 la densa) y una escena hecha con la app. Las poses eran de Polycam.
+
 ## 2026-12-27 21:57 UTC · Criterio, escrito ANTES de medir: la Escena de gaussianas en un solo .html
 
 Pedido por la principal para la 0.20. Salas de MuSHRoom (CC BY 4.0) con el recorrido largo: `computer`, `coffee_room` y `honka`, entrenadas aquí con el preajuste de vista previa, a 640 de lado; una de cada ocho fotos, apartada.

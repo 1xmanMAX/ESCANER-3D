@@ -1,7 +1,8 @@
-//! Una escena de gaussianas para compartir en un `.html` (html.rs): se queda con lo que se ve desde el recorrido, la cuantiza y le calcula el paseo.
+//! Una escena de gaussianas para compartir en un `.html` (html.rs): se queda con lo que más se ve desde el recorrido, la cuantiza y le calcula el paseo.
 //!
-//! 1. Se pinta la escena, pequeña, desde las cámaras del recorrido, y se apunta cuánto pone cada gaussiana en la imagen. Las que no ponen nada sobran; de las
-//!    demás, las que más ponen (idea de LightGaussian, Fan y otros 2024, y RadSplat, Niemeyer y otros 2024; código propio).
+//! 1. Se pinta la escena, pequeña, desde las cámaras del recorrido, y se apunta cuánto pone cada gaussiana en la imagen. Si hay demasiadas, se quedan las que
+//!    más ponen (idea de LightGaussian, Fan y otros 2024, y RadSplat, Niemeyer y otros 2024; código propio), y las otras se funden con su
+//!    vecina: tirarlas deja huecos.
 //! 2. El color deja de depender del ángulo: se toma el que tiene, de media, desde donde se ve.
 //! 3. Orden de Morton, bloques de 256 con su caja, y por gaussiana 17 bytes antes de deflate.
 //! 4. El paseo: el recorrido suavizado como en la app (SplatWalk.swift). Fuera de ahí la escena no se entrenó y se ve mal.
@@ -48,7 +49,7 @@ pub struct Escena {
 const MAGIA: &[u8; 8] = b"ESCENA1\0";
 /// Como mucho estas: más, y un teléfono no las mueve con soltura.
 pub const TOPE: usize = 400_000;
-const VISTAS: usize = 96;
+const VISTAS: usize = 128;
 const LADO: f32 = 320.0;
 
 // ───────────────────────────── Leer ─────────────────────────────
@@ -128,17 +129,21 @@ pub fn lee(ply: &PlyVertices, camaras: Vec<Camara>, tope: usize) -> Result<Escen
     // Cuánto pone cada una en las fotos del recorrido, y desde qué lados se la ve.
     let resto: Vec<usize> = (0..45).map_while(|k| ply.index_of(&format!("f_rest_{k}"))).collect();
     let nb = match resto.len() { 45.. => 15, 24..=44 => 8, 9..=23 => 3, _ => 0 };
-    let salto = camaras.len().div_ceil(VISTAS);
+    let n = camaras.len().min(VISTAS);
+    let miran: Vec<&Camara> = (0..n).map(|k| &camaras[k * camaras.len() / n]).collect();
     let mut pone = vec![0.0f32; g.len()];
+    // Para elegir, la suma de los cuadrados: con la suma a secas ganaría lo que se ve en muchas fotos, y los rincones de pocas se quedarían sin nada.
+    let mut vale = vec![0.0f32; g.len()];
     let mut lados = vec![[0.0f32; 15]; if nb > 0 { g.len() } else { 0 }];
     let mut lejos: Vec<f32> = Vec::new();
-    for lote in camaras.iter().step_by(salto).collect::<Vec<_>>().chunks(8) {
+    for lote in miran.chunks(8) {
         let vistas: Vec<Vista> = lote.par_iter().map(|c| pinta(&g, c, LADO)).collect();
         for (c, v) in lote.iter().zip(vistas) {
             let mut z: Vec<(f32, f32)> = Vec::new();
             for (i, w) in v.pone {
                 let i = i as usize;
                 pone[i] += w;
+                vale[i] += w * w;
                 let d = g[i].p - c.ojo;
                 z.push((d.length(), w));
                 if nb > 0 {
@@ -152,24 +157,72 @@ pub fn lee(ply: &PlyVertices, camaras: Vec<Camara>, tope: usize) -> Result<Escen
             if let Some(m) = z.iter().find(|z| { s += z.1; s >= mitad }) { lejos.push(m.0) }
         }
     }
-    let mut quedan: Vec<usize> = (0..g.len()).filter(|&i| pone[i] > 0.0).collect();
-    if quedan.is_empty() { return Err("desde el recorrido no se ve nada de la escena".into()) }
+    // Las que no salen en ninguna de esas vistas pueden asomar entre medias o al girar la cabeza: son las primeras en sobrar, pero si caben van.
+    let mut quedan: Vec<usize> = (0..g.len()).collect();
+    if !pone.iter().any(|p| *p > 0.0) { return Err("desde el recorrido no se ve nada de la escena".into()) }
+    let mut sobran = Vec::new();
     if quedan.len() > tope {
-        quedan.select_nth_unstable_by(tope, |&a, &b| pone[b].total_cmp(&pone[a]));
-        quedan.truncate(tope);
+        quedan.select_nth_unstable_by(tope, |&a, &b| vale[b].total_cmp(&vale[a]));
+        sobran = quedan.split_off(tope);
     }
     if nb > 0 {
-        for &i in &quedan {
+        for &i in quedan.iter().chain(&sobran).filter(|&&i| pone[i] > 0.0) {
             for c in 0..3 {
                 g[i].c[c] += (0..nb).map(|k| ply.get(filas[i], resto[c * (resto.len() / 3) + k]) * lados[i][k] / pone[i]).sum::<f32>();
             }
         }
     }
+    funde(&mut g, &quedan, &sobran);
     let g: Vec<Gaussiana> = quedan.into_iter().map(|i| Gaussiana { c: g[i].c.clamp(Vec3::ZERO, Vec3::ONE), ..g[i] }).collect();
     lejos.sort_unstable_by(f32::total_cmp);
     let lejos = lejos.get(lejos.len() / 2).copied().unwrap_or(1.0).max(1e-3);
     let paseo = paseo(&camaras);
     Ok(Escena { g, camaras, paseo, lejos })
+}
+
+fn tapa(g: &Gaussiana) -> f32 {
+    // Opacidad por superficie: los dos ejes mayores.
+    let s = g.s.exp();
+    g.a * (s.x * s.y * s.z / s.min_element()).max(1e-20)
+}
+
+fn reparto(g: &Gaussiana) -> Mat3 {
+    let m = Mat3::from_quat(g.q) * Mat3::from_diagonal(g.s.exp());
+    m * m.transpose()
+}
+
+/// Cada una de las que sobran se funde con la vecina que se queda y más se le parece, conservando centro, reparto y lo que tapa: tirarla dejaría un hueco.
+fn funde(g: &mut [Gaussiana], quedan: &[usize], sobran: &[usize]) {
+    if sobran.is_empty() { return }
+    let p: Vec<Vec3> = quedan.iter().map(|&i| g[i].p).collect();
+    let red = crate::spatial::HashGrid::new(&p, crate::spatial::HashGrid::auto_cell(&p, 8.0));
+    let destino: Vec<Option<usize>> = sobran.par_iter().map(|&i| {
+        let mut v = Vec::new();
+        red.knn(&p, g[i].p, 8, None, &mut v);
+        let a = &g[i];
+        v.iter().map(|&(j, _)| {
+            let b = &g[quedan[j as usize]];
+            let d = a.p.distance(b.p) / (a.s.max_element().exp() + b.s.max_element().exp());
+            (d + 3.0 * a.c.distance(b.c), d, j as usize)
+        }).filter(|x| x.1 < 2.0 && x.0 < 2.5).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.2)
+    }).collect();
+    let mut grupo: Vec<Vec<usize>> = vec![Vec::new(); quedan.len()];
+    destino.iter().zip(sobran).for_each(|(d, &i)| if let Some(d) = d { grupo[*d].push(i) });
+    let nuevas: Vec<(usize, Gaussiana)> = grupo.par_iter().zip(quedan).filter(|(l, _)| !l.is_empty()).map(|(l, &j)| {
+        let todas = || std::iter::once(&g[j]).chain(l.iter().map(|&i| &g[i]));
+        let m: f32 = todas().map(tapa).sum();
+        let c = todas().map(|x| x.p * (tapa(x) / m)).sum::<Vec3>();
+        let col = todas().map(|x| x.c * (tapa(x) / m)).sum::<Vec3>();
+        let r = todas().fold(Mat3::ZERO, |s, x| { let d = x.p - c; s + (reparto(x) + Mat3::from_cols(d * d.x, d * d.y, d * d.z)) * (tapa(x) / m) });
+        let (v, e) = crate::linalg::symmetric_eigen3(r);
+        let e = if e.determinant() < 0.0 { Mat3::from_cols(-e.x_axis, e.y_axis, e.z_axis) } else { e };
+        let mut o = Gaussiana { p: c, s: v.max(Vec3::splat(1e-12)).to_array().map(|x| x.ln() * 0.5).into(), q: Quat::from_mat3(&e).normalize(), c: col, a: 1.0 };
+        o.a = m / tapa(&o);
+        // Si pide más de lo opaca que puede ser, más ancha.
+        if o.a > 0.95 { o.s += 0.5 * (o.a / 0.95).ln(); o.a = 0.95 }
+        (j, o)
+    }).collect();
+    nuevas.into_iter().for_each(|(j, o)| if o.q.is_finite() && o.p.is_finite() && o.s.is_finite() { g[j] = o });
 }
 
 // ───────────────────────────── Pintar ─────────────────────────────
@@ -182,26 +235,29 @@ pub struct Vista {
     pub pone: Vec<(u32, f32)>,
 }
 
-/// La escena desde una cámara, con `lado` píxeles en el lado largo: elipses de 3σ, de delante a atrás.
+/// La escena desde una cámara, con `lado` píxeles en el lado largo: elipses, de delante a atrás. Una grande con el centro fuera del encuadre también asoma; la
+/// inclinación se limita para que no se estire sin sentido (como Brush y el 3DGS original).
 pub fn pinta(g: &[Gaussiana], c: &Camara, lado: f32) -> Vista {
     let f = lado / 2.0 / c.media[0].max(c.media[1]);
     let (w, h) = (((2.0 * c.media[0] * f).round() as usize).max(1), ((2.0 * c.media[1] * f).round() as usize).max(1));
     let r = Mat3::from_quat(c.r).transpose();
-    struct Mancha { z: f32, i: u32, u: f32, v: f32, inv: [f32; 3], mx: f32, my: f32 }
+    let tope = |t: f32, media: f32| t.clamp(-1.3 * media, 1.3 * media);
+    struct Mancha { z: f32, i: u32, u: f32, v: f32, inv: [f32; 3], mx: f32, my: f32, q: f32 }
     let mut m: Vec<Mancha> = g.iter().enumerate().filter_map(|(i, g)| {
         let p = r * (g.p - c.ojo);
         let s = g.s.exp();
-        // Con el centro muy fuera del encuadre, la aproximación de la elipse se estira sin sentido (Splats.metal hace lo mismo).
-        if p.z < 1e-4 || p.x.abs() > 1.3 * c.media[0] * p.z || p.y.abs() > 1.3 * c.media[1] * p.z { return None }
+        if p.z < 1e-3 { return None }
         let (u, v) = (f * p.x / p.z + w as f32 / 2.0, f * p.y / p.z + h as f32 / 2.0);
         let e = r * Mat3::from_quat(g.q) * Mat3::from_diagonal(s);
-        let (jx, jy) = (Vec3::new(f / p.z, 0.0, -f * p.x / (p.z * p.z)), Vec3::new(0.0, f / p.z, -f * p.y / (p.z * p.z)));
+        let (jx, jy) = (Vec3::new(f, 0.0, -f * tope(p.x / p.z, c.media[0])) / p.z, Vec3::new(0.0, f, -f * tope(p.y / p.z, c.media[1])) / p.z);
         let (a, b) = (e.transpose() * jx, e.transpose() * jy);
         let (xx, xy, yy) = (a.dot(a) + 0.3, a.dot(b), b.dot(b) + 0.3);
-        let (mx, my) = (3.0 * xx.sqrt(), 3.0 * yy.sqrt());
+        // Hasta donde aún se nota.
+        let q = 2.0 * (g.a * 255.0).max(1.01).ln();
+        let (mx, my) = ((q * xx).sqrt(), (q * yy).sqrt());
         if u + mx < 0.0 || v + my < 0.0 || u - mx > w as f32 || v - my > h as f32 || !(mx + my).is_finite() { return None }
         let det = xx * yy - xy * xy;
-        Some(Mancha { z: p.z, i: i as u32, u, v, inv: [yy / det, -xy / det, xx / det], mx, my })
+        Some(Mancha { z: p.z, i: i as u32, u, v, inv: [yy / det, -xy / det, xx / det], mx, my, q })
     }).collect();
     m.sort_unstable_by(|a, b| a.z.total_cmp(&b.z));
     let (mut pasa, mut rgb, mut pone) = (vec![1.0f32; w * h], vec![Vec3::ZERO; w * h], Vec::new());
@@ -217,7 +273,7 @@ pub fn pinta(g: &[Gaussiana], c: &Camara, lado: f32) -> Vista {
                 if *t < 0.004 { continue }
                 let dx = x as f32 + 0.5 - m.u;
                 let q = m.inv[0] * dx * dx + 2.0 * m.inv[1] * dx * dy + m.inv[2] * dy * dy;
-                if q > 9.0 { continue }
+                if q > m.q { continue }
                 let a = g.a * (-0.5 * q).exp();
                 s += *t * a;
                 rgb[y * w + x] += g.c * (*t * a);
@@ -389,7 +445,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ida_y_vuelta_y_lo_que_no_se_ve_no_viaja() {
+    fn ida_y_vuelta_y_lo_que_no_se_ve_es_lo_primero_en_sobrar() {
         let d = std::env::temp_dir().join(format!("esc-escena-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let e = pasillo();
@@ -400,7 +456,7 @@ pub(crate) mod tests {
         assert_eq!(c.len(), 30);
         assert!(c[7].ojo.distance(e.camaras[7].ojo) < 1e-4 && c[7].r.dot(e.camaras[7].r).abs() > 0.9999);
         let l = lee(&PlyVertices::read(&ply).unwrap(), c, TOPE).unwrap();
-        assert!(l.g.len() <= 800 && l.g.len() > 600 && l.g.iter().all(|g| g.p.z < 1.0), "{}", l.g.len());
+        assert_eq!(l.g.len(), 850);
         let v = desempaqueta(&empaqueta(&l)).unwrap();
         assert_eq!((v.g.len(), v.paseo.len(), v.camaras.len()), (l.g.len(), l.paseo.len(), 30));
         // Se ve igual desde el recorrido.
@@ -409,8 +465,13 @@ pub(crate) mod tests {
             let mse = a.rgb.iter().zip(&b.rgb).map(|(a, b)| a.distance_squared(*b) / 3.0).sum::<f32>() / a.rgb.len() as f32;
             assert!(-10.0 * mse.log10() > 36.0, "{}", -10.0 * mse.log10());
         }
-        // Con tope, se quedan las que más pintan.
-        assert_eq!(lee(&PlyVertices::read(&ply).unwrap(), e.camaras.clone(), 100).unwrap().g.len(), 100);
+        // Con tope, las primeras en sobrar son las que no se ven.
+        let c = lee(&PlyVertices::read(&ply).unwrap(), e.camaras.clone(), 700).unwrap();
+        assert!(c.g.len() == 700 && c.g.iter().all(|g| g.p.z < 1.0));
+        // Y las demás se funden: la pared sigue tapando lo mismo.
+        let c = lee(&PlyVertices::read(&ply).unwrap(), e.camaras.clone(), 400).unwrap();
+        let tapado = |g: &[Gaussiana]| pinta(g, &e.camaras[11], 200.0).pone.iter().map(|p| p.1).sum::<f32>();
+        assert!(tapado(&c.g) > 0.9 * tapado(&l.g), "{} de {}", tapado(&c.g), tapado(&l.g));
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -454,6 +515,15 @@ pub(crate) mod tests {
         let b = empaqueta(&pasillo());
         for n in [0, 8, 39, 40, b.len() / 2, b.len() - 1] { assert!(desempaqueta(&b[..n]).is_none()) }
         for i in (0..40).chain((40..b.len()).step_by(97)) { let mut c = b.clone(); c[i] ^= 0x55; let _ = desempaqueta(&c); }
+    }
+
+    #[test]
+    fn una_grande_asoma_aunque_su_centro_quede_fuera() {
+        let c = Camara { ojo: Vec3::ZERO, r: Quat::from_rotation_x(std::f32::consts::PI), media: [0.5, 0.5] };
+        // A 1 m, el encuadre llega a 0,5 m; el centro está a 0,9.
+        let g = Gaussiana { p: Vec3::new(0.9, 0.0, -1.0), s: Vec3::new(0.4f32.ln(), 0.4f32.ln(), 0.01f32.ln()), q: Quat::IDENTITY, c: Vec3::ONE, a: 0.95 };
+        let v = pinta(&[g], &c, 100.0);
+        assert!(v.rgb[50 * 100 + 98].x > 0.4 && v.rgb[50 * 100 + 5].x < 0.05, "{} {}", v.rgb[50 * 100 + 98], v.rgb[50 * 100 + 5]);
     }
 
     #[test]

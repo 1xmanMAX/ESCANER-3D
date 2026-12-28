@@ -44,20 +44,23 @@ fn main() {
         let v = ve(g);
         let m = |f: &dyn Fn(usize) -> f32| (0..v.len()).map(f).sum::<f32>() / v.len() as f32;
         println!("{nombre:44} {:8} gaussianas | frente a la foto {:.2} dB | frente a la entera {:.2} dB", g.len(), m(&|i| psnr(&v[i], &fotos[i].1)), m(&|i| psnr(&v[i], &base[i])));
+        let mut p: Vec<f32> = (0..v.len()).map(|i| psnr(&v[i], &base[i])).collect();
+        p.sort_unstable_by(f32::total_cmp);
+        println!("{:44} cuarto peor {:.2} dB", "", p[..(p.len() / 4).max(1)].iter().sum::<f32>() / (p.len() / 4).max(1) as f32);
     };
     println!("{} gaussianas, {} fotos del recorrido, {} apartadas; elegir tarda {seg:.1} s", ply.count, cam.len(), fotos.len());
     mide("entera, color de orden 0", &cruda);
-    mide("solo lo que se ve, color medio", &e.g);
+    mide("entera, color medio", &e.g);
     let b = empaqueta(&e);
     mide(&format!("  y cuantizada ({:.1} MB, {:.1} en base64)", b.len() as f32 / 1e6, b.len() as f32 * 4e-6 / 3.0), &desempaqueta(&b).unwrap().g);
     for t in a.get(2).map_or(vec![], |s| s.split(',').map(|x| x.parse::<usize>().unwrap()).collect()) {
         if t >= e.g.len() { continue }
         let c = lee(&ply, cam.clone(), t).unwrap();
-        mide(&format!("las {t} que más pintan"), &c.g);
+        mide(&format!("{t}: las que más pintan, y el resto fundido"), &c.g);
         let mut o = e.g.clone();
         let vale = |g: &Gaussiana| g.a * ((g.s.x + g.s.y + g.s.z) * 2.0 / 3.0).exp();
         o.sort_by(|a, b| vale(b).total_cmp(&vale(a)));
         o.truncate(t);
-        mide("  las mismas por tamaño y opacidad", &o);
+        mide("  las mayores y más opacas, y el resto fuera", &o);
     }
 }
