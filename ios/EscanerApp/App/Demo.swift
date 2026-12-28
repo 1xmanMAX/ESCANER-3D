@@ -176,19 +176,24 @@ struct DemoView: View {
                 if !(await maker.make(screen == "foto3d" ? .photo : .tour, mesh: mesh, folder: url)) { print("ERROR: \(maker.failure ?? "cancelado")") }
             }
             if screen == "reabrir", let mesh {
-                // Poner las fotos, entrar a mitad, salir y volver a entrar: tiene que hacerse una sola vez.
-                let times = { ScanReport.load(url)?.events.filter { $0.hasPrefix("Fotos sobre el modelo") }.count ?? 0 }
+                // Poner las fotos, entrar a mitad, salir y volver a entrar, a mitad y ya hecho: tiene que hacerse una sola vez.
+                let count = { ScanReport.load(url)?.events.filter { $0.hasPrefix("Fotos sobre el modelo") }.count ?? 0 }
+                let before = count() // el informe de ejemplo ya trae una
+                let reopen = {
+                    folder = nil
+                    try? await Task.sleep(for: .seconds(1))
+                    self.mesh = await Task.detached { ScanFolder(url: url).loadMesh() }.value
+                    folder = url
+                }
                 let first = PhotoTexture()
                 first.start(mesh: mesh, folder: url)
-                folder = url
-                for _ in 0..<90 where times() == 0 { try? await Task.sleep(for: .seconds(1)) }
-                let once = times()
-                folder = nil
-                try? await Task.sleep(for: .seconds(2))
-                self.mesh = await Task.detached { ScanFolder(url: url).loadMesh() }.value
-                folder = url
+                await reopen()
+                await reopen()
+                for _ in 0..<60 where count() == before { try? await Task.sleep(for: .seconds(1)) }
+                let once = count() - before
+                await reopen()
                 try? await Task.sleep(for: .seconds(15))
-                print("REABRIR: \(once) vez al entrar a mitad, \(times()) en total")
+                print("REABRIR: \(once) al entrar dos veces a mitad, \(count() - before) tras volver a entrar ya hecho")
                 fflush(stdout)
                 return
             }
