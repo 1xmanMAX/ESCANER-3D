@@ -15,6 +15,7 @@ module EscanerCore {
     header "figura.h"
     header "foto_capas.h"
     header "limpieza.h"
+    header "bordes.h"
     header "densa.h"
     header "panorama.h"
     header "caras.h"

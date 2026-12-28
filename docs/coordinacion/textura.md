@@ -1,5 +1,57 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-28 05:12 UTC · «Los bordes de mi portátil desaparecen»: los pierde el LiDAR. Arreglo: sacarlos de las fotos
+
+### La causa, cambiando una sola pieza por la verdad cada vez
+Caso exacto (`pruebas/bordes_finos/`): portátil con marco negro de 6 mm, 900 cuadros de LiDAR simulado, deriva, cierre, vóxel de 1 cm y 100 fotos de 12 MP. «Marco»: parte del marco que sale pintada de negro en seis vistas nuevas.
+
+| | Marco | Hay malla detrás | Lo pintado, corrido (mediana / 90 %) |
+|---|---|---|---|
+| Como la app | 37,5 % | 35,9 % | 3,1 / 4,4 mm |
+| **A**: poses exactas | 40,2 | 35,9 | 1,8 / 4,3 |
+| **B**: forma exacta | **76,8** | 100 | 2,4 / 3,9 |
+| Todo exacto (lo que falta es **C**) | 94,4 | 100 | 0,0 / 3,0 |
+
+- **Es la forma, y la pierde el propio LiDAR**, no la fusión ni la limpieza. Recién fundida, 36,7 % de forma; con repaso de borde, aplanada y aligerada, 35,9 %. Con profundidad exacta en vez de LiDAR y el mismo vóxel, 80,6 %.
+- **Un vóxel más fino no lo arregla:** a 5 mm con LiDAR, 41,8 %.
+- **Las poses son lo segundo.** Con la forma ya bien, valen otros 18 puntos.
+- En lo real, el contorno de la malla sobre la foto se come entre 1 y 4 cm de sillas, impresora, lámpara y monitores, y en un lado de la tele se sale 1 cm.
+- **Sin comprobar:** si la hora de la foto casa con la de la pose. Leyendo el código no veo un cruce; hace falta una grabación del iPhone.
+
+### El arreglo: `bordes.rs`, `esc_mesh_bordes` (bordes.h)
+Cada cara plana se mira en hasta 12 fotos llevadas a su plano. Su borde cae en el mismo sitio en todas; lo de detrás se mueve. Con eso se alarga cada lado hasta donde acaba, por separado. Una tapa con tres lados claros se repone entera, plana.
+
+| | Antes | Ahora |
+|---|---|---|
+| Marco | 37,5 % | **73,0 %** |
+| Hay malla detrás | 35,9 | **90,4** |
+| Mesa de 800 × 1.500 mm | | 800 × 1.502 |
+| Tapa de 312 mm de ancho | | 310 |
+
+**En escaneos reales:** aula de MuSHRoom, 49 caras miradas y 20 cambiadas; ARKitScenes, 4 de 10 y entre 4 y 6 de 20. Dibujados sobre las fotos, casi todos los lados caen en el borde de verdad: monitores, tele, armarios, sillas. De unos 30, a ojo,
+3 o 4 mal. En fotos apartadas no cambia nada (LPIPS ± 0,001 con el alineado normal).
+
+**Frente al criterio:** recupera el 57 % del marco que faltaba (pedía la mitad); no empeora el conjunto; 790 MB como mucho, contando solo este paso; tarda 15 s frente a 42 de poner las fotos (+36 %), pero en el aula con 472 fotos ronda el +50 %.
+**Lo que no cumple:** pedía verlo pintado en dos escaneos reales, y el antes y después solo lo he mirado en uno.
+
+**Sigue mal**
+- Lo que no es recto ni plano: patas, lámparas, respaldos curvos.
+- La base del portátil: está a 1 cm de la mesa y el LiDAR no las separa.
+- Escalones finos entre la franja nueva y lo de antes, y alguna rendija en la bisagra.
+- Una cara mal vista puede alargar algo 2–4 cm de más. Por eso el original no debe perderse.
+- El desplazamiento de las fotos (3 mm) sigue igual. Pista: en ARKitScenes la lente deforma, y corregirla baja el desajuste entre fotos de 5,5 y 6,4 a 1,3 px (de 8192). Sin medir todavía en la textura.
+
+## 2026-12-28 03:13 UTC · Criterio, escrito ANTES de medir: «las fotos no casan y los bordes de mi portátil desaparecen»
+
+Primera prueba real del usuario (0.20.1, espacio, LiDAR + fotos). Tres sospechosos: A) fotos desplazadas, B) forma, C) elección y mezcla de fotos. Ninguno se da por bueno.
+
+- **Caso exacto:** portátil abierto en una mesa, dentro de una habitación; tapa de 5 mm y marco negro de 6 mm alrededor de una pantalla encendida. LiDAR simulado, deriva de ARKit, cierre y vóxel de 1 cm como la app.
+  Se cambia **una sola pieza por la verdad** cada vez: poses, malla antes y después de cada paso (repaso de borde, aplanar, aligerar), y elección de foto.
+- **Lo que se mide, solo en los cantos** (vistas nuevas, a 1 px por mm): parte del marco que sale con su color («marco presente»), y cuántos mm se corre lo pintado respecto a su sitio. No la media de la imagen.
+- **Causa principal:** la pieza que, al cambiarla por la verdad, devuelve más marco. Si hay empate a menos de 5 puntos, se dice que son varias.
+- **En real** (ARKitScenes, solo para medir): distancia entre los contornos de la malla proyectada y los cantos de la foto, separando lo que se quita moviendo la foto entera (pose) de lo que queda (forma).
+- **Un arreglo entra si:** recupera al menos la mitad del marco que falta en el caso exacto; se ve en dos escaneos reales; no empeora LPIPS en fotos apartadas más de 0,005; y cuesta menos de un 50 % más de tiempo y menos de 2 GB.
+
 ## 2026-12-28 00:34 UTC · La Escena en un .html: cumple el criterio en las tres salas y en la densa
 
 **Qué hace** (`escena_html.rs`, `html/visor.html`): `esc_html` acepta el `.ply` de gaussianas, con el recorrido al lado (`camino.txt` o `dataset/sparse/0/images.txt`). Sin él, da error. `esc_html_abre` devuelve `splat.ply` y `camino.txt`.
