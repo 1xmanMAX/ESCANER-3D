@@ -1,5 +1,23 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-28 05:17 UTC · CORRECCIÓN: los «3 mm» de fotos corridas eran casi todos de mi referencia
+
+En la entrada de abajo digo que las fotos quedan corridas 3 mm. Esa cifra incluía lo que se mueve la vista entera respecto a la verdad: el encaje de la malla con ella, que nadie puede ver. Quitado eso, vista a vista:
+
+| Mediana / 90 % (mm) | Como lo di | Sin lo común |
+|---|---|---|
+| Como la app | 3,1 / 4,4 | **1,0** / 4,3 |
+| Con los bordes de las fotos | 3,0 / 4,2 | **0,7** / 4,0 |
+| Lo mismo, sin alinear | 2,8 / 4,6 | 0,7 / 4,0 |
+| Lo mismo, con el ajuste del 360 | 3,2 / 4,2 | 0,7 / 4,4 |
+| Lo mismo, con cámaras exactas | 0,7 / 3,6 | 0,7 / 3,5 |
+| Todo exacto | 0,0 / 3,0 | 0,0 / 3,0 |
+
+- **En el caso exacto no hay desplazamiento que arreglar** en la mediana: se llega a lo mismo que con cámaras exactas. El 90 % no baja de 3 mm ni con todo exacto; ahí el medidor puede estar confundiendo renglones parecidos.
+- **El marco sí ganaría con cámaras exactas:** 73 → 82 %. Ni el alineado normal (73) ni el del 360 (71) lo consiguen, y sin alinear sale 71: son diferencias pequeñas.
+- También se corrige «valen otros 18 puntos»: eso era con la forma exacta (77 → 94). Con la forma que da el arreglo, son 9.
+- **No explica la queja del usuario** de fotos desplazadas. Puede ser la forma que faltaba, porque la foto cae en lo de detrás, o algo que la simulación no lleva: la lente o la hora de la foto. Hacen falta datos de su iPhone.
+
 ## 2026-12-28 05:12 UTC · «Los bordes de mi portátil desaparecen»: los pierde el LiDAR. Arreglo: sacarlos de las fotos
 
 ### La causa, cambiando una sola pieza por la verdad cada vez
