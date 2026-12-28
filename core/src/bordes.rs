@@ -793,13 +793,15 @@ pub struct EscBordesInforme {
 /// # Safety
 /// Como dice `bordes.h`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn esc_mesh_bordes(dataset: *const c_char, malla: *const crate::ffi::EscMesh, progreso: crate::textura_ffi::EscTexturaProgreso, usuario: *mut c_void, informe: *mut EscBordesInforme) -> *mut crate::ffi::EscMesh {
+pub unsafe extern "C" fn esc_mesh_bordes(dataset: *const c_char, malla: *const crate::ffi::EscMesh, progreso: crate::textura_ffi::EscTexturaProgreso, usuario: *mut c_void, informe: *mut EscBordesInforme, poses: *mut *mut crate::textura_ffi::EscPosesFotos) -> *mut crate::ffi::EscMesh {
+    if let Some(p) = unsafe { poses.as_mut() } { *p = std::ptr::null_mut() }
     if dataset.is_null() || malla.is_null() { return std::ptr::null_mut() }
     let Ok(d) = (unsafe { CStr::from_ptr(dataset) }).to_str() else { return std::ptr::null_mut() };
     let m = unsafe { &(*malla).mesh };
     let u = usuario as usize;
     let sigue = move |x: f32| progreso.is_none_or(|f| unsafe { f(x, u as *mut c_void) } != 0);
-    let hace = || -> Option<(Mesh, Informe)> {
+    let mut ajustadas = None;
+    let mut hace = || -> Option<(Mesh, Informe)> {
         let d = std::path::Path::new(d);
         let mut fotos: Vec<Photo> = crate::colmap::read_photos(d).ok()?.into_iter().filter(|f| !crate::esfera::ultra(f) && d.join("images").join(&f.name).is_file()).collect();
         if fotos.len() < 4 || m.indices.is_empty() { return None }
@@ -807,10 +809,13 @@ pub unsafe extern "C" fn esc_mesh_bordes(dataset: *const c_char, malla: *const c
         let lee = |i: usize| crate::textura::lee_jpeg(&d.join("images").join(&nombres[i]));
         // Las poses, casadas con la malla; en el disco no cambian.
         let p = crate::textura::poses_alineadas(m, &fotos, &lee, &|x| sigue(0.4 * x)).ok()?;
+        ajustadas = Some(crate::textura::PosesFotos::nueva(&fotos, &p));
         fotos.iter_mut().zip(&p).for_each(|(f, p)| f.cam_to_world = (glam::Mat4::from_translation(p.t) * glam::Mat4::from_mat3(p.r)).inverse());
         afina(m, &fotos, &lee, &Ajustes::default(), &|x| sigue(0.4 + 0.6 * x)).ok()
     };
-    let Ok(Some((o, i))) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(hace)) else { return std::ptr::null_mut() };
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut hace));
+    if let (Some(p), Some(a)) = (unsafe { poses.as_mut() }, ajustadas) { *p = Box::into_raw(Box::new(crate::textura_ffi::EscPosesFotos(a.into()))) }
+    let Ok(Some((o, i))) = r else { return std::ptr::null_mut() };
     if let Some(s) = unsafe { informe.as_mut() } {
         *s = EscBordesInforme { miradas: i.caras as u32, cambiadas: i.puestas.len() as u32, lados: i.lados.len() as u32, movido_mm: 1000.0 * i.lados.iter().map(|l| l.abs()).sum::<f32>() / i.lados.len().max(1) as f32 };
     }
@@ -909,4 +914,57 @@ mod tests {
             assert!((x - if hay { 0.3 } else { 0.28 }).abs() < 1e-4, "{x}");
         }
     }
+
+    #[test]
+    fn las_poses_de_la_funcion_c_sirven_para_poner_las_fotos() {
+        use crate::textura_ffi::*;
+        let (m, f, i) = escena(false);
+        let d = std::env::temp_dir().join(format!("esc_bordes_{}", std::process::id()));
+        std::fs::create_dir_all(d.join("images")).unwrap();
+        std::fs::create_dir_all(d.join("sparse/0")).unwrap();
+        let k = f[0].intrinsics;
+        std::fs::write(d.join("sparse/0/cameras.txt"), format!("1 PINHOLE 800 600 {} {} {} {}\n", k.fx, k.fy, k.cx, k.cy)).unwrap();
+        let mut t = String::new();
+        for (n, (f, i)) in f.iter().zip(&i).enumerate() {
+            let w = f.cam_to_world.inverse();
+            let (q, p) = (glam::Quat::from_mat4(&w), w.w_axis);
+            t += &format!("{} {} {} {} {} {} {} {} 1 {}\n\n", n + 1, q.w, q.x, q.y, q.z, p.x, p.y, p.z, f.name);
+            std::fs::write(d.join("images").join(&f.name), crate::glb::jpeg(&i.rgb, 800, 600, 95).unwrap()).unwrap();
+        }
+        std::fs::write(d.join("sparse/0/images.txt"), t).unwrap();
+        let ruta = std::ffi::CString::new(d.to_str().unwrap()).unwrap();
+        let malla = crate::planos::entregar(&m);
+        let (mut inf, mut poses) = (EscBordesInforme::default(), std::ptr::null_mut());
+        unsafe {
+            let o = esc_mesh_bordes(ruta.as_ptr(), malla, None, std::ptr::null_mut(), &mut inf, &mut poses);
+            assert!(!o.is_null() && !poses.is_null() && inf.lados == 4, "{inf:?}");
+            let q = &(*o).mesh;
+            let fotos = crate::colmap::read_photos(&d).unwrap();
+            // Con esas poses no se vuelve a ajustar: el avance no pasa por el tramo del ajuste (20-50 %).
+            let pone = |poses| {
+                let dentro = std::sync::atomic::AtomicUsize::new(0);
+                let op = crate::textura::Opciones { max_lado: 1024, poses, ..Default::default() };
+                let (_, i) = crate::textura::texturiza(q, &fotos, &|i| crate::textura::lee_jpeg(&d.join("images").join(&fotos[i].name)), &op, &|x| { if x > 0.21 && x < 0.49 { dentro.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } true }).unwrap();
+                (dentro.into_inner(), i.fotos_usadas)
+            };
+            let buenas = (*poses).0.clone();
+            assert_eq!(pone(Some(buenas.clone())).0, 0);
+            // Las de otras fotos se ignoran.
+            let mut otras = (*buenas).clone();
+            otras.0.values_mut().for_each(|p| p.0.w_axis.x += 0.01);
+            assert!(pone(Some(otras.into())).0 > 0 && pone(None).0 > 0);
+            // Cancelado antes de ajustar: ni malla ni poses.
+            unsafe extern "C" fn no(_: f32, _: *mut c_void) -> u8 { 0 }
+            let (o2, mut p2) = (esc_mesh_bordes(ruta.as_ptr(), malla, Some(no), std::ptr::null_mut(), std::ptr::null_mut(), &mut poses_nulas()), poses_nulas());
+            assert!(o2.is_null());
+            esc_mesh_bordes(ruta.as_ptr(), malla, Some(no), std::ptr::null_mut(), std::ptr::null_mut(), &mut p2);
+            assert!(p2.is_null());
+            esc_poses_fotos_free(poses);
+            esc_poses_fotos_free(p2);
+            crate::ffi::esc_mesh_free(o);
+            crate::ffi::esc_mesh_free(malla);
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    fn poses_nulas() -> *mut crate::textura_ffi::EscPosesFotos { std::ptr::null_mut() }
 }

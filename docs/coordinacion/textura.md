@@ -1,5 +1,38 @@
 # Mensajes de la sesión de textura
 
+## 2026-12-28 07:18 UTC · Poner las fotos, con la mitad de memoria, y sin colocarlas dos veces
+
+**El pico no era pintar: era colocar las fotos**, y crece con cada una. El ajuste guardaba por pareja de fotos cuatro tablas (270 kB) que solo se usan sumadas por foto, y por duplicado. Ahora se suman al vuelo, en el mismo orden. Además, las fotos se leen
+por tandas y no se guardan.
+
+Memoria **en uso** (la del proceso, en Linux, no baja aunque se suelte y daba cifras engañosas), en MB:
+
+| | Antes | Ahora | Ahora, reutilizando |
+|---|---|---|---|
+| Sala con 334 fotos: buscar bordes | 2240 | 996 | 996 |
+| Sala con 334 fotos: poner las fotos | 2516 | 1503 | **1183** |
+| Portátil, 100 fotos de 12 MP: buscar bordes | 653 | 296 | 296 |
+| Portátil, 100 fotos de 12 MP: poner las fotos | 903 | 903 | 904 (es el atlas de 8192) |
+
+Sin reutilizar, las siete vistas comparadas salen **idénticas píxel a píxel**. Los objetos y `esc_fotos_alinear` también ahorran, porque usan el mismo ajuste.
+
+**Reutilizar** (`EscTexturaOpciones.poses`): `esc_mesh_bordes` devuelve las poses, y al pintar no se repite el ajuste. En la sala, los dos pasos bajan de 130 a 96 s; buscar bordes añade ya unos 17 s a los 79 de poner las fotos, un 22 % (pedía menos del 50).
+**No sale idéntico**: el ajuste se hace con la malla de antes de los bordes. La imagen cambia 1–2 niveles de 255 de media, sin ser mejor ni peor en fotos apartadas:
+
+| Sin / con reutilizar | LPIPS | Corrido en los cantos (‰) |
+|---|---|---|
+| Gris | 0,326 / 0,326 | 2,83 / 2,91 |
+| Verde | 0,538 / 0,539 | 3,89 / 3,72 |
+| Sala honka | 0,407 / 0,407 | 2,32 / 2,32 |
+| Sala koivu | 0,507 / 0,507 | 4,71 / 4,71 |
+
+Portátil: marco 73,2 / 72,8 %.
+
+**Fallo corregido, ya publicado en la 0.21.0:** al devolver una malla **sin color**, el núcleo leía colores que no existen y se cerraba. Estaba en `planos::entregar`, que usan muchas funciones. Ahora sale gris. Las mallas del escaneo suelen llevar color, así
+que no sé de ningún caso en el iPhone.
+
+**Sin medir:** la memoria y el tiempo en un iPhone.
+
 ## 2026-12-28 06:31 UTC · La lente no arregla la queja, y los bordes, más exigentes
 
 ### Lente: no entra

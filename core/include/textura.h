@@ -7,12 +7,17 @@
 extern "C" {
 #endif
 
+// Poses de las fotos ya ajustadas (las da esc_mesh_bordes, bordes.h), para no repetir el ajuste al poner las fotos. Se libera con esc_poses_fotos_free.
+typedef struct EscPosesFotos EscPosesFotos;
+void esc_poses_fotos_free(EscPosesFotos *poses);
+
 typedef struct {
     uint32_t max_lado;    // lado máximo del atlas; 0 = 4096
     uint32_t calidad;     // JPEG 30–100; 0 = 85
     float detalle;        // texeles por píxel de foto; 0 = 1 (0,5 pesa bastante menos)
     uint8_t sin_alinear;  // 1 = no corregir la deriva de las poses
     uint8_t sin_nivelar;  // 1 = no igualar exposición ni costuras
+    const EscPosesFotos *poses;  // NULL = ajustarlas aquí. Si no son de estas mismas fotos, se ignoran. Debe vivir hasta que acabe la llamada
 } EscTexturaOpciones;
 
 typedef struct {

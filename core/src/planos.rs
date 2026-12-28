@@ -1287,7 +1287,10 @@ pub(crate) unsafe fn leer(m: *const crate::ffi::EscMesh) -> Option<Mesh> {
 }
 
 pub(crate) fn entregar(m: &Mesh) -> *mut crate::ffi::EscMesh {
-    unsafe { crate::ffi::esc_mesh_new(m.positions.as_ptr().cast(), m.colors.as_ptr().cast(), m.vertex_count() as u32, m.indices.as_ptr(), m.triangle_count() as u32) }
+    // Sin color, gris: se leen tres bytes por vértice, los haya o no.
+    let gris = if m.colors.len() == m.positions.len() { vec![] } else { vec![[180u8; 3]; m.positions.len()] };
+    let colores = if gris.is_empty() { &m.colors } else { &gris };
+    unsafe { crate::ffi::esc_mesh_new(m.positions.as_ptr().cast(), colores.as_ptr().cast(), m.vertex_count() as u32, m.indices.as_ptr(), m.triangle_count() as u32) }
 }
 
 #[cfg(test)]

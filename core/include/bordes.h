@@ -12,8 +12,9 @@ typedef struct {
 } EscBordesInforme;
 // malla: la del escaneo, SIN aligerar ni aplanar, en los ejes de las poses de `dataset` (que no cambian). Devuelve la malla con esos bordes puestos, para
 // aligerarla y ponerle las fotos después; NULL si no hay nada que cambiar, se cancela (progreso devuelve 0) o faltan datos: entonces vale la que había.
-// Se libera con esc_mesh_free. Bloqueante, desde cualquier hilo. progreso e informe pueden ser NULL.
-EscMesh *esc_mesh_bordes(const char *dataset, const EscMesh *malla, EscTexturaProgreso progreso, void *usuario, EscBordesInforme *informe);
+// Se libera con esc_mesh_free. Bloqueante, desde cualquier hilo. progreso, informe y poses pueden ser NULL.
+// *poses: las de las fotos, ya ajustadas, para EscTexturaOpciones.poses; también cuando devuelve NULL porque no hay bordes que cambiar. NULL si no se llegó a ajustar.
+EscMesh *esc_mesh_bordes(const char *dataset, const EscMesh *malla, EscTexturaProgreso progreso, void *usuario, EscBordesInforme *informe, EscPosesFotos **poses);
 #ifdef __cplusplus
 }
 #endif

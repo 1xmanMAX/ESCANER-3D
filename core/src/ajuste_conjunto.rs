@@ -96,6 +96,7 @@ pub struct Foto {
     h: usize,
     /// Logaritmo de la profundidad (NaN donde no hay).
     logd: Vec<f32>,
+    /// Vacío = toda fiable.
     fiable: Vec<f32>,
     k: Intrinsics,
     /// Brillo normalizado, del tamaño mayor al menor, y sus intrínsecos.
@@ -117,18 +118,20 @@ impl Foto {
         // Profundidad de trabajo: el píxel central de cada bloque, sin mezclar superficies.
         let f = pw.div_ceil(ANCHO_PROF).max(1);
         let (w, h) = (pw / f, ph / f);
-        let (mut logd, mut fiable) = (vec![f32::NAN; w * h], vec![0.0; w * h]);
+        let (mut logd, mut fiable) = (vec![f32::NAN; w * h], vec![0.0; if conf.is_empty() { 0 } else { w * h }]);
         for y in 0..h {
             for x in 0..w {
                 let i = (y * f + f / 2) * pw + x * f + f / 2;
                 let d = prof[i];
                 if d.is_finite() && d > 0.05 {
                     logd[y * w + x] = d.ln();
-                    fiable[y * w + x] = match conf.get(i) {
-                        None | Some(2..) => 1.0,
-                        Some(1) => 0.3,
-                        Some(0) => 0.05,
-                    };
+                    if !conf.is_empty() {
+                        fiable[y * w + x] = match conf.get(i) {
+                            None | Some(2..) => 1.0,
+                            Some(1) => 0.3,
+                            Some(0) => 0.05,
+                        };
+                    }
                 }
             }
         }
@@ -324,7 +327,7 @@ fn muestrea(f: &Foto, rejilla: Rejilla, paso: usize) -> Vec<Muestra> {
                 rayo,
                 logd: f.logd[i],
                 normal: n,
-                fiable: f.fiable[i],
+                fiable: f.fiable.get(i).copied().unwrap_or(1.0),
                 celda: rejilla.celda((x as f32 + 0.5) / f.w as f32, (y as f32 + 0.5) / f.h as f32),
                 brillo: std::array::from_fn(|l| brillo(rayo, l).map_or(f32::NAN, |b| b.0)),
                 control: (cx * 7 + cy * 3) % 5 == 0,
@@ -716,6 +719,8 @@ struct Sistema {
     /// Tendencias (diagonal de las poses y matriz de los nodos de cada foto) y sus lados derechos.
     gp: Vec<f64>,
     dd: Vec<Vec<f32>>,
+    /// Parte geométrica de lo que las parejas suman a `dd`.
+    doble: Vec<Vec<f32>>,
     gd: Vec<Vec<f32>>,
     coste: f64,
 }
@@ -763,7 +768,7 @@ impl Problema<'_> {
 
     fn bloque(&self, x: &Estado, e: &Etapa, (i, j): (usize, usize)) -> Bloque {
         let m = self.g.nodos();
-        let z = || vec![0f32; m * m];
+        let z = || vec![0f32; if e.con_prof { m * m } else { 0 }];
         let mut b = Bloque {
             pp: [0.0; 144],
             gp: [0.0; 12],
@@ -858,9 +863,8 @@ impl Problema<'_> {
     }
 
     fn monta(&self, x: &Estado, e: &Etapa) -> Sistema {
-        let bloques: Vec<Bloque> = self.parejas.par_iter().map(|&q| self.bloque(x, e, q)).collect();
         let (n, m) = (self.fotos.len(), self.g.nodos());
-        let mut coste: f64 = bloques.iter().map(|b| b.coste).sum();
+        let mut coste = 0f64;
         // Tendencia a la pose de ARKit.
         let (wr, wt) = (1.0 / (self.p.sigma_r as f64).powi(2), 1.0 / (self.p.sigma_t as f64).powi(2));
         let mut gp = vec![0.0; 6 * n];
@@ -906,15 +910,29 @@ impl Problema<'_> {
             dd.push(d);
             gd.push(g);
         }
-        for (b, &(i, j)) in bloques.iter().zip(self.parejas) {
-            for k in 0..6 {
-                gp[6 * i + k] += b.gp[k];
-                gp[6 * j + k] += b.gp[6 + k];
+        // Las cuatro matrices de nodos de una pareja (270 kB) solo hacen falta sumadas por foto: se suman por tandas y se sueltan.
+        let mut doble = vec![vec![0f32; if e.con_prof { m * m } else { 0 }]; n];
+        let mut bloques: Vec<Bloque> = Vec::with_capacity(self.parejas.len());
+        let mut de_parejas = 0f64;
+        for tanda in self.parejas.chunks(16 * rayon::current_num_threads()) {
+            let mut nuevos: Vec<Bloque> = tanda.par_iter().map(|&q| self.bloque(x, e, q)).collect();
+            for (b, &(i, j)) in nuevos.iter_mut().zip(tanda) {
+                de_parejas += b.coste;
+                for k in 0..6 {
+                    gp[6 * i + k] += b.gp[k];
+                    gp[6 * j + k] += b.gp[6 + k];
+                }
+                eje(1.0, &b.gi, &mut gd[i]);
+                eje(1.0, &b.gj, &mut gd[j]);
+                for (q, a, a2) in [(i, std::mem::take(&mut b.ii), std::mem::take(&mut b.dii)), (j, std::mem::take(&mut b.jj), std::mem::take(&mut b.djj))] {
+                    eje(1.0, &a, &mut dd[q]);
+                    eje(1.0, &a2, &mut doble[q]);
+                }
             }
-            eje(1.0, &b.gi, &mut gd[i]);
-            eje(1.0, &b.gj, &mut gd[j]);
+            bloques.append(&mut nuevos);
         }
-        Sistema { bloques, gp, dd, gd, coste }
+        let coste = de_parejas + coste;
+        Sistema { bloques, gp, dd, doble, gd, coste }
     }
 
     /// Resuelve (H + λ·diag H) dx = g.
@@ -961,14 +979,12 @@ impl Problema<'_> {
             .into_par_iter()
             .map(|i| {
                 let mut d = s.dd[i].clone();
-                let mut doble = vec![0f32; m * m];
+                let mut doble = s.doble[i].clone();
                 let poses: Vec<usize> = std::iter::once(i).chain(toca[i].iter().map(|&(k, a)| if a { self.parejas[k].1 } else { self.parejas[k].0 })).collect();
                 let mut b = vec![0f32; 6 * poses.len() * m];
                 for (q, &(k, primero)) in toca[i].iter().enumerate() {
                     let bl = &s.bloques[k];
-                    let (dd, d2, p) = if primero { (&bl.ii, &bl.dii, &bl.pi) } else { (&bl.jj, &bl.djj, &bl.pj) };
-                    eje(1.0, dd, &mut d);
-                    eje(1.0, d2, &mut doble);
+                    let p = if primero { &bl.pi } else { &bl.pj };
                     let (propia, otra) = if primero { (0, 6) } else { (6, 0) };
                     eje(1.0, &p[propia * m..(propia + 6) * m], &mut b[..6 * m]);
                     eje(1.0, &p[otra * m..(otra + 6) * m], &mut b[6 * (q + 1) * m..6 * (q + 2) * m]);

@@ -17,6 +17,18 @@ pub struct EscTexturaOpciones {
     pub detalle: f32,
     pub sin_alinear: u8,
     pub sin_nivelar: u8,
+    /// Poses de `esc_mesh_bordes`; NULL = ajustarlas aquí.
+    pub poses: *const EscPosesFotos,
+}
+
+/// Poses de las fotos ya ajustadas, para no repetirlo.
+pub struct EscPosesFotos(pub(crate) std::sync::Arc<crate::textura::PosesFotos>);
+
+/// # Safety
+/// `p` viene de `esc_mesh_bordes` o es NULL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn esc_poses_fotos_free(p: *mut EscPosesFotos) {
+    if !p.is_null() { drop(unsafe { Box::from_raw(p) }) }
 }
 
 #[repr(C)]
@@ -141,6 +153,7 @@ pub unsafe extern "C" fn esc_textura_exportar(
         detalle: if opciones.detalle > 0.0 { opciones.detalle.min(2.0) } else { 1.0 },
         alinear: opciones.sin_alinear == 0,
         nivelar: opciones.sin_nivelar == 0,
+        poses: unsafe { opciones.poses.as_ref() }.map(|p| p.0.clone()),
         ..Default::default()
     };
     let calidad = if opciones.calidad == 0 { 85 } else { opciones.calidad.min(100) as u8 };

@@ -653,7 +653,7 @@ fn texto_legible_con_deriva() {
     let m = malla_lidar(&e, n, 3.0, 0.1, 5.0, 0.01);
     let c = |p: PathBuf| CString::new(p.to_str().unwrap()).unwrap();
     let (d, glb, usdz) = (c(dir.clone()), c(dir.join("a.glb")), c(dir.join("a.usdz")));
-    let op = EscTexturaOpciones { max_lado: 0, calidad: 0, detalle: 0.0, sin_alinear: 0, sin_nivelar: 0 };
+    let op = EscTexturaOpciones { max_lado: 0, calidad: 0, detalle: 0.0, sin_alinear: 0, sin_nivelar: 0, poses: std::ptr::null() };
     let mut inf = EscTexturaInforme::default();
     let mut error = [0i8; 200];
     let llama = |d: *const std::ffi::c_char, progreso, inf: &mut EscTexturaInforme, error: &mut [i8; 200]| unsafe {

@@ -16,9 +16,10 @@ use crate::camera::Intrinsics;
 use crate::colmap::Photo;
 use crate::glb::MallaTexturizada;
 use crate::mesh::Mesh;
-use glam::{Mat3, Vec2, Vec3};
+use glam::{Mat3, Mat4, Vec2, Vec3};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 use std::path::Path;
 use std::time::Instant;
 
@@ -57,11 +58,26 @@ pub struct Opciones {
     pub suavidad: f32,
     /// Dar a las caras cuyo revés ven las fotos un reverso pintado con esas fotos.
     pub reverso: bool,
+    /// Poses ya corregidas ([`PosesFotos`]): si valen para estas fotos, no se vuelven a ajustar.
+    pub poses: Option<std::sync::Arc<PosesFotos>>,
+}
+
+/// Las poses que dio un ajuste, con las que había antes: solo valen mientras las fotos sigan siendo las mismas.
+#[derive(Clone, Debug, Default)]
+pub struct PosesFotos(pub FxHashMap<String, (Mat4, Pose)>);
+
+impl PosesFotos {
+    pub fn nueva(antes: &[Photo], poses: &[Pose]) -> Self {
+        Self(antes.iter().zip(poses).map(|(f, p)| (f.name.clone(), (f.cam_to_world, *p))).collect())
+    }
+    fn para(&self, fotos: &[Photo]) -> Option<Vec<Pose>> {
+        fotos.iter().map(|f| self.0.get(&f.name).filter(|(m, _)| *m == f.cam_to_world).map(|x| x.1)).collect()
+    }
 }
 
 impl Default for Opciones {
     fn default() -> Self {
-        Self { max_lado: 4096, detalle: 1.0, alinear: true, nivelar: true, suavidad: 0.01, reverso: true }
+        Self { max_lado: 4096, detalle: 1.0, alinear: true, nivelar: true, suavidad: 0.01, reverso: true, poses: None }
     }
 }
 
@@ -1029,41 +1045,44 @@ pub fn poses_conjuntas(
     prof: &(dyn Fn(usize) -> Option<ProfundidadFoto> + Sync),
     progreso: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<(Vec<Pose>, crate::ajuste_conjunto::Informe), String> {
-    let grises: Vec<(Gris, Intrinsics)> = fotos.par_iter().enumerate().map(|(i, f)| {
-        let img = lee(i)?;
+    // De una en una, y sin guardarlas: el ajuste trabaja a 512 px y se queda su propia copia.
+    let gris = |i: usize| {
+        let (f, img) = (&fotos[i], lee(i)?);
         let k = f.intrinsics.scaled(img.w as f32 / f.width.max(1) as f32, img.h as f32 / f.height.max(1) as f32);
-        // Reducida ya: el ajuste trabaja a 512 px y 400 fotos de 12 MP no caben en memoria.
-        let (mut g, mut e) = (gris(&img), 1.0);
+        let (mut g, mut e) = (self::gris(&img), 1.0);
         while g.w > 1400 {
             g = g.mitad();
             e *= 0.5;
         }
-        Ok((g, k.scaled(e, e)))
-    }).collect::<Result<_, String>>()?;
-    let grises: Vec<(&Gris, Intrinsics)> = grises.iter().map(|g| (&g.0, g.1)).collect();
-    junta(malla, fotos, &grises, prof, progreso)
+        Ok((Cow::Owned(g), k.scaled(e, e)))
+    };
+    junta(malla, fotos, &gris, prof, progreso)
 }
 
-fn junta(
+fn junta<'a>(
     malla: &Mesh,
     fotos: &[Photo],
-    grises: &[(&Gris, Intrinsics)],
+    gris: &(dyn Fn(usize) -> Result<(Cow<'a, Gris>, Intrinsics), String> + Sync),
     prof: &(dyn Fn(usize) -> Option<ProfundidadFoto> + Sync),
     progreso: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<(Vec<Pose>, crate::ajuste_conjunto::Informe), String> {
     use crate::ajuste_conjunto::{Ajuste, Foto as FotoJunta, Parametros, Rigida};
     let esferas = crate::notas::trocea(&malla.positions, &malla.indices);
-    let listas: Vec<FotoJunta> = fotos.par_iter().zip(grises).enumerate().map(|(i, (f, &(g, k)))| {
+    let nueva = |i: usize| -> Result<FotoJunta, String> {
+        let (f, (g, k)) = (&fotos[i], gris(i)?);
         let (d, c, w, h) = prof(i).unwrap_or_else(|| {
             let (w, h) = (256, (256 * g.h).div_ceil(g.w));
             let m = crate::notas::dibuja_trozos(&malla.positions, &malla.indices, Some(&esferas), f.cam_to_world, k.scaled(w as f32 / g.w as f32, h as f32 / g.h as f32), w, h);
             (m.z.iter().map(|z| if z.is_finite() { *z } else { 0.0 }).collect(), Vec::new(), w, h)
         });
         let m = f.cam_to_world.as_dmat4();
-        FotoJunta::nueva(&d, w, h, &c, &g.d, g.w, g.h, k, Rigida { r: glam::DMat3::from_mat4(m), t: m.w_axis.truncate() })
-    }).collect();
+        Ok(FotoJunta::nueva(&d, w, h, &c, &g.d, g.w, g.h, k, Rigida { r: glam::DMat3::from_mat4(m), t: m.w_axis.truncate() }))
+    };
     let mut a = Ajuste::nuevo(Parametros::default());
-    listas.into_iter().for_each(|f| { a.agrega(f); });
+    for l in (0..fotos.len()).collect::<Vec<_>>().chunks(crate::esfera::a_la_vez(fotos)) {
+        if !progreso(0.0) { return Err("cancelado".into()) }
+        l.par_iter().map(|&i| nueva(i)).collect::<Result<Vec<_>, _>>()?.into_iter().for_each(|f| { a.agrega(f); });
+    }
     let mut vivo = true;
     let inf = a.resuelve(&mut |x| { vivo = progreso(x); vivo });
     if !vivo {
@@ -1200,8 +1219,10 @@ fn texturiza_con(
     let ven = ve(&vistas, &poses, &fina, &p, &n);
     sigue(0.2)?;
     if op.alinear {
-        let grises: Vec<(&Gris, Intrinsics)> = vistas.iter().map(|v| (&v.piramide[0], v.k.scaled(v.e, v.e))).collect();
-        let nuevas = junta(malla, fotos, &grises, &|_| None, &|x| progreso(0.2 + 0.3 * x))?.0;
+        let nuevas = match op.poses.as_ref().and_then(|p| p.para(fotos)) {
+            Some(p) => p,
+            None => junta(malla, fotos, &|i| Ok((Cow::Borrowed(&vistas[i].piramide[0]), vistas[i].k.scaled(vistas[i].e, vistas[i].e))), &|_| None, &|x| progreso(0.2 + 0.3 * x))?.0,
+        };
         for (a, b) in nuevas.iter().zip(&poses) {
             let (d, g) = diferencia(a, b);
             inf.correccion_mm += d * 1000.0 / fotos.len() as f32;
