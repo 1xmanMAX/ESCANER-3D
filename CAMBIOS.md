@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.20.1 (2026-12-28)
+
+- **Escenas sin huecos en los bordes:** el visor de la app dejaba de pintar las manchas grandes cuando su centro quedaba fuera de la pantalla, aunque asomaran.
+- **Escena compartida sin agujeros:** al aligerar una escena grande se tiraban manchas que hacían falta, y podía quedar un hueco negro. Ahora se funden con las de al lado. En cuatro escenas de prueba
+  pesa entre 6,5 y 8,6 MB.
+
 ## 0.20.0 (2026-12-27)
 
 - **Pasear por una escena:** al abrir la escena de un sitio, un deslizador lleva por donde pasó el iPhone y se mira alrededor con el dedo. Así no se sale de lo grabado, que es donde se ve bien. «Girar» vuelve

@@ -31,23 +31,26 @@ vertex SplatOut splat_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
     float4 pv = u.view * float4(float3(positions[i]), 1.0);
     float4 clip = u.proj * pv;
     float z = -pv.z;
-    // Detrás de la cámara o fuera del frustum (con margen): degenerar el quad.
-    if (z < 0.02 || abs(clip.x) > 1.3 * clip.w || abs(clip.y) > 1.3 * clip.w) {
-        out.position = float4(0, 0, 2, 1);
-        out.color = 0;
-        out.local = 0;
-        return out;
-    }
+    // Lo que no se ve: un quad degenerado.
+    out.position = float4(0, 0, 2, 1);
+    out.color = 0;
+    out.local = 0;
+    if (z < 0.02) return out;
+    // Centro en NDC. Al proyectar se limita a 1,3: más allá, la aproximación estira las gaussianas sin medida.
+    float2 n = clip.xy / clip.w, half_ = 0.5 * u.viewport;
+    float2 m = clamp(n, -1.3, 1.3) * half_;
     const device float *c = covs + i * 6;
     float3x3 S = float3x3(float3(c[0], c[1], c[2]), float3(c[1], c[3], c[4]), float3(c[2], c[4], c[5]));
     float3x3 W = float3x3(u.view[0].xyz, u.view[1].xyz, u.view[2].xyz);
     float3x3 V = W * S * transpose(W);
     // Jacobiano de la proyección perspectiva (en píxeles), filas: du/dt, dv/dt.
-    float3 j0 = float3(u.focal.x / z, 0, u.focal.x * pv.x / (z * z));
-    float3 j1 = float3(0, u.focal.y / z, u.focal.y * pv.y / (z * z));
+    float3 j0 = float3(u.focal.x / z, 0, m.x / z);
+    float3 j1 = float3(0, u.focal.y / z, m.y / z);
     float a = dot(j0, V * j0) + 0.3;   // + filtro de paso bajo (antialiasing)
     float b = dot(j0, V * j1);
     float d = dot(j1, V * j1) + 0.3;
+    // Fuera solo si la elipse entera queda fuera: una grande con el centro lejos del borde también asoma.
+    if (any(abs(n) * half_ - kExtent * sqrt(float2(a, d)) > half_)) return out;
     float mid = 0.5 * (a + d);
     float rad = sqrt(max(0.25 * (a - d) * (a - d) + b * b, 1e-12));
     float l1 = mid + rad, l2 = max(mid - rad, 0.0);
