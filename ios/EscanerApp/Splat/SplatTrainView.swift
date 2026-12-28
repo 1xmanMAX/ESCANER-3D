@@ -41,7 +41,7 @@ struct SplatTrainView: View {
                 }
                 if let masking { ProgressView("Generando máscaras…", value: masking) }
             } footer: {
-                Text("Convierte las fotos en una escena por la que moverse, con brillos y transparencias. Se hace en el iPhone y tarda: mantén el iPhone conectado y sin bloquear.\n\nSe ve bien desde donde se grabó: pasa despacio por todo lo que quieras enseñar. Es para mirar, no para medir.")
+                Text("Convierte las fotos en una escena por la que moverse, con brillos y transparencias. Se hace en el iPhone y tarda: mantén el iPhone conectado y sin bloquear.\n\nSe ve bien desde donde se grabó: pasa despacio por todo lo que quieras enseñar. Es para mirar, no para medir, y la letra pequeña de los carteles no suele leerse.")
             }
             Section {
                 switch trainer.state {

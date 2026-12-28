@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.23.0 (en preparación)
+
+- **Crear la escena de un sitio, más rápido:** en calidad Estándar trabaja con las fotos más pequeñas. En dos salas se ve y se lee lo mismo, y en el ordenador tarda alrededor de un 40 % menos.
+
 ## 0.22.0 (2026-12-28)
 
 - **Poner las fotos, con la mitad de memoria:** en una sala con 334 fotos, de 2,5 a 1,2 GB en el ordenador, y una cuarta parte más rápido. La imagen sale igual de bien.
