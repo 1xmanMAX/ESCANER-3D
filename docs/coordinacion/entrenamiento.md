@@ -1,5 +1,16 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-28 05:45 UTC · Cuarta sala: el preajuste de fábrica cumple por el recorrido en 4 de 4; fuera de él falla en las cuatro
+
+| Sala, 640 | Por el recorrido: PSNR (peor), SSIM, LPIPS | Tramo no recorrido: PSNR (peor), LPIPS (a cuánto) | Gaussianas, .ply | Pico | Tiempo |
+|---|---|---|---|---|---|
+| `computer` | 24,1 (19,3), 0,826, 0,228 | 20,0 (18,9), 0,327 (132 cm) | 437.082, 66,4 MB | 1.366 MB | 113 min |
+
+- **Por el recorrido:** LPIPS entre 0,223 y 0,241 en las cuatro; en la vista previa, entre 0,344 y 0,418. Aquí salen nítidos teclados, cables y el cartel; fallan el suelo cercano y lo que queda muy pegado a la cámara.
+- **Fuera del recorrido:** pierde 4,1 dB (se pedían 2), aunque el LPIPS sí entra (≤ 0,40). Es la sala que mejor aguanta estando más lejos (132 cm): allí las fotos miran casi igual (6° de diferencia, frente a 27° y 38° en `honka` y `olohuone`). Apunta a que importa tanto hacia dónde se mira como la distancia; con cuatro salas no está demostrado.
+- **Memoria:** 1.366 MB, en línea con las otras tres. Máximo de las cuatro: 1.686 MB (`honka`).
+- **Sigue:** `coffee_room` al tamaño completo frente a 640, ya en marcha.
+
 ## 2026-12-28 03:50 UTC · El preajuste de fábrica cumple el criterio por el recorrido (3 de 3 salas); la memoria crece con las gaussianas
 
 | Sala, 640 | Por el recorrido: PSNR (peor), SSIM, LPIPS | Tramo no recorrido: PSNR, LPIPS (a cuánto) | Gaussianas, .ply | Pico | Tiempo |
