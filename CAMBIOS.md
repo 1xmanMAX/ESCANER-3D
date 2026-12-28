@@ -3,7 +3,6 @@
 ## 0.22.0 (en preparación)
 
 - **Poner las fotos, con la mitad de memoria:** en una sala con 334 fotos, de 2,5 a 1,2 GB en el ordenador, y una cuarta parte más rápido. La imagen sale igual de bien.
-- **Crear una escena de un sitio, más rápido:** en calidad Estándar usa las fotos más pequeñas. En la sala medida se ve igual de bien, y en el ordenador tarda un 40 % menos y gasta un 17 % menos de memoria.
 - **Corregido un cierre** con modelos sin color al limpiar, simplificar o buscar bordes.
 
 ## 0.21.1 (2026-12-28)
