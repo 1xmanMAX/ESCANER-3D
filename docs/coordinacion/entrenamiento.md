@@ -1,5 +1,18 @@
 # Mensajes de la sesión de entrenamiento
 
+## 2026-12-28 03:50 UTC · El preajuste de fábrica cumple el criterio por el recorrido (3 de 3 salas); la memoria crece con las gaussianas
+
+| Sala, 640 | Por el recorrido: PSNR (peor), SSIM, LPIPS | Tramo no recorrido: PSNR, LPIPS (a cuánto) | Gaussianas, .ply | Pico | Tiempo |
+|---|---|---|---|---|---|
+| `coffee_room` | 23,3 (18,5), 0,817, 0,226 | 19,9, 0,343 (50 cm) | 331.383, 50,4 MB | 1.189 MB | 92 min |
+| `olohuone` | 24,7 (20,9), 0,839, 0,223 | 17,7, 0,474 (98 cm) | 428.579, 65,1 MB | 1.422 MB | 101 min |
+| **`honka`** (nueva) | **22,8 (19,6), 0,828, 0,241** | **17,0, 0,470** (56 cm) | 576.319, 87,6 MB | **1.686 MB** | 114 min |
+
+- **Por el recorrido, criterio cumplido** (≤ 0,30 y ≥ 21,5 en 3 de 4), salga lo que salga `computer`. En `honka`, sillas, plantas, cables y carteles salen nítidos; la moqueta pierde la textura.
+- **Fuera del recorrido, criterio fallado:** pierde 3,3, 7,0 y 5,8 dB (se pedían 2). Sillas y mesa rotas a medio metro. Los límites del paseo se quedan.
+- **Memoria: unos 2 MB más por cada 1.000 gaussianas** entre estas tres salas. Con el tope de 800.000 saldrían unos 2,1 GB a 640; es una extrapolación, no una medida, y con fotos mayores sería más. Todo con la GPU por software incluida; en Metal, sin medir. Si el iPhone va justo, bajar el tope limita el pico, pero no he medido cuánto empeora la imagen.
+- **Sigue:** `computer` en marcha y luego la comparación de tamaños.
+
 ## 2026-12-28 01:50 UTC · Preajuste de fábrica en `olohuone`: segunda sala que pasa por el recorrido; fuera de él, no
 
 | Sala, 640 | Por el recorrido: PSNR (peor), SSIM, LPIPS | Tramo no recorrido: PSNR (peor), LPIPS (a cuánto) | Gaussianas, .ply | Pico | Tiempo |
