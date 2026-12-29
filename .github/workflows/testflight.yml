@@ -30,6 +30,8 @@ jobs:
           test "$(xcodebuild -version | awk 'NR==1{split($2,v,"."); print v[1]}')" -ge 26
           xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Modelos Core ML
+        # Vacío a propósito: sin la variable se incluirían las redes de Depth Anything 3 (430 MB más, y la grande no es de uso comercial).
+        env: { DA3: "" }
         run: ./ml/build_models.sh
       - name: Núcleo Rust con Brush
         env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16", DEVICE_ONLY: "1" }
@@ -57,12 +59,9 @@ jobs:
           APP="$RUNNER_TEMP/Escaner3D.xcarchive/Products/Applications/Escaner3D.app"
           for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion DTSDKName ITSAppUsesNonExemptEncryption UIDesignRequiresCompatibility; do echo "$k $(plutil -extract $k raw "$APP/Info.plist")"; done
           test -f "$APP/PrivacyInfo.xcprivacy"
-          test "$(ls -d "$APP"/*.mlmodelc | wc -l)" -ge 5
-          # Sin símbolos de depuración: Apple los recibe aparte, y duplicaban el tamaño.
-          ls -lS "$APP" | head -8
-          strip -S -x "$APP/Escaner3D"
-          size -m "$APP/Escaner3D" | grep "Segment __TEXT"
-          ls -lS "$APP" | head -3
+          # Exactamente los mismos modelos que en ipa.yml, todos Apache-2.0 o MIT.
+          (cd "$APP" && ls -d *.mlmodelc | sort) | tee "$RUNNER_TEMP/modelos.txt"
+          printf '%s\n' Elementos.mlmodelc MobileSAM_PuntoCaja.mlmodelc PromptDA_Objetos_756x1008.mlmodelc PromptDA_S_756x1008.mlmodelc Recorte.mlmodelc | diff - "$RUNNER_TEMP/modelos.txt"
           du -sh "$APP"
       - name: Firmar y subir
         env:
