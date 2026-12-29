@@ -58,6 +58,11 @@ jobs:
           for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion DTSDKName ITSAppUsesNonExemptEncryption UIDesignRequiresCompatibility; do echo "$k $(plutil -extract $k raw "$APP/Info.plist")"; done
           test -f "$APP/PrivacyInfo.xcprivacy"
           test "$(ls -d "$APP"/*.mlmodelc | wc -l)" -ge 5
+          # Sin símbolos de depuración: Apple los recibe aparte, y duplicaban el tamaño.
+          ls -lS "$APP" | head -8
+          strip -S -x "$APP/Escaner3D"
+          size -m "$APP/Escaner3D" | grep "Segment __TEXT"
+          ls -lS "$APP" | head -3
           du -sh "$APP"
       - name: Firmar y subir
         env:
