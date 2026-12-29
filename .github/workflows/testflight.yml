@@ -1,0 +1,88 @@
+name: TestFlight
+# Compila con Xcode 26 (Apple no admite menos desde el 28-04-2026), firma y sube a App Store Connect.
+# Sin los secretos solo ensaya: compila, archiva y revisa. Los secretos los pone el dueño en GitHub; aquí nunca se escriben ni se enseñan.
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (el contenido del .p8) y APPLE_TEAM_ID. Variable: BUNDLE_ID.
+on:
+  workflow_dispatch:
+    inputs:
+      colmap:
+        description: "COLMAP: número de la ejecución de colmap.yml ya revisada; vacío = sin él"
+        default: ""
+permissions:
+  contents: read
+  actions: read
+concurrency: { group: testflight, cancel-in-progress: false }
+
+jobs:
+  subir:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: rustup update stable --no-self-update
+      - name: Xcode
+        run: |
+          xcodebuild -version
+          test "$(xcodebuild -version | awk 'NR==1{split($2,v,"."); print v[1]}')" -ge 26
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Modelos Core ML
+        run: ./ml/build_models.sh
+      - name: Núcleo Rust con Brush
+        env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16", DEVICE_ONLY: "1" }
+        run: ./scripts/build-ios.sh
+      - run: brew install xcodegen
+      - name: COLMAP ya compilado
+        if: inputs.colmap != ''
+        env: { GH_TOKEN: "${{ github.token }}", ID: "${{ inputs.colmap }}" }
+        run: |
+          case "$ID" in *[!0-9]*) echo "número no válido"; exit 1;; esac
+          gh run download "$ID" --repo "$GITHUB_REPOSITORY" -n EscanerColmap-xcframework -D ios/Frameworks/EscanerColmap.xcframework
+          perl -0pi -e 's{(      - framework: Frameworks/EscanerCore.xcframework\n        embed: false\n)}{$1      - framework: Frameworks/EscanerColmap.xcframework\n        embed: false\n      - sdk: libsqlite3.tbd\n      - sdk: libc++.tbd\n      - sdk: Accelerate.framework\n}' ios/project.yml
+          grep -q EscanerColmap ios/project.yml
+      - name: Archivar
+        working-directory: ios
+        env: { BUNDLE_ID: "${{ vars.BUNDLE_ID || 'com.escaner3d.app' }}", BUILD: "${{ github.run_number }}" }
+        run: |
+          case "$BUNDLE_ID" in *[!A-Za-z0-9.-]*) echo "BUNDLE_ID no válido"; exit 1;; esac
+          xcodegen
+          set -o pipefail
+          # Solo iPhone: para iPad, Apple pide las cuatro orientaciones. La firma se pone al exportar.
+          xcodebuild -project Escaner3D.xcodeproj -scheme Escaner3D -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Escaner3D.xcarchive" -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO TARGETED_DEVICE_FAMILY=1 \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" CURRENT_PROJECT_VERSION="$BUILD" archive 2>&1 | grep -E "error:|ARCHIVE|Undefined|ld:" | sort -u
+          APP="$RUNNER_TEMP/Escaner3D.xcarchive/Products/Applications/Escaner3D.app"
+          for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion DTSDKName ITSAppUsesNonExemptEncryption UIDesignRequiresCompatibility; do echo "$k $(plutil -extract $k raw "$APP/Info.plist")"; done
+          test -f "$APP/PrivacyInfo.xcprivacy"
+          test "$(ls -d "$APP"/*.mlmodelc | wc -l)" -ge 5
+          du -sh "$APP"
+      - name: Firmar y subir
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          KEY: ${{ secrets.ASC_KEY_P8 }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          falta=""; for v in KEY_ID ISSUER KEY TEAM; do [ -n "${!v}" ] || falta="$falta $v"; done
+          if [ -n "$falta" ]; then echo "::warning::Ensayo: no se sube nada. Faltan los secretos:$falta"; exit 0; fi
+          umask 077
+          export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/claves"
+          mkdir -p "$API_PRIVATE_KEYS_DIR"; trap 'rm -rf "$API_PRIVATE_KEYS_DIR"' EXIT
+          P8="$API_PRIVATE_KEYS_DIR/AuthKey_$KEY_ID.p8"
+          printf '%s\n' "$KEY" > "$P8"
+          O="$RUNNER_TEMP/opciones.plist"
+          plutil -create xml1 "$O"
+          plutil -insert method -string app-store-connect "$O"
+          plutil -insert destination -string export "$O"
+          plutil -insert signingStyle -string automatic "$O"
+          plutil -insert teamID -string "$TEAM" "$O"
+          plutil -insert manageAppVersionAndBuildNumber -bool false "$O"
+          plutil -insert testFlightInternalTestingOnly -bool true "$O"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Escaner3D.xcarchive" -exportPath "$RUNNER_TEMP/firmada" -exportOptionsPlist "$O" \
+            -allowProvisioningUpdates -authenticationKeyPath "$P8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
+          IPA=$(ls "$RUNNER_TEMP"/firmada/*.ipa)
+          xcrun altool --upload-app -f "$IPA" -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
+          echo "Subida. Apple tarda unos minutos en procesarla antes de que salga en TestFlight."

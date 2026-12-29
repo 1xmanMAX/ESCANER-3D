@@ -66,3 +66,7 @@ targets:
             UTTypeTagSpecification: { public.filename-extension: [foto3d] }
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
+        # Solo HTTPS del sistema: exento de declarar cifrado en cada subida a TestFlight.
+        ITSAppUsesNonExemptEncryption: false
+        # Compilada con Xcode 26, que se vea igual que hasta ahora.
+        UIDesignRequiresCompatibility: true

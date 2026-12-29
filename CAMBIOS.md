@@ -3,6 +3,7 @@
 ## 0.23.0 (en preparación)
 
 - **Crear la escena de un sitio, más rápido:** en calidad Estándar trabaja con las fotos más pequeñas. En dos salas se ve y se lee lo mismo, y en el ordenador tarda alrededor de un 40 % menos.
+- **TestFlight:** proceso para compilar con Xcode 26, firmar y subir (docs/TESTFLIGHT.md).
 
 ## 0.22.0 (2026-12-28)
 
